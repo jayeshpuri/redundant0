@@ -1,0 +1,208 @@
+/**
+ * Pi-side approval bridge. The MCP server cannot reach Pi's TUI directly, so it
+ * writes a request to a local token-protected socket. This extension shows the
+ * same modal Deny/Allow prompt used by /policy and never returns a link or key.
+ */
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { dirname } from "node:path";
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+import { requestPermission } from "../contactbook/src/index.ts";
+import { approvalBridgeFile } from "./src/bridge.ts";
+import type { ApprovalRequest } from "./src/mcp/approval.ts";
+
+const MAX_BODY = 32_768;
+
+export default function walletApprovalBridge(pi: ExtensionAPI): void {
+  let server: Server | undefined;
+  let bridgeFile: string | undefined;
+  let uiContext: unknown;
+  let queue: Promise<unknown> = Promise.resolve();
+  let lastPromptAt = 0;
+  let promptTimes: number[] = [];
+
+  const close = () => {
+    server?.closeAllConnections?.();
+    server?.close();
+    server = undefined;
+    if (bridgeFile) {
+      rmSync(bridgeFile, { force: true });
+      bridgeFile = undefined;
+    }
+  };
+
+  const ask = (request: ApprovalRequest): Promise<boolean> => {
+    const now = Date.now();
+    promptTimes = promptTimes.filter((at) => now - at < 60_000);
+    if (now - lastPromptAt < 3_000 || promptTimes.length >= 5) {
+      return Promise.reject(new Error("approval rate limit"));
+    }
+    lastPromptAt = now;
+    promptTimes.push(now);
+    const result = queue.then(() =>
+      requestPermission(uiContext, {
+        title: titleFor(request),
+        description: `${request.amount} ${request.tokenSymbol} to ${request.contactName}`,
+        details: detailsFor(request),
+      }),
+    );
+    queue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
+
+  pi.on("session_start", async (_event, ctx) => {
+    uiContext = ctx;
+    close();
+
+    const token = randomBytes(32).toString("hex");
+    bridgeFile = approvalBridgeFile();
+    mkdirSync(dirname(bridgeFile), { recursive: true, mode: 0o700 });
+
+    server = createServer((req, res) => {
+      void handle(req, res, token, ask);
+    });
+    await new Promise<void>((resolve, reject) => {
+      server!.once("error", reject);
+      server!.listen(0, "127.0.0.1", () => resolve());
+    });
+    const address = server.address() as AddressInfo;
+    writeFileSync(
+      bridgeFile,
+      JSON.stringify({
+        url: `http://127.0.0.1:${address.port}`,
+        token,
+        pid: process.pid,
+      }),
+      { mode: 0o600 },
+    );
+  });
+
+  pi.on("session_shutdown", async () => {
+    close();
+  });
+}
+
+async function handle(
+  req: IncomingMessage,
+  res: ServerResponse,
+  token: string,
+  ask: (request: ApprovalRequest) => Promise<boolean>,
+): Promise<void> {
+  const send = (status: number, body: unknown) => {
+    res.writeHead(status, {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
+    res.end(JSON.stringify(body));
+  };
+
+  if (req.method !== "POST" || req.url !== "/approve") {
+    return send(404, { error: "not found" });
+  }
+  const address = req.socket.localAddress ?? "";
+  const port = req.socket.localPort;
+  if (!address.startsWith("127.") || req.headers.host !== `127.0.0.1:${port}`) {
+    return send(421, { error: "bad host" });
+  }
+  const expected = Buffer.from(`Bearer ${token}`);
+  const got = Buffer.from(req.headers.authorization ?? "");
+  if (got.length !== expected.length || !timingSafeEqual(got, expected)) {
+    return send(401, { error: "unauthorised" });
+  }
+
+  let body = "";
+  try {
+    for await (const chunk of req) {
+      body += chunk;
+      if (body.length > MAX_BODY) {
+        req.destroy();
+        return send(413, { error: "request too large" });
+      }
+    }
+  } catch {
+    return send(400, { error: "unreadable body" });
+  }
+
+  let request: ApprovalRequest;
+  try {
+    request = JSON.parse(body) as ApprovalRequest;
+    if (!valid(request)) return send(400, { error: "invalid approval request" });
+  } catch {
+    return send(400, { error: "invalid JSON" });
+  }
+
+  try {
+    const allowed = await ask(request);
+    send(200, { allowed, reason: allowed ? "approved" : "denied" });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    send(message === "approval rate limit" ? 429 : 500, { error: message });
+  }
+}
+
+function valid(value: unknown): value is ApprovalRequest {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Partial<ApprovalRequest>;
+  const text = (item: unknown, max: number) =>
+    typeof item === "string" && item.length <= max;
+  const optionalText = (item: unknown, max: number) =>
+    item === undefined || text(item, max);
+  const list = (item: unknown) =>
+    Array.isArray(item) &&
+    item.length <= 20 &&
+    item.every((entry) => text(entry, 200));
+  return (
+    text(v.amount, 48) &&
+    /^\d+(?:\.\d{1,18})?$/.test(v.amount ?? "") &&
+    text(v.tokenSymbol, 16) &&
+    (v.tokenSymbol?.length ?? 0) > 0 &&
+    text(v.recipient, 120) &&
+    text(v.contactName, 120) &&
+    text(v.networkName, 80) &&
+    text(v.payloadHash, 128) &&
+    optionalText(v.memo, 500) &&
+    optionalText(v.simulation, 300) &&
+    typeof v.chainId === "number" &&
+    Number.isSafeInteger(v.chainId) &&
+    (v.verification === "unverified" || v.verification === "user_confirmed") &&
+    optionalText(v.recipientSource, 40) &&
+    list(v.policyReasons) &&
+    list(v.warnings)
+  );
+}
+
+function titleFor(request: ApprovalRequest): string {
+  return request.kind === "transfer_eth" ? "Confirm ETH transfer" : "Confirm token transfer";
+}
+
+function detailsFor(request: ApprovalRequest): string {
+  return [
+    `Recipient: ${request.contactName}${
+      request.recipientSource ? ` (${request.recipientSource})` : ""
+    } <${request.recipient}>`,
+    `Network: ${request.networkName} (eip155:${request.chainId})`,
+    `Verification: ${request.verification === "user_confirmed" ? "user-confirmed" : "unverified"}`,
+    `Gas, at most: ${request.feeEth} ${request.feeSymbol}`,
+    request.tokenFee ? `Token fee, at most: ${request.tokenFee}` : "",
+    request.simulation ? `Simulation: ${request.simulation}` : "",
+    `Approval code: ${request.payloadHash}`,
+    request.recipientSource
+      ? "The wallet does not verify this name; the address is authoritative."
+      : "",
+    request.policyReasons.length ? `Why you are asked: ${request.policyReasons.join(", ")}` : "",
+    request.warnings.length ? `Warnings: ${request.warnings.join("; ")}` : "",
+    request.memo ? `Memo (stays local): ${request.memo}` : "",
+    "",
+    "The model cannot approve this. Deny on Esc or close.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}

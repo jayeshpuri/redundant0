@@ -1,0 +1,292 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { JsonRpcProvider, getAddress, parseEther } from "ethers";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+import { loadConfig } from "../../src/mcp/config.ts";
+import { initPolicy } from "../../src/mcp/policy.ts";
+
+const CHAIN_A = 11155111;
+const CHAIN_B = 31337;
+const OWNER_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+const RECIPIENT = getAddress("0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
+const temp = mkdtempSync(join(tmpdir(), "wallet-networks-"));
+after(() => rmSync(temp, { recursive: true, force: true }));
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => {
+        if (address && typeof address === "object") resolve(address.port);
+        else reject(new Error("no port"));
+      });
+    });
+  });
+}
+
+async function waitForRpc(url: string, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
+      });
+      if (response.ok) return;
+    } catch {
+      // Anvil is still starting.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("anvil did not become ready");
+}
+
+async function startAnvil(chainId: number): Promise<{ child: ChildProcess; url: string }> {
+  const port = await freePort();
+  const child = spawn(
+    "anvil",
+    ["--port", String(port), "--chain-id", String(chainId), "--silent"],
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
+  let stderr = "";
+  child.stderr?.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+  const url = `http://127.0.0.1:${port}`;
+  try {
+    await waitForRpc(url);
+  } catch (error) {
+    child.kill("SIGKILL");
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`);
+  }
+  return { child, url };
+}
+
+async function stopAnvil(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null) return;
+  child.kill("SIGTERM");
+  await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+}
+
+async function connect(env: Record<string, string>): Promise<Client> {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [new URL("../../src/mcp/server.ts", import.meta.url).pathname],
+    env,
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "wallet-networks-test", version: "0.1.0" });
+  await client.connect(transport);
+  return client;
+}
+
+async function call(client: Client, name: string, args: Record<string, unknown>) {
+  const response = (await client.callTool({ name, arguments: args })) as {
+    content?: Array<{ text?: string }>;
+  };
+  return JSON.parse(response.content?.[0]?.text ?? "{}") as Record<string, unknown>;
+}
+
+test("network switching: policy-allowed chains pay, unknown/denied chains do not", async () => {
+  const anvilA = await startAnvil(CHAIN_A);
+  const anvilB = await startAnvil(CHAIN_B);
+  const providerA = new JsonRpcProvider(anvilA.url, CHAIN_A);
+  const providerB = new JsonRpcProvider(anvilB.url, CHAIN_B);
+
+  const contactbook = join(temp, "contacts.json");
+  writeFileSync(
+    contactbook,
+    JSON.stringify([
+      {
+        id: "alice-a",
+        name: "Alice",
+        address: RECIPIENT,
+        chain: `eip155:${CHAIN_A}`,
+        aliases: [],
+        notes: "",
+        verification: "user_confirmed",
+        verifiedAt: "2026-11-02T00:00:00.000Z",
+        createdAt: "2026-11-01T00:00:00.000Z",
+        updatedAt: "2026-11-02T00:00:00.000Z",
+      },
+      {
+        id: "alice-b",
+        name: "Alice",
+        address: RECIPIENT,
+        chain: `eip155:${CHAIN_B}`,
+        aliases: [],
+        notes: "",
+        verification: "user_confirmed",
+        verifiedAt: "2026-11-02T00:00:00.000Z",
+        createdAt: "2026-11-01T00:00:00.000Z",
+        updatedAt: "2026-11-02T00:00:00.000Z",
+      },
+    ]),
+  );
+
+  const networksFile = join(temp, "networks.json");
+  const writeNetworks = (includeBeta: boolean) => {
+    writeFileSync(
+      networksFile,
+      JSON.stringify({
+        activeChainId: CHAIN_A,
+        networks: [
+          { name: "Alpha", chainId: CHAIN_A, rpcUrl: anvilA.url, nativeSymbol: "ETH" },
+          ...(includeBeta
+            ? [{ name: "Beta", chainId: CHAIN_B, rpcUrl: anvilB.url, nativeSymbol: "ETH" }]
+            : []),
+          { name: "Ethereum", chainId: 1, rpcUrl: "http://127.0.0.1:1", nativeSymbol: "ETH" },
+        ],
+      }),
+    );
+  };
+  writeNetworks(false);
+
+  const env = {
+    ...process.env,
+    WALLET_DIR: temp,
+    WALLET_PRIVATE_KEY: OWNER_KEY,
+    EVM_RPC_URL: anvilA.url,
+    EVM_CHAIN_ID: String(CHAIN_A),
+    WALLET_NETWORKS_FILE: networksFile,
+    CONTACTBOOK_FILE: contactbook,
+    WALLET_POLICY_FILE: join(temp, "policy.json"),
+    WALLET_POLICY_KEY_FILE: join(temp, "policy.key"),
+    WALLET_LEDGER_FILE: join(temp, "ledger.jsonl"),
+    WALLET_AUDIT_FILE: join(temp, "audit.jsonl"),
+    WALLET_DRAFT_TTL_MS: "120000",
+    WALLET_APPROVAL_TIMEOUT_MS: "5000",
+  } as Record<string, string>;
+
+  const config = loadConfig(env);
+  initPolicy(config, {
+    force: true,
+    policy: {
+      chains: [CHAIN_A, CHAIN_B],
+      perTxCapWei: parseEther("0.5").toString(),
+      dailyCapWei: parseEther("1").toString(),
+      autoApproveBelowWei: parseEther("0.1").toString(),
+      sessions: [
+        {
+          id: "demo-a",
+          actions: ["transfer_eth"],
+          token: "ETH",
+          chainId: CHAIN_A,
+          capWei: parseEther("0.1").toString(),
+          perTxCapWei: parseEther("0.5").toString(),
+          startsAt: 0,
+          expiresAt: 4_102_444_800_000,
+        },
+        {
+          id: "demo-b",
+          actions: ["transfer_eth"],
+          token: "ETH",
+          chainId: CHAIN_B,
+          capWei: parseEther("0.1").toString(),
+          perTxCapWei: parseEther("0.5").toString(),
+          startsAt: 0,
+          expiresAt: 4_102_444_800_000,
+        },
+      ],
+    },
+  });
+
+  let client: Client | undefined;
+  try {
+    client = await connect(env);
+
+    const listed = await call(client, "wallet_networks", {});
+    assert.equal(listed.activeChainId, CHAIN_A);
+    let networks = listed.networks as Array<Record<string, unknown>>;
+    assert.equal(networks.find((network) => network.chainId === CHAIN_B), undefined);
+    assert.equal(networks.find((network) => network.chainId === 1)?.policyAllowed, false);
+
+    const mismatch = await call(client, "prepare_payment", {
+      to: RECIPIENT,
+      amount: "0.01",
+      sessionId: "demo-a",
+      chainId: CHAIN_B,
+    });
+    assert.equal(mismatch.status, "failed");
+    assert.deepEqual(mismatch.reasons, ["network_mismatch"]);
+
+    const sentA = await call(client, "prepare_payment", {
+      to: RECIPIENT,
+      amount: "0.05",
+      sessionId: "demo-a",
+    });
+    assert.equal(sentA.status, "sent");
+    const txA = await providerA.getTransaction(sentA.txHash as string);
+    assert.ok(txA);
+    assert.equal(txA.value, parseEther("0.05"));
+
+    // Add Beta while the MCP server is running. switchNetwork reloads the file.
+    writeNetworks(true);
+    const afterAdd = await call(client, "wallet_networks", {});
+    networks = afterAdd.networks as Array<Record<string, unknown>>;
+    assert.equal(networks.find((network) => network.chainId === CHAIN_B)?.policyAllowed, true);
+
+    const switched = await call(client, "wallet_switch_network", { chainId: CHAIN_B });
+    assert.equal(switched.status, "switched");
+    assert.equal(switched.chainId, CHAIN_B);
+
+    const status = await call(client, "wallet_status", {});
+    assert.equal(status.chainId, CHAIN_B, JSON.stringify(status));
+    assert.equal((status.network as Record<string, unknown>).name, "Beta");
+
+    const resolved = await call(client, "resolve_recipient", { input: "Alice" });
+    assert.equal(resolved.source, "contact_name");
+    assert.equal(resolved.verification, "user_confirmed");
+    assert.equal(resolved.address, RECIPIENT);
+
+    const wrongSession = await call(client, "prepare_payment", {
+      to: RECIPIENT,
+      amount: "0.01",
+      sessionId: "demo-a",
+    });
+    assert.equal(wrongSession.status, "denied");
+    assert.ok((wrongSession.reasons as string[]).includes("session_invalid"));
+
+    const sentB = await call(client, "prepare_payment", {
+      to: RECIPIENT,
+      amount: "0.05",
+      sessionId: "demo-b",
+    });
+    assert.equal(sentB.status, "sent");
+    const txB = await providerB.getTransaction(sentB.txHash as string);
+    assert.ok(txB);
+    assert.equal(txB.value, parseEther("0.05"));
+
+    const denied = await call(client, "wallet_switch_network", { chainId: 1 });
+    assert.equal(denied.status, "denied");
+    assert.deepEqual(denied.reasons, ["chain_not_allowed"]);
+
+    const unknown = await call(client, "wallet_switch_network", { chainId: 999999 });
+    assert.equal(unknown.status, "failed");
+    assert.deepEqual(unknown.reasons, ["network_not_found"]);
+
+    const ledger = readFileSync(env.WALLET_LEDGER_FILE!, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    assert.equal(ledger.length, 2);
+    assert.deepEqual(new Set(ledger.map((entry) => entry.chainId)), new Set([CHAIN_A, CHAIN_B]));
+  } finally {
+    await client?.close().catch(() => undefined);
+    providerA.destroy();
+    providerB.destroy();
+    await stopAnvil(anvilA.child);
+    await stopAnvil(anvilB.child);
+  }
+});

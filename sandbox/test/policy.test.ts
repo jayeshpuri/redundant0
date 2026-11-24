@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+import {
+  collectDeniedFiles,
+  decideRead,
+  decideWrite,
+  domainIsAllowed,
+  extractCommandHosts,
+  extractDomainsFromCommand,
+  globToRegExp,
+  isBuiltinDeniedPath,
+  matchesPattern,
+} from "../src/policy.ts";
+
+const temp = mkdtempSync(join(tmpdir(), "sandbox-policy-"));
+after(() => rmSync(temp, { recursive: true, force: true }));
+
+test("glob matching crosses separators only for **", () => {
+  assert.equal(globToRegExp("*.key").test("a.key"), true);
+  assert.equal(globToRegExp("*.key").test("sub/a.key"), false);
+  assert.equal(globToRegExp("**/*.key").test("sub/a.key"), true);
+  assert.equal(globToRegExp("**/*.key").test("a.key"), true);
+});
+
+test("bare patterns match basenames at any depth", () => {
+  assert.equal(matchesPattern("/a/b/.env", [".env"]), true);
+  assert.equal(matchesPattern("/a/b/c/private.key", ["*.key"]), true);
+  assert.equal(matchesPattern("/a/b/notes.txt", ["*.key"]), false);
+});
+
+test("write paths imply read access and deny wins", () => {
+  const allowWrite = ["/a/b"];
+  assert.equal(
+    decideRead("/a/b/file.txt", { allowRead: [], allowWrite, denyRead: [] }).action,
+    "allow",
+  );
+  assert.equal(
+    decideWrite("/a/b/.env", { allowWrite, denyRead: [], denyWrite: [".env"] }).action,
+    "deny",
+  );
+});
+
+test("built-in credential paths and key files are denied even when allowlisted", () => {
+  const home = process.env.HOME ?? "/home/user";
+  for (const secret of [
+    join(home, ".ssh", "id_rsa"),
+    join(home, ".aws", "credentials"),
+    join(home, ".gnupg", "private-keys-v1.d", "key.key"),
+    join(home, ".git-credentials"),
+    join(home, ".gitconfig"),
+    join(home, ".ethereum", "keystore", "UTC--2026-01-01T00-00-00.000Z--abc"),
+    join(home, ".foundry", "keystores", "deployer"),
+    join(home, ".config", "gcloud", "credentials.db"),
+    join(home, ".vault-token"),
+    join(home, ".bash_history"),
+    join(home, ".config", "solana", "id.json"),
+    join(home, "project", "wallet.dat"),
+    join(home, "project", "node.keystore"),
+  ]) {
+    assert.equal(isBuiltinDeniedPath(secret), true, secret);
+    assert.equal(
+      decideRead(secret, { allowRead: [home], allowWrite: [], denyRead: [] }).action,
+      "deny",
+      secret,
+    );
+    assert.equal(
+      decideWrite(secret, { allowWrite: [home], denyRead: [], denyWrite: [] }).action,
+      "deny",
+      secret,
+    );
+  }
+});
+
+test("paths outside the allowlist prompt rather than silently allow", () => {
+  const decision = decideRead("/srv/other/file", {
+    allowRead: ["/a"],
+    allowWrite: [],
+    denyRead: [],
+  });
+  assert.equal(decision.action, "prompt");
+});
+
+test("denyRead also blocks writes", () => {
+  const decision = decideWrite("/a/b/file", {
+    allowWrite: ["/a/b"],
+    denyRead: ["/a/b"],
+    denyWrite: [],
+  });
+  assert.equal(decision.action, "deny");
+});
+
+test("domain wildcards match the base and subdomains only", () => {
+  assert.equal(domainIsAllowed("rpc.example.com", ["*.example.com"]), true);
+  assert.equal(domainIsAllowed("example.com", ["*.example.com"]), true);
+  assert.equal(domainIsAllowed("evil-example.com", ["*.example.com"]), false);
+  assert.equal(domainIsAllowed("anything.test", ["*"]), true);
+});
+
+test("literal URLs are extracted from commands", () => {
+  assert.deepEqual(
+    extractDomainsFromCommand("curl https://api.example.com/v1?x=1 && ssh git@github.com"),
+    ["api.example.com"],
+  );
+  assert.deepEqual(extractDomainsFromCommand("curl https://$HOST/path"), []);
+});
+
+test("bare hosts are extracted only for network tools", () => {
+  assert.deepEqual(extractCommandHosts("curl example.com/path"), ["example.com"]);
+  assert.deepEqual(extractCommandHosts("ssh git@github.com"), ["github.com"]);
+  assert.deepEqual(extractCommandHosts("scp file host.example.org:/tmp"), ["host.example.org"]);
+  assert.deepEqual(extractCommandHosts("git clone git@github.com:pi/sandbox.git"), [
+    "github.com",
+  ]);
+  assert.deepEqual(extractCommandHosts("git clone ssh://git@github.com/pi/sandbox.git"), [
+    "github.com",
+  ]);
+  assert.deepEqual(extractCommandHosts("sudo curl -sS https://api.example.com"), ["api.example.com"]);
+  // Filenames must not look like hosts.
+  assert.deepEqual(extractCommandHosts("git add package.json"), []);
+  assert.deepEqual(extractCommandHosts("echo notes.txt"), []);
+  assert.deepEqual(extractCommandHosts("curl -o output.json https://api.example.com"), [
+    "api.example.com",
+  ]);
+});
+
+test("denied files are discovered but symlinks are not followed", () => {
+  const root = join(temp, "walk");
+  mkdirSync(join(root, "nested"), { recursive: true });
+  writeFileSync(join(root, ".env"), "SECRET=1");
+  writeFileSync(join(root, "nested", "id_rsa"), "KEY");
+  writeFileSync(join(root, "nested", "safe.txt"), "ok");
+  const found = collectDeniedFiles([root], ["**/.env", "**/id_rsa"]);
+  assert.equal(found.some((file) => file.endsWith(".env")), true);
+  assert.equal(found.some((file) => file.endsWith("id_rsa")), true);
+  assert.equal(found.some((file) => file.endsWith("safe.txt")), false);
+});
+
+test("each scan root gets its own entry budget", () => {
+  const first = join(temp, "budget-first");
+  const second = join(temp, "budget-second");
+  mkdirSync(first, { recursive: true });
+  mkdirSync(second, { recursive: true });
+  // Exhaust the first root's budget with files that do not match.
+  for (let index = 0; index < 20; index += 1) {
+    writeFileSync(join(first, `f${index}.txt`), "x");
+  }
+  writeFileSync(join(second, ".env"), "SECRET=1");
+
+  const found = collectDeniedFiles([first, second], ["**/.env"], {
+    maxFiles: 10,
+    maxDepth: 4,
+  });
+  assert.equal(
+    found.some((file) => file.endsWith(".env")),
+    true,
+    "a later root is still scanned after an earlier root hits its budget",
+  );
+});
+
+test("deny-glob scan warns when its budget trips", () => {
+  const root = join(temp, "budget");
+  mkdirSync(root, { recursive: true });
+  for (let index = 0; index < 6; index += 1) {
+    writeFileSync(join(root, `file-${index}.txt`), "x");
+  }
+  writeFileSync(join(root, "secret.env"), "x");
+  const warnings: string[] = [];
+  const files = collectDeniedFiles([root], ["*.env"], {
+    maxFiles: 2,
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.ok(warnings.length > 0, "budget exhaustion must warn");
+  assert.match(warnings[0]!, /budget/);
+  assert.ok(files.every((file) => file.endsWith(".env")));
+});

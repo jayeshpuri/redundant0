@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+import type { SignerConfig } from "../../src/shielded/config.ts";
+import { Keystore } from "../../src/shielded/keystore.ts";
+import { PolicyEngine } from "../../src/shielded/policy.ts";
+import { Signer } from "../../src/shielded/signer.ts";
+import { Store } from "../../src/shielded/store.ts";
+import { MockBackend } from "../../src/shielded/wallet/mock.ts";
+
+const PASS = "correct horse battery";
+const temp = mkdtempSync(join(tmpdir(), "pi-wallet-cli-"));
+after(() => rmSync(temp, { recursive: true, force: true }));
+
+const cfg: SignerConfig = {
+  dir: temp,
+  chainId: 11155111,
+  idleLockMs: 0,
+  approvalTimeoutMs: 60_000,
+  rpcUrls: ["http://127.0.0.1:1"],
+  simRpc: "http://127.0.0.1:1",
+  poiNodes: [],
+  torMode: "docker",
+  torSocks: "127.0.0.1:1",
+  torBreakglass: false,
+  release: false,
+  railgunDebug: false,
+};
+
+const env = {
+  ...process.env,
+  WALLET_SHIELDED_BACKEND: "mock",
+  WALLET_SIGNER_DIR: temp,
+  WALLET_SIGNER_CHAIN_ID: "11155111",
+  WALLET_SIGNER_PASSPHRASE: PASS,
+  WALLET_SIGNER_DEMO: "1",
+  WALLET_SIGNER_TOR_SOCKS: "127.0.0.1:1",
+};
+
+const cli = new URL("../../src/cli.ts", import.meta.url).pathname;
+
+async function seed(): Promise<void> {
+  const store = new Store(temp);
+  if (store.getMeta("walletId")) return;
+  const keys = new Keystore(store, 0);
+  const signer = new Signer(cfg, store, keys, new PolicyEngine(store, keys), new MockBackend());
+  await signer.createWallet(PASS);
+  signer.lock();
+}
+
+function run(...args: string[]) {
+  const result = spawnSync(process.execPath, ["--import", "tsx", cli, ...args], {
+    env,
+    encoding: "utf8",
+    timeout: 20_000,
+  });
+  return {
+    status: result.status ?? 1,
+    stdout: result.stdout,
+    stderr: result.stderr,
+  };
+}
+
+test("CLI status/whoami/balance work with the mock backend", async () => {
+  await seed();
+
+  const status = run("status", "--json");
+  assert.equal(status.status, 0, status.stderr);
+  const parsed = JSON.parse(status.stdout) as { hasWallet: boolean };
+  assert.equal(parsed.hasWallet, true);
+
+  const who = run("whoami", "--json");
+  assert.equal(who.status, 0, who.stderr);
+  const info = JSON.parse(who.stdout) as { publicAddress: string; railgunAddress: string };
+  assert.match(info.publicAddress, /^0x[0-9a-f]{40}$/i);
+  assert.match(info.railgunAddress, /^0zk1/);
+
+  const balance = run("balance", "--json");
+  assert.equal(balance.status, 0, balance.stderr);
+  const balances = JSON.parse(balance.stdout) as { balances: Array<{ symbol: string }> };
+  assert.ok(balances.balances.some((b) => b.symbol === "USDC"));
+
+  const onlyUsdc = run("balance", "--token", "USDC", "--json");
+  assert.equal(onlyUsdc.status, 0, onlyUsdc.stderr);
+  const filtered = JSON.parse(onlyUsdc.stdout) as { balances: Array<{ symbol: string }> };
+  assert.deepEqual(filtered.balances.map((b) => b.symbol), ["USDC"]);
+
+});
+
+test("CLI lock, tor failure, and unknown commands use stable exit codes", async () => {
+  await seed();
+
+  const tor = run("tor", "status", "--json");
+  assert.equal(tor.status, 5, tor.stderr);
+
+  writeFileSync(
+    join(temp, "wallet.lock"),
+    JSON.stringify({ pid: process.pid, command: "test", startedAt: Date.now() }),
+    { mode: 0o600 },
+  );
+  const locked = run("balance", "--json");
+  assert.equal(locked.status, 8, locked.stderr);
+  rmSync(join(temp, "wallet.lock"), { force: true });
+
+  const unknown = run("nope", "--json");
+  assert.equal(unknown.status, 2, unknown.stderr);
+});
+
+
+test("the MCP server holds the wallet lock against the CLI", async () => {
+  const server = spawn(
+    process.execPath,
+    [new URL("../../src/mcp/server.ts", import.meta.url).pathname],
+    {
+      env: { ...env, WALLET_SIGNER_ENABLED: "1" },
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
+  try {
+    const lock = join(temp, "wallet.lock");
+    for (let i = 0; i < 50 && !existsSync(lock); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(existsSync(lock), true, "server did not take the lock");
+    const blocked = run("balance", "--json");
+    assert.equal(blocked.status, 8, blocked.stderr);
+  } finally {
+    server.kill("SIGTERM");
+    await new Promise<void>((resolve) => server.once("exit", () => resolve()));
+    rmSync(join(temp, "wallet.lock"), { force: true });
+  }
+});
+
+
+test("CLI refuses init --json and export mnemonic --json", async () => {
+  await seed();
+  const init = run("init", "--json");
+  assert.equal(init.status, 2, init.stderr);
+  const exported = run("export", "mnemonic", "--json");
+  assert.equal(exported.status, 2, exported.stderr);
+});
+
+test("CLI returns exit 4 for a policy denial without prompting", async () => {
+  await seed();
+  const denied = run(
+    "send",
+    "--to",
+    "0x" + "33".repeat(20),
+    "--token",
+    "USDC",
+    "--amount",
+    "1000",
+    "--json",
+  );
+  assert.equal(denied.status, 4, denied.stderr);
+  assert.match(denied.stdout, /per_tx_cap/);
+});
+
+test("mcp --dir locks the directory it will open", async () => {
+  const alt = mkdtempSync(join(tmpdir(), "pi-wallet-dir-"));
+  const child = spawn(process.execPath, ["--import", "tsx", cli, "--dir", alt, "mcp"], {
+    env: { ...env, WALLET_SIGNER_ENABLED: "1" },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  try {
+    const lock = join(alt, "wallet.lock");
+    for (let i = 0; i < 50 && !existsSync(lock); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(existsSync(lock), true, "mcp --dir did not lock the target directory");
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    rmSync(alt, { recursive: true, force: true });
+  }
+});
+
+
+test("CLI returns pending JSON and can decline that draft with exit 6", async () => {
+  await seed();
+  const pending = run(
+    "send",
+    "--to",
+    "0x" + "44".repeat(20),
+    "--token",
+    "USDC",
+    "--amount",
+    "5",
+    "--json",
+  );
+  assert.equal(pending.status, 0, pending.stderr);
+  const reply = JSON.parse(pending.stdout) as { id?: string; status?: string; note?: string };
+  assert.equal(reply.status, "pending_approval");
+  assert.match(reply.note ?? "", /drafts approve/);
+  assert.ok(reply.id);
+
+  const declined = run("drafts", "decline", reply.id!, "--json");
+  assert.equal(declined.status, 6, declined.stderr);
+});

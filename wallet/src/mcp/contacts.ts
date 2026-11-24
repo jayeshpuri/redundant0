@@ -1,0 +1,383 @@
+import { existsSync, readFileSync } from "node:fs";
+import { isAddress, getAddress } from "ethers";
+
+export type Verification = "unverified" | "user_confirmed";
+
+export interface Contact {
+  id: string;
+  name: string;
+  address: string;
+  chain: string;
+  aliases: string[];
+  notes: string;
+  verification: Verification;
+  verifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ResolutionSource =
+  | "contact_selector"
+  | "contact_name"
+  | "contact_alias"
+  | "ens"
+  | "raw_address"
+  | "none";
+
+export interface RecipientResolution {
+  input: string;
+  source: ResolutionSource;
+  address?: string;
+  contactName: string;
+  verification: Verification;
+  candidates: Array<{ id: string; name: string; address: string; verification: Verification }>;
+  warnings: string[];
+  /** Force the confirmation window even inside an auto-approve session. */
+  requiresWindow: boolean;
+  needsClarification: boolean;
+}
+
+export interface ResolveOptions {
+  contacts: Contact[];
+  chainId: number;
+  resolveEns?: (name: string) => Promise<string | null>;
+  /** Payment inputs accept only 0x/ENS; contact names are the contact-book tool's job. */
+  allowNames?: boolean;
+  /** Public payments must reject 0zk; the contact-book/shielded door may use it. */
+  allowRailgun?: boolean;
+}
+
+export class ContactBookError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ContactBookError";
+  }
+}
+
+const ENS_RE = /^(?:[a-z0-9-]+\.)+eth$/i;
+const EVM_RE = /^0x[0-9a-fA-F]{40}$/;
+const RAILGUN_RE = /^0zk1[02-9ac-hj-np-z]{100,}$/;
+
+export function loadContacts(file: string): Contact[] {
+  if (!existsSync(file)) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new ContactBookError(
+      `Contact book is unreadable: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (!Array.isArray(parsed)) throw new ContactBookError("Contact book must be a JSON array");
+  return parsed.filter(isContact);
+}
+
+export async function resolveRecipient(
+  input: string,
+  options: ResolveOptions,
+): Promise<RecipientResolution> {
+  const value = input.trim();
+  const chain = `eip155:${options.chainId}`;
+
+  if (
+    options.allowNames === false &&
+    !isAddress(value) &&
+    !ENS_RE.test(value) &&
+    !(options.allowRailgun !== false && RAILGUN_RE.test(value))
+  ) {
+    return notFound(value, ["recipient_must_be_address_or_ens"]);
+  }
+
+  if (value.toLowerCase().startsWith("contact:")) {
+    const id = value.slice("contact:".length);
+    const contact = options.contacts.find((entry) => entry.id === id);
+    if (contact && onChain(contact, chain)) {
+      return fromContact(value, contact, "contact_selector", [], options.resolveEns);
+    }
+    return notFound(value, [contact ? "contact_chain_mismatch" : "contact_selector_not_found"]);
+  }
+
+  const nameMatches = options.contacts.filter(
+    (entry) => onChain(entry, chain) && matchesName(entry, value),
+  );
+  const uniqueNames = uniqueByAddress(nameMatches);
+  if (uniqueNames.length === 1) {
+    return fromContact(
+      value,
+      uniqueNames[0]!,
+      "contact_name",
+      nameWarnings(uniqueNames[0]!),
+      options.resolveEns,
+    );
+  }
+  if (uniqueNames.length > 1) return ambiguous(value, uniqueNames);
+
+  const aliasMatches = uniqueByAddress(
+    options.contacts.filter(
+      (entry) =>
+        onChain(entry, chain) &&
+        entry.aliases.some((alias) => normalizeLabel(alias) === normalizeLabel(value)),
+    ),
+  );
+  if (aliasMatches.length === 1) {
+    return fromContact(
+      value,
+      aliasMatches[0]!,
+      "contact_alias",
+      nameWarnings(aliasMatches[0]!),
+      options.resolveEns,
+    );
+  }
+  if (aliasMatches.length > 1) return ambiguous(value, aliasMatches);
+
+  if (ENS_RE.test(value)) {
+    let resolved: string | null = null;
+    try {
+      resolved = options.resolveEns ? await options.resolveEns(value) : null;
+    } catch {
+      resolved = null;
+    }
+    if (resolved && isAddress(resolved)) {
+      const address = getAddress(resolved);
+      const savedByName = options.contacts.find(
+        (entry) => onChain(entry, chain) && normalizeLabel(entry.address) === normalizeLabel(value),
+      );
+      if (savedByName) {
+        return fromContact(
+          value,
+          savedByName,
+          "ens",
+          nameWarnings(savedByName),
+          options.resolveEns,
+        );
+      }
+      const contact = findContactByAddress(options.contacts, address, chain);
+      if (contact) {
+        return fromContact(value, contact, "ens", nameWarnings(contact), options.resolveEns);
+      }
+      return rawResolution(value, address, options.contacts, chain, ["ens_unconfirmed"], "ens");
+    }
+    return notFound(value, ["ens_unresolved"]);
+  }
+
+  if (isAddress(value)) {
+    const address = getAddress(value);
+    const contact = findContactByAddress(options.contacts, address, chain);
+    if (contact) {
+      return fromContact(
+        value,
+        contact,
+        "raw_address",
+        nameWarnings(contact),
+        options.resolveEns,
+      );
+    }
+    return rawResolution(value, address, options.contacts, chain, []);
+  }
+
+  if (RAILGUN_RE.test(value)) {
+    if (options.allowRailgun === false) return notFound(value, ["railgun_address_not_valid_here"]);
+    return {
+      input: value,
+      source: "raw_address",
+      address: value,
+      contactName: "Unverified recipient",
+      verification: "unverified",
+      candidates: [],
+      warnings: [],
+      requiresWindow: true,
+      needsClarification: false,
+    };
+  }
+
+  return notFound(value, ["no_recipient_match"]);
+}
+
+async function fromContact(
+  input: string,
+  contact: Contact,
+  source: ResolutionSource,
+  warnings: string[],
+  resolveEns: ((name: string) => Promise<string | null>) | undefined,
+): Promise<RecipientResolution> {
+  let address = contact.address;
+  let ensResolved = false;
+  if (ENS_RE.test(address)) {
+    if (!resolveEns) return notFound(input, ["contact_ens_unresolved"]);
+    try {
+      const resolved = await resolveEns(address);
+      if (!resolved || !isAddress(resolved)) {
+        return notFound(input, ["contact_ens_unresolved"]);
+      }
+      address = getAddress(resolved);
+      ensResolved = true;
+    } catch {
+      return notFound(input, ["contact_ens_unresolved"]);
+    }
+  }
+  return {
+    input,
+    source,
+    address: safeChecksum(address),
+    contactName: contact.name,
+    verification: contact.verification,
+    candidates: [],
+    warnings: ensResolved ? [...warnings, "ens_resolved_contact"] : warnings,
+    // The user confirmed the name, but the signed address is resolved fresh.
+    // Always show the resolved address before paying, even inside a session.
+    requiresWindow: ensResolved,
+    needsClarification: false,
+  };
+}
+
+function rawResolution(
+  input: string,
+  address: string,
+  contacts: Contact[],
+  chain: string,
+  warnings: string[],
+  source: "raw_address" | "ens" = "raw_address",
+): RecipientResolution {
+  const lookalike = findLookalike(contacts, address, chain);
+  const allWarnings = [...warnings];
+  if (lookalike) allWarnings.push(`lookalike_of:${lookalike.name}`);
+  return {
+    input,
+    source,
+    address,
+    contactName: "Unverified recipient",
+    verification: "unverified",
+    candidates: [],
+    warnings: allWarnings,
+    // A new address, or one that almost matches a saved contact, always gets a
+    // human window even inside an auto-approve session.
+    requiresWindow: true,
+    needsClarification: false,
+  };
+}
+
+function ambiguous(input: string, contacts: Contact[]): RecipientResolution {
+  return {
+    input,
+    source: "contact_name",
+    contactName: "Ambiguous recipient",
+    verification: "unverified",
+    candidates: contacts.map((contact) => ({
+      id: contact.id,
+      name: contact.name,
+      address: contact.address,
+      verification: contact.verification,
+    })),
+    warnings: ["ambiguous_recipient"],
+    requiresWindow: true,
+    needsClarification: true,
+  };
+}
+
+function notFound(input: string, warnings: string[]): RecipientResolution {
+  return {
+    input,
+    source: "none",
+    contactName: "Unknown recipient",
+    verification: "unverified",
+    candidates: [],
+    warnings,
+    requiresWindow: true,
+    needsClarification: true,
+  };
+}
+
+function matchesName(contact: Contact, value: string): boolean {
+  return normalizeLabel(contact.name) === normalizeLabel(value);
+}
+
+function uniqueByAddress(contacts: Contact[]): Contact[] {
+  const seen = new Set<string>();
+  return contacts.filter((contact) => {
+    const key = normalizeAddress(contact.address);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function findContactByAddress(contacts: Contact[], address: string, chain: string): Contact | undefined {
+  const key = normalizeAddress(address);
+  return contacts.find(
+    (contact) => normalizeAddress(contact.address) === key && onChain(contact, chain),
+  );
+}
+
+function onChain(contact: Contact, chain: string): boolean {
+  return contact.chain === chain || contact.chain === "eip155:*";
+}
+
+/** Normalized hex Hamming distance ≤ 4 is treated as a lookalike. */
+function findLookalike(contacts: Contact[], address: string, chain: string): Contact | undefined {
+  const target = address.toLowerCase().replace(/^0x/, "");
+  return contacts.find((contact) => {
+    if (!onChain(contact, chain)) return false;
+    if (!EVM_RE.test(contact.address)) return false;
+    const candidate = contact.address.toLowerCase().replace(/^0x/, "");
+    if (candidate === target) return false;
+    const sameEnds =
+      target.slice(0, 4) === candidate.slice(0, 4) &&
+      target.slice(-4) === candidate.slice(-4);
+    return sameEnds || hammingHex(target, candidate) <= 4;
+  });
+}
+
+function hammingHex(a: string, b: string): number {
+  if (a.length !== b.length) return Number.POSITIVE_INFINITY;
+  let distance = 0;
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) distance += 1;
+  }
+  return distance;
+}
+
+function nameWarnings(contact: Contact): string[] {
+  return hasConfusableCharacters(contact.name) ? ["confusable_name"] : [];
+}
+
+/** Cyrillic/Greek, fullwidth, or non-NFKC labels are confusable risks. */
+export function hasConfusableCharacters(value: string): boolean {
+  if (value.normalize("NFKC") !== value) return true;
+  if (/[\u0400-\u04ff\u0370-\u03ff\u1f00-\u1fff]/.test(value)) return true;
+  if (/[\uff01-\uff5e]/.test(value)) return true;
+  return false;
+}
+
+export function normalizeLabel(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase();
+}
+
+function normalizeAddress(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function safeChecksum(value: string): string {
+  try {
+    return getAddress(value);
+  } catch {
+    return value;
+  }
+}
+
+function isContact(value: unknown): value is Contact {
+  if (typeof value !== "object" || value === null) return false;
+  const contact = value as Record<string, unknown>;
+  return (
+    typeof contact.id === "string" &&
+    typeof contact.name === "string" &&
+    typeof contact.address === "string" &&
+    typeof contact.chain === "string" &&
+    Array.isArray(contact.aliases) &&
+    contact.aliases.every((alias) => typeof alias === "string") &&
+    typeof contact.notes === "string" &&
+    (contact.verification === "user_confirmed" || contact.verification === "unverified") &&
+    (contact.verifiedAt === null || typeof contact.verifiedAt === "string") &&
+    typeof contact.createdAt === "string" &&
+    typeof contact.updatedAt === "string"
+  );
+}

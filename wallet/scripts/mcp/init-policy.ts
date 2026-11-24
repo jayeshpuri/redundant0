@@ -1,0 +1,36 @@
+#!/usr/bin/env node
+import { isTestnetChain } from "../../src/mcp/catalogs.ts";
+import { loadConfig } from "../../src/mcp/config.ts";
+import { loadNetworks } from "../../src/mcp/networks.ts";
+import { initPolicy, PolicyError } from "../../src/mcp/policy.ts";
+
+const force = process.argv.includes("--force");
+const config = loadConfig();
+
+try {
+  const loaded = initPolicy(config, { force });
+  const excluded = loadNetworks(config).networks.filter(
+    (network) => !isTestnetChain(network.chainId),
+  );
+  console.log(`Signed policy written to ${loaded.path}`);
+  console.log(`Policy hash: ${loaded.hash}`);
+  console.log(`Policy key:  ${config.policyKeyFile}`);
+  console.log(`Allowed chains: ${loaded.policy.chains.join(", ")}`);
+  if (excluded.length > 0) {
+    console.log(
+      `Excluded non-testnet chains from the default policy: ${excluded
+        .map((network) => `${network.name} (${network.chainId})`)
+        .join(", ")}`,
+    );
+  }
+  console.log("");
+  console.log("Edit the policy file, then run /policy sign in Pi.");
+  console.log("The model has no tool that can write this file.");
+} catch (error) {
+  if (error instanceof PolicyError) {
+    console.error(`${error.code}: ${error.message}`);
+  } else {
+    console.error(error instanceof Error ? error.message : String(error));
+  }
+  process.exitCode = 1;
+}

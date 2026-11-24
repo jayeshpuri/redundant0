@@ -1,0 +1,206 @@
+import { createInterface } from "node:readline/promises";
+
+import { approveDraft } from "./approve.ts";
+import { CliError, EXIT, ask, confirm, option, print, type Globals } from "./io.ts";
+import { openRuntime, requireTransport, unlock, type CliRuntime } from "./runtime.ts";
+
+export async function startShell(globals: Globals): Promise<number> {
+  const runtime = await openRuntime(globals, "shell");
+  try {
+    await unlock(runtime.signer, runtime.keys);
+    print("pi-wallet shell. Type `help`; keys stay in memory until `exit`.", false);
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      for (;;) {
+        const line = (await rl.question("wallet> ")).trim();
+        if (!line) continue;
+        if (line === "exit" || line === "quit") break;
+        if (line === "help") {
+          print(
+            "status | whoami | balance | shield | send | unshield | drafts | policy | audit | exit",
+            false,
+          );
+          continue;
+        }
+        try {
+          const code = await shellCommand(runtime, line.split(/\s+/), globals);
+          process.exitCode = code;
+        } catch (error) {
+          print(
+            { error: error instanceof Error ? error.message : String(error) },
+            globals.json,
+          );
+        }
+      }
+    } finally {
+      rl.close();
+    }
+    return EXIT.ok;
+  } finally {
+    runtime.signer.lock();
+    runtime.release();
+  }
+}
+
+async function shellCommand(
+  runtime: CliRuntime,
+  [command, ...args]: string[],
+  globals: Globals,
+): Promise<number> {
+  switch (command) {
+    case "status":
+      print(
+        {
+          dir: runtime.cfg.dir,
+          chainId: runtime.cfg.chainId,
+          hasWallet: runtime.signer.hasWallet(),
+          unlocked: runtime.signer.isUnlocked(),
+          transport: runtime.transport,
+        },
+        globals.json,
+      );
+      return EXIT.ok;
+    case "whoami":
+      print(runtime.signer.walletInfo(), globals.json);
+      return EXIT.ok;
+    case "balance":
+      await requireTransport(runtime);
+      print(await runtime.signer.balances(), globals.json);
+      return EXIT.ok;
+    case "shield":
+    case "send":
+    case "unshield": {
+      const action = command === "send" ? "private_transfer" : command;
+      const token = option(args, "--token");
+      const amount = option(args, "--amount");
+      const recipient = option(args, "--to") ?? (action === "shield" ? "self" : undefined);
+      if (!token || !amount || !recipient) {
+        throw new CliError(EXIT.usage, "use --token SYM --amount N --to <0x|0zk|ens>");
+      }
+      await requireTransport(runtime);
+      const reply = await runtime.signer.submit({
+        action,
+        token,
+        amount,
+        recipient,
+        chainId: runtime.cfg.chainId,
+      });
+      const result =
+        reply.status === "pending_approval"
+          ? await approveDraft(runtime.signer, reply.id!, globals)
+          : reply;
+      print(result, globals.json);
+      return result.status === "sent" ? EXIT.ok : EXIT.error;
+    }
+    case "drafts": {
+      const sub = args[0] ?? "list";
+      if (sub === "list") {
+        print(runtime.signer.recentDrafts(20), globals.json);
+        return EXIT.ok;
+      }
+      const id = args[1];
+      if (!id) throw new CliError(EXIT.usage, "drafts show|approve|decline <id>");
+      if (sub === "show") {
+        print(runtime.signer.describe(id) ?? { error: "unknown draft" }, globals.json);
+        return EXIT.ok;
+      }
+      if (sub === "approve") {
+        const result = await approveDraft(runtime.signer, id, globals);
+        print(result, globals.json);
+        return EXIT.ok;
+      }
+      if (sub === "decline") {
+        print(runtime.signer.decline(id), globals.json);
+        return EXIT.ok;
+      }
+      throw new CliError(EXIT.usage, "drafts [list|show|approve|decline] [id]");
+    }
+    case "policy": {
+      if ((args[0] ?? "show") === "show") {
+        print(runtime.signer.getPolicy(), globals.json);
+        return EXIT.ok;
+      }
+      if (args[0] === "kill" && (args[1] === "on" || args[1] === "off")) {
+        runtime.signer.setKillSwitch(args[1] === "on");
+        print({ ok: true, killSwitch: args[1] === "on" }, globals.json);
+        return EXIT.ok;
+      }
+      if (args[0] === "set") {
+        const token = option(args, "--token")?.toUpperCase();
+        if (!token) throw new CliError(EXIT.usage, "policy set --token SYM [--per-tx N] [--daily N] [--auto N]");
+        const p = runtime.signer.getPolicy();
+        for (const [flag, label] of [["--per-tx", "per-tx"], ["--daily", "daily"], ["--auto", "auto"]] as const) {
+          const value = option(args, flag);
+          if (value !== undefined && !/^\d+(?:\.\d+)?$/.test(value)) {
+            throw new CliError(EXIT.usage, `${label} must be a plain positive decimal.`);
+          }
+        }
+        const perTx = option(args, "--per-tx");
+        const daily = option(args, "--daily");
+        const auto = option(args, "--auto");
+        if (perTx) p.perTxMax[token] = perTx;
+        if (daily) p.dailyMax[token] = daily;
+        if (auto) p.autoApproveMax[token] = auto;
+        if (!(await confirm(`Save policy for ${token}?`, false))) return EXIT.declined;
+        runtime.signer.setPolicy(p);
+        print({ ok: true, policy: p }, globals.json);
+        return EXIT.ok;
+      }
+      throw new CliError(EXIT.usage, "policy [show|set|kill on|off]");
+    }
+    case "audit":
+      print(runtime.signer.auditTail(Number(option(args, "--limit") ?? 20)), globals.json);
+      return EXIT.ok;
+    case "inspect": {
+      const id = args[0] === "--last" || !args[0]
+        ? runtime.signer.recentDrafts(1)[0]?.id
+        : args[0];
+      if (!id) throw new CliError(EXIT.unknown, "No drafts yet.");
+      const draft = runtime.signer.describe(id);
+      if (!draft) throw new CliError(EXIT.unknown, `Unknown draft ${id}.`);
+      print(
+        {
+          draft,
+          transport: runtime.transport,
+          broadcastMode: runtime.backend.broadcastMode,
+          selfSign:
+            runtime.backend.broadcastMode === "public_wallet"
+              ? "public 0x pays gas and is linked to the private transaction"
+              : false,
+        },
+        globals.json,
+      );
+      return EXIT.ok;
+    }
+    case "export": {
+      if (args[0] !== "mnemonic") throw new CliError(EXIT.usage, "export mnemonic");
+      if (globals.json) throw new CliError(EXIT.usage, "export mnemonic refuses --json.");
+      const info = runtime.signer.walletInfo()!;
+      const expected = info.railgunAddress.slice(0, 6);
+      const typed = await ask(`Type the first 6 characters of ${info.railgunAddress} to continue: `);
+      if (typed !== expected) return EXIT.declined;
+      print(await runtime.signer.exportMnemonic(), false);
+      return EXIT.ok;
+    }
+    case "restore-guide": {
+      const info = runtime.signer.walletInfo()!;
+      print(
+        {
+          chainId: runtime.cfg.chainId,
+          railgunAddress: info.railgunAddress,
+          publicAddress: info.publicAddress,
+          steps: [
+            "Recover the phrase from your own offline backup; never paste it into chat.",
+            "Import into Railway wallet (desktop) or Ender.",
+            `Confirm the restored 0zk matches: ${info.railgunAddress}`,
+            "Send only test funds until the separate-signer design is in place.",
+          ],
+        },
+        globals.json,
+      );
+      return EXIT.ok;
+    }
+    default:
+      throw new CliError(EXIT.usage, `Unknown shell command "${command}".`);
+  }
+}

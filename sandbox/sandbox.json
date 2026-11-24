@@ -1,0 +1,35 @@
+{
+  // Global config: ~/.pi/agent/sandbox.json
+  // Project config: <project>/.pi/sandbox.json (trusted projects only).
+  // A project config may only add filesystem entries inside the project.
+  "enabled": true,
+  "promptTimeoutSeconds": 600,
+  "sandboxUserShell": true,
+  "enableAccessRequestTool": false,
+
+  "network": {
+    // Bash gets NO network by default (empty proxy allowlist). Leave this
+    // false unless a command genuinely needs the network. When false, a
+    // command that names a host prompts for session-only network access.
+    // When true, the runtime proxies traffic and enforces
+    // allowedDomains/deniedDomains; discovered hosts prompt and can be
+    // granted for the session or globally.
+    "allowBashNetwork": false,
+    "allowedDomains": [],
+    "deniedDomains": []
+  },
+
+  "filesystem": {
+    // Only these paths are readable inside the sandbox. SSH/GPG/cloud
+    // credential directories and key files are hard-denied in code and can
+    // never be granted. Other deny entries prompt for a session-only override.
+    "allowRead": ["."],
+    "denyRead": [],
+    "allowWrite": [".", "/tmp"],
+    "denyWrite": [".env", ".env.*", "*.pem", "*.key"]
+  },
+
+  // Optional extra variables for sandboxed bash only. Host environment
+  // variables are never forwarded automatically.
+  "environment": {}
+}

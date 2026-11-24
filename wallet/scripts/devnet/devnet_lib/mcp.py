@@ -1,0 +1,132 @@
+"""Project MCP configuration and the wallet/src/mcp health probe."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from .common import (
+    PROJECT_MCP,
+    ROOT,
+    DemoError,
+    atomic_write,
+    backup,
+    chain_id,
+    ensure_dir,
+    log,
+    run,
+    rpc_url,
+    warn,
+)
+
+
+def mcp_entry(p: dict[str, Path]) -> dict:
+    return {
+        "command": "node",
+        "args": [str(ROOT / "wallet" / "src" / "mcp" / "server.ts")],
+        "timeout": 180,
+        "env": {
+            "WALLET_DIR": str(p["wallet"]),
+            "WALLET_POLICY_FILE": str(p["policy"]),
+            "WALLET_POLICY_KEY_FILE": str(p["policy_key"]),
+            "WALLET_NETWORKS_FILE": str(p["networks"]),
+            "WALLET_LEDGER_FILE": str(p["ledger"]),
+            "WALLET_AUDIT_FILE": str(p["audit"]),
+            "CONTACTBOOK_FILE": str(p["contacts"]),
+            "EVM_RPC_URL": rpc_url(),
+            "EVM_CHAIN_ID": str(chain_id()),
+            "WALLET_APPROVAL_MODE": "auto",
+            "WALLET_NOTIFICATIONS": "0",
+            "WALLET_SIGNER_ENABLED": "1",
+            "WALLET_SIGNER_TOR_BREAKGLASS": "1",
+            "WALLET_SIGNER_CHAIN_ID": str(chain_id()),
+        },
+    }
+
+
+def ensure_mcp(p: dict[str, Path]) -> None:
+    entry = mcp_entry(p)
+    snippet = {"mcpServers": {"pi-wallet": entry}}
+    atomic_write(p["mcp"], f"{json.dumps(snippet, indent=2)}\n", 0o600)
+
+    ensure_dir(PROJECT_MCP.parent)
+    servers: dict = {}
+    if PROJECT_MCP.exists():
+        try:
+            existing = json.loads(PROJECT_MCP.read_text(encoding="utf-8"))
+            if isinstance(existing, dict) and isinstance(existing.get("mcpServers"), dict):
+                servers = dict(existing["mcpServers"])
+            else:
+                backup(PROJECT_MCP, "invalid-mcp")
+        except json.JSONDecodeError:
+            backup(PROJECT_MCP, "invalid-mcp")
+    servers["pi-wallet"] = entry
+    atomic_write(
+        PROJECT_MCP,
+        f"{json.dumps({'mcpServers': servers}, indent=2)}\n",
+        0o600,
+    )
+
+
+def remove_mcp_entry() -> None:
+    if not PROJECT_MCP.exists():
+        return
+    try:
+        existing = json.loads(PROJECT_MCP.read_text(encoding="utf-8"))
+        servers = existing.get("mcpServers") if isinstance(existing, dict) else None
+        if not isinstance(servers, dict):
+            return
+        servers.pop("pi-wallet", None)
+        if servers:
+            atomic_write(
+                PROJECT_MCP,
+                f"{json.dumps({'mcpServers': servers}, indent=2)}\n",
+                0o600,
+            )
+        else:
+            PROJECT_MCP.unlink()
+    except (OSError, json.JSONDecodeError):
+        backup(PROJECT_MCP, "invalid-mcp")
+
+
+def probe(p: dict[str, Path], *, required: bool) -> bool:
+    log("Probing MCP server (wallet_status + token catalog)...")
+    env = {**os.environ, **mcp_entry(p)["env"]}
+    result = run(
+        ["node", str(ROOT / "wallet" / "scripts" / "mcp" / "probe.mjs")],
+        cwd=ROOT,
+        timeout=45,
+        check=False,
+        env=env,
+    )
+    if result.returncode != 0:
+        detail = ((result.stdout or "") + (result.stderr or "")).strip()
+        if required:
+            raise DemoError(f"MCP probe failed:\n{detail}")
+        warn(f"MCP probe failed:\n{detail}")
+        return False
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        if required:
+            raise DemoError(f"MCP probe returned non-JSON:\n{result.stdout}")
+        warn("MCP probe returned non-JSON")
+        return False
+    status = data.get("status") or {}
+    usdc = data.get("usdc") or {}
+    if not status.get("connected"):
+        if required:
+            raise DemoError("MCP server is not connected to the devnet RPC")
+        warn("MCP server is not connected")
+        return False
+    if not (usdc.get("inPolicy") and usdc.get("enabled")):
+        if required:
+            raise DemoError("MockUSDC is not enabled in the signed policy")
+        warn("MockUSDC is not enabled in the signed policy")
+        return False
+    log(
+        f"MCP OK: {status.get('address')} connected to chain {status.get('chainId')}; "
+        f"USDC enabled"
+    )
+    return True

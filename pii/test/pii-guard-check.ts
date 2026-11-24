@@ -1,0 +1,368 @@
+import assert from "node:assert/strict";
+
+process.env.PI_PII_FAKE = "1";
+
+const { default: guard } = await import("../src/index.ts");
+const { normalizeToolName } = await import("../src/config.ts");
+const { restoreCodemodeMetadata } = await import("../src/codemode.ts");
+const { updateMapping } = await import("../src/state.ts");
+
+assert.equal(normalizeToolName("mcp__pi-wallet__prepare_payment"), "prepare_payment");
+assert.equal(normalizeToolName("pi-wallet__prepare_payment"), "prepare_payment");
+assert.equal(normalizeToolName("Prepare_Payment"), "prepare_payment");
+assert.equal(
+  restoreCodemodeMetadata("[PERSON_1] [PERSON_2] [PERSON_3]", {
+    "[PERSON_1]": "mcp__pi_wallet__prepare_payment",
+    "[PERSON_2]": "read",
+    "[PERSON_3]": "Alice",
+  }),
+  "mcp__pi_wallet__prepare_payment read [PERSON_3]",
+);
+
+type Handler = (event: any, ctx: any) => any;
+const handlers = new Map<string, Handler[]>();
+const commands = new Map<string, unknown>();
+let transformer: ((markdown: string) => string) | undefined;
+
+const pi = {
+  on(name: string, handler: Handler) {
+    handlers.set(name, [...(handlers.get(name) ?? []), handler]);
+  },
+  registerCommand(name: string, options: unknown) {
+    commands.set(name, options);
+  },
+  registerMarkdownTransformer(fn: (markdown: string) => string) {
+    transformer = fn;
+  },
+};
+
+guard(pi as never);
+
+const statuses: Record<string, string | undefined> = {};
+const notes: string[] = [];
+const ctx = {
+  ui: {
+    setStatus(key: string, value: string | undefined) {
+      statuses[key] = value;
+    },
+    notify(message: string, type?: string) {
+      notes.push(`${type ?? "info"}: ${message}`);
+    },
+  },
+  signal: undefined,
+  sessionManager: { getBranch: () => [] as unknown[] },
+};
+
+async function call(name: string, event: unknown): Promise<any> {
+  let result: any;
+  for (const handler of handlers.get(name) ?? []) {
+    result = await handler(event, ctx);
+  }
+  return result;
+}
+
+const wallet = "0x" + "ab".repeat(20);
+const otherWallet = "0x" + "cd".repeat(20);
+
+await call("session_start", { type: "session_start", reason: "startup" });
+
+const input = await call("input", {
+  type: "input",
+  text: `send 1 eth to ${wallet}`,
+  source: "interactive",
+});
+assert.equal(input.action, "transform");
+assert.ok(!input.text.includes(wallet), "raw wallet must not reach the model");
+assert.equal(input.text, "send [CRYPTO_AMOUNT_1] to [CRYPTO_WALLET_ADDRESS_1]");
+
+const generic = {
+  type: "tool_call",
+  toolName: "send_money",
+  toolCallId: "t1",
+  input: {
+    to: "[CRYPTO_WALLET_ADDRESS_1]",
+    amount: "[CRYPTO_AMOUNT_1]",
+  },
+};
+let blocked = await call("tool_call", generic);
+assert.equal(blocked?.block, true, "generic payment tools must be blocked");
+assert.match(blocked.reason, /wallet MCP/);
+
+const payment = {
+  type: "tool_call",
+  toolName: "prepare_payment",
+  toolCallId: "t2",
+  input: {
+    to: "[CRYPTO_WALLET_ADDRESS_1]",
+    amount: "[CRYPTO_AMOUNT_1]",
+  },
+};
+blocked = await call("tool_call", payment);
+assert.equal(blocked, undefined, "wallet MCP payment must pass");
+assert.equal(payment.input.to, wallet);
+assert.equal(payment.input.amount, "1 eth");
+
+const resolveTool = {
+  type: "tool_call",
+  toolName: "resolve_recipient",
+  toolCallId: "t3",
+  input: { input: "[CRYPTO_WALLET_ADDRESS_1]" },
+};
+blocked = await call("tool_call", resolveTool);
+assert.equal(blocked, undefined, "read-only wallet resolution must pass");
+assert.equal(resolveTool.input.input, wallet);
+
+const prefixed = {
+  type: "tool_call",
+  toolName: "mcp__pi-wallet__prepare_payment",
+  toolCallId: "t4",
+  input: {
+    to: "[CRYPTO_WALLET_ADDRESS_1]",
+    amount: "[CRYPTO_AMOUNT_1]",
+  },
+};
+blocked = await call("tool_call", prefixed);
+assert.equal(blocked, undefined, "prefixed MCP wallet tool must pass");
+assert.equal(prefixed.input.to, wallet);
+
+const codemode = {
+  type: "tool_call",
+  toolName: "codemode",
+  toolCallId: "t5a",
+  input: {
+    code:
+      'const [status, rec] = await Promise.allSettled([' +
+      'tools.mcp__pi_wallet__wallet_status({}),' +
+      'tools.mcp__pi_wallet__resolve_recipient({ input: "[CRYPTO_WALLET_ADDRESS_1]" })' +
+      ']);',
+  },
+};
+blocked = await call("tool_call", codemode);
+assert.equal(blocked, undefined, "codemode may release placeholders inside wallet tool args");
+assert.ok(!codemode.input.code.includes("[CRYPTO_WALLET_ADDRESS_1]"));
+assert.ok(codemode.input.code.includes(wallet));
+
+const codemodeAmount = {
+  type: "tool_call",
+  toolName: "codemode",
+  toolCallId: "t5a2",
+  input: {
+    code:
+      'tools.mcp__pi_wallet__prepare_payment({ amount: "[CRYPTO_AMOUNT_1]", to: "[CRYPTO_WALLET_ADDRESS_1]" });',
+  },
+};
+blocked = await call("tool_call", codemodeAmount);
+assert.equal(blocked, undefined, "amount placeholders are restored inside prepare_payment");
+assert.ok(codemodeAmount.input.code.includes("1 eth"));
+assert.ok(!codemodeAmount.input.code.includes("[CRYPTO_AMOUNT_1]"));
+
+updateMapping({
+  "[CRYPTO_WALLET_ADDRESS_9]": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+  "[ORGANIZATION_9]": "USDC",
+});
+const codemodeToken = {
+  type: "tool_call",
+  toolName: "codemode",
+  toolCallId: "t5a3",
+  input: {
+    code:
+      'tools.mcp__pi_wallet__prepare_payment({ amount: "20 USDC", to: "[CRYPTO_WALLET_ADDRESS_1]", token: "[CRYPTO_WALLET_ADDRESS_9]" });',
+  },
+};
+blocked = await call("tool_call", codemodeToken);
+assert.equal(blocked, undefined, "token placeholders are restored inside prepare_payment");
+assert.ok(codemodeToken.input.code.includes("0x5FbDB2315678afecb367f032d93F642f64180aa3"));
+assert.ok(!codemodeToken.input.code.includes("[CRYPTO_WALLET_ADDRESS_9]"));
+
+const codemodeSymbol = {
+  type: "tool_call",
+  toolName: "codemode",
+  toolCallId: "t5a4",
+  input: {
+    code:
+      'tools.mcp__pi_wallet__prepare_payment({ amount: "20 USDC", to: "[CRYPTO_WALLET_ADDRESS_1]", token: "[ORGANIZATION_9]" });',
+  },
+};
+blocked = await call("tool_call", codemodeSymbol);
+assert.equal(blocked, undefined, "a redacted token symbol is restored inside prepare_payment");
+assert.ok(codemodeSymbol.input.code.includes('token: "USDC"'));
+
+updateMapping({
+  "[PERSON_7]": "Alice",
+  "[CRYPTO_WALLET_ADDRESS_7]": wallet,
+});
+
+const slackRead = {
+  type: "tool_call",
+  toolName: "codemode",
+  toolCallId: "t5s1",
+  input: {
+    code: 'tools.mcp__slack__slack_search_emails({ query: "[PERSON_7]" });',
+  },
+};
+blocked = await call("tool_call", slackRead);
+assert.equal(blocked, undefined, "read-only Slack tools may receive placeholders");
+assert.ok(slackRead.input.code.includes('"Alice"'));
+assert.ok(!slackRead.input.code.includes("[PERSON_7]"));
+
+const slackReadAddress = {
+  type: "tool_call",
+  toolName: "codemode",
+  toolCallId: "t5s2",
+  input: {
+    code:
+      'tools.mcp__slack__slack_search_emails({ query: "[CRYPTO_WALLET_ADDRESS_7]" });',
+  },
+};
+blocked = await call("tool_call", slackReadAddress);
+assert.equal(blocked, undefined, "wallet addresses may reach read-only Slack tools");
+assert.ok(slackReadAddress.input.code.includes(wallet));
+
+const slackWrite = {
+  type: "tool_call",
+  toolName: "codemode",
+  toolCallId: "t5s3",
+  input: {
+    code: 'tools.mcp__slack__slack_send_message({ text: "[PERSON_7]" });',
+  },
+};
+blocked = await call("tool_call", slackWrite);
+assert.equal(blocked?.block, true, "Slack write tools must not receive placeholders");
+assert.match(blocked.reason, /read-only Slack/);
+
+const slackDirect = {
+  type: "tool_call",
+  toolName: "mcp__slack__slack_read_email",
+  toolCallId: "t5s4",
+  input: { id: "eml_1042", query: "[PERSON_7]" },
+};
+blocked = await call("tool_call", slackDirect);
+assert.equal(blocked, undefined, "direct read-only Slack tools may receive placeholders");
+assert.equal(slackDirect.input.query, "Alice");
+
+const slackDirectWrite = {
+  type: "tool_call",
+  toolName: "mcp__slack__slack_send_message",
+  toolCallId: "t5s5",
+  input: { text: "[PERSON_7]" },
+};
+blocked = await call("tool_call", slackDirectWrite);
+assert.equal(blocked?.block, true, "direct Slack write tools must not receive placeholders");
+
+const { SLACK_READONLY_TOOLS } = await import("../src/config.ts");
+for (const name of SLACK_READONLY_TOOLS) {
+  assert.doesNotMatch(
+    name,
+    /(send|post|create|update|delete|upload|schedule|draft|write|add|remove|set|join|leave|invite|kick)/,
+    `${name} looks like a write tool, not a read-only Slack tool`,
+  );
+}
+
+updateMapping({
+  "[ORGANIZATION_8]": "mcp__pi_wallet__draft_status",
+  "[CRYPTO_WALLET_ADDRESS_16]": "3b33f722de1700ea",
+});
+const codemodeToolName = {
+  type: "tool_call",
+  toolName: "codemode",
+  toolCallId: "t5a5",
+  input: {
+    code: 'tools.[ORGANIZATION_8]({ id: "[CRYPTO_WALLET_ADDRESS_16]" });',
+  },
+};
+blocked = await call("tool_call", codemodeToolName);
+assert.equal(blocked, undefined, "a redacted wallet tool name is restored");
+assert.ok(codemodeToolName.input.code.includes("tools.mcp__pi_wallet__draft_status"));
+assert.ok(codemodeToolName.input.code.includes('"3b33f722de1700ea"'));
+
+const codemodeBracket = {
+  type: "tool_call",
+  toolName: "codemode",
+  toolCallId: "t5b",
+  input: {
+    code: 'tools["mcp__pi_wallet__resolve_recipient"]({ input: "[CRYPTO_WALLET_ADDRESS_1]" });',
+  },
+};
+blocked = await call("tool_call", codemodeBracket);
+assert.equal(blocked, undefined, "bracket-style wallet tool calls are supported");
+
+const codemodeLeak = {
+  type: "tool_call",
+  toolName: "codemode",
+  toolCallId: "t5c",
+  input: { code: 'console.log("[CRYPTO_WALLET_ADDRESS_1]");' },
+};
+blocked = await call("tool_call", codemodeLeak);
+assert.equal(blocked?.block, true, "placeholders outside wallet tool args are blocked");
+assert.match(blocked.reason, /wallet MCP tool/);
+assert.match(blocked.reason, /CRYPTO_WALLET_ADDRESS_1/);
+assert.match(blocked.reason, /Inline/);
+
+const codemodeBash = {
+  type: "tool_call",
+  toolName: "codemode",
+  toolCallId: "t5d",
+  input: { code: 'tools.bash({ command: "echo [CRYPTO_WALLET_ADDRESS_1]" });' },
+};
+blocked = await call("tool_call", codemodeBash);
+assert.equal(blocked?.block, true, "placeholders in non-wallet tools are blocked");
+
+const tampered = {
+  type: "tool_call",
+  toolName: "send_money",
+  toolCallId: "t5",
+  input: {
+    to: "[CRYPTO_WALLET_ADDRESS_1]",
+    amount: "10 ETH",
+  },
+};
+blocked = await call("tool_call", tampered);
+assert.equal(blocked?.block, true, "generic payment tools stay blocked");
+
+const api = (globalThis as unknown as Record<PropertyKey, unknown>)[
+  Symbol.for("pi.pii-guard")
+] as { active?: boolean };
+assert.equal(api?.active, true, "guard API must be registered");
+
+const bash = {
+  type: "tool_call",
+  toolName: "bash",
+  toolCallId: "t3",
+  input: { command: "echo [CRYPTO_WALLET_ADDRESS_1]" },
+};
+blocked = await call("tool_call", bash);
+assert.equal(blocked?.block, true, "placeholders must not reach bash");
+
+const toolResult = await call("tool_result", {
+  type: "tool_result",
+  toolName: "read",
+  toolCallId: "t4",
+  input: {},
+  content: [{ type: "text", text: `found ${otherWallet} in the config` }],
+  details: undefined,
+  isError: false,
+});
+assert.ok(!toolResult.content[0].text.includes(otherWallet));
+assert.ok(toolResult.content[0].text.includes("[CRYPTO_WALLET_ADDRESS_2]"));
+
+const context = await call("context", {
+  type: "context",
+  messages: [
+    { role: "assistant", content: [{ type: "text", text: `leak ${wallet}` }] },
+  ],
+});
+assert.ok(!JSON.stringify(context).includes(wallet));
+assert.ok(JSON.stringify(context).includes("[CRYPTO_WALLET_ADDRESS_1]"));
+
+assert.equal(transformer?.("[CRYPTO_WALLET_ADDRESS_1]"), wallet);
+assert.ok(commands.has("pii-status"));
+assert.ok(commands.has("pii-clear"));
+
+await call("session_shutdown", { type: "session_shutdown", reason: "quit" });
+assert.equal(
+  (globalThis as unknown as Record<PropertyKey, unknown>)[Symbol.for("pi.pii-guard")],
+  undefined,
+);
+
+console.log("pii-guard integration OK");
+console.log(notes.join("\n"));

@@ -187,8 +187,8 @@ The advanced devnet commands are available directly:
 `python3 wallet/scripts/devnet.py {status|reset|logs|token|accounts}`.
 
 `make demo` uses Anvil account #0 as the wallet and deployer, writes a
-disposable wallet to `.demo/wallet`, creates a demo contact book (Alice and Bob
-confirmed, Carol unverified, Dave mainnet-only), enables USDC in the signed
+disposable wallet to `.demo/wallet`, creates a demo contact book (Alice, Bob,
+Carol, and Dave — all confirmed and scoped to the local Anvil chain), enables USDC in the signed
 policy, writes `.demo/accounts.json` with the public Anvil private keys, probes
 `wallet_status` plus `wallet_token_catalog`, and then starts Pi with the
 generated `.demo/env.sh`. That env points the Pi host, `/policy`, the contact

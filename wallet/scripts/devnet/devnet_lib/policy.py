@@ -156,25 +156,28 @@ def ensure_contacts(p: dict[str, Path]) -> None:
             "address": ANVIL_ACCOUNT_3,
             "chain": "eip155:*",
             "aliases": ["carol"],
-            "notes": "Unverified demo contact — the window must show the badge",
-            "verification": "unverified",
-            "verifiedAt": None,
+            "notes": "Third local devnet recipient",
+            "verification": "user_confirmed",
+            "verifiedAt": stamp,
             "createdAt": stamp,
             "updatedAt": stamp,
         },
         {
-            "id": "dave-mainnet",
+            "id": "dave",
             "name": "Dave",
             "address": ANVIL_ACCOUNT_4,
-            "chain": "eip155:1",
+            "chain": "eip155:*",
             "aliases": ["dave"],
-            "notes": "Wrong-chain demo contact (mainnet) — should not match chain 31337",
+            "notes": "Fourth local devnet recipient",
             "verification": "user_confirmed",
             "verifiedAt": stamp,
             "createdAt": stamp,
             "updatedAt": stamp,
         },
     ]
+    # Older seeds shipped Dave as a mainnet-only contact under a different id.
+    # Leaving it behind would make "dave" resolve to two candidates.
+    obsolete_ids = {"dave-mainnet"}
     existing: list[dict] = []
     if p["contacts"].exists():
         try:
@@ -185,7 +188,7 @@ def ensure_contacts(p: dict[str, Path]) -> None:
                 backup(p["contacts"], "invalid-contacts")
         except json.JSONDecodeError:
             backup(p["contacts"], "invalid-contacts")
-    by_id = {item.get("id"): item for item in existing}
+    by_id = {item.get("id"): item for item in existing if item.get("id") not in obsolete_ids}
     for item in defaults:
         by_id[item["id"]] = item
     atomic_write(

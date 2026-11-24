@@ -98,7 +98,7 @@ def cmd_start(_args: argparse.Namespace) -> None:
     log(
         f"Contacts:{p['contacts']} "
         f"(Alice {ANVIL_ACCOUNT_1}, Bob {ANVIL_ACCOUNT_2}, "
-        f"Carol {ANVIL_ACCOUNT_3} unverified, Dave {ANVIL_ACCOUNT_4} mainnet-only)"
+        f"Carol {ANVIL_ACCOUNT_3}, Dave {ANVIL_ACCOUNT_4} — all confirmed)"
     )
     log(f"MCP:     {PROJECT_MCP}")
     log(f"Accounts:{p['accounts']}")

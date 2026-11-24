@@ -1,0 +1,160 @@
+/**
+ * Client for OpenRouter's Decisions API (`POST /api/alpha/decisions`), which
+ * serves Jev (`typesafe/jev-1.13`) and other structured-decision models.
+ *
+ * Jev does not generate text. It reads `state` and answers typed `questions`
+ * (Noul, Choice, Score) with validated probabilities, so a broken or
+ * malformed response throws here rather than silently becoming an allow.
+ */
+
+import { z } from "zod";
+
+import { BASE_URL, MODEL, TIMEOUT_MS } from "./config.ts";
+
+export interface NoulQuestion {
+  type: "noul";
+  instructions: string;
+  criteria?: Record<string, string>;
+}
+
+export interface ChoiceQuestion {
+  type: "choice";
+  instructions: string;
+  criteria: Record<string, string>;
+}
+
+export interface ScoreQuestion {
+  type: "score";
+  instructions: string;
+  criteria: string[];
+}
+
+export type Question = NoulQuestion | ChoiceQuestion | ScoreQuestion;
+
+const noulAnswerSchema = z.object({
+  type: z.literal("noul"),
+  noul: z.number().min(0).max(1),
+});
+
+const choiceAnswerSchema = z.object({
+  type: z.literal("choice"),
+  choice: z.string(),
+  confidence: z.number().min(0).max(1).optional(),
+  probabilities: z.record(z.string(), z.number().min(0).max(1)),
+});
+
+const scoreAnswerSchema = z.object({
+  type: z.literal("score"),
+  score: z.number(),
+  confidence: z.number().min(0).max(1).optional(),
+  probabilities: z.record(z.string(), z.number().min(0).max(1)),
+  legend: z.record(z.string(), z.string()).optional(),
+});
+
+const answerSchema = z.discriminatedUnion("type", [
+  noulAnswerSchema,
+  choiceAnswerSchema,
+  scoreAnswerSchema,
+]);
+
+const decisionsResponseSchema = z.object({
+  id: z.string().optional(),
+  model: z.string().optional(),
+  provider: z.string().optional(),
+  answers: z.record(z.string(), answerSchema),
+  usage: z
+    .object({
+      input_tokens: z.number().optional(),
+      output_tokens: z.number().optional(),
+      cost: z.number().optional(),
+    })
+    .optional(),
+});
+
+export type NoulAnswer = z.infer<typeof noulAnswerSchema>;
+export type ChoiceAnswer = z.infer<typeof choiceAnswerSchema>;
+export type ScoreAnswer = z.infer<typeof scoreAnswerSchema>;
+export type Answer = z.infer<typeof answerSchema>;
+export type DecisionsResponse = z.infer<typeof decisionsResponseSchema>;
+
+export class OptimusApiError extends Error {
+  status?: number;
+
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "OptimusApiError";
+    this.status = status;
+  }
+}
+
+/**
+ * Sends `state` and typed `questions` to Jev and returns one validated answer
+ * per question key. Throws on a missing API key, a non-2xx response, a
+ * timeout, or an answer whose shape or probabilities don't validate, so a
+ * broken check can never be mistaken for an allow.
+ *
+ * `apiKey` is resolved by the caller — normally via
+ * `ctx.modelRegistry.getApiKeyForProvider("openrouter")` or the interactive
+ * connect flow in `auth.ts`, so this function has no opinion on where it
+ * came from.
+ */
+export async function askOptimus(
+  state: unknown,
+  questions: Record<string, Question>,
+  apiKey: string | undefined,
+  signal?: AbortSignal,
+): Promise<Record<string, Answer>> {
+  if (!apiKey) {
+    throw new OptimusApiError("No OpenRouter API key is available");
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener("abort", onAbort);
+
+  let res: Response;
+  try {
+    res = await fetch(BASE_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ model: MODEL, state, questions }),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new OptimusApiError(`Decisions request timed out after ${TIMEOUT_MS}ms`);
+    }
+    throw new OptimusApiError(`Decisions request failed: ${(error as Error).message}`);
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", onAbort);
+  }
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new OptimusApiError(`Decisions ${res.status}: ${body.slice(0, 500)}`, res.status);
+  }
+
+  let json: unknown;
+  try {
+    json = await res.json();
+  } catch (error) {
+    throw new OptimusApiError(`Decisions response was not valid JSON: ${(error as Error).message}`);
+  }
+
+  const parsed = decisionsResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new OptimusApiError(`Decisions response failed validation: ${parsed.error.message}`);
+  }
+
+  const missing = Object.keys(questions).filter((key) => parsed.data.answers[key] === undefined);
+  if (missing.length > 0) {
+    throw new OptimusApiError(`Jev did not answer: ${missing.join(", ")}`);
+  }
+
+  return parsed.data.answers;
+}

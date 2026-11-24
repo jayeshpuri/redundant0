@@ -15,6 +15,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import contactbook from "./contactbook/src/index.ts";
 import notifications from "./notifications/src/index.ts";
+import optimus from "./optimus/src/index.ts";
 // import piiGuard from "./pii/src/index.ts";
 import policyCommand from "./policy-command.ts";
 import sandbox from "./sandbox/index.ts";
@@ -24,6 +25,7 @@ import walletApprovalBridge from "./wallet/approval-bridge.ts";
 export default function piIntegration(pi: ExtensionAPI): void {
   // Restore PII placeholders before the sandbox inspects tool arguments.
   // piiGuard(pi);
+  optimus(pi);
   transactionMode(pi);
   sandbox(pi);
   contactbook(pi);

@@ -4,6 +4,7 @@ One Pi plugin bundling:
 
 - `contactbook/` — contact book and permission prompts
 - `notifications/` — native notifications
+- `optimus/` — agent guardrail backed by Jev (OpenRouter Decisions API)
 - `pii/` — native TypeScript/ONNX PII guard
 - `sandbox/` — filesystem and network sandbox
 - `index.ts` — the single plugin entry point
@@ -27,6 +28,14 @@ re0/
   notifications/
     src/index.ts
     test/notifications.test.ts
+  optimus/
+    src/index.ts      # Pi extension: tool_call / tool_result / reply hooks
+    src/config.ts      # OPTIMUS_* env vars and thresholds
+    src/client.ts       # OpenRouter Decisions API client (Jev)
+    src/guard.ts         # decision logic, secret scrubbing
+    src/state.ts          # session taint flag, conversation buffer, decision log
+    test/optimus.test.ts
+    README.md
   pii/
     src/index.ts
     src/config.ts
@@ -61,6 +70,26 @@ re0/
     test/
     README.md
 ```
+
+## Agent guardrail (Optimus)
+
+[`optimus/`](./optimus/README.md) judges tool calls, tool outputs, and
+assistant replies with [Jev](https://openrouter.ai/typesafe/jev-1.13), a
+structured-decision model served through OpenRouter's Decisions API — the
+same idea as [jev-sentinel](https://github.com/harshwasan/jev-sentinel),
+rebuilt against OpenRouter instead of TypeSafe's direct API. It is wired into
+`index.ts` and runs whenever the plugin loads. It uses whatever OpenRouter
+credential Pi already has configured (`OPENROUTER_API_KEY`, or an OpenRouter
+provider already set up in Pi); if neither exists, it prompts once per
+session to connect one (`/optimus-connect` to retry). Until connected, it
+fails closed and asks before every tool call.
+
+```bash
+npm run test:optimus
+```
+
+See [`optimus/README.md`](./optimus/README.md) for the full threshold
+reference and the `/optimus` and `/optimus-reset` commands.
 
 ## PII model
 
@@ -213,6 +242,7 @@ npm run test:contactbook
 npm run test:notifications
 npm run test:wallet
 npm run test:sandbox
+npm run test:optimus
 npm run test:slack        # Slack demo MCP connectivity probe
 npm run typecheck         # PII + wallet MCP + sandbox
 ```

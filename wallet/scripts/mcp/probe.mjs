@@ -11,7 +11,9 @@ let stderr = "";
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [server],
-  env: { ...process.env },
+  // The probe checks only the public wallet. Keep the shielded signer off so
+  // it never competes for wallet.lock with a Pi session that is already open.
+  env: { ...process.env, WALLET_SIGNER_ENABLED: "0" },
   stderr: "pipe",
 });
 transport.stderr?.on("data", (chunk) => {

@@ -1,5 +1,6 @@
 import { appendAudit, type AuditEntry } from "./audit.ts";
-import { loadConfig, readPrivateKey } from "./config.ts";
+import { readSelectedPrivateKey } from "./agent/accounts.ts";
+import { loadConfig } from "./config.ts";
 import { Ledger } from "./ledger.ts";
 import { loadPolicy, PolicyError, type LoadedPolicy } from "./policy.ts";
 import { NormalWallet } from "./wallet.ts";
@@ -17,7 +18,8 @@ const config = loadConfig();
 export const runtime: Runtime = { config, ledger: new Ledger(config.ledgerFile) };
 
 try {
-  const privateKey = readPrivateKey(config);
+  // Selected account from wallets.json (HD accounts need WALLET_PASSWORD_FILE), else the key file.
+  const privateKey = await readSelectedPrivateKey(config);
   if (!privateKey) {
     runtime.startupError = `No wallet key. Set WALLET_PRIVATE_KEY or create ${config.keyFile} (0600).`;
   } else {

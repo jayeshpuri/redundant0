@@ -33,6 +33,7 @@ if (command === "status") {
         dir: cfg.dir,
         chainId: cfg.chainId,
         hasWallet: store.getMeta("walletId") !== undefined,
+        publicAddress: store.getMeta("publicAddress") ?? null,
         passphraseFile: process.env.WALLET_SIGNER_PASSPHRASE_FILE ?? null,
       },
       null,
@@ -80,15 +81,8 @@ async function makeBackend(): Promise<WalletBackend> {
   }
   const transport = await assertTransport(cfg);
   console.error(`[wallet] transport: ${transport.mode}/${transport.endpoint} -> ${transport.detail}`);
-  const { RailgunBackend } = await import("../src/shielded/wallet/railgun.ts");
-  return new RailgunBackend({
-    dir: cfg.dir,
-    chainId: cfg.chainId,
-    rpcUrls: cfg.rpcUrls,
-    simRpc: cfg.simRpc,
-    poiNodes: cfg.poiNodes,
-    debug: cfg.railgunDebug,
-  });
+  const { createRailgunBackend } = await import("../src/shielded/wallet/factory.ts");
+  return await createRailgunBackend(cfg);
 }
 
 function passphrase(): string {

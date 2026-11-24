@@ -13,7 +13,7 @@ directory.
 ## Build, Test, and Development Commands
 
 ```bash
-npm install                 # install Node dependencies
+make setup                  # npm ci from the lockfile (auto-run by make demo)
 npm test                    # run the complete test suite
 npm run typecheck           # type-check root and feature projects
 npm run test:wallet         # run public and shielded wallet tests
@@ -23,7 +23,8 @@ make demo                   # start the local Anvil wallet demo and Pi
 make demo-stop              # stop its Anvil process
 ```
 
-Node 22.13 or newer is required. Use the narrower test command while iterating,
+Node 22.13 or newer is required (`.nvmrc`). `package-lock.json` is committed;
+change dependencies with `npm install <pkg>` and commit both files. Use the narrower test command while iterating,
 then run the full affected suite before handing off changes.
 
 ## Coding and Testing Conventions

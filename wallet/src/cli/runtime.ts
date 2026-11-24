@@ -47,15 +47,8 @@ export async function openRuntime(
       backend = new MockBackend();
     } else {
       transport = await assertTransport(cfg, { probeExit: false });
-      const { RailgunBackend } = await import("../shielded/wallet/railgun.ts");
-      backend = new RailgunBackend({
-        dir: cfg.dir,
-        chainId: cfg.chainId,
-        rpcUrls: cfg.rpcUrls,
-        simRpc: cfg.simRpc,
-        poiNodes: cfg.poiNodes,
-        debug: cfg.railgunDebug,
-      });
+      const { createRailgunBackend } = await import("../shielded/wallet/factory.ts");
+      backend = await createRailgunBackend(cfg);
     }
     await backend.start();
     const signer = new Signer(cfg, store, keys, policy, backend);

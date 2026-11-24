@@ -5,7 +5,8 @@ import { z } from "zod";
 import { tokensForChain } from "./catalogs.ts";
 import { loadContacts, resolveRecipient } from "./contacts.ts";
 import { redactRpcUrl } from "./networks.ts";
-import { registerShieldedTools } from "./shielded-tools.ts";
+import { registerShieldedTools, stopShielded } from "./shielded-tools.ts";
+import { registerAgentTools } from "./agent/tools.ts";
 import { acquireWalletLock } from "../cli/lock.ts";
 import { loadConfig as loadShieldedConfig } from "../shielded/config.ts";
 import type { NormalWallet } from "./wallet.ts";
@@ -491,6 +492,7 @@ server.registerTool(
 );
 
 registerShieldedTools(server);
+registerAgentTools(server);
 
 server.registerTool(
   "resolve_recipient",
@@ -690,4 +692,14 @@ console.error(
     : `[pi-wallet-mcp] policy unavailable: ${runtime.policyError}`,
 );
 
-await server.connect(new StdioServerTransport());
+const transport = new StdioServerTransport();
+// Stop the Railgun engine cleanly (LevelDB, Waku) when the host disconnects.
+let closing = false;
+const shutdown = () => {
+  if (closing) return;
+  closing = true;
+  void stopShielded().finally(() => process.exit(0));
+};
+transport.onclose = shutdown;
+process.stdin.once("end", shutdown);
+await server.connect(transport);

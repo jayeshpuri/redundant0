@@ -125,7 +125,7 @@ comparison with the Python reference pipeline.
 ## Run
 
 ```bash
-npm install
+make setup      # npm ci from the committed lockfile; re-runs only when deps change
 
 # Load the whole plugin for this session:
 pi -e "$PWD/index.ts"
@@ -150,12 +150,22 @@ edited `~/.pi/wallet/policy.json` after a permission prompt.
 For a disposable Anvil + MockUSDC + policy + project MCP setup:
 
 ```bash
-make demo       # full setup, then start Pi with the demo contact book
-make demo-stop  # stop the Anvil process
+make demo       # install deps if needed, full setup, then start Pi
+make demo-stop  # stop Anvil and the x402 demo seller
 ```
 
+You never need to run `npm install` by hand: `make demo` (and
+`devnet.py start` on its own) runs `npm ci` whenever `node_modules` is missing
+or older than `package.json`/`package-lock.json`.
+
+Besides MockUSDC, the devnet deploys a Uniswap-V2-style pool (USDC/WETH), an
+ERC-4626 vault, MetaMask's Delegation Framework (EIP-7702) and a local x402
+seller, all signed into the demo policy. Try "swap 50 USDC to ETH", "deposit
+100 USDC into the vault" or "buy the weather from the x402 demo"; see
+[`wallet/docs/agent-wallet.md`](./wallet/docs/agent-wallet.md).
+
 The advanced devnet commands are available directly:
-`python3 wallet/scripts/devnet.py {status|reset|logs|token|accounts}`.
+`python3 wallet/scripts/devnet/devnet.py {status|reset|logs|token|accounts}`.
 
 `make demo` uses Anvil account #0 as the wallet and deployer, writes a
 disposable wallet to `.demo/wallet`, creates a demo contact book (Alice and Bob
@@ -166,13 +176,28 @@ generated `.demo/env.sh`. That env points the Pi host, `/policy`, the contact
 book, and the wallet MCP server at the demo files, so nothing falls back to
 `~/.pi/wallet`. To start Pi manually: `source .demo/env.sh && pi -e index.ts`.
 Restart Pi after `make demo` if an older session is still open. The Anvil addresses and keys are in `.demo/accounts.json`;
-`python3 wallet/scripts/devnet.py accounts` prints them. They are public
+`python3 wallet/scripts/devnet/devnet.py accounts` prints them. They are public
 test keys and must never be used on a real network.
 
 The generated `.demo/` and `.pi/mcp.json` are gitignored. If Anvil is already
 running on the port, the script reuses it; if it starts a fresh chain, it
-rotates `ledger.jsonl`/`audit.jsonl` before deploying. Override the port or
-chain with `DEMO_PORT=... DEMO_CHAIN_ID=... make demo`.
+rotates `ledger.jsonl`/`audit.jsonl` before deploying. If port 8545 is taken
+by another node (for example the Sepolia fork from `wallet/scripts/chain.sh`),
+the devnet moves to the next free port from 8555 and remembers it in
+`.demo/state.json`. Override the port or chain with
+`DEMO_PORT=... DEMO_CHAIN_ID=... make demo`; an explicit `DEMO_PORT` is never
+moved. The startup probe runs with the shielded signer off, so it works while a
+Pi session already has the wallet open.
+
+### Future work: zkAPI (`bumblebee/`)
+
+`bumblebee/` is Open Anonymity's zkAPI (ETH vault plus Groth16 proofs for
+unlinkable, pay-per-use AI API calls). It is kept as reference source and is
+not part of this plugin's build or tests yet. Planned integration: wallet tools
+that drive a `zkapi-clientd` binary built from `bumblebee/zkapi-clientd` to
+fund a zkAPI note from this wallet under policy and approval, show its status,
+list models, make a paid `zkapi_delegate` call, and withdraw (including the
+gasless ERC-4337 path on Sepolia).
 
 ### Slack demo MCP
 

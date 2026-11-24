@@ -1,6 +1,7 @@
 import {
   Interface,
   JsonRpcProvider,
+  SigningKey,
   Transaction,
   Wallet,
   formatEther,
@@ -12,6 +13,7 @@ import {
   solidityPacked,
 } from "ethers";
 
+import { decodeSetCodeTx, delegatedTo, signAuthorization, signSetCodeTx } from "./agent/eip7702.ts";
 import type { WalletMcpConfig } from "./config.ts";
 import {
   loadNetworks,
@@ -35,7 +37,8 @@ export interface PaymentRequest {
 }
 
 export interface PreparedPayment {
-  kind: "transfer_eth" | "transfer_erc20";
+  /** contract_call: an agent-built call (raw tx, swap, approve, vault, delegation). */
+  kind: "transfer_eth" | "transfer_erc20" | "contract_call";
   /** Approved recipient, not necessarily the transaction target for ERC-20. */
   to: string;
   /** Approved amount in token base units. */
@@ -117,8 +120,8 @@ export function paymentPayloadHash(
 
 export class NormalWallet {
   private readonly config: WalletMcpConfig;
-  private readonly privateKey: string;
-  private readonly addressValue: string;
+  private privateKey: string;
+  private addressValue: string;
   private networks: NetworkConfig[];
   private active: NetworkConfig;
   private provider: JsonRpcProvider | undefined;
@@ -240,6 +243,153 @@ export class NormalWallet {
     this.nextNonce = undefined;
     previous?.destroy();
     return network;
+  }
+
+  /** Switch the signing account (wallet_account_select). Keeps the network. */
+  useKey(privateKey: string): string {
+    this.privateKey = privateKey.startsWith("0x") ? privateKey : `0x${privateKey}`;
+    this.addressValue = new Wallet(this.privateKey).address;
+    if (this.provider) this.wallet = new Wallet(this.privateKey, this.provider);
+    this.nextNonce = undefined;
+    return this.addressValue;
+  }
+
+  /** Read-only RPC access for balances, simulation and decoding helpers. */
+  readProvider(): JsonRpcProvider {
+    return this.requireProvider();
+  }
+
+  async signMessage(message: string | Uint8Array): Promise<string> {
+    this.requireProvider();
+    return this.wallet!.signMessage(message);
+  }
+
+  async signTypedData(
+    domain: Record<string, unknown>,
+    types: Record<string, Array<{ name: string; type: string }>>,
+    message: Record<string, unknown>,
+  ): Promise<string> {
+    this.requireProvider();
+    const { EIP712Domain: _domain, ...rest } = types;
+    return this.wallet!.signTypedData(domain as never, rest, message);
+  }
+
+  /**
+   * Prepare an arbitrary call. The approval hash binds target, value,
+   * calldata and chain exactly like a payment; sendApproved re-checks them in
+   * the signed transaction.
+   */
+  async prepareCall(call: {
+    to: string;
+    data: string;
+    value: bigint;
+    gasLimit?: bigint;
+    symbol?: string;
+  }): Promise<PreparedPayment> {
+    const provider = this.requireProvider();
+    if (!isAddress(call.to)) throw new Error("Target must be a valid 0x address");
+    const to = getAddress(call.to);
+    const data = call.data && call.data !== "" ? call.data.toLowerCase() : "0x";
+    if (!/^0x([0-9a-f]{2})*$/.test(data)) throw new Error("Calldata must be 0x-prefixed hex bytes");
+    if (call.value < 0n) throw new Error("Value must not be negative");
+    const feeData = await provider.getFeeData();
+    const maxFeePerGas = feeData.maxFeePerGas ?? feeData.gasPrice;
+    if (!maxFeePerGas || maxFeePerGas <= 0n) throw new Error("RPC returned no usable gas price");
+    const gasLimit =
+      call.gasLimit ??
+      ((await provider.estimateGas({ from: this.addressValue, to, value: call.value, data })) * 12n) / 10n;
+    const feeWei = gasLimit * maxFeePerGas;
+    const nativeBalance = await provider.getBalance(this.addressValue);
+    if (nativeBalance < call.value + feeWei) {
+      throw new Error(
+        `Insufficient ${this.active.nativeSymbol}: have ${formatEther(nativeBalance)}, need ${formatEther(call.value + feeWei)} including fees`,
+      );
+    }
+    return {
+      kind: "contract_call",
+      to,
+      value: call.value,
+      transactionTo: to,
+      transactionValue: call.value,
+      data,
+      tokenSymbol: call.symbol ?? this.active.nativeSymbol,
+      tokenDecimals: 18,
+      nativeSymbol: this.active.nativeSymbol,
+      gasLimit,
+      maxFeePerGas,
+      maxPriorityFeePerGas: feeData.maxPriorityFeePerGas ?? undefined,
+      feeWei,
+      amount: formatEther(call.value),
+      chainId: this.active.chainId,
+      payloadHash: paymentPayloadHash(to, call.value, data, this.active.chainId),
+    };
+  }
+
+  /** Implementation this EOA is delegated to with EIP-7702, if any. */
+  async delegatedImplementation(): Promise<string | undefined> {
+    return delegatedTo(await this.requireProvider().getCode(this.addressValue));
+  }
+
+  /**
+   * EIP-7702 upgrade: one self-sponsored type-4 transaction whose
+   * authorization points this EOA at `implementation` (address(0) clears it).
+   * The signed raw transaction is decoded and compared with what was approved
+   * before it is broadcast.
+   */
+  async setCode(implementation: string, approvedHash: string): Promise<string> {
+    const provider = this.requireProvider();
+    const target = getAddress(implementation);
+    if (approvedHash !== setCodeApprovalHash(this.addressValue, target, this.active.chainId)) {
+      throw new SignedFieldMismatchError("setCode");
+    }
+    const chainId = BigInt(this.active.chainId);
+    const nonce = BigInt(await provider.getTransactionCount(this.addressValue, "pending"));
+    const feeData = await provider.getFeeData();
+    const maxFeePerGas = feeData.maxFeePerGas ?? feeData.gasPrice;
+    if (!maxFeePerGas) throw new Error("RPC returned no usable gas price");
+    const key = new SigningKey(this.privateKey);
+    // The sender is also the authority, so the authorization uses nonce + 1.
+    const authorization = signAuthorization(key, chainId, target, nonce + 1n);
+    const { raw, hash } = signSetCodeTx(key, {
+      chainId,
+      nonce,
+      maxPriorityFeePerGas: feeData.maxPriorityFeePerGas ?? 0n,
+      maxFeePerGas,
+      gasLimit: 100_000n,
+      to: this.addressValue,
+      value: 0n,
+      data: "0x",
+      authorizationList: [authorization],
+    });
+    const decoded = decodeSetCodeTx(raw);
+    if (
+      decoded.to !== this.addressValue ||
+      decoded.value !== 0n ||
+      decoded.data !== "0x" ||
+      decoded.chainId !== chainId ||
+      decoded.authorizations.length !== 1 ||
+      decoded.authorizations[0]!.address !== target
+    ) {
+      throw new SignedFieldMismatchError("authorization");
+    }
+    const sent = (await provider.send("eth_sendRawTransaction", [raw])) as string;
+    if (sent.toLowerCase() !== hash.toLowerCase()) throw new Error(`RPC returned hash ${sent}, expected ${hash}`);
+    this.nextNonce = undefined;
+    return hash;
+  }
+
+  async waitForReceipt(
+    hash: string,
+    timeoutMs: number,
+  ): Promise<{ status: "confirmed" | "reverted"; blockNumber: number } | { status: "timeout" }> {
+    try {
+      const receipt = await this.requireProvider().waitForTransaction(hash, 1, timeoutMs);
+      if (!receipt) return { status: "timeout" };
+      return { status: receipt.status === 1 ? "confirmed" : "reverted", blockNumber: receipt.blockNumber };
+    } catch (error) {
+      if ((error as { code?: string }).code === "TIMEOUT") return { status: "timeout" };
+      throw error;
+    }
   }
 
   async resolveName(name: string): Promise<string | null> {
@@ -431,6 +581,13 @@ function normalizeAddress(value: string): string {
 
 function normalizeData(value: string | null | undefined): string {
   return (value ?? "0x").toLowerCase();
+}
+
+/** What the user approves for an EIP-7702 upgrade: account, implementation, chain. */
+export function setCodeApprovalHash(account: string, implementation: string, chainId: number): string {
+  return keccak256(
+    solidityPacked(["string", "address", "address", "uint256"], ["eip7702", getAddress(account), getAddress(implementation), BigInt(chainId)]),
+  );
 }
 
 /** Return the first signed field that disagrees with the approved transaction. */

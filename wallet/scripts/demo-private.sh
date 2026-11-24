@@ -42,6 +42,36 @@ PYEOF
   fi
 }
 
+# Give the shielded wallet's public 0x test funds on the local fork only.
+# ETH always works (anvil_setBalance is local). USDC uses anvil_dealERC20,
+# which needs the fork's upstream RPC to serve archive state; it is skipped
+# with a warning when it cannot.
+fund_demo_wallet() {
+  local addr
+  addr="$(npx tsx wallet/scripts/setup.ts status 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("publicAddress") or "")' || true)"
+  if [ -z "$addr" ]; then
+    echo "[demo-private] public address unknown until the wallet is unlocked once; skipping funding"
+    return 0
+  fi
+  local client
+  client="$(cast rpc web3_clientVersion --rpc-url "$WALLET_SIGNER_RPC_URLS" 2>/dev/null || true)"
+  case "$client" in
+    *anvil*) ;;
+    *) echo "[demo-private] refusing to fund: $WALLET_SIGNER_RPC_URLS is not Anvil"; return 0 ;;
+  esac
+  local balance
+  balance="$(cast balance "$addr" --rpc-url "$WALLET_SIGNER_RPC_URLS" 2>/dev/null || echo 0)"
+  if [ "${balance:-0}" = "0" ]; then
+    cast rpc anvil_setBalance "$addr" 0x56BC75E2D63100000 --rpc-url "$WALLET_SIGNER_RPC_URLS" >/dev/null
+    echo "[demo-private] funded $addr with 100 test ETH (shield it with: shield 0.1 ETH)"
+  fi
+  # 1,000 test USDC (6 decimals).
+  if ! cast rpc anvil_dealERC20 0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238 "$addr" 0x3B9ACA00 \
+      --rpc-url "$WALLET_SIGNER_RPC_URLS" >/dev/null 2>&1; then
+    echo "[demo-private] warning: could not mint test USDC on the fork (upstream RPC lacks archive state); ETH still works"
+  fi
+}
+
 start() {
   bash "$ROOT/wallet/scripts/tor.sh" up
   bash "$ROOT/wallet/scripts/chain.sh" up
@@ -52,7 +82,14 @@ start() {
   export WALLET_SIGNER_PASSPHRASE_FILE="$PASSFILE"
   export WALLET_SIGNER_CHAIN_ID=11155111
   export WALLET_SIGNER_RPC_URLS="http://127.0.0.1:8545"
-  export WALLET_SIGNER_SIM_RPC="http://127.0.0.1:8546"
+  # Simulate on the chain fork itself: the :8546 fork is copied from :8545 at
+  # startup and does not see later funding or shields.
+  export WALLET_SIGNER_SIM_RPC=""
+  # DEFAULT modes for local testing (both alternatives are DISABLED BY DEFAULT):
+  # self-signing (WALLET_SIGNER_BROADCAST=waku for a Railgun broadcaster) and
+  # the fake dev POI node below (WALLET_SIGNER_POI=real for public POI nodes).
+  export WALLET_SIGNER_BROADCAST="${WALLET_SIGNER_BROADCAST:-public_wallet}"
+  export WALLET_SIGNER_POI="${WALLET_SIGNER_POI:-dev}"
   export WALLET_SIGNER_POI_NODES="http://127.0.0.1:8547"
   export WALLET_SIGNER_TOR_MODE=docker
   export WALLET_APPROVAL_MODE="${WALLET_APPROVAL_MODE:-auto}"
@@ -80,6 +117,8 @@ start() {
     npx tsx wallet/scripts/setup.ts create
   fi
 
+  fund_demo_wallet
+
   cat >"$DEMO/env.sh" <<EOF
 export WALLET_SIGNER_ENABLED=1
 export WALLET_SIGNER_DIR="$WALLET_SIGNER_DIR"
@@ -88,6 +127,8 @@ export WALLET_SIGNER_CHAIN_ID="$WALLET_SIGNER_CHAIN_ID"
 export WALLET_SIGNER_RPC_URLS="$WALLET_SIGNER_RPC_URLS"
 export WALLET_SIGNER_SIM_RPC="$WALLET_SIGNER_SIM_RPC"
 export WALLET_SIGNER_POI_NODES="$WALLET_SIGNER_POI_NODES"
+export WALLET_SIGNER_BROADCAST="$WALLET_SIGNER_BROADCAST"
+export WALLET_SIGNER_POI="$WALLET_SIGNER_POI"
 export WALLET_SIGNER_TOR_MODE="$WALLET_SIGNER_TOR_MODE"
 export WALLET_SHIELDED_BACKEND="$WALLET_SHIELDED_BACKEND"
 export WALLET_APPROVAL_MODE="$WALLET_APPROVAL_MODE"
@@ -116,6 +157,8 @@ env.update({
     "WALLET_SIGNER_RPC_URLS": os.environ["WALLET_SIGNER_RPC_URLS"],
     "WALLET_SIGNER_SIM_RPC": os.environ["WALLET_SIGNER_SIM_RPC"],
     "WALLET_SIGNER_POI_NODES": os.environ["WALLET_SIGNER_POI_NODES"],
+    "WALLET_SIGNER_BROADCAST": os.environ["WALLET_SIGNER_BROADCAST"],
+    "WALLET_SIGNER_POI": os.environ["WALLET_SIGNER_POI"],
     "WALLET_SIGNER_TOR_MODE": os.environ["WALLET_SIGNER_TOR_MODE"],
     "WALLET_SHIELDED_BACKEND": os.environ["WALLET_SHIELDED_BACKEND"],
     "WALLET_APPROVAL_MODE": os.environ["WALLET_APPROVAL_MODE"],

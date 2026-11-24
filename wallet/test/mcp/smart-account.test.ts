@@ -1,0 +1,200 @@
+/**
+ * EIP-7702 smart account, atomic batching and MetaMask Delegation Framework
+ * end to end: real Anvil (prague), the framework deployed from
+ * @metamask/delegation-abis, two MCP servers (owner and delegate).
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { Contract, JsonRpcProvider, Wallet, parseEther } from "ethers";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import * as abis from "@metamask/delegation-abis";
+
+import { loadConfig } from "../../src/mcp/config.ts";
+import { initPolicy, savePolicy } from "../../src/mcp/policy.ts";
+import { parseDelegation } from "../../src/mcp/agent/delegation.ts";
+import { ANVIL_ADDR_0, ANVIL_ADDR_1, ANVIL_KEY_0, call, connect, startAnvil, startFakeBridge, stopAnvil, type FakeBridge } from "./helpers/devchain.ts";
+
+const BOB_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"; // anvil #1
+const DEPLOYER_KEY = "0x92db14e403b83dfe3df233f83dfa3a0d7096f21ca9b0d6d6b8d88b2b4ec1564e"; // anvil #6
+const CONTRACTS = new URL("../../contracts", import.meta.url).pathname;
+
+const temp = mkdtempSync(join(tmpdir(), "agent-smart-"));
+let anvil: Awaited<ReturnType<typeof startAnvil>>;
+let bridge: FakeBridge;
+let owner: Client;
+let bob: Client;
+let provider: JsonRpcProvider;
+let fw: { delegationManager: string; statelessDeleGator: string; enforcers: Record<string, string> };
+const addr: Record<string, string> = {};
+
+function forgeCreate(contract: string, ...args: string[]): string {
+  const output = execFileSync("forge", ["create", contract, "--root", CONTRACTS, "--broadcast", "--rpc-url", anvil.url, "--private-key", DEPLOYER_KEY, ...(args.length ? ["--constructor-args", ...args] : [])], { cwd: CONTRACTS, encoding: "utf8", timeout: 300_000 });
+  return /Deployed to:\s*(0x[0-9a-fA-F]{40})/.exec(output.replace(/\x1b\[[0-9;]*m/g, ""))![1]!;
+}
+
+function walletEnv(name: string, key: string): Record<string, string | undefined> {
+  const walletDir = join(temp, name);
+  mkdirSync(walletDir, { recursive: true, mode: 0o700 });
+  const env = {
+    ...process.env,
+    WALLET_DIR: walletDir,
+    WALLET_KEY_FILE: join(walletDir, "key"),
+    WALLET_NETWORKS_FILE: join(walletDir, "networks.json"),
+    WALLET_POLICY_FILE: join(walletDir, "policy.json"),
+    WALLET_POLICY_KEY_FILE: join(walletDir, "policy.key"),
+    WALLET_LEDGER_FILE: join(walletDir, "ledger.jsonl"),
+    WALLET_AUDIT_FILE: join(walletDir, "audit.jsonl"),
+    CONTACTBOOK_FILE: join(temp, "contacts.json"),
+    WALLET_APPROVAL_BRIDGE: bridge.file,
+    WALLET_APPROVAL_TIMEOUT_MS: "20000",
+    WALLET_SIGNER_ENABLED: "0",
+    EVM_RPC_URL: anvil.url,
+    EVM_CHAIN_ID: "31337",
+  };
+  const config = loadConfig(env as NodeJS.ProcessEnv);
+  writeFileSync(config.keyFile, `${key}\n`, { mode: 0o600 });
+  writeFileSync(config.networksFile, JSON.stringify({ networks: [{ name: "Local Anvil", chainId: 31337, rpcUrl: anvil.url, nativeSymbol: "ETH" }] }));
+  const base = initPolicy(config, { force: true }).policy;
+  savePolicy(config, {
+    ...base,
+    perTxCapWei: parseEther("1").toString(),
+    tokens: [{ chainId: 31337, address: addr.usdc!, symbol: "USDC", decimals: 6, maxPerTx: "1000000000", maxDaily: "10000000000" }],
+    agent: {
+      mode: "guard",
+      allowlists: { addresses: [ANVIL_ADDR_1], tokenRecipients: [] },
+      outflow: { windowHours: 24, limitUsd: "1000" },
+      prices: { ETH: "2000", USDC: "1" },
+      venues: [{ chainId: 31337, kind: "erc4626", name: "Vault", address: addr.vault! }],
+      delegation: { chainId: 31337, ...fw },
+    },
+  });
+  return env;
+}
+
+before(async () => {
+  anvil = await startAnvil(31337, ["--hardfork", "prague"]);
+  provider = new JsonRpcProvider(anvil.url, 31337);
+  const out = execFileSync(process.execPath, [new URL("../../scripts/devnet/deploy-delegation.mjs", import.meta.url).pathname], {
+    env: { ...process.env, DELEGATION_RPC_URL: anvil.url, DELEGATION_DEPLOYER_KEY: DEPLOYER_KEY },
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  const parsed = JSON.parse(out) as typeof fw & { entryPoint: string };
+  fw = { delegationManager: parsed.delegationManager, statelessDeleGator: parsed.statelessDeleGator, enforcers: parsed.enforcers };
+  addr.usdc = forgeCreate("src/MockUSDC.sol:MockUSDC", "1000000");
+  addr.vault = forgeCreate("src/MockVault.sol:MockVault", addr.usdc, "Vault", "vUSDC");
+  await (await new Contract(addr.usdc, ["function mint(address,uint256)"], new Wallet(DEPLOYER_KEY, provider)).mint(ANVIL_ADDR_0, 1_000n * 10n ** 6n)).wait();
+
+  bridge = await startFakeBridge(temp);
+  writeFileSync(join(temp, "contacts.json"), "[]");
+  owner = await connect(walletEnv("owner", ANVIL_KEY_0));
+  bob = await connect(walletEnv("bob", BOB_KEY));
+});
+
+after(async () => {
+  await owner?.close().catch(() => undefined);
+  await bob?.close().catch(() => undefined);
+  await bridge?.close();
+  if (anvil) await stopAnvil(anvil.child);
+  rmSync(temp, { recursive: true, force: true });
+});
+
+let delegationJson = "";
+let delegationHashValue = "";
+
+test("before upgrade: plain EOA, delegations refused, multi-call actions are sequential", async () => {
+  const status = await call(owner, "wallet_smart_account_status");
+  assert.equal(status.smartAccount, false);
+  const refused = await call(owner, "wallet_delegation_create", { delegate: ANVIL_ADDR_1, permission: { type: "native-token-periodic", amount: "0.05" } });
+  assert.match(String(refused.error), /not a smart account/);
+
+  bridge.decisions.push(true);
+  const supply = await call(owner, "wallet_earn_supply", { vault: "Vault", amount: "10" });
+  assert.equal(supply.state, "confirmed", JSON.stringify(supply));
+  assert.equal((supply.txHashes as string[]).length, 2); // approve, then deposit
+});
+
+test("upgrade: declined changes nothing; approved makes the EOA a smart account", async () => {
+  bridge.decisions.push(false);
+  const declined = await call(owner, "wallet_smart_account_upgrade", {});
+  assert.equal(declined.state, "declined");
+  assert.equal(await provider.getCode(ANVIL_ADDR_0), "0x");
+
+  bridge.decisions.push(true);
+  const upgraded = await call(owner, "wallet_smart_account_upgrade", { intent: "enable batching and delegations" });
+  assert.equal(upgraded.state, "confirmed", JSON.stringify(upgraded));
+  const status = await call(owner, "wallet_smart_account_status");
+  assert.equal(status.smartAccount, true);
+  assert.equal(status.delegatedTo, fw.statelessDeleGator);
+});
+
+test("smart account: approve + deposit go out as ONE atomic transaction", async () => {
+  bridge.decisions.push(true);
+  const supply = await call(owner, "wallet_earn_supply", { vault: "Vault", amount: "10" });
+  assert.equal(supply.state, "confirmed", JSON.stringify(supply));
+  assert.equal((supply.txHashes as string[]).length, 1);
+  assert.equal((supply.result as { batched?: boolean }).batched, true);
+  assert.ok((bridge.seen.at(-1)!.actionLines as string[]).some((line) => line.includes("ONE atomic transaction")));
+});
+
+test("delegation: guard refuses unknown delegates; an allowlisted one gets a signed periodic cap", async () => {
+  const stranger = Wallet.createRandom().address;
+  const refused = await call(owner, "wallet_delegation_create", { delegate: stranger, permission: { type: "native-token-periodic", amount: "0.05" } });
+  assert.equal(refused.state, "denied");
+  assert.ok((refused.reasons as string[]).some((r) => r.startsWith("delegate_not_allowlisted")));
+
+  bridge.decisions.push(true);
+  const created = await call(owner, "wallet_delegation_create", {
+    delegate: ANVIL_ADDR_1,
+    permission: { type: "native-token-periodic", amount: "0.05", periodHours: 24 },
+    maxCalls: 5,
+    expiresInHours: 1,
+    intent: "pocket money for the research sub-agent",
+  });
+  assert.equal(created.state, "signed", JSON.stringify(created));
+  delegationJson = JSON.stringify(created.delegation);
+  delegationHashValue = String(created.delegationHash);
+  const manager = new Contract(fw.delegationManager, abis.DelegationManager as never, provider);
+  const d = parseDelegation(created.delegation);
+  const onChainHash = await manager.getDelegationHash([d.delegate, d.delegator, d.authority, d.caveats.map((c) => [c.enforcer, c.terms, c.args]), d.salt, d.signature]);
+  assert.equal(onChainHash, delegationHashValue);
+  const list = await call(owner, "wallet_delegations");
+  assert.equal((list.delegations as Array<{ revoked: boolean }>)[0]!.revoked, false);
+});
+
+test("delegate redeems within the cap; over the cap the on-chain caveat refuses it", async () => {
+  const payee = Wallet.createRandom().address;
+  bridge.decisions.push(true);
+  const ok = await call(bob, "wallet_delegation_redeem", { delegation: delegationJson, to: payee, value: "0.04", intent: "buy a dataset" });
+  assert.equal(ok.state, "confirmed", JSON.stringify(ok));
+  assert.equal(await provider.getBalance(payee), parseEther("0.04"));
+
+  const over = await call(bob, "wallet_delegation_redeem", { delegation: delegationJson, to: payee, value: "0.02" });
+  assert.equal(over.state, "failed");
+  assert.ok((over.reasons as string[]).some((r) => r.startsWith("simulation_failed")), JSON.stringify(over));
+  assert.equal(await provider.getBalance(payee), parseEther("0.04"));
+
+  const notMine = await call(owner, "wallet_delegation_redeem", { delegation: delegationJson, to: payee, value: "0.001" });
+  assert.match(String(notMine.error), /is for 0x7099/);
+  const malformed = await call(bob, "wallet_delegation_redeem", { delegation: "{bad", to: payee });
+  assert.match(String(malformed.error), /malformed delegation/);
+});
+
+test("revoke disables the delegation on-chain; reset returns a plain EOA", async () => {
+  bridge.decisions.push(true);
+  const revoked = await call(owner, "wallet_delegation_revoke", { hash: delegationHashValue });
+  assert.equal(revoked.state, "confirmed", JSON.stringify(revoked));
+  const list = await call(owner, "wallet_delegations");
+  assert.equal((list.delegations as Array<{ revoked: boolean }>)[0]!.revoked, true);
+  const after = await call(bob, "wallet_delegation_redeem", { delegation: delegationJson, to: ANVIL_ADDR_1, value: "0.001" });
+  assert.equal(after.state, "failed");
+
+  bridge.decisions.push(true);
+  const reset = await call(owner, "wallet_smart_account_upgrade", { action: "reset" });
+  assert.equal(reset.state, "confirmed", JSON.stringify(reset));
+  assert.equal((await call(owner, "wallet_smart_account_status")).smartAccount, false);
+});

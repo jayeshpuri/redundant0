@@ -25,6 +25,10 @@ export interface ResolvedDraft {
   tokenSymbol: string;
   tokenAddress: string;
   decimals: number;
+  /** Native ETH: shield wraps it, unshield pays out native ETH. Railgun holds it as the wrapped token. */
+  native?: boolean;
+  /** Policy/ledger bucket (ETH uses WETH's limits). */
+  policySymbol?: string;
   amountBase: string;           // bigint as string
   recipientAddress: string;
   recipientLabel: string;       // ENS name, or "unverified address"
@@ -49,10 +53,38 @@ export function approvalHash(d: ResolvedDraft): string {
     recipientAddress: d.recipientAddress.toLowerCase(),
     maxFeeBase: d.maxFeeBase,
     maxFeeWei: d.maxFeeWei,
+    // Only present for native ETH so existing ERC-20 hashes stay unchanged.
+    ...(d.native ? { native: true } : {}),
   };
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
+export function isEvmAddress(s: string): boolean {
+  return /^0x[0-9a-fA-F]{40}$/.test(s);
+}
+
+export function isRailgunAddress(s: string): boolean {
+  return /^0zk1[02-9ac-hj-np-z]{100,}$/.test(s);
+}
+
 export function isAddress(s: string): boolean {
-  return /^0x[0-9a-fA-F]{40}$/.test(s) || /^0zk1[02-9ac-hj-np-z]{100,}$/.test(s);
+  return isEvmAddress(s) || isRailgunAddress(s);
+}
+
+/**
+ * Which recipient kind each action needs. Checked in the signer so the real
+ * backend and the mock reject the same inputs with the same message.
+ */
+export function recipientKindError(action: Action, address: string, label: string): string | undefined {
+  const zk = isRailgunAddress(address);
+  if (action === "private_transfer" && !zk) {
+    return `a private transfer needs a Railgun 0zk… address, but ${label} is a public 0x address. Use unshield to send to a 0x address.`;
+  }
+  if (action === "unshield" && zk) {
+    return `unshield sends to a public 0x address, but ${label} is a Railgun 0zk… address. Use a private transfer instead.`;
+  }
+  if (action === "shield" && !zk) {
+    return `shield deposits into the Railgun pool, but ${label} is not a 0zk… address.`;
+  }
+  return undefined;
 }

@@ -27,6 +27,7 @@ export type ShieldedAction = "shield" | "private_transfer" | "unshield";
 interface ShieldedRuntime {
   cfg: SignerConfig;
   signer: Signer;
+  backend: WalletBackend;
   transport?: TransportStatus;
 }
 
@@ -73,15 +74,8 @@ async function createRuntime(): Promise<ShieldedRuntime> {
     console.error(
       `[pi-wallet-mcp] shielded transport: ${transport.mode}/${transport.endpoint} -> ${transport.detail}`,
     );
-    const { RailgunBackend } = await import("../shielded/wallet/railgun.ts");
-    backend = new RailgunBackend({
-      dir: cfg.dir,
-      chainId: cfg.chainId,
-      rpcUrls: cfg.rpcUrls,
-      simRpc: cfg.simRpc,
-      poiNodes: cfg.poiNodes,
-      debug: cfg.railgunDebug,
-    });
+    const { createRailgunBackend } = await import("../shielded/wallet/factory.ts");
+    backend = await createRailgunBackend(cfg);
   }
   await backend.start();
 
@@ -101,7 +95,7 @@ async function createRuntime(): Promise<ShieldedRuntime> {
       if (passphrase) await signer.unlock(passphrase);
     }
   }
-  const runtime: ShieldedRuntime = { cfg, signer, transport };
+  const runtime: ShieldedRuntime = { cfg, signer, backend, transport };
   signer.onApprovalNeeded = (id) => {
     void approveDraft(runtime, id).catch((error) => {
       console.error(
@@ -132,6 +126,21 @@ async function createRuntime(): Promise<ShieldedRuntime> {
     if (!current.ready) throw new Error(current.detail);
   };
   return runtime;
+}
+
+/** Stops the Railgun engine (and the Waku client, if any). Safe to call twice. */
+export async function stopShielded(): Promise<void> {
+  const pending = runtimePromise;
+  runtimePromise = undefined;
+  if (!pending) return;
+  const runtime = await pending.catch(() => undefined);
+  await runtime?.backend.stop().catch(() => undefined);
+}
+
+function linkabilityWarning(cfg: SignerConfig): string | undefined {
+  return cfg.broadcastMode === "public_wallet"
+    ? "Broadcaster is not active: private transfers and unshields are self-signed by your public 0x, which links it to them on-chain. Set WALLET_SIGNER_BROADCAST=waku (real networks) to use a Railgun broadcaster."
+    : undefined;
 }
 
 function getShielded(): Promise<ShieldedRuntime> {
@@ -180,6 +189,8 @@ async function approveDraft(runtime: ShieldedRuntime, id: string): Promise<void>
       ...(d.rules.includes("self_sign_links_public_address")
         ? ["Self-signed: your public 0x pays gas and is linked to this private send."]
         : []),
+      ...(d.native && d.action === "shield" ? ["Wraps native ETH and shields it (held as WETH inside Railgun)."] : []),
+      ...(d.native && d.action === "unshield" ? ["Unwraps and pays native ETH to the recipient."] : []),
     ],
     timeoutMs: runtime.cfg.approvalTimeoutMs,
   }).catch((error: unknown) => ({
@@ -198,12 +209,26 @@ async function approveDraft(runtime: ShieldedRuntime, id: string): Promise<void>
 async function privacyStatus() {
   try {
     const runtime = await getShielded();
+    const unlocked = runtime.signer.isUnlocked();
+    let poi: unknown;
+    if (unlocked) {
+      poi = await runtime.signer.poiSummary().catch((error: unknown) => ({
+        mode: runtime.cfg.poiMode,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    } else {
+      poi = { mode: runtime.cfg.poiMode, nodes: runtime.cfg.poiNodes, note: "unlock the signer to see pending POI balances" };
+    }
     return reply({
       configured: true,
       enabled: true,
       inProcess: true,
+      chainId: runtime.cfg.chainId,
       hasWallet: runtime.signer.hasWallet(),
-      unlocked: runtime.signer.isUnlocked(),
+      unlocked,
+      broadcastMode: runtime.cfg.broadcastMode,
+      linkability: linkabilityWarning(runtime.cfg),
+      poi,
       transport: runtime.transport,
     });
   } catch (error) {
@@ -301,10 +326,43 @@ async function submitDraft(
   }
 }
 
+async function privateBalances() {
+  try {
+    const runtime = await getShielded();
+    if (!runtime.signer.isUnlocked()) {
+      return reply({ status: "locked", message: "Ask the user to unlock the shielded signer first." }, true);
+    }
+    const disclosure = mcpRuntime.policy?.policy.disclosure;
+    const balances = await runtime.signer.balances();
+    if (disclosure && !disclosure.showBalanceToModel) {
+      return reply({
+        hidden: true,
+        reason: "policy disclosure hides balances from the model (showBalanceToModel: false)",
+        tokens: balances.map((b) => b.symbol),
+      });
+    }
+    return reply({
+      chainId: runtime.cfg.chainId,
+      // spendable: usable now; clearing: shield pending / waiting for POI.
+      balances,
+      note: "ETH and WETH share one shielded pool (Railgun holds ETH as WETH).",
+    });
+  } catch (error) {
+    return reply(
+      {
+        status: "failed",
+        reasons: ["shielded_unavailable"],
+        message: error instanceof Error ? error.message : String(error),
+      },
+      true,
+    );
+  }
+}
+
 async function draftStatus(id: string) {
   try {
     const runtime = await getShielded();
-    return reply(runtime.signer.status(id));
+    return reply(await runtime.signer.refreshStatus(id));
   } catch (error) {
     return reply(
       {
@@ -322,12 +380,13 @@ export function registerShieldedTools(server: McpServer): void {
     "privacy_status",
     {
       description:
-        "Inspect the shielded Railgun signer: verify whether the private signer is enabled, locked or unlocked, whether the Tor privacy transport is active, and whether POI (Proof of Innocence) is ready.\n\n" +
+        "Inspect the shielded Railgun signer: whether it is enabled and unlocked, the Tor transport, the broadcast mode (`public_wallet` self-signing links your 0x; `broadcaster` does not), and POI (Proof of Innocence) mode plus balances still waiting on POI.\n\n" +
         "WHEN TO USE:\n" +
         "- Trigger whenever the user asks about private transactions, Railgun zero-knowledge mode, Tor anonymity, or BEFORE initiating any shielded operation (`shield`, `private_transfer`, `unshield`).\n\n" +
         "AGENT THOUGHT PROCESS:\n" +
         "1. Diagnostic Check: Always check `privacy_status` before attempting shielded actions to prevent avoidable failures.\n" +
-        "2. State Inspection: Check `enabled`, `unlocked`, `transport.tor`, and `poi`.\n" +
+        "2. State Inspection: Check `enabled`, `unlocked`, `broadcastMode`, `linkability`, `transport`, and `poi` (`mode`, `pendingByToken`, `pendingSpentProofs`).\n" +
+        "   If `linkability` is set, tell the user that a private send will be linked to their public 0x address.\n" +
         "3. Actionable Guidance: If `unlocked: false`, inform the user that the private signer is locked and needs to be unlocked. If `transport.tor: false`, warn that private operations fail closed without Tor to prevent IP exposure.\n" +
         "4. Safe Operation: Strictly read-only; never exposes keys, seeds, or sensitive tokens.",
     },
@@ -350,7 +409,7 @@ export function registerShieldedTools(server: McpServer): void {
         token: z
           .string()
           .describe(
-            "Token symbol to shield (e.g., 'USDC', 'WETH'). " +
+            "Token symbol to shield (e.g., 'USDC', 'WETH', or 'ETH' to wrap and shield native ETH). " +
             "Thought process: Verify user has public balance of this token before shielding."
           ),
         amount: z
@@ -441,7 +500,7 @@ export function registerShieldedTools(server: McpServer): void {
         token: z
           .string()
           .describe(
-            "Token symbol to unshield (e.g., 'USDC'). " +
+            "Token symbol to unshield (e.g., 'USDC', 'WETH', or 'ETH' to receive native ETH). " +
             "Thought process: Must be currently held in the shielded pool."
           ),
         amount: z
@@ -468,6 +527,23 @@ export function registerShieldedTools(server: McpServer): void {
   );
 
   server.registerTool(
+    "private_balances",
+    {
+      description:
+        "Read shielded Railgun balances per token: `public` (on your 0x), `shielded` total, `spendable` now, and `clearing` (shield pending or waiting for Proof of Innocence).\n\n" +
+        "WHEN TO USE:\n" +
+        "- The user asks how much they hold privately, or before `private_transfer`/`unshield` to check the spendable amount.\n\n" +
+        "AGENT THOUGHT PROCESS:\n" +
+        "1. Needs an unlocked signer (see `privacy_status`).\n" +
+        "2. Only `spendable` can be sent; `clearing` becomes spendable after POI.\n" +
+        "3. If the result says `hidden`, the policy hides balances from you; do not guess them.\n" +
+        "4. Read-only. Scanning can take a while on first use.",
+      inputSchema: {},
+    },
+    async () => privateBalances(),
+  );
+
+  server.registerTool(
     "private_draft_status",
     {
       description:
@@ -477,15 +553,15 @@ export function registerShieldedTools(server: McpServer): void {
         "- Also use when the user asks about the progress of a private transaction or ZK proof generation.\n\n" +
         "AGENT THOUGHT PROCESS:\n" +
         "1. ID Verification: Provide the 24-character hex draft `id`.\n" +
-        "2. Lifecycle Tracking: Follow draft through `pending_approval` -> `approved` -> `generating_proof` -> `sent` (or terminal failures like `declined`, `failed`, `expired`).\n" +
-        "3. User Communication: Inform the user when proof generation begins (this can take several seconds for ZK SNARKs) and report the final result upon completion.",
+        "2. Lifecycle Tracking: `pending_approval` -> `generating_proof` (with `proofProgress` 0..1) -> `sending` -> `submitted` (broadcast, waiting for the receipt) -> `confirmed`. Terminal failures: `declined`, `denied`, `expired`, `failed` (a reverted receipt adds the rule `reverted_onchain`).\n" +
+        "3. User Communication: ZK proof generation can take tens of seconds; report progress, then the final result with `txHash`. Polling a `submitted` draft re-checks its receipt.",
       inputSchema: {
         id: z
           .string()
           .regex(/^[0-9a-f]{24}$/, "draft id is 24 lowercase hex characters")
           .describe(
             "24-character hexadecimal draft ID returned by shield, private_transfer, or unshield. " +
-            "Thought process: Poll this ID until status reaches a terminal state (sent, declined, failed, expired)."
+            "Thought process: Poll this ID until status reaches a terminal state (confirmed, declined, denied, failed, expired)."
           ),
       },
     },

@@ -3,6 +3,12 @@
  * @railgun-community/wallet 10.4.0 and shared-models 7.6.1 packages.
  *
  * Docs: https://docs.railgun.org/developer-guide/wallet/getting-started
+ *
+ * Modes (see config.ts):
+ * - broadcast: `public_wallet` (default, self-sign; links your 0x) or `waku`
+ *   (broadcaster; DISABLED BY DEFAULT until we test with real wallets).
+ * - POI: `dev` (default; local fake node on an Anvil fork), `real` (public
+ *   POI node; DISABLED BY DEFAULT), or `off`.
  */
 import { join } from "node:path";
 import * as fs from "node:fs";
@@ -17,11 +23,15 @@ import {
   type ContractTransaction,
 } from "ethers";
 import {
-  startRailgunEngine, loadProvider, createRailgunWallet, loadWalletByID,
+  startRailgunEngine, stopRailgunEngine, loadProvider, createRailgunWallet, loadWalletByID,
   gasEstimateForUnprovenTransfer, generateTransferProof, populateProvedTransfer,
   gasEstimateForUnprovenUnshield, generateUnshieldProof, populateProvedUnshield,
-  gasEstimateForShield, populateShield, getShieldPrivateKeySignatureMessage,
-  getProver, refreshBalances, walletForID, ArtifactStore,
+  gasEstimateForUnprovenUnshieldBaseToken, generateUnshieldBaseTokenProof, populateProvedUnshieldBaseToken,
+  gasEstimateForShield, populateShield, gasEstimateForShieldBaseToken, populateShieldBaseToken,
+  getShieldPrivateKeySignatureMessage, calculateBroadcasterFeeERC20Amount,
+  getProver, refreshBalances, rescanFullUTXOMerkletreesAndWallets, walletForID, ArtifactStore, ArtifactDownloader,
+  generatePOIsForWallet, refreshReceivePOIsForWallet, getChainTxidsStillPendingSpentPOIs,
+  getWalletMnemonic,
   setLoggers, setOnUTXOMerkletreeScanCallback, setOnTXIDMerkletreeScanCallback,
 } from "@railgun-community/wallet";
 import {
@@ -30,16 +40,31 @@ import {
   TXIDVersion,
   EVMGasType,
   ChainType,
-  RailgunProxyContract,
+  getEVMGasTypeForTransaction,
+  calculateGasPrice,
   type RailgunERC20AmountRecipient,
   type RailgunNFTAmountRecipient,
-  type TransactionGasDetailsType2,
+  type RailgunPopulateTransactionResponse,
+  type TransactionGasDetails,
 } from "@railgun-community/shared-models";
 import { WalletBalanceBucket } from "@railgun-community/engine";
 
+import type { BroadcastMode, PoiMode } from "../config.ts";
 import type { ResolvedDraft } from "../intent.ts";
-import { formatAmount, listTokens } from "../tokens.ts";
-import type { Balance, Estimate, PopulatedTx, PreTransaction, WalletBackend, WalletInfo } from "./backend.ts";
+import { formatAmount, listShieldedPools, listTokens } from "../tokens.ts";
+import type {
+  Balance,
+  Estimate,
+  PoiSummary,
+  PopulatedTx,
+  PreTransaction,
+  ProgressCallback,
+  ReceiptResult,
+  WalletBackend,
+  WalletInfo,
+} from "./backend.ts";
+import { WakuBroadcaster, type BroadcasterPayload, type BroadcasterQuote } from "./broadcaster.ts";
+import { decodeRailgunEffect, type RailgunContracts } from "./effect.ts";
 
 const TXID = TXIDVersion.V2_PoseidonMerkle;
 const ERC20_ABI = [
@@ -47,75 +72,115 @@ const ERC20_ABI = [
   "function approve(address spender, uint256 amount) returns (bool)",
   "function balanceOf(address owner) view returns (uint256)",
 ];
+const PENDING_BUCKETS = [
+  WalletBalanceBucket.ShieldPending,
+  WalletBalanceBucket.ShieldBlocked,
+  WalletBalanceBucket.ProofSubmitted,
+  WalletBalanceBucket.MissingInternalPOI,
+  WalletBalanceBucket.MissingExternalPOI,
+];
 
-function networkNameForChain(chainId: number): NetworkName {
+/** Refuses chains Railgun has no config for, instead of silently using Sepolia. */
+export function networkNameForChain(chainId: number): NetworkName {
   for (const [name, cfg] of Object.entries(NETWORK_CONFIG)) {
-    if (cfg && (cfg as any).chain?.id === chainId) return name as NetworkName;
+    if (cfg && cfg.chain?.id === chainId && cfg.proxyContract) return name as NetworkName;
   }
-  return NetworkName.EthereumSepolia;
+  throw new Error(
+    `Railgun has no deployment for chain ${chainId}. Use a supported network, or the local Sepolia fork ` +
+      `(chain 11155111) from wallet/scripts/demo-private.sh.`,
+  );
+}
+
+export interface RailgunBackendOptions {
+  dir: string;
+  chainId: number;
+  rpcUrls: string[];
+  simRpc: string;
+  poiNodes: string[];
+  poiMode: PoiMode;
+  broadcastMode: BroadcastMode;
+  debug: boolean;
 }
 
 export class RailgunBackend implements WalletBackend {
-  readonly broadcastMode = "public_wallet" as const; // broadcaster/Waku is not wired yet
-  private network: NetworkName;
-  private readonly opts: {
-    dir: string;
-    chainId: number;
-    rpcUrls: string[];
-    simRpc: string;
-    poiNodes: string[];
-    debug: boolean;
-  };
+  readonly broadcastMode: "broadcaster" | "public_wallet";
+  private readonly network: NetworkName;
+  private readonly opts: RailgunBackendOptions;
+  private readonly contracts: RailgunContracts;
+  private broadcaster: WakuBroadcaster | undefined;
+  private started = false;
 
-  constructor(opts: {
-    dir: string;
-    chainId: number;
-    rpcUrls: string[];
-    simRpc: string;
-    poiNodes: string[];
-    debug: boolean;
-  }) {
+  constructor(opts: RailgunBackendOptions) {
     this.opts = opts;
     this.network = networkNameForChain(opts.chainId);
+    const cfg = NETWORK_CONFIG[this.network];
+    this.contracts = {
+      chainId: opts.chainId,
+      proxy: cfg.proxyContract,
+      relayAdapt: cfg.relayAdaptContract,
+      wrappedBase: cfg.baseToken.wrappedAddress,
+    };
+    this.broadcastMode = opts.broadcastMode === "waku" ? "broadcaster" : "public_wallet";
+  }
+
+  private provider() {
+    return new JsonRpcProvider(this.opts.rpcUrls[0], this.opts.chainId, { staticNetwork: true });
   }
 
   async start() {
+    await this.requireRailgunContracts();
     const dbDir = join(this.opts.dir, "railgun-db");
     mkdirSync(dbDir, { recursive: true, mode: 0o700 });
     const db = new LevelDOWN(dbDir);
     const artifactStore = makeArtifactStore(join(this.opts.dir, "artifacts"));
-    // POI node list: pass your own (or self-hosted) node. Sepolia has Private POI on, so private
-    // sends need one. Empty = POI paused (see below): balances scan, but shielded funds stay unspendable.
-    const poiNodeURLs = this.opts.poiNodes;
+    const poiNodeURLs = this.opts.poiMode === "off" ? [] : this.opts.poiNodes;
     await this.refuseFakePOIOnRealChain(poiNodeURLs);
+    if (this.opts.poiMode === "real") {
+      // REAL POI: DISABLED BY DEFAULT (WALLET_SIGNER_POI=real). Talks to public
+      // POI nodes; use it only with real wallets on a real network.
+      console.warn(`[signer] POI: real mode, nodes ${poiNodeURLs.join(", ")}`);
+    }
     // WALLET_SIGNER_RAILGUN_DEBUG=1 prints SDK logs and merkletree scan progress (first sync is slow).
     const debug = this.opts.debug;
     if (debug) setLoggers((m: string) => console.log("[railgun]", m), (e: Error | string) => console.error("[railgun]", e));
     // Pass undefined, not []: the SDK treats [] as "defined" and then requests the URL `undefined`
     // (-> 127.0.0.1:80) once per Railgun txid (~74k on Sepolia), pinning a CPU core.
     await startRailgunEngine("piwallet", db, debug, artifactStore, false, false, poiNodeURLs.length ? poiNodeURLs : undefined);
+    this.started = true;
     if (debug) { // these need a running engine
       setOnUTXOMerkletreeScanCallback((s) => console.log(`[railgun] UTXO scan ${s.scanStatus} ${Math.round((s.progress ?? 0) * 100)}%`));
       setOnTXIDMerkletreeScanCallback((s) => console.log(`[railgun] TXID scan ${s.scanStatus} ${Math.round((s.progress ?? 0) * 100)}%`));
     }
     getProver().setSnarkJSGroth16((await import("snarkjs")).groth16);
 
-    // All providers point at LOCAL endpoints: Helios (verifies) which talks to RPCs through Tor/Nym.
     await loadProvider({
       chainId: this.opts.chainId,
-      // SDK requires total weight >= 2; a single (Helios-verified) endpoint gets weight 2.
+      // SDK requires total weight >= 2; a single endpoint gets weight 2.
       providers: this.opts.rpcUrls.map((url, i) => ({ provider: url, priority: i + 1, weight: this.opts.rpcUrls.length === 1 ? 2 : 1 })),
     }, this.network, 10_000);
 
     if (poiNodeURLs.length === 0) {
-      console.warn("[signer] POI nodes are empty: no Private POI. Wallet and balances work; private sends on Sepolia will not.");
+      console.warn("[signer] POI nodes are empty: no Private POI. Wallet and balances work; private sends on POI networks will not.");
+    }
+    if (this.opts.broadcastMode === "waku") {
+      // BROADCASTER: DISABLED BY DEFAULT (WALLET_SIGNER_BROADCAST=waku).
+      this.broadcaster = new WakuBroadcaster(this.opts.chainId, { debug });
+      await this.broadcaster.start();
+    }
+  }
+
+  async stop() {
+    await this.broadcaster?.stop().catch(() => undefined);
+    if (this.started) {
+      this.started = false;
+      await stopRailgunEngine().catch(() => undefined);
     }
   }
 
   async createWallet(encKeyHex: string) {
     const mnemonic = Mnemonic.fromEntropy(crypto.getRandomValues(new Uint8Array(16))).phrase; // 12 words, on device
     // A brand-new wallet has no history, so the SDK can skip scanning blocks before now.
-    const block = await new JsonRpcProvider(this.opts.rpcUrls[0]).getBlockNumber();
+    const block = await this.provider().getBlockNumber();
     return { ...(await this.importWallet(encKeyHex, mnemonic, { [this.network]: block })), mnemonic };
   }
 
@@ -136,186 +201,193 @@ export class RailgunBackend implements WalletBackend {
   }
 
   async resolveEns(name: string): Promise<string | null> {
-    return new JsonRpcProvider(this.opts.rpcUrls[0]).resolveName(name);
+    return this.provider().resolveName(name);
   }
 
   async exportMnemonic(walletId: string, encKeyHex: string): Promise<string> {
-    const { getWalletMnemonic } = await import("@railgun-community/wallet");
+    // getWalletMnemonic(encryptionKey, railgunWalletID): checked against wallet 10.4.0 typings.
     return getWalletMnemonic(encKeyHex, walletId);
   }
 
   async balances(walletId: string, encKeyHex: string): Promise<Balance[]> {
     const chain = { type: ChainType.EVM, id: this.opts.chainId };
+    if (this.opts.poiMode !== "off" && this.opts.poiNodes.length) {
+      await refreshReceivePOIsForWallet(TXID, this.network, walletId).catch((error: Error) => {
+        console.warn(`[signer] POI refresh failed: ${error.message}`);
+      });
+    }
     await refreshBalances(chain, [walletId]);
     const wallet = walletForID(walletId);
     const pub = await this.publicWallet(encKeyHex, walletId);
-    const provider = new JsonRpcProvider(this.opts.rpcUrls[0]);
-    const native = await provider.getBalance(pub.address);
-    const out: Balance[] = [
-      {
-        symbol: "ETH",
-        address: "native",
-        decimals: 18,
-        public: formatAmount(native, 18),
-        shielded: "0",
-        spendable: "0",
-        clearing: "0",
-      },
-    ];
+    const provider = this.provider();
+    const out: Balance[] = [];
+    const shieldedFor = async (tokenAddress: string) => {
+      const spendable = (await wallet.getBalanceERC20(TXID, chain, tokenAddress, [WalletBalanceBucket.Spendable])) ?? 0n;
+      const clearing = (await wallet.getBalanceERC20(TXID, chain, tokenAddress, PENDING_BUCKETS)) ?? 0n;
+      return { spendable, clearing };
+    };
     for (const token of listTokens(this.opts.chainId)) {
-      const spendable = await wallet.getBalanceERC20(TXID, chain, token.address, [
-        WalletBalanceBucket.Spendable,
-      ]);
-      const clearing = await wallet.getBalanceERC20(TXID, chain, token.address, [
-        WalletBalanceBucket.ShieldPending,
-        WalletBalanceBucket.ShieldBlocked,
-        WalletBalanceBucket.ProofSubmitted,
-        WalletBalanceBucket.MissingInternalPOI,
-        WalletBalanceBucket.MissingExternalPOI,
-      ]);
-      const publicBalance = (await new Contract(token.address, ERC20_ABI, provider).balanceOf(
-        pub.address,
-      )) as bigint;
-      const shielded = (spendable ?? 0n) + (clearing ?? 0n);
+      // Native ETH: public = ETH balance; shielded = the wrapped base token pool.
+      const publicBalance = token.native
+        ? await provider.getBalance(pub.address)
+        : ((await new Contract(token.address, ERC20_ABI, provider).balanceOf(pub.address)) as bigint);
+      const { spendable, clearing } = await shieldedFor(token.address);
       out.push({
         symbol: token.symbol,
-        address: token.address,
+        address: token.native ? "native" : token.address,
         decimals: token.decimals,
         public: formatAmount(publicBalance, token.decimals),
-        shielded: formatAmount(shielded, token.decimals),
-        spendable: formatAmount(spendable ?? 0n, token.decimals),
-        clearing: formatAmount(clearing ?? 0n, token.decimals),
+        shielded: formatAmount(spendable + clearing, token.decimals),
+        spendable: formatAmount(spendable, token.decimals),
+        clearing: formatAmount(clearing, token.decimals),
       });
     }
     return out;
   }
 
   async estimate(d: ResolvedDraft, w: WalletInfo, encKeyHex: string): Promise<Estimate> {
-    // The SDK only says "Invalid RAILGUN address"; say what the user should use instead.
-    const isZk = d.recipientAddress.toLowerCase().startsWith("0zk");
-    if (d.action === "private_transfer" && !isZk) {
-      throw new Error(`a private transfer needs a Railgun 0zk… address, but ${d.recipientLabel} is a public 0x address. Use unshield to send to a 0x address.`);
-    }
-    if (d.action === "unshield" && isZk) {
-      throw new Error(`unshield sends to a public 0x address, but ${d.recipientLabel} is a Railgun 0zk… address. Use a private transfer instead.`);
-    }
-    if (d.action === "shield" && !isZk) {
-      throw new Error(`shield deposits into the Railgun pool, but ${d.recipientLabel} is not a 0zk… address.`);
-    }
-    const recipients: RailgunERC20AmountRecipient[] = [
-      { tokenAddress: d.tokenAddress, amount: BigInt(d.amountBase), recipientAddress: d.recipientAddress },
-    ];
+    const recipients = this.recipients(d);
     const nftRecipients: RailgunNFTAmountRecipient[] = [];
-    const feeData = await new JsonRpcProvider(this.opts.rpcUrls[0]).getFeeData();
+    const feeData = await this.provider().getFeeData();
     const maxFeePerGas = feeData.maxFeePerGas ?? feeData.gasPrice ?? 0n;
     const maxPriorityFeePerGas = feeData.maxPriorityFeePerGas ?? 0n;
-    const gasDetails: TransactionGasDetailsType2 = {
-      evmGasType: EVMGasType.Type2,
-      gasEstimate: 0n,
-      maxFeePerGas,
-      maxPriorityFeePerGas,
-    };
-    let gasEstimate: bigint;
+
     if (d.action === "shield") {
-      try {
-        const est = await gasEstimateForShield(
-          TXID,
-          this.network,
-          await this.shieldPrivateKey(encKeyHex, w.walletId),
-          recipients,
-          nftRecipients,
-          w.publicAddress,
-        );
-        gasEstimate = est.gasEstimate;
-      } catch {
-        // Shielding ERC-20 requires allowance; eth_estimateGas reverts before approval is sent.
-        // Fall back to a standard shield gas limit for Poseidon Merkle tree insertion (750,000 gas).
-        gasEstimate = 750_000n;
-      }
+      // Shielding always comes from your public 0x, so it is self-signed in every mode.
+      return this.estimateShield(d, w, encKeyHex, { maxFeePerGas, maxPriorityFeePerGas });
+    }
+
+    const viaBroadcaster = this.broadcastMode === "broadcaster";
+    const gasDetails = this.gasDetails(viaBroadcaster, 0n, maxFeePerGas, maxPriorityFeePerGas, feeData.gasPrice ?? maxFeePerGas);
+    let quote: BroadcasterQuote | undefined;
+    if (viaBroadcaster) quote = await this.broadcaster!.quote(d.tokenAddress, Boolean(d.native));
+    const feeTokenDetails = quote ? { tokenAddress: quote.tokenAddress, feePerUnitGas: quote.feePerUnitGas } : undefined;
+    const sendWithPublicWallet = !viaBroadcaster;
+
+    let gasEstimate: bigint;
+    if (d.action === "unshield" && d.native) {
+      const est = await gasEstimateForUnprovenUnshieldBaseToken(
+        TXID, this.network, d.recipientAddress, w.walletId, encKeyHex,
+        { tokenAddress: d.tokenAddress, amount: BigInt(d.amountBase) },
+        gasDetails, feeTokenDetails, sendWithPublicWallet,
+      );
+      gasEstimate = est.gasEstimate;
     } else if (d.action === "unshield") {
-      const est = await gasEstimateForUnprovenUnshield(TXID, this.network, w.walletId, encKeyHex, recipients, nftRecipients, gasDetails, undefined, true);
+      const est = await gasEstimateForUnprovenUnshield(TXID, this.network, w.walletId, encKeyHex, recipients, nftRecipients, gasDetails, feeTokenDetails, sendWithPublicWallet);
       gasEstimate = est.gasEstimate;
     } else {
-      const est = await gasEstimateForUnprovenTransfer(TXID, this.network, w.walletId, encKeyHex, undefined, recipients, nftRecipients, gasDetails, undefined, true);
+      const est = await gasEstimateForUnprovenTransfer(TXID, this.network, w.walletId, encKeyHex, undefined, recipients, nftRecipients, gasDetails, feeTokenDetails, sendWithPublicWallet);
       gasEstimate = est.gasEstimate;
     }
-    // Broadcaster fee is zero while self-signing; gas is native and is
-    // included in the approval hash separately.
+    let feeBase = 0n;
+    if (feeTokenDetails) {
+      feeBase = calculateBroadcasterFeeERC20Amount(feeTokenDetails, { ...gasDetails, gasEstimate }).amount;
+    }
     return {
       gas: gasEstimate,
-      feeBase: 0n,
-      gasWei: gasEstimate * maxFeePerGas,
+      feeBase,
+      // With a broadcaster you pay no native gas; the fee is in the sent token.
+      gasWei: viaBroadcaster ? 0n : gasEstimate * maxFeePerGas,
       maxFeePerGas,
       maxPriorityFeePerGas,
     };
   }
 
-  async proveAndPopulate(d: ResolvedDraft, w: WalletInfo, encKeyHex: string): Promise<PopulatedTx> {
-    const recipients: RailgunERC20AmountRecipient[] = [
-      { tokenAddress: d.tokenAddress, amount: BigInt(d.amountBase), recipientAddress: d.recipientAddress },
-    ];
+  async proveAndPopulate(d: ResolvedDraft, w: WalletInfo, encKeyHex: string, onProgress?: ProgressCallback): Promise<PopulatedTx> {
+    const recipients = this.recipients(d);
     const nftRecipients: RailgunNFTAmountRecipient[] = [];
     const gasLimit = BigInt(d.gasLimit || "0");
     const maxFeePerGas = BigInt(d.maxFeePerGas || "0");
     const maxPriorityFeePerGas = BigInt(d.maxPriorityFeePerGas || "0");
-    const gasDetails: TransactionGasDetailsType2 = {
-      evmGasType: EVMGasType.Type2,
-      gasEstimate: gasLimit,
-      maxFeePerGas,
-      maxPriorityFeePerGas,
+    const progress = (value: number) => onProgress?.(Math.max(0, Math.min(1, value > 1 ? value / 100 : value)));
+    const bound = {
+      action: d.action,
+      tokenAddress: d.tokenAddress,
+      amountBase: BigInt(d.amountBase),
+      recipientAddress: d.recipientAddress,
+      native: Boolean(d.native),
     };
-    const gasWei = gasLimit * maxFeePerGas;
-    const sendWithPublicWallet = true; // self-sign; broadcaster/Waku is not wired yet
-    let populated;
+
     if (d.action === "shield") {
+      const gasDetails = this.gasDetails(false, gasLimit, maxFeePerGas, maxPriorityFeePerGas, maxFeePerGas);
       const shieldPrivateKey = await this.shieldPrivateKey(encKeyHex, w.walletId);
-      populated = await populateShield(TXID, this.network, shieldPrivateKey, recipients, nftRecipients, gasDetails);
+      const populated = d.native
+        ? await populateShieldBaseToken(TXID, this.network, d.recipientAddress, shieldPrivateKey,
+            { tokenAddress: d.tokenAddress, amount: BigInt(d.amountBase) }, gasDetails)
+        : await populateShield(TXID, this.network, shieldPrivateKey, recipients, nftRecipients, gasDetails);
+      // Simulation needs the real sender: shield pulls tokens / ETH from it.
+      const raw = { ...populated.transaction, from: w.publicAddress };
       return {
-        raw: populated.transaction,
-        pre: await this.allowancePre(d, w, encKeyHex),
-        effect: {
-          action: d.action,
-          chainId: this.opts.chainId,
-          tokenAddress: d.tokenAddress,
-          amountBase: BigInt(d.amountBase),
-          recipientAddress: d.recipientAddress,
-          feeBase: 0n,
-          gasWei,
-          contractsTouched: ["railgun", d.tokenAddress.toLowerCase()],
-        },
+        raw,
+        pre: d.native ? undefined : await this.allowancePre(d, w, encKeyHex),
+        effect: decodeRailgunEffect(populated.transaction, this.contracts, bound, 0n),
       };
     }
-    if (d.action === "unshield") {
-      await generateUnshieldProof(TXID, this.network, w.walletId, encKeyHex, recipients, nftRecipients, undefined, sendWithPublicWallet, undefined, () => {});
-      populated = await populateProvedUnshield(TXID, this.network, w.walletId, recipients, nftRecipients, undefined, sendWithPublicWallet, undefined, gasDetails);
-    } else {
-      await generateTransferProof(TXID, this.network, w.walletId, encKeyHex, false, undefined, recipients, nftRecipients, undefined, sendWithPublicWallet, undefined, () => {});
-      populated = await populateProvedTransfer(TXID, this.network, w.walletId, false, undefined, recipients, nftRecipients, undefined, sendWithPublicWallet, undefined, gasDetails);
+
+    const viaBroadcaster = this.broadcastMode === "broadcaster";
+    const sendWithPublicWallet = !viaBroadcaster;
+    const gasDetails = this.gasDetails(viaBroadcaster, gasLimit, maxFeePerGas, maxPriorityFeePerGas, maxFeePerGas);
+    let quote: BroadcasterQuote | undefined;
+    let feeRecipient: RailgunERC20AmountRecipient | undefined;
+    let overallBatchMinGasPrice: bigint | undefined;
+    if (viaBroadcaster) {
+      // Re-quote right before proving; the signer rejects a fee above the approved cap.
+      quote = await this.broadcaster!.quote(d.tokenAddress, Boolean(d.native));
+      const fee = calculateBroadcasterFeeERC20Amount(
+        { tokenAddress: quote.tokenAddress, feePerUnitGas: quote.feePerUnitGas },
+        gasDetails,
+      );
+      feeRecipient = { ...fee, recipientAddress: quote.railgunAddress };
+      overallBatchMinGasPrice = calculateGasPrice(gasDetails);
     }
-    // `effect` must come from what was handed to the SDK AND from the simulation's transfer logs (for unshield).
-    // For 0zk->0zk the recipient is encrypted on-chain, so this binding is the SDK input: unit-test it.
-    return {
-      raw: populated.transaction,
-      effect: {
-        action: d.action, chainId: this.opts.chainId, tokenAddress: d.tokenAddress,
-        amountBase: BigInt(d.amountBase), recipientAddress: d.recipientAddress,
-        feeBase: 0n, gasWei, contractsTouched: ["railgun"],
-      },
-    };
+
+    let populated: RailgunPopulateTransactionResponse;
+    if (d.action === "unshield" && d.native) {
+      const amount = { tokenAddress: d.tokenAddress, amount: BigInt(d.amountBase) };
+      await generateUnshieldBaseTokenProof(TXID, this.network, d.recipientAddress, w.walletId, encKeyHex, amount, feeRecipient, sendWithPublicWallet, overallBatchMinGasPrice, progress);
+      populated = await populateProvedUnshieldBaseToken(TXID, this.network, d.recipientAddress, w.walletId, amount, feeRecipient, sendWithPublicWallet, overallBatchMinGasPrice, gasDetails);
+    } else if (d.action === "unshield") {
+      await generateUnshieldProof(TXID, this.network, w.walletId, encKeyHex, recipients, nftRecipients, feeRecipient, sendWithPublicWallet, overallBatchMinGasPrice, progress);
+      populated = await populateProvedUnshield(TXID, this.network, w.walletId, recipients, nftRecipients, feeRecipient, sendWithPublicWallet, overallBatchMinGasPrice, gasDetails);
+    } else {
+      await generateTransferProof(TXID, this.network, w.walletId, encKeyHex, false, undefined, recipients, nftRecipients, feeRecipient, sendWithPublicWallet, overallBatchMinGasPrice, progress);
+      populated = await populateProvedTransfer(TXID, this.network, w.walletId, false, undefined, recipients, nftRecipients, feeRecipient, sendWithPublicWallet, overallBatchMinGasPrice, gasDetails);
+    }
+    progress(1);
+
+    const effect = decodeRailgunEffect(populated.transaction, this.contracts, bound, feeRecipient?.amount ?? 0n);
+    if (viaBroadcaster) effect.gasWei = 0n; // the broadcaster pays gas
+    const broadcaster: BroadcasterPayload | undefined =
+      viaBroadcaster && quote && overallBatchMinGasPrice !== undefined
+        ? {
+            to: populated.transaction.to as string,
+            data: populated.transaction.data as string,
+            nullifiers: populated.nullifiers ?? [],
+            preTransactionPOIsPerTxidLeafPerList: populated.preTransactionPOIsPerTxidLeafPerList,
+            overallBatchMinGasPrice,
+            quote,
+          }
+        : undefined;
+    const raw = viaBroadcaster ? populated.transaction : { ...populated.transaction, from: w.publicAddress };
+    return { raw, effect, broadcaster };
   }
 
   async simulate(tx: PopulatedTx) {
-    // The shield transaction pulls ERC-20 through the exact allowance sent as
-    // `pre`; a stateless eth_call cannot observe that approval. The approval
-    // itself is simulated, and the shield tx is still bound to the approved
-    // amount/token/recipient in the signer.
-    if (tx.effect.action === "shield") {
-      return { ok: true, reason: "exact allowance and amount are bound by the approval hash" };
-    }
-    // Simulate on the configured RPC (routed via Tor).
-    const provider = new JsonRpcProvider(this.opts.rpcUrls[0], this.opts.chainId, { staticNetwork: true });
+    const url = this.opts.simRpc || this.opts.rpcUrls[0];
+    const provider = new JsonRpcProvider(url, this.opts.chainId, { staticNetwork: true });
+    const raw = tx.raw as ContractTransaction & { from?: string };
     try {
-      await provider.call(tx.raw as ContractTransaction);
+      if (tx.pre?.length) {
+        // The main tx depends on the prerequisite approvals. A stateless
+        // eth_call cannot see them, so on Anvil run them in a snapshot and
+        // revert. On other nodes the pre-tx is simulated alone by the signer.
+        const client = String(await provider.send("web3_clientVersion", []).catch(() => ""));
+        if (!client.toLowerCase().startsWith("anvil")) {
+          return { ok: true, reason: "not simulated: needs the prior exact approval (non-Anvil RPC)" };
+        }
+        return await this.simulateWithPre(provider, tx);
+      }
+      await provider.call(raw);
       return { ok: true };
     } catch (e) {
       const err = e as { shortMessage?: string; message?: string };
@@ -323,17 +395,173 @@ export class RailgunBackend implements WalletBackend {
     }
   }
 
+  private async simulateWithPre(provider: JsonRpcProvider, tx: PopulatedTx) {
+    const raw = tx.raw as ContractTransaction & { from?: string };
+    const from = raw.from ?? (tx.pre?.[0]?.raw as { from?: string } | undefined)?.from;
+    if (!from) return { ok: true, reason: "not simulated: unknown sender" };
+    const snapshot = await provider.send("evm_snapshot", []);
+    try {
+      await provider.send("anvil_impersonateAccount", [from]);
+      for (const pre of tx.pre ?? []) {
+        const preRaw = pre.raw as ContractTransaction;
+        const hash = await provider.send("eth_sendTransaction", [
+          { from, to: preRaw.to, data: preRaw.data, value: preRaw.value ? `0x${BigInt(preRaw.value).toString(16)}` : "0x0" },
+        ]);
+        const receipt = await provider.waitForTransaction(hash, 1, 15_000);
+        if (!receipt || receipt.status !== 1) return { ok: false, reason: "prerequisite approval reverted" };
+      }
+      await provider.call({ ...raw, from });
+      return { ok: true };
+    } catch (e) {
+      const err = e as { shortMessage?: string; message?: string };
+      return { ok: false, reason: err.shortMessage ?? err.message ?? "revert" };
+    } finally {
+      await provider.send("anvil_stopImpersonatingAccount", [from]).catch(() => undefined);
+      await provider.send("evm_revert", [snapshot]).catch(() => undefined);
+    }
+  }
+
   async broadcast(tx: PopulatedTx, w: WalletInfo, encKeyHex: string) {
-    // Fork / fallback path: self-sign with the public wallet (reveals your 0x address; ask the user first).
-    // Sepolia path: BroadcasterTransaction.create(...).send() via waku-broadcaster-client-node.
-    const provider = new JsonRpcProvider(this.opts.rpcUrls[0]);
+    if (tx.broadcaster) {
+      // BROADCASTER path (WALLET_SIGNER_BROADCAST=waku): your 0x is not involved.
+      const txHash = await this.broadcaster!.send(TXID, tx.broadcaster as BroadcasterPayload);
+      return { txHash, via: "broadcaster" as const };
+    }
+    // Default path: self-sign with the public wallet (reveals your 0x address; the signer asks first).
+    const provider = this.provider();
     const pub = (await this.publicWallet(encKeyHex, w.walletId)).connect(provider); // key lives only for this call
     for (const pre of tx.pre ?? []) {
       const approval = await pub.sendTransaction(pre.raw as ContractTransaction);
-      await approval.wait();
+      const receipt = await approval.wait();
+      if (!receipt || receipt.status !== 1) throw new Error(`prerequisite approval ${approval.hash} reverted`);
     }
     const sent = await pub.sendTransaction(tx.raw as ContractTransaction);
     return { txHash: sent.hash, via: "public_wallet" as const };
+  }
+
+  async waitForReceipt(txHash: string, confirmations: number, timeoutMs: number): Promise<ReceiptResult> {
+    try {
+      const receipt = await this.provider().waitForTransaction(txHash, Math.max(1, confirmations), timeoutMs);
+      if (!receipt) return { status: "timeout" };
+      return receipt.status === 1
+        ? { status: "confirmed", blockNumber: receipt.blockNumber }
+        : { status: "reverted", blockNumber: receipt.blockNumber };
+    } catch (error) {
+      if ((error as { code?: string }).code === "TIMEOUT") return { status: "timeout" };
+      throw error;
+    }
+  }
+
+  async afterSend(walletId: string) {
+    if (this.opts.poiMode === "off" || !this.opts.poiNodes.length) return;
+    await refreshBalances({ type: ChainType.EVM, id: this.opts.chainId }, [walletId]);
+    // Spent POIs make your change and the recipient's note spendable on POI networks.
+    await generatePOIsForWallet(this.network, walletId);
+  }
+
+  async poiSummary(walletId: string): Promise<PoiSummary> {
+    const chain = { type: ChainType.EVM, id: this.opts.chainId };
+    const wallet = walletForID(walletId);
+    const pendingByToken: Record<string, string> = {};
+    for (const token of listShieldedPools(this.opts.chainId)) {
+      const pending = (await wallet.getBalanceERC20(TXID, chain, token.address, PENDING_BUCKETS)) ?? 0n;
+      if (pending > 0n) pendingByToken[token.symbol] = pending.toString();
+    }
+    let pendingSpentProofs = 0;
+    if (this.opts.poiMode !== "off" && this.opts.poiNodes.length) {
+      pendingSpentProofs = (await getChainTxidsStillPendingSpentPOIs(TXID, this.network, walletId).catch(() => [])).length;
+    }
+    return {
+      mode: this.opts.poiMode,
+      nodes: this.opts.poiNodes,
+      pendingByToken,
+      pendingSpentProofs,
+      note:
+        this.opts.poiMode === "dev"
+          ? "DEV POI: a local fake node approves everything (Anvil fork only)."
+          : this.opts.poiMode === "off"
+            ? "POI is off: notes that need POI stay unspendable."
+            : undefined,
+    };
+  }
+
+  async rescan(walletId: string) {
+    await rescanFullUTXOMerkletreesAndWallets({ type: ChainType.EVM, id: this.opts.chainId }, [walletId]);
+  }
+
+  // ---------- helpers ----------
+
+  private recipients(d: ResolvedDraft): RailgunERC20AmountRecipient[] {
+    return [{ tokenAddress: d.tokenAddress, amount: BigInt(d.amountBase), recipientAddress: d.recipientAddress }];
+  }
+
+  private gasDetails(
+    viaBroadcaster: boolean,
+    gasEstimate: bigint,
+    maxFeePerGas: bigint,
+    maxPriorityFeePerGas: bigint,
+    gasPrice: bigint,
+  ): TransactionGasDetails {
+    const type = getEVMGasTypeForTransaction(this.network, !viaBroadcaster);
+    if (type === EVMGasType.Type2) {
+      return { evmGasType: EVMGasType.Type2, gasEstimate, maxFeePerGas, maxPriorityFeePerGas };
+    }
+    return { evmGasType: type, gasEstimate, gasPrice };
+  }
+
+  private async estimateShield(
+    d: ResolvedDraft,
+    w: WalletInfo,
+    encKeyHex: string,
+    fees: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint },
+  ): Promise<Estimate> {
+    const shieldPrivateKey = await this.shieldPrivateKey(encKeyHex, w.walletId);
+    const amount = BigInt(d.amountBase);
+    const provider = this.provider();
+    let gasEstimate: bigint;
+    if (d.native) {
+      const balance = await provider.getBalance(w.publicAddress);
+      if (balance < amount) throw new Error(`public ETH balance ${formatAmount(balance, 18)} is below ${formatAmount(amount, 18)}`);
+      gasEstimate = (await gasEstimateForShieldBaseToken(TXID, this.network, d.recipientAddress, shieldPrivateKey,
+        { tokenAddress: d.tokenAddress, amount }, w.publicAddress)).gasEstimate;
+    } else {
+      const token = new Contract(d.tokenAddress, ERC20_ABI, provider);
+      const balance = (await token.balanceOf(w.publicAddress)) as bigint;
+      if (balance < amount) {
+        throw new Error(`public ${d.tokenSymbol} balance ${formatAmount(balance, d.decimals)} is below ${formatAmount(amount, d.decimals)}`);
+      }
+      const allowance = (await token.allowance(w.publicAddress, this.contracts.proxy)) as bigint;
+      if (allowance >= amount) {
+        // Allowance is in place, so the estimate must succeed; errors are real.
+        gasEstimate = (await gasEstimateForShield(TXID, this.network, shieldPrivateKey, this.recipients(d), [], w.publicAddress)).gasEstimate;
+      } else {
+        // eth_estimateGas reverts until the exact approval is mined. Use the
+        // standard shield limit as a cap; the shield itself is simulated
+        // after a snapshot approval on Anvil (see simulate()).
+        gasEstimate = 750_000n;
+      }
+    }
+    return {
+      gas: gasEstimate,
+      feeBase: 0n,
+      gasWei: gasEstimate * fees.maxFeePerGas,
+      maxFeePerGas: fees.maxFeePerGas,
+      maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+    };
+  }
+
+  private async requireRailgunContracts() {
+    const code = await this.provider().getCode(this.contracts.proxy).catch((error: Error) => {
+      throw new Error(`cannot reach chain RPC ${this.opts.rpcUrls[0]}: ${error.message}`);
+    });
+    if (!code || code === "0x") {
+      throw new Error(
+        `No Railgun contracts at ${this.contracts.proxy} on chain ${this.opts.chainId} (${this.network}). ` +
+          (this.opts.chainId === 31337
+            ? "The `make demo` Anvil chain has no Railgun deployment; use the Sepolia fork from wallet/scripts/demo-private.sh, or WALLET_SHIELDED_BACKEND=mock."
+            : "Check WALLET_SIGNER_RPC_URLS points at the right network."),
+      );
+    }
   }
 
   /** scripts/dev-poi.ts approves everything. It is allowed only when every chain RPC is an Anvil node. */
@@ -369,28 +597,51 @@ export class RailgunBackend implements WalletBackend {
     w: WalletInfo,
     encKeyHex: string,
   ): Promise<PreTransaction[] | undefined> {
-    const provider = new JsonRpcProvider(this.opts.rpcUrls[0]);
+    const provider = this.provider();
     const pub = (await this.publicWallet(encKeyHex, w.walletId)).connect(provider);
     const token = new Contract(d.tokenAddress, ERC20_ABI, pub);
-    const proxy = RailgunProxyContract[this.network];
+    const proxy = this.contracts.proxy;
     const allowance = (await token.allowance(pub.address, proxy)) as bigint;
     const amount = BigInt(d.amountBase);
     if (allowance >= amount) return undefined;
     const approve = await token.getFunction("approve").populateTransaction(proxy, amount);
     return [
       {
-        raw: approve,
+        raw: { ...approve, from: pub.address },
         description: `Approve exactly ${d.amountBase} ${d.tokenSymbol} base units to the Railgun proxy`,
       },
     ];
   }
 
   private async publicWallet(encKeyHex: string, walletId: string): Promise<HDNodeWallet> {
-    // VERIFY: the SDK exposes the stored mnemonic as getWalletMnemonic(encryptionKey, walletId).
-    const { getWalletMnemonic } = await import("@railgun-community/wallet");
     const phrase = await getWalletMnemonic(encKeyHex, walletId);
     return HDNodeWallet.fromPhrase(phrase, undefined, "m/44'/60'/0'/0/0");
   }
+}
+
+/**
+ * Circuit variants the wallet uses most: `NxM` = spent notes x new notes.
+ * 1x2/2x2: send with change; 1x3/2x3: plus a broadcaster fee note.
+ */
+export const COMMON_ARTIFACT_VARIANTS = ["1x2", "2x2", "1x3", "2x3"];
+
+/**
+ * Downloads proving artifacts ahead of the first proof (the SDK otherwise
+ * fetches them just in time, which makes the first send slow). Talks to the
+ * SDK's artifact hosts directly, not through Tor; run it on a trusted network.
+ */
+export async function prefetchArtifacts(
+  dir: string,
+  variants: string[] = COMMON_ARTIFACT_VARIANTS,
+  onVariant: (variant: string) => void = () => {},
+): Promise<string[]> {
+  const downloader = new ArtifactDownloader(makeArtifactStore(join(dir, "artifacts")), false);
+  for (const variant of variants) {
+    if (!/^\d{1,2}x\d{1,2}$/.test(variant)) throw new Error(`bad artifact variant "${variant}" (expected NxM, e.g. 1x2)`);
+    onVariant(variant);
+    await downloader.downloadArtifacts(variant);
+  }
+  return variants;
 }
 
 function makeArtifactStore(dir: string) {

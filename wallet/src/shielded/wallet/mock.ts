@@ -1,16 +1,41 @@
 import { randomBytes } from "node:crypto";
 import type { ResolvedDraft } from "../intent.ts";
-import type { Balance, Estimate, PopulatedTx, WalletBackend, WalletInfo } from "./backend.ts";
+import type {
+  Balance,
+  Estimate,
+  PoiSummary,
+  PopulatedTx,
+  ProgressCallback,
+  ReceiptResult,
+  TxEffect,
+  WalletBackend,
+  WalletInfo,
+} from "./backend.ts";
 
-/** Test double. `tamper` lets tests simulate a backend/SDK/RPC that builds something different from what was approved. */
+/**
+ * Test double. It behaves like the real backend's default mode
+ * (`public_wallet`: no broadcaster fee, your 0x pays gas) unless built with
+ * `{ broadcastMode: "broadcaster" }`. `tamper` lets tests simulate a
+ * backend/SDK/RPC that builds something different from what was approved.
+ */
 export class MockBackend implements WalletBackend {
-  readonly broadcastMode = "broadcaster" as const;
-  tamper: Partial<PopulatedTx["effect"]> | null = null;
+  readonly broadcastMode: "broadcaster" | "public_wallet";
+  tamper: Partial<TxEffect> | null = null;
   simulateResult: { ok: boolean; reason?: string } = { ok: true };
+  receiptResult: ReceiptResult = { status: "confirmed", blockNumber: 1 };
   broadcasts: PopulatedTx[] = [];
+  progress: number[] = [];
+  afterSends: string[] = [];
+  rescans = 0;
+  stopped = false;
   private wallets = new Map<string, WalletInfo>();
 
+  constructor(opts: { broadcastMode?: "broadcaster" | "public_wallet" } = {}) {
+    this.broadcastMode = opts.broadcastMode ?? "public_wallet";
+  }
+
   async start() {}
+  async stop() { this.stopped = true; }
 
   async createWallet(_enc: string) {
     const info = this.fake();
@@ -38,27 +63,41 @@ export class MockBackend implements WalletBackend {
 
   async balances(): Promise<Balance[]> {
     return [
-      { symbol: "ETH", address: "native", decimals: 18, public: "1", shielded: "0.5", spendable: "0.4", clearing: "0.1" },
       { symbol: "USDC", address: "0x5FbDB2315678afecb367f032d93F642f64180aa3", decimals: 6, public: "100", shielded: "50", spendable: "40", clearing: "10" },
+      { symbol: "WETH", address: "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14", decimals: 18, public: "0", shielded: "0.5", spendable: "0.4", clearing: "0.1" },
+      { symbol: "ETH", address: "native", decimals: 18, public: "1", shielded: "0.5", spendable: "0.4", clearing: "0.1" },
     ];
+  }
+
+  private fee(d: ResolvedDraft): bigint {
+    // Broadcasters charge in the sent token; self-signing pays native gas instead.
+    return this.broadcastMode === "broadcaster" && d.action !== "shield" ? BigInt(d.amountBase) / 100n : 0n;
   }
 
   async estimate(d: ResolvedDraft): Promise<Estimate> {
     return {
       gas: 900_000n,
-      feeBase: BigInt(d.amountBase) / 100n, // 1% broadcaster fee
+      feeBase: this.fee(d),
       gasWei: 900_000n,
       maxFeePerGas: 1n,
       maxPriorityFeePerGas: 1n,
     };
   }
 
-  async proveAndPopulate(d: ResolvedDraft): Promise<PopulatedTx> {
-    const effect = {
+  async proveAndPopulate(d: ResolvedDraft, _w: WalletInfo, _enc: string, onProgress?: ProgressCallback): Promise<PopulatedTx> {
+    for (const step of [0.25, 0.5, 1]) {
+      this.progress.push(step);
+      onProgress?.(step);
+    }
+    const native = Boolean(d.native);
+    const effect: TxEffect = {
       action: d.action, chainId: d.chainId, tokenAddress: d.tokenAddress,
       amountBase: BigInt(d.amountBase), recipientAddress: d.recipientAddress,
-      feeBase: BigInt(d.amountBase) / 100n, gasWei: 900_000n,
+      feeBase: this.fee(d), gasWei: 900_000n,
       contractsTouched: ["railgun"],
+      native,
+      nativeValueWei: native && d.action === "shield" ? BigInt(d.amountBase) : 0n,
+      verified: { target: true, token: true, amount: true, recipient: d.action === "unshield" },
       ...(this.tamper ?? {}),
     };
     return { raw: { mock: true }, effect };
@@ -68,8 +107,22 @@ export class MockBackend implements WalletBackend {
 
   async broadcast(tx: PopulatedTx) {
     this.broadcasts.push(tx);
-    return { txHash: "0x" + randomBytes(32).toString("hex"), via: "broadcaster" as const };
+    return { txHash: "0x" + randomBytes(32).toString("hex"), via: this.broadcastMode };
   }
+
+  async waitForReceipt(): Promise<ReceiptResult> {
+    return this.receiptResult;
+  }
+
+  async afterSend(_walletId: string, txHash: string) {
+    this.afterSends.push(txHash);
+  }
+
+  async poiSummary(): Promise<PoiSummary> {
+    return { mode: "dev", nodes: [], pendingByToken: { USDC: "10000000" }, pendingSpentProofs: 0, note: "mock backend" };
+  }
+
+  async rescan() { this.rescans += 1; }
 
   private fake(): WalletInfo {
     const w = {

@@ -52,12 +52,20 @@ export async function runCommand(
       return inspect(args, globals);
     case "tor":
       return torStatus(globals);
+    case "poi":
+      return poiStatus(globals);
+    case "rescan":
+      return rescan(globals);
+    case "artifacts":
+      return artifacts(args, globals);
     case "restore-guide":
       return restoreGuide(globals);
     case "export":
       return exportSecret(args, globals);
     case "mcp":
       return mcp(globals);
+    case "agent":
+      return agentTool(args, globals);
     case "help":
       return help();
     default:
@@ -74,6 +82,8 @@ async function withRuntime<T>(
   try {
     return await fn(runtime);
   } finally {
+    // Close LevelDB / Waku before releasing the lock so the next command starts clean.
+    await runtime.backend.stop().catch(() => undefined);
     runtime.release();
   }
 }
@@ -237,6 +247,8 @@ async function submit(
 function resultCode(status: string): number {
   switch (status) {
     case "sent":
+    case "submitted":
+    case "confirmed":
       return EXIT.ok;
     case "denied":
       return EXIT.denied;
@@ -424,6 +436,61 @@ async function mcp(globals: Globals): Promise<number> {
   return EXIT.ok;
 }
 
+/**
+ * `pi-wallet agent [tool] [key=value ...]`: run any agent-wallet MCP tool
+ * (MetaMask `mm` parity: balance, sign, send, swap, earn, x402, delegation...)
+ * from the terminal. It drives the same MCP server the agent uses, with
+ * approvals on this terminal (WALLET_APPROVAL_MODE=tty). Values are JSON when
+ * they parse (numbers, booleans, objects), otherwise strings.
+ */
+async function agentTool(args: string[], globals: Globals): Promise<number> {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const server = new URL("../mcp/server.ts", import.meta.url).pathname;
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [server],
+    env: { ...(process.env as Record<string, string>), WALLET_APPROVAL_MODE: "tty", WALLET_SIGNER_ENABLED: process.env.WALLET_SIGNER_ENABLED ?? "0" },
+    stderr: globals.debug ? "inherit" : "ignore",
+  });
+  const client = new Client({ name: "pi-wallet-cli", version: "0.1.0" });
+  await client.connect(transport);
+  try {
+    const [tool, ...pairs] = args;
+    if (!tool || tool === "list") {
+      const { tools } = await client.listTools();
+      const agentTools = tools.filter((t) => t.name.startsWith("wallet_") || ["prepare_payment", "resolve_recipient", "list_contacts"].includes(t.name));
+      print(
+        globals.json
+          ? agentTools.map((t) => ({ name: t.name, args: Object.keys((t.inputSchema as { properties?: object }).properties ?? {}) }))
+          : agentTools.map((t) => `${t.name.padEnd(30)} ${Object.keys((t.inputSchema as { properties?: object }).properties ?? {}).join(" ")}`).join("\n"),
+        globals.json,
+      );
+      return EXIT.ok;
+    }
+    const input: Record<string, unknown> = {};
+    for (const pair of pairs) {
+      const at = pair.indexOf("=");
+      if (at <= 0) throw new CliError(EXIT.usage, `Expected key=value, got "${pair}".`);
+      const key = pair.slice(0, at);
+      const raw = pair.slice(at + 1);
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        // Keep numeric-looking amounts as strings: tools take decimal strings.
+        input[key] = typeof parsed === "number" && /amount|value|maxAmount/i.test(key) ? raw : parsed;
+      } catch {
+        input[key] = raw;
+      }
+    }
+    const response = (await client.callTool({ name: tool, arguments: input })) as { content?: Array<{ text?: string }>; isError?: boolean };
+    const text = response.content?.[0]?.text ?? "{}";
+    print(globals.json ? JSON.parse(text) : text, globals.json);
+    return response.isError ? EXIT.error : EXIT.ok;
+  } finally {
+    await client.close().catch(() => undefined);
+  }
+}
+
 async function readLockInfo(dir: string): Promise<unknown> {
   try {
     const { readFileSync } = await import("node:fs");
@@ -432,6 +499,52 @@ async function readLockInfo(dir: string): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+async function poiStatus(globals: Globals): Promise<number> {
+  return withRuntime(globals, "poi", async (runtime) => {
+    await requireTransport(runtime);
+    await unlock(runtime.signer, runtime.keys);
+    const summary = await runtime.signer.poiSummary();
+    print(
+      {
+        broadcastMode: runtime.cfg.broadcastMode,
+        ...summary,
+        ...(runtime.cfg.broadcastMode === "public_wallet"
+          ? { warning: "Broadcaster not active: private sends are self-signed and linked to your public 0x." }
+          : {}),
+      },
+      globals.json,
+    );
+    return EXIT.ok;
+  });
+}
+
+async function rescan(globals: Globals): Promise<number> {
+  return withRuntime(globals, "rescan", async (runtime) => {
+    await requireTransport(runtime);
+    await unlock(runtime.signer, runtime.keys);
+    print({ ok: true, action: "rescan", status: "started (full UTXO merkletree rescan; this is slow)" }, globals.json);
+    await runtime.signer.rescan();
+    print({ ok: true, action: "rescan", status: "done" }, globals.json);
+    return EXIT.ok;
+  });
+}
+
+async function artifacts(args: string[], globals: Globals): Promise<number> {
+  const sub = args[0] ?? "fetch";
+  if (sub !== "fetch") throw new CliError(EXIT.usage, "Usage: pi-wallet artifacts fetch [--variants 1x2,2x2]");
+  const cfg = configFor(globals);
+  const { prefetchArtifacts, COMMON_ARTIFACT_VARIANTS } = await import("../shielded/wallet/railgun.ts");
+  const variants = (option(args, "--variants") ?? COMMON_ARTIFACT_VARIANTS.join(","))
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const done = await prefetchArtifacts(cfg.dir, variants, (variant) => {
+    if (!globals.json) print(`downloading circuit artifacts ${variant} ...`, false);
+  });
+  print({ ok: true, action: "artifacts", variants: done, dir: `${cfg.dir}/artifacts` }, globals.json);
+  return EXIT.ok;
 }
 
 async function wrap(args: string[], globals: Globals): Promise<number> {
@@ -474,9 +587,14 @@ Usage: pi-wallet [--dir PATH] [--chain ID] [--json] [--debug] <command> [args]
   audit [tail] [--limit N]
   inspect [<id>|--last]
   tor status
+  poi                        broadcast mode, POI mode, balances waiting on POI
+  rescan                     full shielded merkletree rescan (slow)
+  artifacts fetch [--variants 1x2,2x2]   pre-download proving artifacts
   restore-guide
   export mnemonic
   mcp
+  agent [list | <tool> key=value ...]   agent-wallet tools (balance, sign, send, swap, earn, x402,
+                                        delegation, ...); approvals prompt on this terminal
   shell`,
     false,
   );

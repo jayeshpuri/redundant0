@@ -93,11 +93,22 @@ See `docs/cli.md` for commands, exit codes, the lock file, and approval rules.
 | `shield` | public 0x → shielded pool |
 | `private_transfer` | shielded 0zk → 0zk/ENS |
 | `unshield` | shielded pool → public 0x |
-| `private_draft_status` | poll a shielded draft |
+| `private_balances` | shielded balances: spendable vs clearing (POI) |
+| `private_draft_status` | poll a shielded draft (proof progress, receipt) |
 | `wallet_disclosure` | what the model, RPC, and chain saw |
 
 The shielded tools are enabled only with `WALLET_SIGNER_ENABLED=1`. The private
 demo sets this and points the project MCP entry at the merged server.
+
+### Agent wallet tools
+
+The server also exposes MetaMask Agent Wallet parity tools: accounts,
+balances, message and typed-data signing, raw transactions, decode, request
+queue, guard/beast trading modes with a rolling USD outflow limit, local swaps,
+ERC-4626 earn, x402 payments, EIP-7702 smart accounts with atomic batching, and
+MetaMask Delegation Framework permissions. See
+[`docs/agent-wallet.md`](docs/agent-wallet.md). From a terminal:
+`pi-wallet agent list`.
 
 ## Shielded environment
 
@@ -107,9 +118,13 @@ demo sets this and points the project MCP entry at the merged server.
 | `WALLET_SIGNER_DIR` | `~/.pi/wallet-signer` | keystore, SQLite, artifacts |
 | `WALLET_SIGNER_PASSPHRASE_FILE` | unset | 0600 passphrase for auto-unlock |
 | `WALLET_SIGNER_CHAIN_ID` | `11155111` | pinned chain |
-| `WALLET_SIGNER_RPC_URLS` | `http://127.0.0.1:8545` | local verifying RPC (Helios) |
-| `WALLET_SIGNER_SIM_RPC` | `http://127.0.0.1:8546` | local simulation fork |
-| `WALLET_SIGNER_POI_NODES` | empty | POI node URLs |
+| `WALLET_SIGNER_RPC_URLS` | `http://127.0.0.1:8545` | chain RPC (through Tor unless break-glass) |
+| `WALLET_SIGNER_SIM_RPC` | empty | simulation RPC; empty = the chain RPC |
+| `WALLET_SIGNER_BROADCAST` | `public_wallet` | `public_wallet` (self-sign) or `waku` (broadcaster; **disabled by default**) |
+| `WALLET_SIGNER_POI` | `dev` | `dev` (local fake node), `real` (public POI node; **disabled by default**), `off` |
+| `WALLET_SIGNER_POI_NODES` | per mode | `dev`: `http://127.0.0.1:8547`; `real`: `https://ppoi.fdi.network` |
+| `WALLET_SIGNER_CONFIRMATIONS` | `1` | receipts to wait for before `confirmed` |
+| `WALLET_SIGNER_RECEIPT_TIMEOUT_MS` | `120000` | after this a draft stays `submitted`; polling re-checks |
 | `WALLET_SIGNER_TOR_MODE` | `docker` | `docker`, `system`, or `external` |
 | `WALLET_SIGNER_TOR_SOCKS` | `127.0.0.1:9050` | SOCKS5 endpoint |
 | `WALLET_SIGNER_TOR_BREAKGLASS` | unset | developer-only direct RPC; refused in release |
@@ -118,6 +133,40 @@ demo sets this and points the project MCP entry at the merged server.
 | `WALLET_APPROVAL_MODE` | `auto` | `auto` (Pi bridge, then tty) or `tty` |
 | `WALLET_SIGNER_DEMO` | unset | `1` allows the demo passphrase file and test auto-unlock |
 
+## Railgun: what is real, what is off by default
+
+Real, on the default path (self-signed, dev POI, Anvil Sepolia fork):
+
+- Engine, wallet create/import, merkletree scan, Groth16 proofs (snarkjs).
+- Shield, private transfer and unshield for ERC-20s and **native ETH**
+  (shield wraps through RelayAdapt; unshield pays out native ETH). ETH and
+  WETH share one shielded pool and one policy bucket.
+- The built transaction is **decoded from its calldata** before signing
+  (`src/shielded/wallet/effect.ts`): Railgun target, token, amount, unshield
+  recipient, chain id and `value` must match what you approved. Fields Railgun
+  encrypts on-chain (private-transfer recipient/amount, shield npk) cannot be
+  decoded and stay bound to the SDK input.
+- Simulation before every send. A shield that needs an exact approval first is
+  simulated after a snapshot approval on Anvil; elsewhere only the approval is
+  simulated.
+- Receipts: `submitted` → `confirmed`, or `failed` with `reverted_onchain`
+  (the daily-cap reservation is released). Proof progress is reported.
+- After a confirmed send, spent POIs are generated (`generatePOIsForWallet`).
+- `pi-wallet poi`, `pi-wallet rescan`, `pi-wallet artifacts fetch`.
+
+Implemented but **disabled by default** (switch on for real wallets):
+
+- **Broadcaster (`WALLET_SIGNER_BROADCAST=waku`).** Without it, private
+  transfers and unshields are signed by your public 0x, which links it to
+  them on-chain. `privacy_status` reports this as `linkability`, and every
+  self-signed private send asks for approval. The Waku path uses
+  `@railgun-community/waku-broadcaster-client-node` 8.2.7 (optional
+  dependency), quotes a fee in the sent token, and re-quotes before proving;
+  a fee above the approved cap is refused.
+- **Real POI (`WALLET_SIGNER_POI=real`).** Uses public POI nodes. The default
+  `dev` mode uses `scripts/dev-poi.ts`, which approves everything and is
+  refused unless every chain RPC is Anvil.
+
 ## Honest limits
 
 - The signer runs in-process inside the MCP server for the hackathon. The
@@ -125,26 +174,31 @@ demo sets this and points the project MCP entry at the merged server.
   process before holding real funds.
 - The passphrase file is demo-only (`WALLET_SIGNER_DEMO=1`), test funds only,
   and deleted by `demo-private.sh stop`.
-- The real backend still self-signs, so the public 0x pays gas and is linked to
-  the private send. Broadcaster/Waku is not wired yet; the approval prompt says
-  so and forces a confirmation.
 - Same OS user can read the encrypted files and passphrase file; run the MCP
   server as a separate user/container for a stronger boundary.
 - The Railgun SDK takes the encryption key as a JS hex string, which cannot be
   wiped from memory.
-- Shield simulation is skipped when an exact allowance is sent first; the
-  allowance itself is simulated, and the shield tx is bound to the approved
-  token/amount/recipient.
-- Broadcaster fees and Waku sending are still TODOs; the self-sign path is used
-  on the fork.
-- The fake POI node approves everything and is hard-guarded to Anvil.
+- Tor covers the chain RPC. Proving-artifact downloads and POI node requests
+  use the SDK's own HTTP clients and do not go through Tor.
+- Chain 31337 has no Railgun deployment: the real backend checks for code at
+  the Railgun proxy and refuses. Use the Sepolia fork, or `WALLET_SHIELDED_BACKEND=mock`.
+- The Waku broadcaster path has not been run against the live Waku network
+  yet; it is off by default for that reason.
 - Node 22 prints `ExperimentalWarning: SQLite is an experimental feature` at
   startup because the signer uses `node:sqlite`; this is expected.
 
- ## For Local Anvil (31337):
- ```bash
-export WALLET_SIGNER_CHAIN_ID=31337
-export WALLET_SIGNER_RPC_URLS=http://127.0.0.1:8545
+## Tests
+
+```bash
+npm run test:wallet        # mock backend + calldata decoder (no chain)
+# Real backend on a Sepolia fork (slow; needs network for quick-sync/artifacts):
+bash wallet/scripts/chain.sh up && npx tsx wallet/scripts/dev-poi.ts &
+RAILGUN_FORK_TEST=1 npx tsx --test wallet/test/shielded/railgun-fork.test.ts
+```
+
+## For the local Sepolia fork (recommended for testing):
+```bash
+bash wallet/scripts/demo-private.sh start   # Tor + fork + dev POI + funded wallet + Pi
 ```
 
 ## For Live Sepolia (11155111):
@@ -173,7 +227,7 @@ export WALLET_SIGNER_RPC_URLS=https://ethereum-sepolia-rpc.publicnode.com
 # 1. Start local devnet
     make demo
 
-# 2. Set environment to local Anvil
+# 2. Set environment to local Anvil (no Railgun contracts there: mock backend)
 export WALLET_SIGNER_CHAIN_ID=31337
 export WALLET_SIGNER_RPC_URLS=http://127.0.0.1:8545
 export WALLET_SHIELDED_BACKEND=mock

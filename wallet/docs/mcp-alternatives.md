@@ -3,7 +3,7 @@
 ADR-001 chose a public EVM transfer for this build. This note records the
 trade-off honestly.
 
-| Dimension | Railgun (`signer/`) | Normal EVM (`wallet/src/mcp/`) |
+| Dimension | Railgun (`wallet/src/shielded/`) | Normal EVM (`wallet/src/mcp/`) |
 | --- | --- | --- |
 | Privacy | shielded balance, `0zk` addresses | public sender, recipient, amount |
 | Signing path | Railgun SDK + proof generation | ethers `Wallet`, one signature |
@@ -28,7 +28,7 @@ trade-off honestly.
 ## What is lost
 
 - Amounts and recipients are public on-chain.
-- There is no shielded balance, broadcaster, or POI.
-- A future privacy mode needs a separate proof-time and dependency budget.
-
-The `signer/` directory remains untouched and is not used by this wallet.
+- There is no shielded balance, broadcaster, or POI on the public path.
+- Privacy comes from the shielded signer in `wallet/src/shielded/`, which
+  shares the MCP server, approval bridge and contact book but has its own
+  policy, keystore and proof-time budget.

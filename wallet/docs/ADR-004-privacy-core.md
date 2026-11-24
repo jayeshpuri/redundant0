@@ -40,7 +40,8 @@ compromised MCP tool path cannot reach `approve()` in the same process.
 - The signer must compile against the pinned Railgun SDK, not a
   `@ts-nocheck` adapter.
 - Auto-unlock from a passphrase file is demo-only (`WALLET_SIGNER_DEMO=1`).
-- Tor, Helios, the POI node, and the broadcaster are user-configurable; the
+- Tor, the POI node, and the broadcaster are user-configurable (a verifying
+  light-client RPC such as Helios is not included yet); the
   team runs no mandatory service and holds no keys.
 - Public-data actions (shield, unshield) always require approval.
 - Local development uses a pinned Anvil fork and a hard-guarded fake POI node;

@@ -46,7 +46,7 @@ export default function walletApprovalBridge(pi: ExtensionAPI): void {
     const result = queue.then(() =>
       requestPermission(uiContext, {
         title: titleFor(request),
-        description: `${request.amount} ${request.tokenSymbol} to ${request.contactName}`,
+        description: descriptionFor(request),
         details: detailsFor(request),
       }),
     );
@@ -159,7 +159,15 @@ function valid(value: unknown): value is ApprovalRequest {
     Array.isArray(item) &&
     item.length <= 20 &&
     item.every((entry) => text(entry, 200));
+  const actionOk =
+    v.kind === "agent_action"
+      ? text(v.actionTitle, 80) && (v.actionTitle?.length ?? 0) > 0 &&
+        Array.isArray(v.actionLines) && v.actionLines.length <= 30 &&
+        v.actionLines.every((line) => text(line, 300))
+      : v.actionTitle === undefined && v.actionLines === undefined;
   return (
+    actionOk &&
+    (v.kind === "transfer_eth" || v.kind === "transfer_erc20" || v.kind === "agent_action") &&
     text(v.amount, 48) &&
     /^\d+(?:\.\d{1,18})?$/.test(v.amount ?? "") &&
     text(v.tokenSymbol, 16) &&
@@ -180,10 +188,39 @@ function valid(value: unknown): value is ApprovalRequest {
 }
 
 function titleFor(request: ApprovalRequest): string {
+  if (request.kind === "agent_action") return printable(request.actionTitle ?? "Confirm wallet action", 80);
   return request.kind === "transfer_eth" ? "Confirm ETH transfer" : "Confirm token transfer";
 }
 
+function printable(value: string, max: number): string {
+  return value.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, max);
+}
+
+function descriptionFor(request: ApprovalRequest): string {
+  if (request.kind === "agent_action") {
+    return request.amount !== "0"
+      ? `${request.amount} ${request.tokenSymbol} with ${request.contactName}`
+      : `${request.contactName}`;
+  }
+  return `${request.amount} ${request.tokenSymbol} to ${request.contactName}`;
+}
+
 function detailsFor(request: ApprovalRequest): string {
+  if (request.kind === "agent_action") {
+    return [
+      ...(request.actionLines ?? []).map((line) => printable(line, 300)),
+      `Network: ${request.networkName} (eip155:${request.chainId})`,
+      request.feeEth !== "0" ? `Gas, at most: ${request.feeEth} ${request.feeSymbol}` : "",
+      request.simulation ? `Simulation: ${request.simulation}` : "",
+      `Approval code: ${request.payloadHash}`,
+      request.policyReasons.length ? `Why you are asked: ${request.policyReasons.join(", ")}` : "",
+      request.warnings.length ? `Warnings: ${request.warnings.join("; ")}` : "",
+      "",
+      "The model cannot approve this. Deny on Esc or close.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
   return [
     `Recipient: ${request.contactName}${
       request.recipientSource ? ` (${request.recipientSource})` : ""

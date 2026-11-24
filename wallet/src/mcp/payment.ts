@@ -188,7 +188,8 @@ export async function handlePreparePayment(args: {
   }
 
   const proposal: PaymentProposal = {
-    kind: prepared.kind,
+    // prepare() only builds payments; contract_call comes from agent tools.
+    kind: prepared.kind as PaymentProposal["kind"],
     token: selected.symbol,
     amountWei: prepared.value,
     recipient: resolution.address,

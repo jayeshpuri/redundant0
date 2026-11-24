@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .common import (
     ANVIL_KEY,
+    DEFAULT_PORT,
     TOKEN_DEPLOY_AMOUNT,
     DemoError,
     atomic_write,
@@ -18,11 +19,14 @@ from .common import (
     log,
     now,
     port,
+    port_is_explicit,
     read_state,
     rotate_chain_logs,
     rpc_url,
     run,
     state_dir,
+    use_port,
+    warn,
 )
 
 MOCK_SOL = """\
@@ -156,17 +160,46 @@ def discover_anvil_pid() -> int | None:
     return None
 
 
+def free_port(start: int, end: int) -> int | None:
+    for candidate in range(start, end):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.2)
+            if sock.connect_ex(("127.0.0.1", candidate)) != 0:
+                return candidate
+    return None
+
+
+def move_off_busy_port(reason: str) -> None:
+    """Pick a free port when the default one is taken by another node.
+
+    An explicit DEMO_PORT is respected and reported as an error instead.
+    """
+    if port_is_explicit():
+        raise DemoError(f"{reason}. Choose another DEMO_PORT or stop the other node.")
+    busy = port()
+    # 8546 (simulation fork) and 8547 (dev POI node) belong to the private demo.
+    replacement = free_port(DEFAULT_PORT + 10, DEFAULT_PORT + 100)
+    if replacement is None:
+        raise DemoError(f"{reason}, and no free port was found in {DEFAULT_PORT + 10}-{DEFAULT_PORT + 99}")
+    warn(f"{reason}; using port {replacement} for the local devnet instead of {busy}")
+    use_port(replacement)
+
+
 def ensure_anvil(p: dict[str, Path]) -> tuple[dict, bool]:
     state = read_state(p) or {}
     existing_pid = state.get("anvil_pid")
     detected = rpc_chain_id()
 
+    if detected is not None and detected != chain_id():
+        move_off_busy_port(f"port {port()} is serving chain {detected}, expected {chain_id()}")
+        detected = rpc_chain_id()
+    elif detected is None and port_open():
+        move_off_busy_port(f"port {port()} is in use but did not answer eth_chainId")
+        detected = rpc_chain_id()
+
     if detected is not None:
         if detected != chain_id():
-            raise DemoError(
-                f"port {port()} is serving chain {detected}, expected {chain_id()}. "
-                "Choose another DEMO_PORT or stop the other node."
-            )
+            raise DemoError(f"port {port()} is serving chain {detected}, expected {chain_id()}.")
         if pid_alive(existing_pid):
             pid = existing_pid
             managed = state.get("anvil_managed", True)
@@ -186,7 +219,8 @@ def ensure_anvil(p: dict[str, Path]) -> tuple[dict, bool]:
     rotate_chain_logs(p)
     log_file = p["anvil_log"].open("a", encoding="utf-8")
     process = subprocess.Popen(
-        ["anvil", "--port", str(port()), "--chain-id", str(chain_id())],
+        # prague: EIP-7702 smart accounts and ERC-7821 batching.
+        ["anvil", "--port", str(port()), "--chain-id", str(chain_id()), "--hardfork", "prague"],
         stdout=log_file,
         stderr=subprocess.STDOUT,
         start_new_session=True,

@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline/promises";
 
 import { approveDraft } from "./approve.ts";
+import { isBroadcast } from "../shielded/signer.ts";
 import { CliError, EXIT, ask, confirm, option, print, type Globals } from "./io.ts";
 import { openRuntime, requireTransport, unlock, type CliRuntime } from "./runtime.ts";
 
@@ -38,6 +39,7 @@ export async function startShell(globals: Globals): Promise<number> {
     return EXIT.ok;
   } finally {
     runtime.signer.lock();
+    await runtime.backend.stop().catch(() => undefined);
     runtime.release();
   }
 }
@@ -90,7 +92,7 @@ async function shellCommand(
           ? await approveDraft(runtime.signer, reply.id!, globals)
           : reply;
       print(result, globals.json);
-      return result.status === "sent" ? EXIT.ok : EXIT.error;
+      return isBroadcast(result.status) ? EXIT.ok : EXIT.error;
     }
     case "drafts": {
       const sub = args[0] ?? "list";

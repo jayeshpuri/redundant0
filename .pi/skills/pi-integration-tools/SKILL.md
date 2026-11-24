@@ -102,11 +102,46 @@ Each tool definition contains explicit cognitive setup (`AGENT THOUGHT PROCESS`)
 
 | Tool | Arguments | Behavior |
 |---|---|---|
-| `privacy_status` | none | Enabled, locked/unlocked, Tor transport, and POI readiness. Never returns keys, tokens, or approval links. |
-| `shield` | `token`, `amount`, `recipient?`, `chainId?` | Public `0x` → shielded Railgun pool. Always opens the local human confirmation window. |
-| `private_transfer` | `token`, `amount`, `recipient?`, `chainId?` | Shielded `0zk` → `0zk`/ENS/contact. Publishes only a proof; new or over-limit recipients trigger local confirmation. |
-| `unshield` | `token`, `amount`, `recipient?`, `chainId?` | Shielded pool → public `0x`. Always requires approval because the recipient and amount become public. |
-| `private_draft_status` | `id` (24 lowercase hex chars) | Poll a shielded draft until final. |
+| `privacy_status` | none | Enabled, locked/unlocked, Tor transport, `broadcastMode`, `linkability` warning, and POI mode/pending balances. Never returns keys, tokens, or approval links. |
+| `private_balances` | none | Per token: `public`, `shielded`, `spendable` now, `clearing` (shield pending / waiting on POI). Respects `showBalanceToModel`. |
+| `shield` | `token`, `amount`, `recipient?`, `chainId?` | Public `0x` → shielded Railgun pool. `token: "ETH"` wraps native ETH. Always opens the local human confirmation window. |
+| `private_transfer` | `token`, `amount`, `recipient?`, `chainId?` | Shielded `0zk` → `0zk`/ENS/contact. While the broadcaster is off (default), it is self-signed, linked to the public `0x`, and always asks. |
+| `unshield` | `token`, `amount`, `recipient?`, `chainId?` | Shielded pool → public `0x`. `token: "ETH"` pays native ETH. Always requires approval because the recipient and amount become public. |
+| `private_draft_status` | `id` (24 lowercase hex chars) | `pending_approval` → `generating_proof` (`proofProgress`) → `sending` → `submitted` → `confirmed`; or `failed`/`declined`/`denied`/`expired`. |
+
+If `privacy_status.linkability` is set, tell the user before a private
+transfer that the broadcaster is not active and their public address will be
+linked to it.
+
+### Agent wallet (MetaMask Agent Wallet parity)
+
+Full reference: `wallet/docs/agent-wallet.md`. Every signature and transaction
+opens the approval window; none of these work in transaction mode.
+
+| Tool | Arguments | Behavior |
+|---|---|---|
+| `wallet_doctor` | none | Health check. Run first in a session. |
+| `wallet_accounts` / `wallet_address` / `wallet_add_fund` | none | Accounts, active address, EIP-681 funding URI. Read-only. |
+| `wallet_account_create` / `wallet_account_select` | `label?` / `address` | HD account from the encrypted keystore; switch signer. Approval. |
+| `wallet_balance` | `chainIds?`, `tokens?` | Native + ERC-20 with USD from the signed price table. |
+| `wallet_price` / `wallet_token_info` | `symbols` / `token` | Local prices; on-chain token metadata. |
+| `wallet_decode` | `payload?` or `typedData?` | Decode calldata/typed data and list risks. Use before any foreign calldata. |
+| `wallet_sign_message` / `wallet_sign_typed_data` | `message` / `typedData`, `intent?` | Signatures; typed data for another chain is refused. Approval. |
+| `wallet_send_transaction` | `to`, `data?`, `value?`, `intent?` | Raw tx: decode, threat, guard/beast, simulate, approval, send. |
+| `wallet_requests` / `wallet_request_status` | `limit?` / `pollingId` | Request queue. |
+| `wallet_trading_mode` / `wallet_set_trading_mode` / `wallet_policy` | `mode` | Guard (allowlists + outflow enforced) or beast (warnings; needs approval). |
+| `wallet_swap_quote` / `wallet_swap_execute` / `wallet_swap_status` | `from`,`to`,`amount`,`slippagePct?` / `quoteId` | On-chain quote from the signed router; one approval for approve + swap. |
+| `wallet_earn_markets` / `_positions` / `_supply` / `_withdraw` | `vault`, `amount` | ERC-4626 vaults from the signed policy. |
+| `wallet_x402_inspect` / `wallet_x402_pay` | `url`, `maxAmount?` | Pay-per-request with EIP-3009; never retried automatically. |
+| `wallet_tx_history` / `wallet_tx` | `blocks?` / `hash` | History (gated by `showHistoryToModel`) and one tx decoded. |
+| `wallet_smart_account_status` / `wallet_smart_account_upgrade` | `action?` | EIP-7702 smart account (enables atomic batches and delegations). Approval. |
+| `wallet_delegation_create` / `wallet_delegations` / `wallet_delegation_revoke` / `wallet_delegation_redeem` | see doc | MetaMask Delegation Framework permissions with on-chain caveats. |
+
+Agent rules (from MetaMask's agent wallet): get an explicit "yes" from the user
+before any signature, transaction, swap, payment or permission; never retry a
+payment automatically; decode calldata you did not build and say what it does;
+never switch to beast mode or grant a delegation unless the user asked; amounts
+are positive decimal strings.
 
 ## Slack demo MCP tools
 

@@ -59,19 +59,20 @@ export class PolicyEngine {
     const deny: string[] = [];
     const ask: string[] = [];
     const amt = BigInt(d.amountBase);
+    const bucket = d.policySymbol ?? d.tokenSymbol;
     const units = (txt: string | undefined) => toBase(txt ?? "0", d.decimals);
 
     if (p.killSwitch) deny.push("kill_switch");
     if (!p.allowedActions.includes(d.action)) deny.push("action_not_allowed");
-    if (!p.allowedTokens.includes(d.tokenSymbol)) deny.push("token_not_allowed");
-    if (p.perTxMax[d.tokenSymbol] === undefined || amt > units(p.perTxMax[d.tokenSymbol])) deny.push("per_tx_cap");
-    const dayCommitted = this.store.committed(d.tokenSymbol, now - 24 * 3600_000);
-    if (dayCommitted + amt > units(p.dailyMax[d.tokenSymbol])) deny.push("daily_cap");
+    if (!p.allowedTokens.includes(bucket)) deny.push("token_not_allowed");
+    if (p.perTxMax[bucket] === undefined || amt > units(p.perTxMax[bucket])) deny.push("per_tx_cap");
+    const dayCommitted = this.store.committed(bucket, now - 24 * 3600_000);
+    if (dayCommitted + amt > units(p.dailyMax[bucket])) deny.push("daily_cap");
     if (this.store.countSends(now - 3600_000) >= p.maxSendsPerHour) deny.push("rate_limit");
     if (BigInt(d.maxFeeBase) * 10_000n > amt * BigInt(p.maxFeeBps)) deny.push("fee_cap");
     if (d.recipientSource === "unverified" && !p.allowUnverifiedRecipients) deny.push("unverified_recipient_blocked");
 
-    if (amt > units(p.autoApproveMax[d.tokenSymbol])) ask.push("above_auto_approve");
+    if (amt > units(p.autoApproveMax[bucket])) ask.push("above_auto_approve");
     if (d.recipientSource === "unverified") ask.push("unverified_recipient");
     if (d.action !== "private_transfer") ask.push("public_onchain_data"); // shield/unshield reveal data: always ask
 

@@ -36,22 +36,53 @@ export interface PreTransaction {
   description: string;
 }
 
+/**
+ * What the populated transaction does. The real backend DECODES this from the
+ * calldata it is about to send (see effect.ts). Fields Railgun encrypts
+ * on-chain cannot be decoded; `verified` says which ones were.
+ */
+export interface TxEffect {
+  action: ResolvedDraft["action"];
+  chainId: number;
+  tokenAddress: string;
+  amountBase: bigint;
+  recipientAddress: string;
+  feeBase: bigint;
+  gasWei: bigint;
+  contractsTouched: string[];
+  /** Native ETH in (shield) or out (unshield). */
+  native: boolean;
+  /** `value` of the outer transaction in wei. */
+  nativeValueWei: bigint;
+  verified: { target: boolean; token: boolean; amount: boolean; recipient: boolean };
+}
+
 /** Opaque, ready-to-send transaction plus what the backend says it does. */
 export interface PopulatedTx {
   raw: unknown;
   /** Optional prerequisite transactions that run before `raw` (e.g. exact allowance). */
   pre?: PreTransaction[];
-  effect: {
-    action: ResolvedDraft["action"];
-    chainId: number;
-    tokenAddress: string;
-    amountBase: bigint;
-    recipientAddress: string;
-    feeBase: bigint;
-    gasWei: bigint;
-    contractsTouched: string[];
-  };
+  effect: TxEffect;
+  /** Broadcaster path only: data the broadcaster needs (nullifiers, POIs, fee id). */
+  broadcaster?: unknown;
 }
+
+export type ReceiptResult =
+  | { status: "confirmed"; blockNumber: number }
+  | { status: "reverted"; blockNumber: number }
+  | { status: "timeout" };
+
+export interface PoiSummary {
+  mode: "dev" | "real" | "off";
+  nodes: string[];
+  /** Base units per token still waiting on POI or shield clearing. */
+  pendingByToken: Record<string, string>;
+  /** Railgun txids whose spent POIs are still being generated (real mode only). */
+  pendingSpentProofs: number;
+  note?: string;
+}
+
+export type ProgressCallback = (fraction: number) => void;
 
 export interface WalletBackend {
   /** How a proved transaction leaves the process. `public_wallet` links the 0x address. */
@@ -66,8 +97,16 @@ export interface WalletBackend {
   resolveEns(name: string): Promise<string | null>;
   estimate(d: ResolvedDraft, w: WalletInfo, encKeyHex: string): Promise<Estimate>;
   /** Generates the ZK proof and populates the transaction. Runs only after the user approved. */
-  proveAndPopulate(d: ResolvedDraft, w: WalletInfo, encKeyHex: string): Promise<PopulatedTx>;
-  /** Local simulation (Anvil fork through Helios + Tor). Never a remote simulation service. */
+  proveAndPopulate(d: ResolvedDraft, w: WalletInfo, encKeyHex: string, onProgress?: ProgressCallback): Promise<PopulatedTx>;
+  /** Local simulation (the configured sim RPC, else the chain RPC). Never a remote simulation service. */
   simulate(tx: PopulatedTx): Promise<{ ok: boolean; reason?: string }>;
   broadcast(tx: PopulatedTx, w: WalletInfo, encKeyHex: string): Promise<{ txHash: string; via: "broadcaster" | "public_wallet" }>;
+  /** Waits for the main transaction's receipt. */
+  waitForReceipt(txHash: string, confirmations: number, timeoutMs: number): Promise<ReceiptResult>;
+  /** Called after a confirmed send (real POI mode generates spent POIs here). */
+  afterSend(walletId: string, txHash: string): Promise<void>;
+  poiSummary(walletId: string): Promise<PoiSummary>;
+  /** Full UTXO merkletree rescan for this wallet. Slow. */
+  rescan(walletId: string): Promise<void>;
+  stop(): Promise<void>;
 }

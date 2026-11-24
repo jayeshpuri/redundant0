@@ -74,6 +74,14 @@ test("shielded tools run in-process and fail closed while locked", async () => {
     assert.equal(missing.status, "failed");
     assert.deepEqual(missing.reasons, ["recipient_required"]);
 
+    // Broadcaster is off by default: the model must be told sends are linkable.
+    assert.equal(status.broadcastMode, "public_wallet");
+    assert.match(String(status.linkability), /links it to them on-chain/);
+    assert.equal((status.poi as { mode: string }).mode, "dev");
+
+    const balances = await call(client, "private_balances", {});
+    assert.equal(balances.status, "locked");
+
     const unknown = await call(client, "private_draft_status", { id: "a".repeat(24) });
     assert.equal(unknown.status, "failed");
     assert.match(String(unknown.message), /unknown draft/);
@@ -148,5 +156,53 @@ test("a saved 0zk contact resolves before the signer sees it", async () => {
     assert.equal(result.status, "pending_approval", JSON.stringify(result));
   } finally {
     await client.close();
+  }
+});
+
+
+test("unlocked: private_balances and POI summary come from the signer; waku mode drops the warning", async () => {
+  const signerDir = join(temp, "signer-balances");
+  const store = new Store(signerDir);
+  const keys = new Keystore(store, 0);
+  const signer = new Signer(
+    { dir: signerDir, chainId: 11155111, idleLockMs: 0, approvalTimeoutMs: 60_000 } as never,
+    store,
+    keys,
+    new PolicyEngine(store, keys),
+    new MockBackend(),
+  );
+  await signer.createWallet("correct horse battery");
+  signer.lock();
+  const passFile = join(temp, "balances-passphrase");
+  writeFileSync(passFile, "correct horse battery", { mode: 0o600 });
+
+  const env = {
+    WALLET_SIGNER_ENABLED: "1",
+    WALLET_SIGNER_DIR: signerDir,
+    WALLET_SIGNER_DEMO: "1",
+    WALLET_SIGNER_PASSPHRASE_FILE: passFile,
+  };
+  const client = await connect(env);
+  try {
+    const balances = await call(client, "private_balances", {});
+    const rows = balances.balances as Array<{ symbol: string; spendable: string }>;
+    assert.deepEqual(rows.map((row) => row.symbol), ["USDC", "WETH", "ETH"]);
+    assert.equal(rows[0].spendable, "40");
+
+    const status = await call(client, "privacy_status", {});
+    assert.equal(status.unlocked, true);
+    assert.deepEqual((status.poi as { pendingByToken: object }).pendingByToken, { USDC: "10000000" });
+  } finally {
+    await client.close();
+  }
+
+  // The mock ignores WALLET_SIGNER_BROADCAST, but the reported mode and warning follow config.
+  const waku = await connect({ ...env, WALLET_SIGNER_BROADCAST: "waku" });
+  try {
+    const status = await call(waku, "privacy_status", {});
+    assert.equal(status.broadcastMode, "waku");
+    assert.equal(status.linkability, undefined);
+  } finally {
+    await waku.close();
   }
 });

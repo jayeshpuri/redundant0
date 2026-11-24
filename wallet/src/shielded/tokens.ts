@@ -1,21 +1,37 @@
 // Pinned token list. Decimals come from HERE, never from the model or a tool result,
 // so "20 USDC" can never turn into 20e18 base units.
-// VERIFY these addresses for your chain before use.
 
 export interface TokenInfo {
   symbol: string;
   address: string;
   decimals: number;
+  /**
+   * Native base token (ETH). Inside Railgun it is held as the wrapped token
+   * (`address` is the wrapped base token), so ETH and WETH share one shielded
+   * balance and one policy bucket. Shield wraps via RelayAdapt; unshield
+   * unwraps and pays native ETH to the recipient.
+   */
+  native?: boolean;
+  /** Policy/ledger bucket. Defaults to `symbol`. */
+  policySymbol?: string;
 }
 
+// Ethereum Sepolia. Checked against @railgun-community/shared-models 7.6.1:
+// WETH is Railgun's configured wrapped base token for Sepolia (WETH9 at
+// 0xfFf9...6B14), so the CLI `wrap` and shielded ETH land in the same pool.
+// USDC is Circle's Sepolia test USDC.
+const SEPOLIA_WETH = "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14";
 const SEPOLIA: TokenInfo[] = [
-  { symbol: "USDC", address: "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238", decimals: 6 },  // Circle test USDC
-  { symbol: "WETH", address: "0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9", decimals: 18 },
+  { symbol: "USDC", address: "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238", decimals: 6 },
+  { symbol: "WETH", address: SEPOLIA_WETH, decimals: 18 },
+  { symbol: "ETH", address: SEPOLIA_WETH, decimals: 18, native: true, policySymbol: "WETH" },
 ];
 
+// Chain 31337 has no Railgun deployment; the real backend refuses it. This
+// list exists only for the mock backend used by tests and the no-chain demo.
+// USDC matches the MockUSDC that `make demo` deploys as its first contract.
 const HARDHAT: TokenInfo[] = [
   { symbol: "USDC", address: "0x5FbDB2315678afecb367f032d93F642f64180aa3", decimals: 6 },
-  { symbol: "WETH", address: "0x8198f5d8F8CfFE8f9C413d98a0A55aEB8ab9FbB7", decimals: 18 },
 ];
 
 const LISTS: Record<number, TokenInfo[]> = {
@@ -23,8 +39,18 @@ const LISTS: Record<number, TokenInfo[]> = {
   31337: HARDHAT,
 };
 
+/** Policy bucket for a token: ETH counts against the WETH limits. */
+export function policySymbolFor(token: Pick<TokenInfo, "symbol" | "policySymbol">): string {
+  return token.policySymbol ?? token.symbol;
+}
+
 export function listTokens(chainId: number): TokenInfo[] {
   return LISTS[chainId] ?? [];
+}
+
+/** Distinct shielded pools (ETH and WETH share one). */
+export function listShieldedPools(chainId: number): TokenInfo[] {
+  return listTokens(chainId).filter((token) => !token.native);
 }
 
 export function findToken(chainId: number, symbol: string): TokenInfo | undefined {

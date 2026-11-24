@@ -10,7 +10,14 @@ export type AuditEvent =
   | "approval"
   | "broadcast"
   | "network_switch"
-  | "failure";
+  | "failure"
+  | "agent_request"
+  | "agent_denied"
+  | "agent_approval"
+  | "agent_broadcast"
+  | "agent_signed"
+  | "mode_change"
+  | "account_change";
 
 export interface AuditEntry {
   ts: number;

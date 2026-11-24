@@ -169,3 +169,24 @@ test("drops pre-transaction coding conversation", () => {
   ];
   assert.deepEqual(transactionMessages(messages, "send Alice 20 USDC"), messages.slice(2));
 });
+
+test("agent-wallet money-moving and signing tools stay blocked in transaction mode", () => {
+  for (const tool of [
+    "wallet_send_transaction",
+    "wallet_sign_message",
+    "wallet_sign_typed_data",
+    "wallet_swap_execute",
+    "wallet_earn_supply",
+    "wallet_x402_pay",
+    "wallet_delegation_create",
+    "wallet_delegation_redeem",
+    "wallet_smart_account_upgrade",
+    "wallet_set_trading_mode",
+    "wallet_account_select",
+    "shield",
+    "private_transfer",
+  ]) {
+    assert.equal(isAllowedTransactionTool(tool), false, tool);
+    assert.equal(isAllowedTransactionTool(`mcp__pi_wallet__${tool}`), false, tool);
+  }
+});

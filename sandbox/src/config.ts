@@ -21,6 +21,8 @@ export interface NetworkConfig {
   deniedDomains: string[];
   /** Global-only. When false (default), bash runs with no network. */
   allowBashNetwork: boolean;
+  /** Global-only Tor SOCKS5 listener. When set, all approved egress uses Tor. */
+  torSocksEndpoint?: string;
 }
 
 export interface FilesystemConfig {
@@ -292,6 +294,9 @@ export function mergeConfigLayers(
         typeof globalNetwork.allowBashNetwork === "boolean"
           ? globalNetwork.allowBashNetwork
           : defaults.network.allowBashNetwork,
+      torSocksEndpoint: typeof globalNetwork.torSocksEndpoint === "string"
+        ? globalNetwork.torSocksEndpoint
+        : process.env.SANDBOX_TOR_SOCKS_ENDPOINT,
     },
     filesystem: {
       allowRead,

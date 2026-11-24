@@ -5,6 +5,7 @@ import { buildRuntimeConfig, runtimeInstallProblem } from "./config.ts";
 import { checkRuntimeDependencies } from "./dependencies.ts";
 import { createManager } from "./platform.ts";
 import type { RuntimeHandle } from "./types.ts";
+import { startTorBridge } from "./tor.ts";
 
 export * from "./bash.ts";
 export * from "./config.ts";
@@ -34,11 +35,25 @@ export async function initializeRuntime(
   config: SandboxConfig,
   cwd: string,
 ): Promise<void> {
-  await runtime.manager.initialize(buildRuntimeConfig(config, cwd));
+  if (config.network.torSocksEndpoint) {
+    runtime.torBridge = await startTorBridge(config.network.torSocksEndpoint);
+  }
+  try {
+    await runtime.manager.initialize(buildRuntimeConfig(config, cwd, process.platform, undefined, runtime.torBridge?.url));
+  } catch (error) {
+    await runtime.torBridge?.close();
+    runtime.torBridge = undefined;
+    throw error;
+  }
 }
 
 export async function resetRuntime(runtime: RuntimeHandle): Promise<void> {
-  await runtime.manager.reset();
+  try {
+    await runtime.manager.reset();
+  } finally {
+    await runtime.torBridge?.close();
+    runtime.torBridge = undefined;
+  }
 }
 
 export function describeRuntime(): string {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 
 import { checkRuntimeDependencies } from "../src/runtime.ts";
+import { canonicalizePath } from "../src/policy.ts";
 
 const home = mkdtempSync(join(tmpdir(), "sandbox-extension-"));
 process.env.HOME = home;
@@ -215,9 +216,9 @@ test("blocked operations ask for permission and honor the answer", async (t) => 
   };
   assert.equal(parsed.network.allowBashNetwork, true);
   assert.ok(parsed.network.allowedDomains.includes("api.example.com"));
-  assert.ok(parsed.filesystem.allowWrite.includes(writePath));
+  assert.ok(parsed.filesystem.allowWrite.includes(canonicalizePath(writePath)));
   assert.equal(parsed.filesystem.denyWrite.includes("blocked-write"), false);
-  assert.ok(parsed.filesystem.allowRead.includes(deniedPath));
+  assert.ok(parsed.filesystem.allowRead.includes(canonicalizePath(deniedPath)));
   assert.equal(parsed.filesystem.denyRead.includes("denied.txt"), true);
 
   // 5. Another host prompts again; aborting blocks the command.

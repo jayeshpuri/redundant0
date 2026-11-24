@@ -25,7 +25,11 @@ after(() => {
   rmSync(emptyPath, { recursive: true, force: true });
 });
 
-test("a blocked bash call re-offers the dependency prompt once", async () => {
+test("a blocked bash call re-offers the dependency prompt once", async (t) => {
+  if (process.platform !== "linux") {
+    t.skip("PATH removal only makes Linux bubblewrap/socat unavailable");
+    return;
+  }
   const mod = await import("../src/extension.ts");
 
   const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();

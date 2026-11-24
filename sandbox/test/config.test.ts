@@ -54,7 +54,7 @@ test("project config cannot change network, enabled, or environment", () => {
     {},
     {
       enabled: false,
-      network: { allowBashNetwork: true, allowedDomains: ["evil.test"] },
+      network: { allowBashNetwork: true, allowedDomains: ["evil.test"], torSocksEndpoint: "tor://127.0.0.1:9050" },
       environment: { SECRET: "from-project" },
     },
     cwd,
@@ -63,7 +63,20 @@ test("project config cannot change network, enabled, or environment", () => {
   assert.equal(merged.config.enabled, true);
   assert.equal(merged.config.network.allowBashNetwork, false);
   assert.equal(merged.config.network.allowedDomains.includes("evil.test"), false);
+  assert.equal(merged.config.network.torSocksEndpoint, undefined);
   assert.equal(merged.config.environment.SECRET, undefined);
+});
+
+test("launcher-provided Tor endpoint is global and project config cannot override it", () => {
+  const previous = process.env.SANDBOX_TOR_SOCKS_ENDPOINT;
+  process.env.SANDBOX_TOR_SOCKS_ENDPOINT = "tor://127.0.0.1:19050";
+  try {
+    const loaded = mergeConfigLayers(DEFAULT_CONFIG, {}, { network: { torSocksEndpoint: "tor://127.0.0.1:1" } }, temp);
+    assert.equal(loaded.config.network.torSocksEndpoint, "tor://127.0.0.1:19050");
+  } finally {
+    if (previous === undefined) delete process.env.SANDBOX_TOR_SOCKS_ENDPOINT;
+    else process.env.SANDBOX_TOR_SOCKS_ENDPOINT = previous;
+  }
 });
 
 test("untrusted project config is ignored entirely", () => {

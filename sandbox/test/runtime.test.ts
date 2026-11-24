@@ -7,6 +7,7 @@ import { after, test } from "node:test";
 import { createSandboxManager } from "@carderne/sandbox-runtime";
 
 import { DEFAULT_CONFIG, type SandboxConfig } from "../src/config.ts";
+import { canonicalizePath } from "../src/policy.ts";
 import {
   buildRuntimeConfig,
   checkRuntimeDependencies,
@@ -17,6 +18,7 @@ import {
   installRuntimeDependencies,
   probeRuntime,
   resetRuntime,
+  resolveTimeoutMs,
   runtimeInstallProblem,
 } from "../src/runtime.ts";
 
@@ -59,6 +61,35 @@ test("enabled bash networking forwards the configured domain lists", () => {
   assert.deepEqual(runtimeConfig.network?.deniedDomains, ["evil.example.com"]);
 });
 
+test("configured Tor requires a live bridge and routes the runtime proxy through it", () => {
+  const project = join(temp, "mapping-tor");
+  const config = makeConfig(project);
+  config.network.allowBashNetwork = true;
+  config.network.torSocksEndpoint = "tor://127.0.0.1:9050";
+  assert.throws(() => buildRuntimeConfig(config, project), /Tor is configured/);
+  const runtimeConfig = buildRuntimeConfig(config, project, process.platform, undefined, "http://127.0.0.1:12345");
+  assert.deepEqual(runtimeConfig.network?.parentProxy, {
+    http: "http://127.0.0.1:12345",
+    https: "http://127.0.0.1:12345",
+    noProxy: "",
+  });
+});
+
+test("exec timeouts resolve to milliseconds with a ten-minute cap", () => {
+  // A regression guard: the cap was once `10 * 60` (600 *milliseconds*),
+  // which SIGKILLed every sandboxed command 600ms in, before a live
+  // network handshake could finish.
+  assert.equal(resolveTimeoutMs(undefined), undefined);
+  assert.equal(resolveTimeoutMs(1), 1_000);
+  assert.equal(resolveTimeoutMs(30), 30_000);
+  assert.equal(resolveTimeoutMs(100), 100_000);
+  assert.equal(resolveTimeoutMs(999_999), 10 * 60 * 1000);
+  assert.throws(() => resolveTimeoutMs(0), /Invalid timeout/);
+  assert.throws(() => resolveTimeoutMs(-1), /Invalid timeout/);
+  assert.throws(() => resolveTimeoutMs(Number.NaN), /Invalid timeout/);
+  assert.throws(() => resolveTimeoutMs(Number.POSITIVE_INFINITY), /Invalid timeout/);
+});
+
 test("filesystem policy denies home roots and secrets but allows the project", () => {
   const project = join(temp, "mapping-fs");
   mkdirSync(project, { recursive: true });
@@ -68,15 +99,15 @@ test("filesystem policy denies home roots and secrets but allows the project", (
 
   assert.ok(denyRead.includes("/home"), "home directories are denied");
   assert.ok(
-    denyRead.includes(join(project, ".env")),
+    denyRead.includes(canonicalizePath(join(project, ".env"))),
     "the .env glob inside the project is expanded to a concrete deny path",
   );
   assert.ok(
-    runtimeConfig.filesystem?.allowRead?.includes(project),
+    runtimeConfig.filesystem?.allowRead?.includes(canonicalizePath(project)),
     "the project stays readable",
   );
   assert.ok(
-    runtimeConfig.filesystem?.allowWrite?.includes(project),
+    runtimeConfig.filesystem?.allowWrite?.includes(canonicalizePath(project)),
     "the project stays writable",
   );
   assert.equal(
@@ -97,7 +128,7 @@ test("windows mapping relies on ACL isolation instead of denying home roots", ()
   assert.equal(denyRead.includes("/home"), false);
   assert.equal(denyRead.includes("/Users"), false);
   assert.equal(allowWrite.includes("/tmp"), false, "the POSIX /tmp entry is dropped");
-  assert.ok(allowWrite.includes(project), "the project stays writable");
+  assert.ok(allowWrite.includes(canonicalizePath(project)), "the project stays writable");
   assert.ok(denyRead.some((entry) => entry.endsWith("id_rsa") || entry.endsWith(".env")));
 });
 

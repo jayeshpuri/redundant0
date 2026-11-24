@@ -111,7 +111,11 @@ export function buildRuntimeConfig(
   cwd: string,
   platform = process.platform,
   onWarning?: (message: string) => void,
+  torProxyUrl?: string,
 ): SandboxRuntimeConfig {
+  if (config.network.torSocksEndpoint && !torProxyUrl) {
+    throw new Error("Tor is configured but its local proxy is unavailable");
+  }
   const isWindows = platform === "win32";
   const forbidden = findForbiddenFiles(config, cwd, onWarning);
 
@@ -166,6 +170,7 @@ export function buildRuntimeConfig(
         allowedDomains: config.network.allowedDomains,
         deniedDomains: config.network.deniedDomains,
         strictAllowlist: true,
+        ...(torProxyUrl ? { parentProxy: { http: torProxyUrl, https: torProxyUrl, noProxy: "" } } : {}),
       }
     : {
         // An empty allowlist means the proxy denies every request.

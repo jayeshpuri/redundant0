@@ -5,12 +5,16 @@ import { IS_WINDOWS } from "./platform.ts";
 import { killProcessGroup, trackChild, untrackChild, waitForExit } from "./process.ts";
 import type { BashOperationsLike, SandboxBashOptions } from "./types.ts";
 
-function resolveTimeoutMs(timeoutSeconds: number | undefined): number | undefined {
+/** Resolve an exec timeout in seconds to milliseconds, capped at ten minutes. */
+export function resolveTimeoutMs(timeoutSeconds: number | undefined): number | undefined {
   if (timeoutSeconds === undefined) return undefined;
   if (!Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0) {
     throw new Error("Invalid timeout: must be a finite number of seconds");
   }
-  return Math.min(10 * 60, Math.floor(timeoutSeconds * 1000));
+  // The cap is ten minutes of *milliseconds*. `10 * 60` alone is 600ms, which
+  // killed every sandboxed command before a live network handshake could finish.
+  const tenMinutesMs = 10 * 60 * 1000;
+  return Math.min(tenMinutesMs, Math.floor(timeoutSeconds * 1000));
 }
 
 export function createSandboxedBashOperations(options: SandboxBashOptions): BashOperationsLike {
@@ -27,7 +31,7 @@ export function createSandboxedBashOperations(options: SandboxBashOptions): Bash
       }
 
       options.runtime.manager.updateConfig(
-        buildRuntimeConfig(options.config, cwd, process.platform, options.onWarning),
+        buildRuntimeConfig(options.config, cwd, process.platform, options.onWarning, options.runtime.torBridge?.url),
       );
       const wrapped = await options.runtime.manager.wrapWithSandboxArgv(
         command,

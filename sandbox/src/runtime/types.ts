@@ -1,10 +1,12 @@
 import type { ISandboxManager, SandboxRuntimeConfig } from "@carderne/sandbox-runtime";
 
 import type { SandboxConfig } from "../config.ts";
+import type { TorBridge } from "./tor.ts";
 
 export interface RuntimeHandle {
   manager: ISandboxManager;
   warnings: string[];
+  torBridge?: TorBridge;
 }
 
 export interface SandboxBashOptions {

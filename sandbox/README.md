@@ -191,6 +191,7 @@ be removed by a project config.
   "enableAccessRequestTool": false,
   "network": {
     "allowBashNetwork": false,
+    "torSocksEndpoint": "tor://127.0.0.1:9050",
     "allowedDomains": [],
     "deniedDomains": []
   },
@@ -203,6 +204,21 @@ be removed by a project config.
   "environment": {}
 }
 ```
+
+`torSocksEndpoint` is optional and global-only. When configured, approved
+`curl` and other proxied HTTP/HTTPS requests pass through the sandbox proxy,
+then a loopback HTTP bridge, then the local Tor SOCKS5 listener. The bridge
+sends destination names to Tor for resolution. Startup checks the SOCKS5
+handshake; failed Tor connections return an error instead of using direct
+egress. A working SOCKS handshake cannot prove Tor has a usable circuit, so
+each destination connection still needs to succeed through Tor.
+
+To start a temporary Tor client and pass its SOCKS address to the sandbox,
+run `sandbox/scripts/with-tor.sh -- pi` from the repository root (replace `pi`
+with the command that starts your Pi session). The script waits for Tor to
+bootstrap, exports `SANDBOX_TOR_SOCKS_ENDPOINT`, and stops Tor when the session
+ends. An explicit global `torSocksEndpoint` takes precedence over that variable.
+Tor must be installed and on `PATH`.
 
 Glob deny patterns are expanded to concrete paths before the sandbox starts,
 because the Linux runtime accepts literal paths rather than globs.

@@ -53,7 +53,7 @@ export function validateBoundArguments(
   const tool = normalizedToolName(toolName);
   if (tool === "resolve_recipient") {
     if (typeof input.input !== "string" || input.input.trim() !== intent.recipient) {
-      return `Transaction mode bound recipient is “${intent.recipient}”; refusing rewritten recipient`;
+      return `Transaction mode bound recipient lookup is “${intent.recipient}”; refusing a different lookup`;
     }
   }
   if (tool === "prepare_payment") {
@@ -65,12 +65,8 @@ export function validateBoundArguments(
       return `Transaction mode bound asset is ${intent.asset}; refusing changed asset`;
     }
     const to = String(input.to ?? "").trim();
-    const usesAddress = isRecipientAddress(to);
-    if (usesAddress && (!resolvedAddress || to.toLowerCase() !== resolvedAddress.toLowerCase())) {
-      return "Transaction mode refuses an address not returned by exact recipient resolution";
-    }
-    if (!usesAddress && to !== intent.recipient) {
-      return `Transaction mode bound recipient is “${intent.recipient}”; refusing changed recipient`;
+    if (!resolvedAddress || to.toLowerCase() !== resolvedAddress.toLowerCase()) {
+      return "Transaction mode requires an address returned by the bound recipient lookup";
     }
   }
 }
@@ -115,7 +111,7 @@ function parseResultObject(
   return parseTextContent(content);
 }
 
-/** Capture only an address produced by resolving the exact bound recipient. */
+/** Capture only an address produced by resolving the agent's bound lookup term. */
 export function resolvedRecipientAddress(
   input: Record<string, unknown>,
   content: Array<{ type: string; text?: string }>,
@@ -152,17 +148,18 @@ export function transactionMessages(messages: any[], originalText: string): any[
 }
 
 export function transactionPrompt(intent: PaymentIntent): string {
-  return `You are in transaction mode for one exact payment request.
+  return `You are in transaction mode for one payment request.
 
 Bound request: ${intent.originalText}
-Bound recipient: ${intent.recipient}
+Bound recipient lookup: ${intent.recipient}
 Bound amount: ${intent.amount}
 Bound asset: ${intent.asset}
 
-Use only the declared wallet tools. Resolve the recipient exactly as written before preparing the
+Use codemode to call pi-wallet wallet tools; nested calls remain restricted to those wallet tools.
+Do not read files, skills, or other tool metadata. Resolve the bound recipient lookup before preparing the
 payment. Never reinterpret an ENS name as a similarly named contact. Never change the amount or
-asset. If resolution is ambiguous or unavailable, ask the user to cancel and submit a new exact
-payment request. Prepare the payment with waitForFinal enabled and report the returned terminal
-status and transaction details. “Sent” means broadcast, not block confirmation. Never inspect files
-or source code. The wallet policy and human approval are authoritative.`;
+asset. Prepare only to the address returned by that lookup. If resolution is ambiguous or unavailable,
+ask the user to clarify the recipient. Prepare the payment with waitForFinal enabled and report the returned terminal
+status and transaction details. “Sent” means broadcast, not block confirmation. The wallet policy
+and human approval are authoritative.`;
 }

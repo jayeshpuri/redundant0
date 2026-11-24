@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { parsePaymentIntent } from "../intent.ts";
+import { bindPaymentIntent } from "../intent.ts";
 import {
   bindTransactionState,
   isAllowedTransactionTool,
@@ -10,13 +10,16 @@ import {
   validateBoundArguments,
 } from "../scope.ts";
 
+const intent = (text: string, recipient: string, amount: string, asset: string) =>
+  bindPaymentIntent(text, { recipient, amount, asset })!;
+
 test("a new explicit payment command replaces an unresolved binding", () => {
-  const first = bindTransactionState(parsePaymentIntent("send alice.eth 1.69 ETH")!, ["read", "bash"]);
+  const first = bindTransactionState(intent("send alice.eth 1.69 ETH", "alice.eth", "1.69", "ETH"), ["read", "bash"]);
   first.resolvedAddress = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8";
   first.shouldRestore = true;
 
   const rebound = bindTransactionState(
-    parsePaymentIntent("send Bob 1.69 ETH")!,
+    intent("send Bob 1.69 ETH", "Bob", "1.69", "ETH"),
     ["mcp__pi_wallet__resolve_recipient"],
     first,
   );
@@ -26,21 +29,15 @@ test("a new explicit payment command replaces an unresolved binding", () => {
   assert.equal(rebound.shouldRestore, false);
 });
 
-test("parses exact recipient-first and amount-first requests", () => {
-  assert.deepEqual(parsePaymentIntent("send alice.eth 1 ETH"), {
-    originalText: "send alice.eth 1 ETH",
-    recipient: "alice.eth",
+test("binds the agent's interpreted recipient lookup", () => {
+  assert.deepEqual(intent("send 1 eth to my friend bob", "bob", "1", "ETH"), {
+    originalText: "send 1 eth to my friend bob",
+    recipient: "bob",
     amount: "1",
     asset: "ETH",
   });
-  assert.deepEqual(parsePaymentIntent("send 20 USDC to Alice"), {
-    originalText: "send 20 USDC to Alice",
-    recipient: "Alice",
-    amount: "20",
-    asset: "USDC",
-  });
-  assert.equal(parsePaymentIntent("explain how to send 1 ETH to Alice"), undefined);
-  assert.equal(parsePaymentIntent("don't send Alice 1 ETH"), undefined);
+  assert.equal(bindPaymentIntent("send 1 ETH to Bob", { recipient: "", amount: "1", asset: "ETH" }), undefined);
+  assert.equal(bindPaymentIntent("send 1 ETH to Bob", { recipient: "Bob", amount: "", asset: "ETH" }), undefined);
 });
 
 test("allows wallet tools and blocks coding or codemode tools", () => {
@@ -54,17 +51,17 @@ test("allows wallet tools and blocks coding or codemode tools", () => {
 });
 
 test("binds resolution and payment arguments to the original intent", () => {
-  const intent = parsePaymentIntent("send alice.eth 1 ETH")!;
+  const payment = intent("send alice.eth 1 ETH", "alice.eth", "1", "ETH");
   assert.match(
-    validateBoundArguments("resolve_recipient", { input: "alice" }, intent)!,
-    /refusing rewritten recipient/,
+    validateBoundArguments("resolve_recipient", { input: "alice" }, payment)!,
+    /refusing a different lookup/,
   );
-  assert.equal(validateBoundArguments("resolve_recipient", { input: "alice.eth" }, intent), undefined);
+  assert.equal(validateBoundArguments("resolve_recipient", { input: "alice.eth" }, payment), undefined);
   assert.match(
     validateBoundArguments(
       "prepare_payment",
       { to: "alice.eth", amount: "10", token: "ETH" },
-      intent,
+      payment,
     )!,
     /refusing changed amount/,
   );
@@ -72,23 +69,23 @@ test("binds resolution and payment arguments to the original intent", () => {
     validateBoundArguments(
       "prepare_payment",
       { to: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8", amount: "1", token: "ETH" },
-      intent,
+      payment,
     )!,
-    /not returned by exact recipient resolution/,
+    /requires an address returned by the bound recipient lookup/,
   );
   assert.equal(
     validateBoundArguments(
       "prepare_payment",
       { to: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8", amount: "1", token: "ETH" },
-      intent,
+      payment,
       "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
     ),
     undefined,
   );
 });
 
-test("accepts only the resolver output for the exact original recipient", () => {
-  const intent = parsePaymentIntent("send alice.eth 1 ETH")!;
+test("accepts only the resolver output for the bound recipient lookup", () => {
+  const payment = intent("send alice.eth 1 ETH", "alice.eth", "1", "ETH");
   const result = [
     {
       type: "text",
@@ -96,14 +93,14 @@ test("accepts only the resolver output for the exact original recipient", () => 
     },
   ];
   assert.equal(
-    resolvedRecipientAddress({ input: "alice.eth" }, result, undefined, intent),
+    resolvedRecipientAddress({ input: "alice.eth" }, result, undefined, payment),
     "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
   );
-  assert.equal(resolvedRecipientAddress({ input: "alice" }, result, undefined, intent), undefined);
+  assert.equal(resolvedRecipientAddress({ input: "alice" }, result, undefined, payment), undefined);
 });
 
 test("extracts an address from Pi's MCP CallToolResult wrapper", () => {
-  const intent = parsePaymentIntent("send Alice 1.69 ETH")!;
+  const payment = intent("send Alice 1.69 ETH", "Alice", "1.69", "ETH");
   const structuredContent = {
     content: [
       {
@@ -118,17 +115,17 @@ test("extracts an address from Pi's MCP CallToolResult wrapper", () => {
     isError: false,
   };
   assert.equal(
-    resolvedRecipientAddress({ input: "Alice" }, [], structuredContent, intent),
+    resolvedRecipientAddress({ input: "Alice" }, [], structuredContent, payment),
     "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
   );
 });
 
 test("rejects stale, ambiguous, errored, and malformed resolver results", () => {
-  const intent = parsePaymentIntent("send Alice 1.69 ETH")!;
+  const payment = intent("send Alice 1.69 ETH", "Alice", "1.69", "ETH");
   const address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
   const content = (value: unknown) => [{ type: "text", text: JSON.stringify(value) }];
   assert.equal(
-    resolvedRecipientAddress({ input: "Alice" }, content({ input: "Bob", address }), undefined, intent),
+    resolvedRecipientAddress({ input: "Alice" }, content({ input: "Bob", address }), undefined, payment),
     undefined,
   );
   assert.equal(
@@ -136,7 +133,7 @@ test("rejects stale, ambiguous, errored, and malformed resolver results", () => 
       { input: "Alice" },
       content({ input: "Alice", address, needsClarification: true }),
       undefined,
-      intent,
+      payment,
     ),
     undefined,
   );
@@ -145,7 +142,7 @@ test("rejects stale, ambiguous, errored, and malformed resolver results", () => 
       { input: "Alice" },
       [],
       { content: content({ input: "Alice", address }), isError: true },
-      intent,
+      payment,
     ),
     undefined,
   );
@@ -154,7 +151,7 @@ test("rejects stale, ambiguous, errored, and malformed resolver results", () => 
       { input: "Alice" },
       content({ input: "Alice", address: `${address}00` }),
       undefined,
-      intent,
+      payment,
     ),
     undefined,
   );

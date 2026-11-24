@@ -18,7 +18,7 @@ import notifications from "./notifications/src/index.ts";
 import optimus from "./optimus/src/index.ts";
 // import piiGuard from "./pii/src/index.ts";
 import policyCommand from "./policy-command.ts";
-import sandbox from "./sandbox/index.ts";
+import cybertron from "./cybertron/index.ts";
 import transactionMode from "./transaction-mode/extension.ts";
 import walletApprovalBridge from "./wallet/approval-bridge.ts";
 
@@ -27,7 +27,7 @@ export default function piIntegration(pi: ExtensionAPI): void {
   // piiGuard(pi);
   optimus(pi);
   transactionMode(pi);
-  sandbox(pi);
+  cybertron(pi);
   contactbook(pi);
   walletApprovalBridge(pi);
   notifications(pi);

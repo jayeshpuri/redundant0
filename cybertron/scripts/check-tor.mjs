@@ -9,7 +9,7 @@ import {
 } from "../src/runtime.ts";
 
 const endpoint = process.env.SANDBOX_TOR_SOCKS_ENDPOINT;
-if (!endpoint) throw new Error("Run this through sandbox/scripts/with-tor.sh");
+if (!endpoint) throw new Error("Run this through cybertron/scripts/with-tor.sh");
 
 const config = {
   ...DEFAULT_CONFIG,

@@ -6,7 +6,7 @@ One Pi plugin bundling:
 - `notifications/` — native notifications
 - `optimus/` — agent guardrail backed by Jev (OpenRouter Decisions API)
 - `pii/` — native TypeScript/ONNX PII guard
-- `sandbox/` — filesystem and network sandbox
+- `cybertron/` — filesystem and network sandbox (Cybertron)
 - `index.ts` — the single plugin entry point
 
 `wallet/` is the MCP server and shielded signer. `wallet/src/mcp` holds the public EVM wallet and MCP tools; `wallet/src/shielded` holds the Railgun signer. It includes
@@ -64,7 +64,7 @@ re0/
     docs/             integration, ADR, residual-risk notes
     examples/         policy/networks/MCP examples
     README.md
-  sandbox/
+  cybertron/
     index.ts
     src/
     test/
@@ -163,7 +163,7 @@ pi -e "$PWD/index.ts"
 pi install "$PWD"
 ```
 
-The sandbox is documented separately in [`sandbox/README.md`](./sandbox/README.md).
+The sandbox is documented separately in [`cybertron/README.md`](./cybertron/README.md).
 The normal EVM wallet MCP server is documented in
 [`wallet/README.md`](./wallet/README.md). Create its signed policy once:
 
@@ -203,23 +203,6 @@ running on the port, the script reuses it; if it starts a fresh chain, it
 rotates `ledger.jsonl`/`audit.jsonl` before deploying. Override the port or
 chain with `DEMO_PORT=... DEMO_CHAIN_ID=... make demo`.
 
-### Slack demo MCP
-
-[`slack-demo/`](./slack-demo/README.md) is a local, read-only stand-in for the
-official Slack MCP. It serves four ETH-payment emails over stdio and exposes
-four tools: `slack_list_emails`, `slack_search_emails`, `slack_read_email`, and
-`slack_summarize_inbox`. Pi registers it as the `slack` server with codemode
-exposure, so the model calls `tools.mcp__slack__<tool>`.
-
-```bash
-npm run test:slack
-```
-
-The probe verifies both Pi's connection report and a direct stdio call to every
-tool. Only the read-only tools are in the PII restore allowlist; Slack write
-tools stay blocked. See [`slack-demo/README.md`](./slack-demo/README.md) for the
-email data and the path to swap in the official OAuth server.
-
 ## Local skill
 
 [`.pi/skills/pi-integration-tools/`](./.pi/skills/pi-integration-tools/SKILL.md)
@@ -241,8 +224,7 @@ npm run test:pii-onnx     # ONNX engine + guard integration
 npm run test:contactbook
 npm run test:notifications
 npm run test:wallet
-npm run test:sandbox
+npm run test:cybertron
 npm run test:optimus
-npm run test:slack        # Slack demo MCP connectivity probe
 npm run typecheck         # PII + wallet MCP + sandbox
 ```

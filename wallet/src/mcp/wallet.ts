@@ -15,6 +15,7 @@ import {
 
 import { decodeSetCodeTx, delegatedTo, signAuthorization, signSetCodeTx } from "./agent/eip7702.ts";
 import type { WalletMcpConfig } from "./config.ts";
+import { assertTestnetChain } from "../testnet.ts";
 import {
   loadNetworks,
   NetworksError,
@@ -213,6 +214,7 @@ export class NormalWallet {
   }
 
   async switchNetwork(chainId: number): Promise<NetworkConfig> {
+    assertTestnetChain(chainId, "switch network");
     this.refreshNetworks();
     const network = this.networks.find((entry) => entry.chainId === chainId);
     if (!network) {
@@ -270,6 +272,12 @@ export class NormalWallet {
     message: Record<string, unknown>,
   ): Promise<string> {
     this.requireProvider();
+    // A domain without a testnet chainId could be replayed on mainnet.
+    const raw = domain.chainId;
+    assertTestnetChain(raw === undefined || raw === null ? undefined : BigInt(raw as never), "sign typed data");
+    if (BigInt(raw as never) !== BigInt(this.active.chainId)) {
+      throw new Error(`typed data is for chain ${String(raw)}, but the active chain is ${this.active.chainId}`);
+    }
     const { EIP712Domain: _domain, ...rest } = types;
     return this.wallet!.signTypedData(domain as never, rest, message);
   }
@@ -342,7 +350,8 @@ export class NormalWallet {
     if (approvedHash !== setCodeApprovalHash(this.addressValue, target, this.active.chainId)) {
       throw new SignedFieldMismatchError("setCode");
     }
-    const chainId = BigInt(this.active.chainId);
+    assertTestnetChain(this.active.chainId, "EIP-7702 authorization");
+    const chainId = BigInt(this.active.chainId); // never 0: a chainId-0 authorization is valid on every chain
     const nonce = BigInt(await provider.getTransactionCount(this.addressValue, "pending"));
     const feeData = await provider.getFeeData();
     const maxFeePerGas = feeData.maxFeePerGas ?? feeData.gasPrice;

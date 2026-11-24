@@ -399,6 +399,9 @@ export function registerAgentTools(server: McpServer): void {
       } catch (error) {
         return reply({ state: "denied", error: `malformed typed data: ${errorText(error)}` }, true);
       }
+      if (payload.domain.chainId === undefined || payload.domain.chainId === null) {
+        return reply({ state: "denied", error: "typed data must name its chainId (a domain without one is valid on every chain, including mainnet)" }, true);
+      }
       const decoded = decodeTypedData(payload);
       const agent = agentPolicy(policy.policy);
       const allow = new Set([...agent.allowlists.addresses, ...verifiedContactAddresses()].map((a) => a.toLowerCase()));

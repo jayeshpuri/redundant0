@@ -79,7 +79,7 @@ test("duplicate chains and an unknown active chain are rejected", () => {
     cfg.networksFile,
     JSON.stringify({
       activeChainId: 999,
-      networks: [{ name: "A", chainId: 1, rpcUrl: "http://127.0.0.1:1" }],
+      networks: [{ name: "A", chainId: 31337, rpcUrl: "http://127.0.0.1:1" }],
     }),
   );
   assert.throws(

@@ -4,7 +4,8 @@
 #   :8546  simulation  (fork of :8545; the signer only calls eth_call here)
 # Sepolia's Railgun contracts are on the fork, and the Anvil test accounts have free ETH.
 #
-# Usage: scripts/chain.sh up | down | restart | status | logs
+# Usage: scripts/chain.sh up | fresh | down | restart | status | logs
+#   fresh: start if down, restart only if stale (what demo-private.sh and the fork tests use)
 #
 # A fork reads untouched state from its upstream lazily. Public RPCs such as
 # publicnode only serve recent blocks without a token, so a fork left running
@@ -16,6 +17,7 @@ set -euo pipefail
 IMAGE="${ANVIL_IMAGE:-ghcr.io/foundry-rs/foundry:stable}"
 UPSTREAM="${SEPOLIA_UPSTREAM_RPC:-https://ethereum-sepolia-rpc.publicnode.com}"
 CHAIN=signer-anvil-chain
+FORK_STAMP="${FORK_STAMP:-$(cd "$(dirname "$0")/../.." && pwd)/.demo/fork-started-at}"
 SIM=signer-anvil-sim
 
 rpc_ready() {
@@ -43,11 +45,28 @@ fork_stale() { # port: true when the fork can no longer read upstream state
     | grep -q 'Archive requests\|failed to get account'
 }
 
+restart_fork() {
+  docker rm -f "$CHAIN" "$SIM" >/dev/null 2>&1 || true
+  start "$CHAIN" 8545 "$UPSTREAM"; wait_for 8545 "$CHAIN"
+  start "$SIM" 8546 http://127.0.0.1:8545; wait_for 8546 "$SIM"
+  # Marker so callers (demo-private.sh) know old fork state is gone.
+  mkdir -p "$(dirname "$FORK_STAMP")" && date +%s > "$FORK_STAMP"
+}
+
 case "${1:-up}" in
+  fresh)
+    # Start the fork if it is down, restart it only if it is stale.
+    if ! rpc_ready 8545; then
+      restart_fork; echo "started a fresh Sepolia fork"
+    elif fork_stale 8545; then
+      restart_fork; echo "the fork was stale; restarted it at the current Sepolia block (old fork state is gone)"
+    else
+      rpc_ready 8546 || { start "$SIM" 8546 http://127.0.0.1:8545; wait_for 8546 "$SIM"; }
+      echo "fork is fresh: http://127.0.0.1:8545"
+    fi
+    ;;
   restart)
-    docker rm -f "$CHAIN" "$SIM" >/dev/null 2>&1 || true
-    start "$CHAIN" 8545 "$UPSTREAM"; wait_for 8545 "$CHAIN"
-    start "$SIM" 8546 http://127.0.0.1:8545; wait_for 8546 "$SIM"
+    restart_fork
     echo "restarted: fresh Sepolia fork at the current block (previous fork state is gone)"
     ;;
   up)
@@ -65,5 +84,5 @@ case "${1:-up}" in
     for p in 8545 8546; do rpc_ready $p && echo ":$p up" || echo ":$p down"; done
     if rpc_ready 8545 && fork_stale 8545; then echo ":8545 stale (run: chain.sh restart)"; fi ;;
   logs) docker logs -f "$CHAIN" ;;
-  *) echo "usage: $0 up|down|restart|status|logs" >&2; exit 2 ;;
+  *) echo "usage: $0 up|fresh|down|restart|status|logs" >&2; exit 2 ;;
 esac

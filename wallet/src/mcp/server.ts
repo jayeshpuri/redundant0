@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-import { tokensForChain } from "./catalogs.ts";
+import { isTestnetChain, tokensForChain } from "./catalogs.ts";
 import { loadContacts, resolveRecipient } from "./contacts.ts";
 import { redactRpcUrl } from "./networks.ts";
 import { registerShieldedTools, stopShielded } from "./shielded-tools.ts";
@@ -304,6 +304,12 @@ server.registerTool(
     if (!wallet) return reply({ configured: false, error: runtime.startupError }, true);
     if (chainId === undefined && name === undefined) {
       return reply({ status: "failed", message: "Provide chainId or name." }, true);
+    }
+    if (chainId !== undefined && !isTestnetChain(chainId)) {
+      return reply(
+        { status: "denied", reasons: ["testnet_only"], message: `Chain ${chainId} is not a test network; this wallet is locked to testnets.` },
+        true,
+      );
     }
 
     const loaded = refreshPolicy();

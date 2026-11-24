@@ -43,9 +43,8 @@ PYEOF
 }
 
 # Give the shielded wallet's public 0x test funds on the local fork only.
-# ETH always works (anvil_setBalance is local). USDC uses anvil_dealERC20,
-# which needs the fork's upstream RPC to serve archive state; it is skipped
-# with a warning when it cannot.
+# ETH always works (anvil_setBalance is local). USDC is minted through Circle
+# USDC's masterMinter role (see mint_fork_usdc); skipped with a warning if not.
 fund_demo_wallet() {
   local addr
   addr="$(npx tsx wallet/scripts/setup.ts status 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("publicAddress") or "")' || true)"
@@ -65,17 +64,41 @@ fund_demo_wallet() {
     cast rpc anvil_setBalance "$addr" 0x56BC75E2D63100000 --rpc-url "$WALLET_SIGNER_RPC_URLS" >/dev/null
     echo "[demo-private] funded $addr with 100 test ETH (shield it with: shield 0.1 ETH)"
   fi
-  # 1,000 test USDC (6 decimals).
-  if ! cast rpc anvil_dealERC20 0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238 "$addr" 0x3B9ACA00 \
-      --rpc-url "$WALLET_SIGNER_RPC_URLS" >/dev/null 2>&1; then
-    echo "[demo-private] warning: could not mint test USDC on the fork (upstream RPC lacks archive state); ETH still works"
+  # 1,000 test USDC (6 decimals) via Circle USDC's own minter role on the fork.
+  if mint_fork_usdc "$addr" 1000000000; then
+    echo "[demo-private] minted 1,000 test USDC to $addr"
+  else
+    echo "[demo-private] warning: could not mint test USDC on the fork; ETH still works"
   fi
+}
+
+# Circle USDC (FiatToken) has no storage slot anvil_dealERC20 can find, so act
+# as its masterMinter on the local fork only: configure a minter and mint.
+mint_fork_usdc() { # address amount(base units)
+  local rpc="$WALLET_SIGNER_RPC_URLS" usdc="0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238" mm
+  mm="$(cast call "$usdc" "masterMinter()(address)" --rpc-url "$rpc" 2>/dev/null)" || return 1
+  cast rpc anvil_setBalance "$mm" 0xDE0B6B3A7640000 --rpc-url "$rpc" >/dev/null || return 1
+  cast rpc anvil_impersonateAccount "$mm" --rpc-url "$rpc" >/dev/null || return 1
+  cast send "$usdc" "configureMinter(address,uint256)" "$mm" 1000000000000000 --from "$mm" --unlocked --rpc-url "$rpc" >/dev/null &&
+    cast send "$usdc" "mint(address,uint256)" "$1" "$2" --from "$mm" --unlocked --rpc-url "$rpc" >/dev/null
+  local ok=$?
+  cast rpc anvil_stopImpersonatingAccount "$mm" --rpc-url "$rpc" >/dev/null || true
+  return $ok
 }
 
 start() {
   bash "$ROOT/wallet/scripts/tor.sh" up
-  bash "$ROOT/wallet/scripts/chain.sh" up
+  local stamp="$ROOT/.demo/fork-started-at"
+  local before=""
+  [ -f "$stamp" ] && before="$(cat "$stamp")"
+  bash "$ROOT/wallet/scripts/chain.sh" fresh
   stop_processes
+  # A new fork has none of the old notes: start a fresh demo wallet.
+  if [ -f "$stamp" ] && [ "$(cat "$stamp")" != "$before" ] && [ -d "$DEMO/signer" ]; then
+    mv "$DEMO/signer" "$DEMO/signer.old-fork.$(date +%Y%m%d-%H%M%S)"
+    rm -f "$PASSFILE"
+    echo "[demo-private] new fork: archived the previous demo wallet"
+  fi
 
   export WALLET_SIGNER_ENABLED=1
   export WALLET_SIGNER_DIR="$DEMO/signer"

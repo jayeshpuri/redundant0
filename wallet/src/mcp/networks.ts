@@ -11,6 +11,7 @@ import { dirname } from "node:path";
 import { z } from "zod";
 
 import type { WalletMcpConfig } from "./config.ts";
+import { isTestnetChain } from "../testnet.ts";
 
 const RpcUrl = z.string().min(1).refine((value) => {
   try {
@@ -59,6 +60,7 @@ export type NetworksErrorCode =
   | "networks_schema"
   | "networks_duplicate_chain"
   | "networks_active_unknown"
+  | "networks_no_testnet"
   | "network_not_found";
 
 export class NetworksError extends Error {
@@ -73,6 +75,12 @@ export class NetworksError extends Error {
 
 export function loadNetworks(config: WalletMcpConfig): NetworksFile {
   if (!existsSync(config.networksFile)) {
+    if (!isTestnetChain(config.chainId)) {
+      throw new NetworksError(
+        "networks_no_testnet",
+        `EVM_CHAIN_ID ${config.chainId} is not a test network; this wallet is locked to testnets.`,
+      );
+    }
     return {
       activeChainId: config.chainId,
       networks: [
@@ -117,18 +125,31 @@ export function loadNetworks(config: WalletMcpConfig): NetworksFile {
     seen.add(network.chainId);
   }
 
+  // Testnet-only lock: mainnet entries are never loaded.
+  const networks = result.data.networks.filter((network) => isTestnetChain(network.chainId));
+  for (const skipped of result.data.networks.filter((network) => !isTestnetChain(network.chainId))) {
+    console.error(`[pi-wallet] ignoring ${skipped.name} (chain ${skipped.chainId}): this wallet is locked to testnets`);
+  }
+  if (networks.length === 0) {
+    throw new NetworksError("networks_no_testnet", `${config.networksFile} lists no test network; this wallet is locked to testnets.`);
+  }
+  const testnets = new Set(networks.map((network) => network.chainId));
+  let requested = result.data.activeChainId;
+  if (requested !== undefined && seen.has(requested) && !isTestnetChain(requested)) {
+    console.error(`[pi-wallet] activeChainId ${requested} is not a test network; using ${networks[0]!.name} instead`);
+    requested = undefined;
+  }
   const activeChainId =
-    result.data.activeChainId ??
-    (seen.has(config.chainId) ? config.chainId : result.data.networks[0]!.chainId);
+    requested ?? (testnets.has(config.chainId) ? config.chainId : networks[0]!.chainId);
 
-  if (!seen.has(activeChainId)) {
+  if (!testnets.has(activeChainId)) {
     throw new NetworksError(
       "networks_active_unknown",
-      `activeChainId ${activeChainId} is not one of the configured networks`,
+      `activeChainId ${activeChainId} is not one of the configured test networks`,
     );
   }
 
-  return { activeChainId, networks: result.data.networks };
+  return { activeChainId, networks };
 }
 
 export function saveNetworks(config: WalletMcpConfig, file: NetworksFile): NetworksFile {

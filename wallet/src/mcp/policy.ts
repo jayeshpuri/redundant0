@@ -31,7 +31,8 @@ export type PolicyErrorCode =
   | "policy_key_missing"
   | "policy_mac"
   | "policy_exists"
-  | "policy_testnet_required";
+  | "policy_testnet_required"
+  | "policy_mainnet_chain";
 
 export class PolicyError extends Error {
   readonly code: PolicyErrorCode;
@@ -76,6 +77,20 @@ export function loadPolicy(config: WalletMcpConfig): LoadedPolicy {
       `Policy schema rejected: ${result.error.issues
         .map((issue) => `${issue.path.join(".") || "<root>"}: ${issue.message}`)
         .join("; ")}`,
+    );
+  }
+
+  // Testnet-only lock: a policy that allows any mainnet chain fails closed.
+  const mainnet = [
+    ...result.data.chains,
+    ...result.data.tokens.map((token) => token.chainId),
+    ...(result.data.agent?.venues ?? []).map((venue) => venue.chainId),
+    ...(result.data.agent?.delegation ? [result.data.agent.delegation.chainId] : []),
+  ].filter((chainId) => !isTestnetChain(chainId));
+  if (mainnet.length) {
+    throw new PolicyError(
+      "policy_mainnet_chain",
+      `Policy allows non-test chain(s) ${[...new Set(mainnet)].join(", ")}; this wallet is locked to testnets.`,
     );
   }
 

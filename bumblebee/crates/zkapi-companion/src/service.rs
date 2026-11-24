@@ -2250,11 +2250,19 @@ impl AuthService {
             lease.verified = outcome.verified;
             lease.verification_detail = outcome.detail.map(str::to_string);
         }
-        let url = format!(
-            "{}{}",
-            lease.openrouter_api_base.trim_end_matches('/'),
-            upstream_path
-        );
+        let url = if upstream_path == "/api/alpha/decisions" {
+            // The alpha API is rooted at /api, while the normal OpenRouter
+            // inference base is /api/v1.
+            let base = lease.openrouter_api_base.trim_end_matches('/');
+            let origin = base.strip_suffix("/api/v1").unwrap_or(base);
+            format!("{origin}{upstream_path}")
+        } else {
+            format!(
+                "{}{}",
+                lease.openrouter_api_base.trim_end_matches('/'),
+                upstream_path
+            )
+        };
         self.send_openrouter_request(&url, &lease.api_key, upstream_body, lease.expires_at)
             .await
     }

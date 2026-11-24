@@ -125,6 +125,11 @@ if none is running. See [lifecycle details](docs/CLI_ZKAPI.md#one-command-fundin
 
 Leave that terminal running. In Open WebUI or another OpenAI-compatible client, set the base URL to **`http://127.0.0.1:8787/v1`** and leave the API key empty (use `local` if the app requires a value). Select a model and chat. The endpoint accepts local connections only.
 
+The same local API exposes OpenRouter Decisions at `POST /v1/decisions`.
+Send OpenRouter's `model`, `questions`, and `state` JSON unchanged; the daemon
+forwards it through the configured inference lease and returns the typed
+`answers` response.
+
 Web search is on by default for all chat completions through OpenRouter's web
 plugin. Search charges apply, including for background title and follow-up
 requests from your UI. To turn the default off, stop `serve`, run

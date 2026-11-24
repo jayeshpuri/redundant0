@@ -37,6 +37,9 @@ pub fn extract_model(body: &Value, fallback: &str) -> String {
 /// server never receives the body.
 pub fn openrouter_request(path: &str, body: Value) -> (String, Value) {
     const CHAT_PATH: &str = "/chat/completions";
+    if path == "/v1/decisions" || path == "/api/alpha/decisions" {
+        return ("/api/alpha/decisions".to_string(), body);
+    }
     let object = body.as_object().cloned().unwrap_or_default();
     let messages = object.get("messages").cloned().or_else(|| {
         object.get("input").map(|input| match input {

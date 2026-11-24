@@ -107,6 +107,7 @@ pub fn build_router_with_token(service: Arc<AuthService>, token: Option<String>)
         .route("/deposit/prepare", post(prepare_deposit))
         .route("/deposit/confirm", post(confirm_deposit))
         .route("/v1/chat/completions", post(chat_completions))
+        .route("/v1/decisions", post(decisions))
         .route("/v1/responses", post(responses_api))
         .route("/api/chat", post(ollama_chat))
         .route("/v1/models", get(models))
@@ -458,6 +459,36 @@ async fn chat_completions(
         Ok(response) => Json(compat::chat_completion(&model, &response)).into_response(),
         Err(err) => openai_error(err),
     }
+}
+
+/// OpenRouter's typed Decisions API uses a separate alpha endpoint and keeps
+/// its request and response envelope intact. The normal request service still
+/// applies the same wallet authorization and lease accounting as chat.
+async fn decisions(
+    State(service): State<Arc<AuthService>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    match service
+        .execute_request_in_session(
+            compat::core_request("/v1/decisions", body),
+            session_id(&headers),
+        )
+        .await
+    {
+        Ok(response) => upstream_openai_response(response),
+        Err(err) => openai_error(err),
+    }
+}
+
+fn upstream_openai_response(response: crate::service::CoreResponse) -> Response {
+    let status = StatusCode::from_u16(response.response_code).unwrap_or(StatusCode::BAD_GATEWAY);
+    let body = response
+        .payload
+        .map(Json)
+        .map(IntoResponse::into_response)
+        .unwrap_or_else(|| response.raw_payload.into_response());
+    (status, body).into_response()
 }
 
 fn streaming_openrouter_response(upstream: StreamingCoreResponse) -> Response {

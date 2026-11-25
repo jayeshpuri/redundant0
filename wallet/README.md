@@ -110,7 +110,7 @@ demo sets this and points the project MCP entry at the merged server.
 | `WALLET_SIGNER_RPC_URLS` | `http://127.0.0.1:8545` | local verifying RPC (Helios) |
 | `WALLET_SIGNER_SIM_RPC` | `http://127.0.0.1:8546` | local simulation fork |
 | `WALLET_SIGNER_POI_NODES` | empty | POI node URLs |
-| `WALLET_SIGNER_TOR_MODE` | `docker` | `docker`, `system`, or `external` |
+| `WALLET_SIGNER_TOR_MODE` | `system` | `system`, `external`, or `docker` (legacy) |
 | `WALLET_SIGNER_TOR_SOCKS` | `127.0.0.1:9050` | SOCKS5 endpoint |
 | `WALLET_SIGNER_TOR_BREAKGLASS` | unset | developer-only direct RPC; refused in release |
 | `WALLET_SIGNER_RELEASE` | unset | `1` refuses the break-glass |

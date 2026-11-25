@@ -164,8 +164,9 @@ The advanced devnet commands are available directly:
 tools are unavailable and no privacy claim is made. It requires the approval
 modal for every payment (`autoApproveBelowWei: "0"`) and demo sessions expire
 two hours after they are created. `make demo-private` runs the shielded Railgun
-demo; it starts Tor first and refuses to launch when Tor cannot be confirmed, so
-there is no direct-RPC fallback.
+demo; it starts the system Tor client (`brew install tor` or `apt install tor`)
+on `127.0.0.1:9050` and refuses to launch when Tor cannot be confirmed, so there
+is no direct-RPC fallback.
 
 `make demo` uses Anvil account #0 as the wallet and deployer, writes a
 disposable wallet to `.demo/wallet`, creates a demo contact book (Alice, Bob,

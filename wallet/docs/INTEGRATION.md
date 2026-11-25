@@ -70,6 +70,11 @@ is demo/test-funds only and is deleted by `demo-private.sh stop`.
 
 ## Local private demo
 
+Requires the system Tor client: `brew install tor` (macOS) or
+`apt install tor` (Debian/Ubuntu). `tor.sh` starts it in the background on
+`127.0.0.1:9050` and refuses to continue if the SOCKS proxy or a real Tor exit
+cannot be confirmed.
+
 ```bash
 bash wallet/scripts/tor.sh up
 bash wallet/scripts/demo-private.sh start
@@ -77,6 +82,7 @@ bash wallet/scripts/demo-private.sh status
 bash wallet/scripts/demo-private.sh stop
 ```
 
-`demo-private` starts Tor, the Sepolia fork, the fake POI, creates the shielded
-demo wallet, writes the MCP environment, and starts Pi. The fake POI is
-development-only and refuses non-Anvil chains.
+`make demo-private` runs the same flow end to end. `demo-private` starts Tor,
+the Sepolia fork, the fake POI, creates the shielded demo wallet, writes the MCP
+environment, and starts Pi. The fake POI is development-only and refuses
+non-Anvil chains.

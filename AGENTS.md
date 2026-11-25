@@ -3,34 +3,33 @@
 ## Project Structure
 
 This repository is a standalone TypeScript Pi plugin. `index.ts` composes the
-features. `contactbook/`, `cybertron/`, `megatron/`, `jazz/`,
-`optimus/`, `arcee/`, and `prowl/` contain isolated extensions and
+features. `contactbook/`, `cybertron/`, `wallet/`, `notifications/`,
+`optimus/`, `pii/`, and `transaction-mode/` contain isolated extensions and
 their tests. `.pi/skills/` documents the tools exposed to Pi. Keep feature
 logic and regression tests together in the relevant directory.
 
 Component naming (Transformers): the **sandbox is Cybertron** (`cybertron/`),
-the **wallet is Megatron** (`megatron/`), the **Jev sentinel is Optimus**
-(`optimus/`), **zkapi is Bumblebee** (`bumblebee/`), the **PII guard is Arcee**
-(`arcee/`), **notifications is Jazz** (`jazz/`), and **transaction-mode is
-Prowl** (`prowl/`). Older commits, PRs, and external notes may still use the
-former directory names — the mapping is: `sandbox/`→`cybertron/`,
-`wallet/`→`megatron/`, `pii/`→`arcee/`, `notifications/`→`jazz/`,
-`transaction-mode/`→`prowl/`. When a directory is renamed to its codename,
-update every path reference (imports, package.json scripts, Makefile,
-README, `.pi/skills/`, docs) and keep user-facing identifiers
-(`sandbox.json`, `/sandbox` commands, the `pi-wallet` MCP server name,
-`WALLET_*` env vars, `~/.pi/wallet/` state, `PI_PII_*` env vars,
+the **wallet is** (`wallet/`), the **Jev sentinel is Optimus**
+(`optimus/`), **zkapi is Bumblebee** (`bumblebee/`), the **PII guard is** (`pii/`),
+**notifications is** (`notifications/`), and **transaction-mode is** (`transaction-mode/`).
+Older commits, PRs, and external notes may still use the former directory names
+— the mapping is: `sandbox/`→`cybertron/`, `megatron/`→`wallet/`,
+`arcee/`→`pii/`, `jazz/`→`notifications/`, `prowl/`→`transaction-mode/`.
+When a directory is renamed to its original name, update every path reference
+(imports, package.json scripts, Makefile, README, `.pi/skills/`, docs) and keep
+user-facing identifiers (`sandbox.json`, `/sandbox` commands, the `pi-wallet`
+MCP server name, `WALLET_*` env vars, `~/.pi/wallet/` state, `PI_PII_*` env vars,
 `transaction-mode` status labels) unchanged.
 
 `cybertron/` is the filesystem/network sandbox extension. `optimus/` is the
 agent guardrail backed by Jev (`typesafe/jev-1.13`) through OpenRouter's
 Decisions API; it reuses any OpenRouter credential already configured in Pi
 (or `OPENROUTER_API_KEY`), otherwise prompts to connect one, and fails closed
-until it has a key. `megatron/` contains the public EVM MCP server, human CLI,
-Railgun signer, deployment helpers, documentation, and wallet tests. `arcee/`
+until it has a key. `wallet/` contains the public EVM MCP server, human CLI,
+Railgun signer, deployment helpers, documentation, and wallet tests. `pii/`
 is the PII guard (ONNX GLiNER + regex rules, placeholder restore policy).
-`jazz/` delivers native desktop notifications. `prowl/` gates transaction
-tools behind approval flow and spend limits.
+`notifications/` delivers native desktop notifications. `transaction-mode/` gates
+transaction tools behind approval flow and spend limits.
 
 ## Build, Test, and Development Commands
 
@@ -38,12 +37,12 @@ tools behind approval flow and spend limits.
 npm install                 # install Node dependencies
 npm test                    # run the complete test suite
 npm run typecheck           # type-check root and feature projects
-npm run test:megatron      # run public and shielded wallet tests
+npm run test:wallet      # run public and shielded wallet tests
 npm run test:cybertron       # run Cybertron sandbox tests
 npm run test:optimus        # run Optimus guard tests (fetch mocked, no API key needed)
-npm run test:arcee          # run PII guard tests (rules mode, no model needed)
-npm run test:jazz           # run notification tests
-npm run test:prowl          # run transaction-mode tests
+npm run test:pii          # run PII guard tests (rules mode, no model needed)
+npm run test:notifications           # run notification tests
+npm run test:transaction-mode          # run transaction-mode tests
 make demo                   # start the local Anvil wallet demo and Pi
 make demo-stop              # stop its Anvil process
 ```

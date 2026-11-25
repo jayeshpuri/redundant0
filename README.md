@@ -3,13 +3,13 @@
 One Pi plugin bundling:
 
 - `contactbook/` — contact book and permission prompts
-- `jazz/` — native notifications
+- `notifications/` — native notifications
 - `optimus/` — agent guardrail backed by Jev (OpenRouter Decisions API)
-- `arcee/` — native TypeScript/ONNX PII guard
+- `pii/` — native TypeScript/ONNX PII guard
 - `cybertron/` — filesystem and network sandbox (Cybertron)
 - `index.ts` — the single plugin entry point
 
-`megatron/` is the MCP server and shielded signer. `megatron/src/mcp` holds the public EVM wallet and MCP tools; `megatron/src/shielded` holds the Railgun signer. It includes
+`wallet/` is the MCP server and shielded signer. `wallet/src/mcp` holds the public EVM wallet and MCP tools; `wallet/src/shielded` holds the Railgun signer. It includes
 a common network/token catalog (Sepolia, Ethereum, Base, Arbitrum, Optimism,
 Polygon, BSC; WETH, USDC, USDT, DAI, WBTC, LINK, WBNB).
 
@@ -25,7 +25,7 @@ re0/
     src/index.ts
     test/contactbook.test.ts
     versions/            # older contact-book revisions
-  jazz/
+  notifications/
     src/index.ts
     test/notifications.test.ts
   optimus/
@@ -36,7 +36,7 @@ re0/
     src/state.ts          # session taint flag, conversation buffer, decision log
     test/optimus.test.ts
     README.md
-  arcee/
+  pii/
     src/index.ts
     src/config.ts
     src/state.ts
@@ -54,7 +54,7 @@ re0/
     test/pii-guard-onnx.ts
     test/onnx-engine.test.ts
     scripts/fetch-model.mjs
-  megatron/
+  wallet/
     src/mcp/          public EVM wallet, MCP tools, Pi approval bridge
     src/shielded/     Railgun signer, policy, Tor transport
     src/cli/          human pi-wallet CLI (same signer core)
@@ -106,7 +106,7 @@ npm run fetch:pii-model
 The default model is
 [`knowledgator/gliner-pii-base-v1.0`](https://huggingface.co/knowledgator/gliner-pii-base-v1.0)
 (Apache-2.0, DeBERTa-v3-small). The downloader uses its `quint8` ONNX export
-(~188 MB) and stores it as `arcee/models/gliner-pii-base-v1.0/onnx/model.onnx`.
+(~188 MB) and stores it as `pii/models/gliner-pii-base-v1.0/onnx/model.onnx`.
 It is gitignored. Set `PI_PII_MODEL_DIR` to use a different directory.
 
 The label groups and thresholds mirror the Python pipeline:
@@ -148,7 +148,7 @@ non-wallet tool, a variable) blocks the whole script.
   results are withheld rather than released unsanitized.
 - Timeouts and aborts never trigger fallback; they return the request error.
 
-See [`arcee/COMPARISON.md`](./arcee/COMPARISON.md) for the field-by-field
+See [`pii/COMPARISON.md`](./pii/COMPARISON.md) for the field-by-field
 comparison with the Python reference pipeline.
 
 ## Run
@@ -165,7 +165,7 @@ pi install "$PWD"
 
 The sandbox is documented separately in [`cybertron/README.md`](./cybertron/README.md).
 The normal EVM wallet MCP server is documented in
-[`megatron/README.md`](./megatron/README.md). Create its signed policy once:
+[`wallet/README.md`](./wallet/README.md). Create its signed policy once:
 
 ```bash
 npm run wallet:mcp:init
@@ -179,12 +179,20 @@ edited `~/.pi/wallet/policy.json` after a permission prompt.
 For a disposable Anvil + MockUSDC + policy + project MCP setup:
 
 ```bash
-make demo       # full setup, then start Pi with the demo contact book
-make demo-stop  # stop the Anvil process
+make demo          # public wallet only, then start Pi with the demo contact book
+make demo-private  # shielded signer over live Tor; fails closed if Tor is down
+make demo-stop     # stop the Anvil process
 ```
 
 The advanced devnet commands are available directly:
-`python3 megatron/scripts/devnet.py {status|reset|logs|token|accounts}`.
+`python3 wallet/scripts/devnet.py {status|reset|logs|token|accounts}`.
+
+`make demo` is the public demo: it sets `WALLET_SIGNER_ENABLED=0`, so shielded
+tools are unavailable and no privacy claim is made. It requires the approval
+modal for every payment (`autoApproveBelowWei: "0"`) and demo sessions expire
+two hours after they are created. `make demo-private` runs the shielded Railgun
+demo; it starts Tor first and refuses to launch when Tor cannot be confirmed, so
+there is no direct-RPC fallback.
 
 `make demo` uses Anvil account #0 as the wallet and deployer, writes a
 disposable wallet to `.demo/wallet`, creates a demo contact book (Alice, Bob,
@@ -195,7 +203,7 @@ generated `.demo/env.sh`. That env points the Pi host, `/policy`, the contact
 book, and the wallet MCP server at the demo files, so nothing falls back to
 `~/.pi/wallet`. To start Pi manually: `source .demo/env.sh && pi -e index.ts`.
 Restart Pi after `make demo` if an older session is still open. The Anvil addresses and keys are in `.demo/accounts.json`;
-`python3 megatron/scripts/devnet.py accounts` prints them. They are public
+`python3 wallet/scripts/devnet.py accounts` prints them. They are public
 test keys and must never be used on a real network.
 
 The generated `.demo/` and `.pi/mcp.json` are gitignored. If Anvil is already
@@ -219,12 +227,12 @@ maps each surface to its implementation.
 
 ```bash
 npm test                  # all feature tests
-npm run test:arcee        # guard integration (rules/fake mode)
-npm run test:arcee-onnx   # ONNX engine + guard integration
+npm run test:pii          # guard integration (rules/fake mode)
+npm run test:pii-onnx     # ONNX engine + guard integration
 npm run test:contactbook
-npm run test:jazz
-npm run test:megatron
+npm run test:notifications
 npm run test:cybertron
+npm run test:wallet
 npm run test:optimus
 npm run typecheck         # PII + wallet MCP + sandbox
 ```

@@ -8,9 +8,9 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readFileSync } from "node:fs";
 
 import { requestPermission } from "./contactbook/src/index.ts";
-import { loadConfig } from "./megatron/src/mcp/config.ts";
-import { loadPolicy, PolicyError, savePolicy } from "./megatron/src/mcp/policy.ts";
-import { PolicySchema } from "./megatron/src/mcp/policy.schema.ts";
+import { loadConfig } from "./wallet/src/mcp/config.ts";
+import { loadPolicy, PolicyError, savePolicy } from "./wallet/src/mcp/policy.ts";
+import { PolicySchema } from "./wallet/src/mcp/policy.schema.ts";
 
 export default function policyCommand(pi: ExtensionAPI): void {
   pi.registerCommand("policy", {

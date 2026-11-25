@@ -1,0 +1,228 @@
+"""Shared devnet constants, filesystem helpers, policy signing, and process IO."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+DEFAULT_STATE_DIR = ROOT / ".demo"
+PROJECT_MCP = ROOT / ".pi" / "mcp.json"
+
+ANVIL_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+ANVIL_KEY_1 = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
+ANVIL_KEY_2 = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"
+ANVIL_KEY_3 = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6"
+ANVIL_KEY_4 = "0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a"
+ANVIL_ACCOUNT_0 = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+ANVIL_ACCOUNT_1 = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+ANVIL_ACCOUNT_2 = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+ANVIL_ACCOUNT_3 = "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
+ANVIL_ACCOUNT_4 = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65"
+DECIMALS = 6
+TOKEN_SYMBOL = "USDC"
+TOKEN_DEPLOY_AMOUNT = "1000000"
+
+
+class DemoError(RuntimeError):
+    pass
+
+
+def log(message: str) -> None:
+    print(message, flush=True)
+
+
+def warn(message: str) -> None:
+    print(f"warning: {message}", file=sys.stderr, flush=True)
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def state_dir() -> Path:
+    return Path(os.environ.get("DEMO_DIR", str(DEFAULT_STATE_DIR))).resolve()
+
+
+def port() -> int:
+    return int(os.environ.get("DEMO_PORT", "8545"))
+
+
+def chain_id() -> int:
+    return int(os.environ.get("DEMO_CHAIN_ID", "31337"))
+
+
+def rpc_url() -> str:
+    return f"http://127.0.0.1:{port()}"
+
+
+def paths() -> dict[str, Path]:
+    base = state_dir()
+    wallet = base / "wallet"
+    return {
+        "base": base,
+        "wallet": wallet,
+        "key": wallet / "key",
+        "policy": wallet / "policy.json",
+        "policy_key": wallet / "policy.key",
+        "ledger": wallet / "ledger.jsonl",
+        "audit": wallet / "audit.jsonl",
+        "networks": wallet / "networks.json",
+        "contacts": base / "contacts.json",
+        "accounts": base / "accounts.json",
+        "state": base / "state.json",
+        "anvil_log": base / "anvil.log",
+        "mcp": base / "mcp.json",
+        "env": base / "env.sh",
+        "solidity": base / "MockUSDC.sol",
+    }
+
+
+def ensure_dir(path: Path, mode: int = 0o700) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+def atomic_write(path: Path, text: str, mode: int = 0o600) -> None:
+    ensure_dir(path.parent)
+    temp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    temp.write_text(text, encoding="utf-8")
+    os.chmod(temp, mode)
+    temp.replace(path)
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+def parse_ether(value: str) -> int:
+    return int(Decimal(value) * Decimal(10**18))
+
+
+def canonical_json(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def policy_hash(policy: dict) -> str:
+    return hashlib.sha256(canonical_json(policy).encode("utf-8")).hexdigest()
+
+
+def sign_policy(policy: dict, key_hex: str) -> str:
+    return hmac.new(
+        bytes.fromhex(key_hex),
+        canonical_json(policy).encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def read_policy_key(path: Path) -> str:
+    if path.exists():
+        value = path.read_text(encoding="utf-8").strip()
+        if re.fullmatch(r"[0-9a-fA-F]{64}", value):
+            return value.lower()
+        backup(path, "invalid-policy-key")
+    key = secrets.token_hex(32)
+    atomic_write(path, f"{key}\n", 0o600)
+    return key
+
+
+def backup(path: Path, reason: str) -> Path | None:
+    if not path.exists():
+        return None
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    target = path.with_name(f"{path.name}.{reason}.{stamp}.bak")
+    counter = 1
+    while target.exists():
+        target = path.with_name(f"{path.name}.{reason}.{stamp}-{counter}.bak")
+        counter += 1
+    shutil.move(str(path), str(target))
+    warn(f"backed up {path} to {target}")
+    return target
+
+
+def rotate_chain_logs(p: dict[str, Path]) -> None:
+    for key in ("ledger", "audit"):
+        path = p[key]
+        if path.exists() and path.stat().st_size > 0:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            target = path.with_name(f"{path.name}.{stamp}.bak")
+            counter = 1
+            while target.exists():
+                target = path.with_name(f"{path.name}.{stamp}-{counter}.bak")
+                counter += 1
+            shutil.move(str(path), str(target))
+            log(f"rotated {key} for a fresh chain: {target.name}")
+
+
+def run(
+    args: list[str],
+    *,
+    cwd: Path | None = None,
+    timeout: int = 120,
+    check: bool = True,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    try:
+        result = subprocess.run(
+            args,
+            cwd=str(cwd) if cwd else None,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+            check=False,
+        )
+    except FileNotFoundError as error:
+        raise DemoError(f"missing executable: {args[0]}") from error
+    except subprocess.TimeoutExpired as error:
+        raise DemoError(f"timed out after {timeout}s: {' '.join(args)}") from error
+    if check and result.returncode != 0:
+        detail = (result.stdout or "") + (result.stderr or "")
+        raise DemoError(f"command failed ({result.returncode}): {' '.join(args)}\n{detail.strip()}")
+    return result
+
+
+def require_tools() -> None:
+    missing = [name for name in ("anvil", "forge", "cast", "node") if not shutil.which(name)]
+    if missing:
+        raise DemoError(
+            "missing required tools: "
+            + ", ".join(missing)
+            + "\nInstall Foundry (anvil, forge, cast) and Node 22+."
+        )
+    node = run(["node", "--version"]).stdout.strip()
+    match = re.match(r"v(\d+)", node)
+    if not match or int(match.group(1)) < 22:
+        raise DemoError(f"Node 22+ is required; found {node}")
+    if not (ROOT / "node_modules" / "@modelcontextprotocol" / "sdk").exists():
+        raise DemoError("node_modules is missing; run npm install in pi-integration")
+    if not (ROOT / "wallet" / "src" / "mcp" / "server.ts").exists():
+        raise DemoError("wallet/src/mcp/server.ts is missing")
+
+
+def read_state(p: dict[str, Path]) -> dict | None:
+    if not p["state"].exists():
+        return None
+    try:
+        value = json.loads(p["state"].read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else None
+    except (OSError, json.JSONDecodeError):
+        backup(p["state"], "invalid-state")
+        return None
+
+
+def write_state(p: dict[str, Path], state: dict) -> None:
+    atomic_write(p["state"], f"{json.dumps(state, indent=2)}\n", 0o600)

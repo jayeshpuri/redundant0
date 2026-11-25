@@ -7,11 +7,11 @@ code, or when changing one.
 
 `index.ts` loads the extensions in this order:
 
-1. `arcee/src/index.ts` — restores placeholders before the sandbox inspects args
+1. `pii/src/index.ts` — restores placeholders before the sandbox inspects args
 2. `cybertron/index.ts` — replaces bash and registers sandbox tools
 3. `contactbook/src/index.ts` — permission prompts and contact commands
-4. `megatron/approval-bridge.ts` — exposes the wallet approval prompt to the MCP server
-5. `jazz/src/index.ts` — desktop notifications
+4. `wallet/approval-bridge.ts` — exposes the wallet approval prompt to the MCP server
+5. `notifications/src/index.ts` — desktop notifications
 6. `policy-command.ts` — `/policy`
 
 ## Where each surface is defined
@@ -22,15 +22,15 @@ code, or when changing one.
 | Sandboxed `bash`, `sandbox_status` | `cybertron/src/tools.ts` |
 | `sandbox_request_access` | `cybertron/src/tools.ts` (`registerAccessTool`) |
 | Sandbox slash commands (`/sandbox`, `/sandbox-enable`, `/sandbox-disable`, `/sandbox-allow`), shortcut `Alt+S`, flag `--no-sandbox` | `cybertron/src/commands.ts`, `cybertron/src/tools.ts` |
-| Public wallet MCP tools | `megatron/src/mcp/server.ts` |
-| Shielded MCP tools | `megatron/src/mcp/shielded-tools.ts` |
-| `prepare_payment` / `prepare_transfer` handling | `megatron/src/mcp/server.ts`, `megatron/src/mcp/draft.ts`, `megatron/src/mcp/payment.ts` |
-| Policy schema and evaluation | `megatron/src/mcp/policy.schema.ts`, `megatron/src/mcp/policy.ts` |
-| Contacts resolution and masking | `megatron/src/mcp/contacts.ts` |
-| Approval bridge and rate limits | `megatron/approval-bridge.ts`, `megatron/src/mcp/approval.ts` |
-| PII guard and slash commands (`/pii-status`, `/pii-clear`), placeholder release | `arcee/src/index.ts`, `arcee/src/engine/` |
+| Public wallet MCP tools | `wallet/src/mcp/server.ts` |
+| Shielded MCP tools | `wallet/src/mcp/shielded-tools.ts` |
+| `prepare_payment` / `prepare_transfer` handling | `wallet/src/mcp/server.ts`, `wallet/src/mcp/draft.ts`, `wallet/src/mcp/payment.ts` |
+| Policy schema and evaluation | `wallet/src/mcp/policy.schema.ts`, `wallet/src/mcp/policy.ts` |
+| Contacts resolution and masking | `wallet/src/mcp/contacts.ts` |
+| Approval bridge and rate limits | `wallet/approval-bridge.ts`, `wallet/src/mcp/approval.ts` |
+| PII guard and slash commands (`/pii-status`, `/pii-clear`), placeholder release | `pii/src/index.ts`, `pii/src/engine/` |
 | Contact book commands (`/contactbook`, `/contact-add`, `/contact-edit`, `/contact-verify`), `/permission-test`, permission UI | `contactbook/src/index.ts` |
-| Notification command (`/notify-test`) | `jazz/src/index.ts` |
+| Notification command (`/notify-test`) | `notifications/src/index.ts` |
 | Policy command (`/policy`, `/policy sign`) | `policy-command.ts` |
 
 ## MCP server registration
@@ -46,8 +46,8 @@ Default MCP exposure is `codemode`. For this server the model reaches tools as
 the server is configured as `deferred`. Set `exposure` in `.pi/mcp.json` or a
 user-level MCP config to change it for a session.
 
-`SLACK_READONLY_TOOLS` and `CODEMODE_PII_TOOLS` in `arcee/src/config.ts` decide
-which Slack MCP calls may receive restored placeholders; `arcee/src/codemode.ts`
+`SLACK_READONLY_TOOLS` and `CODEMODE_PII_TOOLS` in `pii/src/config.ts` decide
+which Slack MCP calls may receive restored placeholders; `pii/src/codemode.ts`
 enforces it for codemode scripts.
 
 ## Relevant environment variables
@@ -83,7 +83,7 @@ enforces it for codemode scripts.
 ```bash
 npm test                  # all feature tests
 npm run test:cybertron
-npm run test:megatron
+npm run test:wallet
 npm run test:pii
 npm run typecheck
 npm run check:legacy-prefix

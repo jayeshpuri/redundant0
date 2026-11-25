@@ -18,12 +18,12 @@ tool name or signature does not match, check the source map in
 
 The harness bundles six integrated subsystems loaded via `index.ts`:
 
-1. **PII Guard (`arcee/`)**: Sanitizes prompt inputs, tool arguments, and tool results using ONNX GLiNER / deterministic regex rules. Replaces private data (names, crypto addresses, IBAN, cards, SSN, emails) with placeholders (e.g. `[PERSON_1]`). Restores them *only* into trusted wallet MCP tool calls and read-only Slack tool calls inside `codemode`; blocks generic unvetted payment tools and Slack write tools.
+1. **PII Guard (`pii/`)**: Sanitizes prompt inputs, tool arguments, and tool results using ONNX GLiNER / deterministic regex rules. Replaces private data (names, crypto addresses, IBAN, cards, SSN, emails) with placeholders (e.g. `[PERSON_1]`). Restores them *only* into trusted wallet MCP tool calls and read-only Slack tool calls inside `codemode`; blocks generic unvetted payment tools and Slack write tools.
 2. **Execution Sandbox (`cybertron/`)**: Replaces the default `bash` tool with `@carderne/sandbox-runtime`. Restricts filesystem reads/writes to project boundaries, forbids access to secret paths (`.ssh`, `.env`, keys), blocks untrusted network calls, and surfaces dynamic access request tools.
 3. **Contact Book & Modal Permissions (`contactbook/`)**: Maintains user contacts, manages verification states (`user_confirmed` vs `unverified`), provides UI pickers, and displays audible modal confirmation dialogs for permission requests.
-4. **Wallet Approval Bridge (`megatron/approval-bridge.ts`)**: Runs an in-process, authenticated local HTTP bridge between the decoupled MCP server process and Pi's interactive terminal UI so payments trigger TUI modal confirmations.
+4. **Wallet Approval Bridge (`wallet/approval-bridge.ts`)**: Runs an in-process, authenticated local HTTP bridge between the decoupled MCP server process and Pi's interactive terminal UI so payments trigger TUI modal confirmations.
 5. **Native Notifications (`jazz/`)**: Delivers OS-level desktop alerts via `node-notifier` for approvals and transaction results.
-6. **Wallet Engine (`megatron/`)**: Houses both a public EVM wallet MCP server (balances, tokens, network switching, policy verification, contact listing, payment drafting) and a shielded Railgun signer using zero-knowledge proofs over Tor.
+6. **Wallet Engine (`wallet/`)**: Houses both a public EVM wallet MCP server (balances, tokens, network switching, policy verification, contact listing, payment drafting) and a shielded Railgun signer using zero-knowledge proofs over Tor.
 
 ## Route a task to the right tool
 
@@ -71,7 +71,7 @@ and changes exposure for the session.
 
 ## pi-wallet MCP tools
 
-The server is `megatron/src/mcp/server.ts` (plus `shielded-tools.ts`). The tool
+The server is `wallet/src/mcp/server.ts` (plus `shielded-tools.ts`). The tool
 identifier is `mcp__pi-wallet__<name>`, and codemode sees it as
 `tools.mcp__pi_wallet__<name>`.
 
@@ -153,14 +153,14 @@ The sandbox extension registers these model-facing tools:
 - `Alt+S` keyboard shortcut: Quick toggle to enable/disable sandbox.
 - `--no-sandbox` startup flag: Launch Pi completely bypassing the sandbox runtime.
 
-### PII Guard & Privacy (`arcee/src/index.ts`)
+### PII Guard & Privacy (`pii/src/index.ts`)
 
 | Command | Syntax | What It Does & What to Tell the User |
 |---|---|---|
 | `/pii-status` | `/pii-status` | **Inspect PII scanner**: Shows engine status (`ready`, `loading`, `stopped`), active mapping dictionary size (count of active placeholders like `[PERSON_1]`), scan mode (`GLiNER + rules` vs `rules only` vs `degraded regex`), and degradation reasons. |
 | `/pii-clear` | `/pii-clear` | **Clear PII mapping**: Resets and clears the in-memory placeholder mapping dictionary for the session and resets regex scrubbers. Tell the user: *"Run `/pii-clear` if you want to flush cached entity placeholders between unrelated tasks."* |
 
-### Diagnostics & Testing (`contactbook/src/index.ts`, `jazz/src/index.ts`)
+### Diagnostics & Testing (`contactbook/src/index.ts`, `notifications/src/index.ts`)
 
 | Command | Syntax | What It Does & What to Tell the User |
 |---|---|---|

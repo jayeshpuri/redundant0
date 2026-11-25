@@ -45,6 +45,7 @@ from .common import (
 )
 from .contracts import ensure_contracts, ensure_delegation, ensure_x402, seed, stop_x402
 from .mcp import ensure_mcp, probe, remove_mcp_entry
+from .ourwallet import ensure_our_wallet, wallet_mode, wallet_paths
 from .policy import ensure_accounts, ensure_contacts, ensure_env_file, ensure_networks, ensure_policy
 
 
@@ -73,7 +74,17 @@ def cmd_start(_args: argparse.Namespace) -> None:
 
     from .common import atomic_write
 
-    atomic_write(p["key"], f"{ANVIL_KEY}\n", 0o600)
+    mode = wallet_mode()
+    if mode == "ours":
+        ours = ensure_our_wallet(p, contracts)
+        wallet_address = ours["address"]
+        state["railgun_address"] = ours["railgunAddress"]
+    else:
+        atomic_write(p["key"], f"{ANVIL_KEY}\n", 0o600)
+        wallet_paths(p)["env"].unlink(missing_ok=True)
+        wallet_address = ANVIL_ACCOUNT_0
+        state.pop("railgun_address", None)
+    state["wallet_mode"] = mode
     ensure_networks(p)
     ensure_contacts(p)
     ensure_accounts(p)
@@ -86,7 +97,7 @@ def cmd_start(_args: argparse.Namespace) -> None:
             "port": port(),
             "chain_id": chain_id(),
             "rpc_url": rpc_url(),
-            "wallet_address": ANVIL_ACCOUNT_0,
+            "wallet_address": wallet_address,
             "token_address": token_address,
             "policy_hash": hash_value,
             "updated_at": now(),
@@ -97,7 +108,11 @@ def cmd_start(_args: argparse.Namespace) -> None:
     log("")
     log("=== local wallet devnet ===")
     log(f"Anvil:   {rpc_url()} (chain {chain_id()})")
-    log(f"Wallet:  {ANVIL_ACCOUNT_0}")
+    if mode == "ours":
+        log(f"Wallet:  {wallet_address} (OUR wallet: encrypted HD keystore, seed in {wallet_paths(p)['recovery']})")
+        log(f"Private: {state['railgun_address'][:24]}... (shielded wallet, devnet simulation: real Anvil moves, no ZK proofs)")
+    else:
+        log(f"Wallet:  {wallet_address} (Anvil test account #0; DEMO_WALLET=anvil)")
     log(f"Token:   MockUSDC {token_address} ({TOKEN_DEPLOY_AMOUNT} USDC)")
     log(f"Swap:    LocalSwap router {contracts['router']} (USDC/WETH pool, ~$2,000/ETH)")
     log(f"Earn:    MockVault {contracts['vault']}")

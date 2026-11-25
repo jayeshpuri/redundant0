@@ -95,7 +95,7 @@ Each tool definition contains explicit cognitive setup (`AGENT THOUGHT PROCESS`)
 | Tool | Arguments | Behavior |
 |---|---|---|
 | `wallet_switch_network` | `chainId?` or `name?` | Switch to a network in `networks.json` that the signed policy allows. Moves no funds; the next payment uses the new network. |
-| `prepare_payment` | `to`, `amount`, `token?` (default ETH), `kind?`, `chainId?`, `sessionId?`, `memo?` | Resolve recipient, build an ETH/ERC-20 payment, evaluate the signed policy, then request local approval or send inside a live session. Poll with `draft_status`. `memo` is audit-only and never enters calldata. |
+| `prepare_payment` | `to`, `amount`, `token?` (default ETH), `kind?`, `chainId?`, `sessionId?`, `memo?` | Resolve recipient, build an ETH/ERC-20 payment, evaluate the signed policy, then request local approval or send inside a live session. Waits for the user's decision by default and returns the final status (`waitForFinal: false` returns at once; then poll `draft_status`). `memo` is audit-only and never enters calldata. |
 | `prepare_transfer` | `amount`, `recipient`, `chainId?` | Legacy ETH-only alias for `prepare_payment`. Rejects a `chainId` that differs from the active network. Prefer `prepare_payment`. |
 
 ### Shielded signer (only when `WALLET_SIGNER_ENABLED` is set)
@@ -107,7 +107,10 @@ Each tool definition contains explicit cognitive setup (`AGENT THOUGHT PROCESS`)
 | `shield` | `token`, `amount`, `recipient?`, `chainId?` | Public `0x` → shielded Railgun pool. `token: "ETH"` wraps native ETH. Always opens the local human confirmation window. |
 | `private_transfer` | `token`, `amount`, `recipient?`, `chainId?` | Shielded `0zk` → `0zk`/ENS/contact. While the broadcaster is off (default), it is self-signed, linked to the public `0x`, and always asks. |
 | `unshield` | `token`, `amount`, `recipient?`, `chainId?` | Shielded pool → public `0x`. `token: "ETH"` pays native ETH. Always requires approval because the recipient and amount become public. |
+| `private_swap` | `tokenIn`, `tokenOut`, `amount`, `slippagePct?` | Swap inside the shielded pool (unshield → Uniswap V2 → reshield in one transaction). ETH is held as WETH. Always asks. |
 | `private_draft_status` | `id` (24 lowercase hex chars) | `pending_approval` → `generating_proof` (`proofProgress`) → `sending` → `submitted` → `confirmed`; or `failed`/`declined`/`denied`/`expired`. |
+
+In `make demo` the shielded tools run on the devnet backend (`privacy_status.poi.note` says DEVNET SIMULATION): token moves are real on the local chain but there are no ZK proofs; say so if the user asks about privacy.
 
 If `privacy_status.linkability` is set, tell the user before a private
 transfer that the broadcaster is not active and their public address will be
@@ -267,8 +270,11 @@ When a user asks for an action, check whether you (the agent) can call a tool di
   normalized names.
 - **Payment approval.** `prepare_payment` evaluates the signed policy (allowed
   chains, tokens, per-transaction and daily caps, live sessions, contact
-  verification). Approval goes through the Pi modal bridge, rate-limited to
-  one prompt per 3 seconds and five per minute. Never ask for or return keys,
+  verification). Approval goes through the Pi modal bridge: prompts are
+  queued at least 3 seconds apart, five per minute at most. `prepare_payment`,
+  `shield`, `private_transfer`, `unshield`, and `private_swap` wait for the
+  user's decision by default; report the returned `sent`/`confirmed` or
+  `declined` result in the same reply instead of asking whether they approved. Never ask for or return keys,
   passphrases, or approval links.
 - **Policy failure degrades safely.** With an invalid or missing policy,
   `wallet_status` still works, but payments do not. If the PII model is missing,

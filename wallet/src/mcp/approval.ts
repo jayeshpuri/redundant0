@@ -170,10 +170,11 @@ async function requestViaPi(
       signal: AbortSignal.timeout(request.timeoutMs),
     });
     if (!response.ok) {
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
       return {
         allowed: false,
         reason: "window_error",
-        details: `Pi approval bridge returned ${response.status}`,
+        details: `Pi approval bridge returned ${response.status}${body.error ? `: ${body.error}` : ""}`,
       };
     }
     const body = (await response.json()) as { allowed?: unknown; reason?: string };

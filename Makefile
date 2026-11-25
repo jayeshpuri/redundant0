@@ -1,6 +1,9 @@
 PYTHON ?= python3
 PI ?= pi
 NPM ?= npm
+# WALLET=ours (default): this repo's wallet (new seed, encrypted HD keystore,
+# shielded wallet on a simulated local pool). WALLET=anvil: Anvil test key #0.
+WALLET ?= ours
 
 # Re-installs whenever package.json or package-lock.json changes, so a fresh
 # clone (or a dependency bump) never needs a manual `npm install`.
@@ -17,10 +20,10 @@ $(STAMP): package.json $(wildcard package-lock.json)
 	@if [ -f package-lock.json ]; then $(NPM) ci; else $(NPM) install; fi
 	@touch $(STAMP)
 
-# Full local setup: Anvil + MockUSDC + signed policy + contacts + accounts +
-# project MCP config, then start Pi with the generated demo environment.
+# Full local setup: Anvil + contracts + our wallet (funded with test ETH/USDC)
+# + signed policy + contacts + project MCP config, then start Pi.
 demo: deps
-	$(PYTHON) wallet/scripts/devnet/devnet.py start
+	DEMO_WALLET=$(WALLET) $(PYTHON) wallet/scripts/devnet/devnet.py start
 	@set -a; . "$(CURDIR)/.demo/env.sh"; set +a; \
 		command -v $(PI) >/dev/null 2>&1 || { \
 			echo "error: '$(PI)' was not found on PATH."; \

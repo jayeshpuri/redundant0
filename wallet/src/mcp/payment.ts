@@ -295,7 +295,9 @@ export async function handlePreparePayment(args: {
     draft.reasons = ["internal_error"];
     safeAudit({ ...auditBase(draft.id), event: "failure", error: draft.message });
   });
-  if (args.waitForFinal) await approvalTask;
+  // Default: keep the call open through the user's decision so the agent can
+  // report sent/declined in the same reply instead of asking whether they approved.
+  if (args.waitForFinal !== false) await approvalTask;
   else void approvalTask;
   return reply(serializeDraft(draft));
 }

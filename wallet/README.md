@@ -129,7 +129,8 @@ MetaMask Delegation Framework permissions. See
 | `WALLET_SIGNER_TOR_SOCKS` | `127.0.0.1:9050` | SOCKS5 endpoint |
 | `WALLET_SIGNER_TOR_BREAKGLASS` | unset | developer-only direct RPC; refused in release |
 | `WALLET_SIGNER_RELEASE` | unset | `1` refuses the break-glass |
-| `WALLET_SHIELDED_BACKEND` | real | `mock` for tests only |
+| `WALLET_SHIELDED_BACKEND` | real | `mock` (tests), `devnet` (`make demo`: simulated pool on local Anvil, real token moves, no ZK proofs) |
+| `WALLET_SIGNER_DEVNET_ESCROW_KEY`, `WALLET_SIGNER_DEVNET_CONTRACTS` | set by `make demo` | devnet backend: pool account key (Anvil #5) and `{usdc, weth, router}` |
 | `WALLET_APPROVAL_MODE` | `auto` | `auto` (Pi bridge, then tty) or `tty` |
 | `WALLET_SIGNER_DEMO` | unset | `1` allows the demo passphrase file and test auto-unlock |
 

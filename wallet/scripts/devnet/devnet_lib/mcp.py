@@ -22,6 +22,9 @@ from .common import (
 
 
 def mcp_entry(p: dict[str, Path]) -> dict:
+    from .ourwallet import wallet_env
+
+    extra = wallet_env(p)
     return {
         "command": "node",
         "args": [str(ROOT / "wallet" / "src" / "mcp" / "server.ts")],
@@ -38,9 +41,12 @@ def mcp_entry(p: dict[str, Path]) -> dict:
             "EVM_CHAIN_ID": str(chain_id()),
             "WALLET_APPROVAL_MODE": "auto",
             "WALLET_NOTIFICATIONS": "0",
-            "WALLET_SIGNER_ENABLED": "1",
+            # The shielded wallet works in our-wallet mode (devnet backend);
+            # with an Anvil key there is no Railgun on the local chain.
+            "WALLET_SIGNER_ENABLED": "1" if extra else "0",
             "WALLET_SIGNER_TOR_BREAKGLASS": "1",
             "WALLET_SIGNER_CHAIN_ID": str(chain_id()),
+            **extra,
         },
     }
 

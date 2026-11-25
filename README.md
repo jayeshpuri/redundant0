@@ -147,12 +147,37 @@ edited `~/.pi/wallet/policy.json` after a permission prompt.
 
 ### Local wallet devnet
 
-For a disposable Anvil + MockUSDC + policy + project MCP setup:
+For a disposable local setup that uses **this repo's own wallet**:
 
 ```bash
-make demo       # install deps if needed, full setup, then start Pi
-make demo-stop  # stop Anvil and the x402 demo seller
+make demo               # our wallet (default): new seed, encrypted keystore, private wallet
+make demo WALLET=anvil  # the old mode: Anvil test account #0 signs, no private wallet
+make demo-stop          # stop Anvil and the x402 demo seller
 ```
+
+With the default `WALLET=ours`, the wallet is created by our wallet code on the
+first run and reused afterwards:
+
+- **Public account:** a fresh seed phrase, never an Anvil test key. Account 0 is
+  kept in an encrypted HD keystore (`.demo/wallet/keystore.json`; password in
+  `.demo/wallet/password`). The seed phrase is in
+  `.demo/wallet/RECOVERY-PHRASE.txt` (demo only).
+- **Private (shielded) wallet:** the same seed, so it uses the same 0x address.
+  It runs on the **devnet backend**: Railgun isn't deployed on the local chain,
+  so the privacy pool is simulated by a local pool account (Anvil #5).
+  - Shielding really moves your tokens or ETH into that account.
+  - Unshielding really pays the recipient on-chain.
+  - Private transfers and private swaps update a private ledger; swaps go
+    through the devnet pool.
+  - There are no ZK proofs and no privacy. For real proofs use the Sepolia
+    fork (`wallet/scripts/demo-private.sh`).
+- **Funds:** the address gets 100 test ETH and 10,000 test USDC from Anvil
+  account #0 on every start, if low.
+
+Try, in Pi: "send 20 USDC to Alice", "shield 100 USDC", "privately send 10 USDC
+to Alice Private", "unshield 5 USDC to Bob", "privately swap 20 USDC to WETH",
+"swap 50 USDC to ETH", "deposit 100 USDC into the vault", "buy the weather from
+the x402 demo".
 
 You never need to run `npm install` by hand: `make demo` (and
 `devnet.py start` on its own) runs `npm ci` whenever `node_modules` is missing
@@ -167,9 +192,10 @@ seller, all signed into the demo policy. Try "swap 50 USDC to ETH", "deposit
 The advanced devnet commands are available directly:
 `python3 wallet/scripts/devnet/devnet.py {status|reset|logs|token|accounts}`.
 
-`make demo` uses Anvil account #0 as the wallet and deployer, writes a
-disposable wallet to `.demo/wallet`, creates a demo contact book (Alice and Bob
-confirmed, Carol unverified, Dave mainnet-only), enables USDC in the signed
+`make demo` deploys from Anvil account #0, writes the demo wallet to
+`.demo/wallet` (`.demo/signer` for the private wallet), creates a demo contact
+book (Alice, Bob and Alice Private confirmed, Carol unverified, Dave
+mainnet-only), enables USDC in the signed
 policy, writes `.demo/accounts.json` with the public Anvil private keys, probes
 `wallet_status` plus `wallet_token_catalog`, and then starts Pi with the
 generated `.demo/env.sh`. That env points the Pi host, `/policy`, the contact

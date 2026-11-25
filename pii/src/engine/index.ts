@@ -1,11 +1,11 @@
 /**
- * In-process PII engines: ONNX NER plus deterministic rules, and a rules-only
- * engine for tests and degraded operation.
+ * In-process PII engine: deterministic, model-free rules.
+ *
+ * The ONNX NER backend was removed; redaction is regex/Luhn/checksum based and
+ * loads instantly, so the engine is always available.
  */
 
-import { DEFAULT_MODEL_DIR, MODEL_NAME } from "./config.ts";
 import { anonymizeText, PlaceholderState } from "./anonymize.ts";
-import { detectModel, loadModel, type ModelAssets } from "./model.ts";
 import { detectRules } from "./rules.ts";
 import type {
   AnonymizeResult,
@@ -183,41 +183,6 @@ abstract class BaseEngine implements PiiEngine {
       cacheHits: stats.cacheHits,
       elapsedMs: Date.now() - started,
     };
-  }
-}
-
-export class OnnxPiiEngine extends BaseEngine {
-  private assets: ModelAssets | undefined;
-  private readonly modelDir: string;
-
-  constructor(options: { maxChars?: number; modelDir?: string } = {}) {
-    super(options);
-    this.modelDir = options.modelDir ?? DEFAULT_MODEL_DIR;
-  }
-
-  get status(): EngineStatus {
-    return {
-      ready: this.readyFlag,
-      model: MODEL_NAME,
-      maxChars: this.maxChars,
-    };
-  }
-
-  async load(): Promise<void> {
-    this.assets = await loadModel(this.modelDir);
-    this.readyFlag = true;
-  }
-
-  async detect(text: string): Promise<AnonymizeResult> {
-    if (!this.assets) throw new Error("PII model is not loaded");
-    const modelSpans = await detectModel(text, this.assets);
-    const ruleSpans = detectRules(text);
-    return anonymizeText(text, [...ruleSpans, ...modelSpans], this.state);
-  }
-
-  async dispose(): Promise<void> {
-    this.assets = undefined;
-    await super.dispose();
   }
 }
 

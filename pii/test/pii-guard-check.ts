@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 
-process.env.PI_PII_FAKE = "1";
-
 const { default: guard } = await import("../src/index.ts");
 const { normalizeToolName } = await import("../src/config.ts");
 const { restoreCodemodeMetadata } = await import("../src/codemode.ts");

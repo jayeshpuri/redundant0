@@ -30,7 +30,6 @@ export interface EngineStatus {
   fake?: boolean;
   maxChars?: number;
   error?: string;
-  model?: string;
 }
 
 export interface PiiEngine {

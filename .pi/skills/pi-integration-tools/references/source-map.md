@@ -61,8 +61,6 @@ enforces it for codemode scripts.
 
 | Variable | Purpose |
 |---|---|
-| `PI_PII_ALLOW_RULES_FALLBACK` | `0` fails startup instead of falling back to rules-only PII detection. |
-| `PI_PII_MODEL_DIR` | Alternate GLiNER PII model directory. |
 | `PI_PII_DEBUG_TOOL_NAMES` | `1` logs raw and normalized tool names. |
 | `WALLET_DIR` | Wallet state directory. |
 | `WALLET_POLICY_FILE`, `WALLET_POLICY_KEY_FILE` | Signed policy and its key. |

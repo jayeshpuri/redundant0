@@ -1,6 +1,6 @@
 /**
- * Deterministic recognizers for structured identifiers. These run alongside
- * the ONNX NER model and are intentionally high precision.
+ * Deterministic recognizers for structured identifiers. Redaction is
+ * intentionally high precision and needs no model.
  */
 
 import type { DetectedSpan } from "./types.ts";

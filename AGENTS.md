@@ -13,7 +13,7 @@ OpenRouter's Decisions API; it reuses any OpenRouter credential already
 configured in Pi (or `OPENROUTER_API_KEY`), otherwise prompts to connect one,
 and fails closed until it has a key. `wallet/` contains the public EVM MCP
 server, human CLI, Railgun signer, deployment helpers, documentation, and
-wallet tests. `pii/` is the PII guard (ONNX GLiNER + regex rules, placeholder
+wallet tests. `pii/` is the deterministic rules-based PII guard (placeholder
 restore policy). `notifications/` delivers native desktop notifications.
 `transaction-mode/` gates transaction tools behind approval flow and spend
 limits. `.pi/skills/` documents the tools exposed to Pi. Keep feature logic and

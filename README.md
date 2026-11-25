@@ -5,7 +5,7 @@ One Pi plugin bundling:
 - `contactbook/` — contact book and permission prompts
 - `notifications/` — native notifications
 - `optimus/` — agent guardrail backed by Jev (OpenRouter Decisions API)
-- `pii/` — native TypeScript/ONNX PII guard
+- `pii/` — deterministic TypeScript PII guard
 - `cybertron/` — filesystem and network sandbox (Cybertron)
 - `index.ts` — the single plugin entry point
 
@@ -45,15 +45,10 @@ re0/
     src/runtime.ts
     src/engine/
       index.ts
-      model.ts
       rules.ts
       anonymize.ts
-      config.ts
       types.ts
     test/pii-guard-check.ts
-    test/pii-guard-onnx.ts
-    test/onnx-engine.test.ts
-    scripts/fetch-model.mjs
   wallet/
     src/mcp/          public EVM wallet, MCP tools, Pi approval bridge
     src/shielded/     Railgun signer, policy, Tor transport
@@ -91,31 +86,18 @@ npm run test:optimus
 See [`optimus/README.md`](./optimus/README.md) for the full threshold
 reference and the `/optimus` and `/optimus-reset` commands.
 
-## PII model
+## PII guard
 
-PII detection runs fully in Node with `onnxruntime-node` and
-[`@lmoe/gliner-onnx`](https://www.npmjs.com/package/@lmoe/gliner-onnx). No
-Python sidecar is used at runtime.
+PII detection runs fully in Node with deterministic rules (regex, Luhn, and
+checksum validators). There is no model download, no Python sidecar, and no
+native inference dependency.
 
-Fetch the model once:
+Rules cover emails, phones, credit cards with Luhn, IBAN, SSN, PAN/IFSC, UPI,
+bank accounts, IP/MAC addresses, URLs, and crypto wallets/amounts. Because the
+engine is model-free it loads instantly and reports `PII: ready (rules only)`.
 
-```bash
-npm run fetch:pii-model
-```
-
-The default model is
-[`knowledgator/gliner-pii-base-v1.0`](https://huggingface.co/knowledgator/gliner-pii-base-v1.0)
-(Apache-2.0, DeBERTa-v3-small). The downloader uses its `quint8` ONNX export
-(~188 MB) and stores it as `pii/models/gliner-pii-base-v1.0/onnx/model.onnx`.
-It is gitignored. Set `PI_PII_MODEL_DIR` to use a different directory.
-
-The label groups and thresholds mirror the Python pipeline:
-identity / medical / context / crypto at `0.30`, finance at `0.35`.
-Deterministic rules cover emails, phones, credit cards with Luhn, IBAN,
-SSN, IP/MAC addresses, URLs, and crypto wallets/amounts.
-
-If the model is missing, the guard falls back to rules-only mode. Set
-`PI_PII_ALLOW_RULES_FALLBACK=0` to fail instead.
+The guard is currently disabled in `index.ts`; the `[pii]` audit block computes
+the same rules-only preview so the chat still shows what would be redacted.
 
 ### Tool-name normalization
 
@@ -135,21 +117,12 @@ MCP tool calls (`tools.mcp__pi_wallet__resolve_recipient({ input: "[PERSON_1]" }
 A placeholder anywhere else in the script (`console.log("[PERSON_1]")`, a
 non-wallet tool, a variable) blocks the whole script.
 
-### If ONNX fails
+### If the engine fails
 
-- Missing model files, a missing/incompatible `onnxruntime-node` binding, or
-  session creation failure switches to the rules-only engine. Status shows
-  `PII: ready (rules only)` and a warning explains why.
-- An inference error after a successful load switches to the rules engine,
-  preserves the existing placeholder mapping, and warns once. The current
-  request is retried on the rules engine.
-- With `PI_PII_ALLOW_RULES_FALLBACK=0`, startup fails instead. The guard then
-  becomes `PII: degraded (regex only)`; input uses wallet/ENS regexes and tool
-  results are withheld rather than released unsanitized.
-- Timeouts and aborts never trigger fallback; they return the request error.
-
-See [`pii/COMPARISON.md`](./pii/COMPARISON.md) for the field-by-field
-comparison with the Python reference pipeline.
+- A rules-engine error switches the guard to `PII: degraded (regex only)`;
+  input uses wallet/ENS regexes and tool results are withheld rather than
+  released unsanitized.
+- Timeouts and aborts return the request error.
 
 ## Run
 
@@ -248,8 +221,7 @@ maps each surface to its implementation.
 
 ```bash
 npm test                  # all feature tests
-npm run test:pii          # guard integration (rules/fake mode)
-npm run test:pii-onnx     # ONNX engine + guard integration
+npm run test:pii          # guard integration (rules mode)
 npm run test:contactbook
 npm run test:notifications
 npm run test:cybertron

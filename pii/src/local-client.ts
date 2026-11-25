@@ -5,7 +5,7 @@
  * start / waitReady / request / stop / running / ready / status.
  */
 
-import { RulesPiiEngine, OnnxPiiEngine } from "./engine/index.ts";
+import { RulesPiiEngine } from "./engine/index.ts";
 import type {
   AnonymizeResult,
   PiiEngine,
@@ -21,12 +21,8 @@ class PiiTimeoutError extends Error {
 }
 
 export interface LocalPiiClientOptions {
-  modelDir?: string;
   maxChars?: number;
-  fake?: boolean;
   startTimeoutMs?: number;
-  /** Called once when a loaded ONNX engine fails inference and rules take over. */
-  onFallback?: (message: string) => void;
 }
 
 export class LocalPiiClient {
@@ -55,44 +51,20 @@ export class LocalPiiClient {
   start(): Promise<PiiReady> {
     if (this.runningFlag && this.startPromise) return this.startPromise;
 
-    const fake =
-      this.options.fake === true || process.env.PI_PII_FAKE === "1";
     const started = Date.now();
     this.runningFlag = true;
 
     this.startPromise = (async () => {
-      let engine: PiiEngine;
-      let warning: string | undefined;
-
-      if (fake) {
-        const rules = new RulesPiiEngine({ maxChars: this.options.maxChars });
-        await this.loadWithTimeout(rules);
-        engine = rules;
-      } else {
-        const onnx = new OnnxPiiEngine({
-          maxChars: this.options.maxChars,
-          modelDir: this.options.modelDir,
-        });
-        try {
-          await this.loadWithTimeout(onnx);
-          engine = onnx;
-        } catch (error) {
-          if (process.env.PI_PII_ALLOW_RULES_FALLBACK === "0") throw error;
-          warning = error instanceof Error ? error.message : String(error);
-          const rules = new RulesPiiEngine({ maxChars: this.options.maxChars });
-          await this.loadWithTimeout(rules);
-          engine = rules;
-        }
-      }
+      const engine = new RulesPiiEngine({ maxChars: this.options.maxChars });
+      await this.loadWithTimeout(engine);
 
       this.engine = engine;
       this.readyInfo = {
         ready: true,
         degraded: false,
-        fake: engine instanceof RulesPiiEngine,
+        fake: true,
         initSeconds: (Date.now() - started) / 1000,
         maxChars: this.options.maxChars,
-        error: warning,
       };
       return this.readyInfo;
     })();
@@ -151,24 +123,6 @@ export class LocalPiiClient {
     }
   }
 
-  private async fallbackToRules(error: unknown): Promise<RulesPiiEngine | undefined> {
-    if (process.env.PI_PII_ALLOW_RULES_FALLBACK === "0") return undefined;
-    if (this.engine instanceof RulesPiiEngine) return this.engine;
-
-    const message = error instanceof Error ? error.message : String(error);
-    const rules = new RulesPiiEngine({ maxChars: this.options.maxChars });
-    await rules.load();
-    rules.importMapping(this.engine?.mapping ?? {});
-    this.engine = rules;
-    this.readyInfo = {
-      ...(this.readyInfo ?? { ready: true, degraded: false }),
-      fake: true,
-      error: message,
-    };
-    this.options.onFallback?.(message);
-    return rules;
-  }
-
   async request<T>(
     method: string,
     params: Record<string, unknown>,
@@ -221,14 +175,7 @@ export class LocalPiiClient {
       }
     };
 
-    try {
-      return await runWithLimits(engine);
-    } catch (error) {
-      if (error instanceof PiiTimeoutError || signal?.aborted) throw error;
-      const rules = await this.fallbackToRules(error);
-      if (!rules) throw error;
-      return await runWithLimits(rules);
-    }
+    return runWithLimits(engine);
   }
 
   async stop(): Promise<void> {

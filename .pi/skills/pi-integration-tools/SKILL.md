@@ -18,7 +18,7 @@ tool name or signature does not match, check the source map in
 
 The harness bundles six integrated subsystems loaded via `index.ts`:
 
-1. **PII Guard (`pii/`)**: Sanitizes prompt inputs, tool arguments, and tool results using ONNX GLiNER / deterministic regex rules. Replaces private data (names, crypto addresses, IBAN, cards, SSN, emails) with placeholders (e.g. `[PERSON_1]`). Restores them *only* into trusted wallet MCP tool calls and read-only Slack tool calls inside `codemode`; blocks generic unvetted payment tools and Slack write tools.
+1. **PII Guard (`pii/`)**: Sanitizes prompt inputs, tool arguments, and tool results using deterministic regex/Luhn/checksum rules. Replaces private data (names, crypto addresses, IBAN, cards, SSN, emails) with placeholders (e.g. `[PERSON_1]`). Restores them *only* into trusted wallet MCP tool calls and read-only Slack tool calls inside `codemode`; blocks generic unvetted payment tools and Slack write tools.
 2. **Execution Sandbox (`cybertron/`)**: Replaces the default `bash` tool with `@carderne/sandbox-runtime`. Restricts filesystem reads/writes to project boundaries, forbids access to secret paths (`.ssh`, `.env`, keys), blocks untrusted network calls, and surfaces dynamic access request tools.
 3. **Contact Book & Modal Permissions (`contactbook/`)**: Maintains user contacts, manages verification states (`user_confirmed` vs `unverified`), provides UI pickers, and displays audible modal confirmation dialogs for permission requests.
 4. **Wallet Approval Bridge (`wallet/approval-bridge.ts`)**: Runs an in-process, authenticated local HTTP bridge between the decoupled MCP server process and Pi's interactive terminal UI so payments trigger TUI modal confirmations.
@@ -157,7 +157,7 @@ The sandbox extension registers these model-facing tools:
 
 | Command | Syntax | What It Does & What to Tell the User |
 |---|---|---|
-| `/pii-status` | `/pii-status` | **Inspect PII scanner**: Shows engine status (`ready`, `loading`, `stopped`), active mapping dictionary size (count of active placeholders like `[PERSON_1]`), scan mode (`GLiNER + rules` vs `rules only` vs `degraded regex`), and degradation reasons. |
+| `/pii-status` | `/pii-status` | **Inspect PII scanner**: Shows engine status (`ready`, `starting`, `stopped`), active mapping dictionary size (count of active placeholders like `[PERSON_1]`), scan mode (`rules only` vs `degraded regex`), and degradation reasons. |
 | `/pii-clear` | `/pii-clear` | **Clear PII mapping**: Resets and clears the in-memory placeholder mapping dictionary for the session and resets regex scrubbers. Tell the user: *"Run `/pii-clear` if you want to flush cached entity placeholders between unrelated tasks."* |
 
 ### Diagnostics & Testing (`contactbook/src/index.ts`, `notifications/src/index.ts`)
@@ -221,9 +221,9 @@ When a user asks for an action, check whether you (the agent) can call a tool di
   one prompt per 3 seconds and five per minute. Never ask for or return keys,
   passphrases, or approval links.
 - **Policy failure degrades safely.** With an invalid or missing policy,
-  `wallet_status` still works, but payments do not. If the PII model is missing,
-  the guard falls back to rules; with `PI_PII_ALLOW_RULES_FALLBACK=0`, startup
-  fails instead.
+  `wallet_status` still works, but payments do not. If the PII rules engine
+  fails, the guard degrades to regex-only mode and withholds tool results
+  rather than releasing them unsanitized.
 - **Sandbox denies are hard.** Built-in secret paths cannot be granted even by
   approval. Network access can be allowed per session when bash networking is
   off globally.

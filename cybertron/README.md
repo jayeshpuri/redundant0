@@ -214,7 +214,7 @@ egress. A working SOCKS handshake cannot prove Tor has a usable circuit, so
 each destination connection still needs to succeed through Tor.
 
 To start a temporary Tor client and pass its SOCKS address to the sandbox,
-run `sandbox/scripts/with-tor.sh -- pi` from the repository root (replace `pi`
+run `cybertron/scripts/with-tor.sh -- pi` from the repository root (replace `pi`
 with the command that starts your Pi session). The script waits for Tor to
 bootstrap, exports `SANDBOX_TOR_SOCKS_ENDPOINT`, and stops Tor when the session
 ends. An explicit global `torSocksEndpoint` takes precedence over that variable.
@@ -424,7 +424,7 @@ On a machine with `bubblewrap`, use the automated test, which hides
 
 ```bash
 cd "$REPO_DIR"
-node --test sandbox/test/blocked-runtime.test.ts
+node --test cybertron/test/blocked-runtime.test.ts
 ```
 
 It checks that the dependency prompt is re-offered once on the first blocked

@@ -6,7 +6,7 @@ One Pi plugin bundling:
 - `notifications/` — native notifications
 - `optimus/` — agent guardrail backed by Jev (OpenRouter Decisions API)
 - `pii/` — native TypeScript/ONNX PII guard
-- `sandbox/` — filesystem and network sandbox
+- `cybertron/` — filesystem and network sandbox (Cybertron)
 - `index.ts` — the single plugin entry point
 
 `wallet/` is the MCP server and shielded signer. `wallet/src/mcp` holds the public EVM wallet and MCP tools; `wallet/src/shielded` holds the Railgun signer. It includes
@@ -64,7 +64,7 @@ re0/
     docs/             integration, ADR, residual-risk notes
     examples/         policy/networks/MCP examples
     README.md
-  sandbox/
+  cybertron/
     index.ts
     src/
     test/
@@ -163,7 +163,7 @@ pi -e "$PWD/index.ts"
 pi install "$PWD"
 ```
 
-The sandbox is documented separately in [`sandbox/README.md`](./sandbox/README.md).
+The sandbox is documented separately in [`cybertron/README.md`](./cybertron/README.md).
 The normal EVM wallet MCP server is documented in
 [`wallet/README.md`](./wallet/README.md). Create its signed policy once:
 
@@ -179,12 +179,20 @@ edited `~/.pi/wallet/policy.json` after a permission prompt.
 For a disposable Anvil + MockUSDC + policy + project MCP setup:
 
 ```bash
-make demo       # full setup, then start Pi with the demo contact book
-make demo-stop  # stop the Anvil process
+make demo          # public wallet only, then start Pi with the demo contact book
+make demo-private  # shielded signer over live Tor; fails closed if Tor is down
+make demo-stop     # stop the Anvil process
 ```
 
 The advanced devnet commands are available directly:
 `python3 wallet/scripts/devnet.py {status|reset|logs|token|accounts}`.
+
+`make demo` is the public demo: it sets `WALLET_SIGNER_ENABLED=0`, so shielded
+tools are unavailable and no privacy claim is made. It requires the approval
+modal for every payment (`autoApproveBelowWei: "0"`) and demo sessions expire
+two hours after they are created. `make demo-private` runs the shielded Railgun
+demo; it starts Tor first and refuses to launch when Tor cannot be confirmed, so
+there is no direct-RPC fallback.
 
 `make demo` uses Anvil account #0 as the wallet and deployer, writes a
 disposable wallet to `.demo/wallet`, creates a demo contact book (Alice, Bob,
@@ -202,23 +210,6 @@ The generated `.demo/` and `.pi/mcp.json` are gitignored. If Anvil is already
 running on the port, the script reuses it; if it starts a fresh chain, it
 rotates `ledger.jsonl`/`audit.jsonl` before deploying. Override the port or
 chain with `DEMO_PORT=... DEMO_CHAIN_ID=... make demo`.
-
-### Slack demo MCP
-
-[`slack-demo/`](./slack-demo/README.md) is a local, read-only stand-in for the
-official Slack MCP. It serves four ETH-payment emails over stdio and exposes
-four tools: `slack_list_emails`, `slack_search_emails`, `slack_read_email`, and
-`slack_summarize_inbox`. Pi registers it as the `slack` server with codemode
-exposure, so the model calls `tools.mcp__slack__<tool>`.
-
-```bash
-npm run test:slack
-```
-
-The probe verifies both Pi's connection report and a direct stdio call to every
-tool. Only the read-only tools are in the PII restore allowlist; Slack write
-tools stay blocked. See [`slack-demo/README.md`](./slack-demo/README.md) for the
-email data and the path to swap in the official OAuth server.
 
 ## Local skill
 
@@ -240,9 +231,8 @@ npm run test:pii          # guard integration (rules/fake mode)
 npm run test:pii-onnx     # ONNX engine + guard integration
 npm run test:contactbook
 npm run test:notifications
+npm run test:cybertron
 npm run test:wallet
-npm run test:sandbox
 npm run test:optimus
-npm run test:slack        # Slack demo MCP connectivity probe
 npm run typecheck         # PII + wallet MCP + sandbox
 ```

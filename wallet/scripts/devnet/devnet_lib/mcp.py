@@ -38,8 +38,9 @@ def mcp_entry(p: dict[str, Path]) -> dict:
             "EVM_CHAIN_ID": str(chain_id()),
             "WALLET_APPROVAL_MODE": "auto",
             "WALLET_NOTIFICATIONS": "0",
-            "WALLET_SIGNER_ENABLED": "1",
-            "WALLET_SIGNER_TOR_BREAKGLASS": "1",
+            # Public demo: shielded tools stay off. `make demo-private` uses the
+            # separate private flow, which enables the signer with live Tor.
+            "WALLET_SIGNER_ENABLED": "0",
             "WALLET_SIGNER_CHAIN_ID": str(chain_id()),
         },
     }

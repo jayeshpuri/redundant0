@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { parseEther, parseUnits } from "ethers";
 
-import { isBuiltinDeniedPath } from "../../../sandbox/src/policy.ts";
+import { isBuiltinDeniedPath } from "../../../cybertron/src/policy.ts";
 import { SECRET_PATTERNS } from "../../src/mcp/audit.ts";
 import { loadContacts, resolveRecipient, type Contact } from "../../src/mcp/contacts.ts";
 import { loadConfig } from "../../src/mcp/config.ts";

@@ -133,10 +133,14 @@ PYEOF
   set -a
   . "$DEMO/env.sh"
   set +a
-  if command -v pi >/dev/null 2>&1; then
-    pi -e "$ROOT/index.ts"
+  PI_BIN="${PI:-pi}"
+  MODEL_FLAG=""
+  if [ -n "${TEST_MODEL:-}" ]; then MODEL_FLAG="--model $TEST_MODEL"; fi
+  if command -v "$PI_BIN" >/dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    "$PI_BIN" ${PI_FLAGS:-} $MODEL_FLAG -e "$ROOT/index.ts"
   else
-    echo "[demo-private] 'pi' not found; run: source $DEMO/env.sh && pi -e $ROOT/index.ts"
+    echo "[demo-private] '$PI_BIN' not found; run: source $DEMO/env.sh && $PI_BIN ${PI_FLAGS:-} $MODEL_FLAG -e $ROOT/index.ts"
   fi
 }
 

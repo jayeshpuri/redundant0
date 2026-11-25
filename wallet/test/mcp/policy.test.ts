@@ -317,6 +317,72 @@ test("above the auto-approve threshold asks for a window", () => {
   assert.ok(decision.reasons.includes("above_auto_approve"));
 });
 
+test("auto-approve scales with token decimals and cannot silently spend USDC", () => {
+  const usdc = session({
+    id: "usdc",
+    actions: ["transfer_erc20"],
+    token: "USDC",
+    capWei: "50000000",
+    perTxCapWei: "25000000",
+  });
+  const pol = policy({ sessions: [usdc] });
+
+  // 25 USDC (25_000_000 base units at 6 decimals) is far below the 1e17 wei
+  // threshold in raw units but must still require a human window.
+  const large = evaluatePolicy(
+    {
+      kind: "transfer_erc20",
+      token: "USDC",
+      amountWei: 25_000_000n,
+      recipient: ADDRESS,
+      sessionId: "usdc",
+    },
+    pol,
+    ctx(),
+  );
+  assert.equal(large.action, "clarify");
+  assert.ok(large.reasons.includes("above_auto_approve"));
+
+  // 0.1 USDC (100_000 base units) is the rebased threshold and auto-approves.
+  const small = evaluatePolicy(
+    {
+      kind: "transfer_erc20",
+      token: "USDC",
+      amountWei: 100_000n,
+      recipient: ADDRESS,
+      sessionId: "usdc",
+    },
+    pol,
+    ctx(),
+  );
+  assert.deepEqual(small, { action: "allow", reasons: [] });
+});
+
+test("a zero auto-approve threshold forces a window for every payment", () => {
+  const usdc = session({
+    id: "usdc",
+    actions: ["transfer_erc20"],
+    token: "USDC",
+    capWei: "50000000",
+    perTxCapWei: "25000000",
+  });
+  const pol = policy({ autoApproveBelowWei: "0", sessions: [usdc] });
+
+  const decision = evaluatePolicy(
+    {
+      kind: "transfer_erc20",
+      token: "USDC",
+      amountWei: 1n,
+      recipient: ADDRESS,
+      sessionId: "usdc",
+    },
+    pol,
+    ctx(),
+  );
+  assert.equal(decision.action, "clarify");
+  assert.ok(decision.reasons.includes("above_auto_approve"));
+});
+
 test("unverified recipients can be allowed only with an explicit policy flag", () => {
   const decision = evaluatePolicy(
     { kind: "transfer_eth", token: "ETH", amountWei: parseEther("0.05"), recipient: ADDRESS, sessionId: "s1" },

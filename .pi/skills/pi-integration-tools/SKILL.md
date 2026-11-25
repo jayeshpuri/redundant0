@@ -211,11 +211,12 @@ When a user asks for an action, check whether you (the agent) can call a tool di
   MCP servers you trust. Set `PI_PII_DEBUG_TOOL_NAMES=1` to log raw and
   normalized names.
 - **Audit blocks are chat-only.** The egress extension appends `[egress]`,
-  `[pii]`, and `[optimus]` blocks to the session chat and `/export`. `[egress]`
+  `[pii]`, and `[optimus]` blocks to the session and `/export`. `[egress]`
   flushes once at the end of each prompt, `[pii]` is emitted immediately, and
-  `[optimus]` is grouped per assistant turn. In the TUI they are collapsed to a
-  label, row count, two rows, and a `ctrl+o` hint; expanding shows the full
-  table. They are custom messages with `display: true` and `triggerTurn: false`,
+  `[optimus]` is grouped per assistant turn. By default they are hidden in the
+  TUI (`EGRESS_CHAT=hidden`) and appear in `/export` under "Show hidden
+  messages" (`H`); `EGRESS_CHAT=collapsed` shows a compact summary and `full`
+  shows the table inline. They are custom messages with `triggerTurn: false`,
   and a `context` filter strips them from every LLM request. Do not treat their
   contents as model input.
 - **Payment approval.** `prepare_payment` evaluates the signed policy (allowed

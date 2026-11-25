@@ -15,6 +15,12 @@
  * - `[optimus]` is grouped per assistant turn (`turn_end`), so a burst of Jev
  *   decisions becomes one table instead of several.
  *
+ * Display (`EGRESS_CHAT`):
+ * - `hidden` (default): `display:false`, so the TUI stays clean. `/export`
+ *   still carries the full block under "Show hidden messages" (`H`).
+ * - `collapsed`: visible summary with a `ctrl+o` expand hint.
+ * - `full`: visible markdown table.
+ *
  * Sources:
  * - Pi provider requests/responses (`before_provider_request` /
  *   `after_provider_response`).
@@ -46,6 +52,14 @@ import type { EgressEvent, OptimusDecisionRow, PiiPair } from "./types.ts";
 
 const AUDIT_TYPES = new Set(["egress", "pii", "optimus"]);
 const MAX_BUFFER = 500;
+
+type ChatMode = "hidden" | "collapsed" | "full";
+
+/** `hidden` (default) keeps the transcript clean; `/export` keeps every row. */
+function chatMode(): ChatMode {
+  const raw = (process.env.EGRESS_CHAT ?? "hidden").trim().toLowerCase();
+  return raw === "collapsed" || raw === "full" ? raw : "hidden";
+}
 
 /** Wallet tools whose recipient/amount become public on-chain. */
 const WALLET_PUBLIC_TOOLS = new Set([
@@ -95,6 +109,7 @@ export function registerEgress(pi: ExtensionAPI): void {
   const egress: EgressEvent[] = [];
   const optimus: OptimusDecisionRow[] = [];
   const tailer = createEgressTailer(process.env.EGRESS_LOG_FILE);
+  const mode = chatMode();
   let lastPrompt = "";
 
   // -------------------------------------------------------------- chat blocks
@@ -106,7 +121,14 @@ export function registerEgress(pi: ExtensionAPI): void {
   ): void => {
     try {
       pi.sendMessage(
-        { customType, content, display: true, details },
+        {
+          customType,
+          content,
+          // display:false keeps the block out of the TUI entirely. `/export`
+          // still contains it under "Show hidden messages" (H).
+          display: mode !== "hidden",
+          details,
+        },
         { triggerTurn: false },
       );
     } catch {
@@ -114,10 +136,11 @@ export function registerEgress(pi: ExtensionAPI): void {
     }
   };
 
-  // Collapsed by default; ctrl+o expands to the full markdown table.
-  pi.registerMessageRenderer<AuditDetails>("egress", createAuditRenderer("egress"));
-  pi.registerMessageRenderer<AuditDetails>("pii", createAuditRenderer("pii"));
-  pi.registerMessageRenderer<AuditDetails>("optimus", createAuditRenderer("optimus"));
+  if (mode === "collapsed") {
+    pi.registerMessageRenderer<AuditDetails>("egress", createAuditRenderer("egress"));
+    pi.registerMessageRenderer<AuditDetails>("pii", createAuditRenderer("pii"));
+    pi.registerMessageRenderer<AuditDetails>("optimus", createAuditRenderer("optimus"));
+  }
 
   /** PII rows are emitted as they happen, one block per event. */
   const emitPii = (row: PiiPair): void => {

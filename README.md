@@ -198,10 +198,13 @@ Three audit blocks can appear in the session chat:
 - `[optimus]` — one table per assistant turn, grouping every Jev decision in
   that turn (stage, subject, outcome, reason).
 
-The blocks are `custom_message` entries with `display: true`, so they appear in
-the TUI and in `/export` (HTML). In the TUI they render collapsed — label,
-row count, the first two rows, and a `ctrl+o` hint; the full table is shown
-after expanding. They are also stripped from every LLM request by a `context` /
+By default the blocks are hidden in the session chat (`EGRESS_CHAT=hidden`):
+they are stored as `display: false` custom messages, so `/export` still contains
+the full description — click **Show hidden messages** or press `H` to reveal
+them. `EGRESS_CHAT=collapsed` shows a compact summary (label, row count, two
+rows, `ctrl+o` to expand); `EGRESS_CHAT=full` shows the whole table inline.
+
+Every block is stripped from LLM requests by a `context` /
 `context_with_system` filter, so the model never sees them. `triggerTurn: false`
 means the agent never reacts to a block.
 

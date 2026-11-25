@@ -16,6 +16,9 @@ import { logDecision } from "../../optimus/src/state.ts";
 const temp = mkdtempSync(join(tmpdir(), "egress-test-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
 
+// Most tests assert the visible path; the hidden-mode test overrides this.
+process.env.EGRESS_CHAT = "collapsed";
+
 type Handler = (event: Record<string, unknown>) => unknown;
 
 function fakePi() {
@@ -202,6 +205,31 @@ test("batching caps a block at 50 rows", () => {
   const block = sent.find((entry) => entry.message.customType === "egress");
   assert.ok(block, "missing egress block");
   assert.match(String(block.message.content), /…10 more/);
+});
+
+test("hidden mode keeps the TUI clean but still writes the blocks", () => {
+  const previous = process.env.EGRESS_CHAT;
+  process.env.EGRESS_CHAT = "hidden";
+  try {
+    const { api, sent, emit } = fakePi();
+    registerEgress(api);
+
+    emit("before_agent_start", {
+      messageType: "user",
+      prompt: "email alice@example.com about the invoice",
+    });
+    emit("before_provider_request", { payload: { model: "m", messages: [] } });
+    emit("agent_end", {});
+
+    assert.ok(sent.length >= 2, "blocks must still be recorded");
+    for (const entry of sent) {
+      assert.equal(entry.message.display, false, "hidden mode must set display:false");
+      assert.ok(String(entry.message.content).length > 0);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.EGRESS_CHAT;
+    else process.env.EGRESS_CHAT = previous;
+  }
 });
 
 test("collapsed blocks show a summary, two rows, and an expand hint", () => {

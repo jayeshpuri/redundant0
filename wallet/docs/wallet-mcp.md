@@ -278,7 +278,10 @@ on-chain `symbol()` / `decimals()` at build time.
   caps; an ERC-20 must be listed with its `chainId` and uses its own
   `maxPerTx` / `maxDaily` in token base units.
 - `autoApproveBelowWei` applies **only** inside a live session. Outside a
-  session every signature needs the window.
+  session every signature needs the window. The value is wei-denominated
+  (18 decimals); for an ERC-20 it is rebased onto the token's `decimals` before
+  comparison, so `0.1` means 0.1 tokens rather than 1e17 base units. The demo
+  policy sets it to `0`, which requires the approval modal for every payment.
 - `sessions[]` entries have `id`, `actions`, required `token`, `chainId`,
   `capWei`, `perTxCapWei`, `startsAt`, `expiresAt`, and optional `revokedAt`.
   `chainId` is required when `chains[]` has more than one chain; with a single

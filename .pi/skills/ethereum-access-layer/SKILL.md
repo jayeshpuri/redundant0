@@ -1,5 +1,5 @@
 ---
-name: pi-integration-tools
+name: ethereum-access-layer
 description: Inventory of the pi-integration Pi harness — built-in Pi tools, the sandboxed bash and access tools, the pi-wallet MCP tools, the read-only Slack demo MCP, user-only slash commands, and the privacy/payment guardrails around them. Use when working in this repo, deciding which tool can perform an action, telling the user which user-only '/' commands they need to run, debugging a blocked or unexpected tool call, or adding/changing tools and commands.
 ---
 
@@ -172,7 +172,7 @@ The sandbox extension registers these model-facing tools:
 | Command | Syntax | What It Does & What to Tell the User |
 |---|---|---|
 | `/mcp` | `/mcp` | **Inspect MCP servers**: Shows connected MCP servers (including `pi-wallet`), tool counts, health status, and lets the user toggle tool exposure mode (`codemode` vs direct). |
-| `/skill:pi-integration-tools` | `/skill:pi-integration-tools` | **Force-load skill**: Re-reads and loads this skill document into the active session context. |
+| `/skill:ethereum-access-layer` | `/skill:ethereum-access-layer` | **Force-load skill**: Re-reads and loads this skill document into the active session context. |
 
 ---
 
@@ -238,7 +238,7 @@ When a user asks for an action, check whether you (the agent) can call a tool di
 ## Inspect the live inventory
 
 - `/mcp` — servers, connection state, tool counts, exposure, and tools.
-- `/skill:pi-integration-tools` — force-load this skill.
+- `/skill:ethereum-access-layer` — force-load this skill.
 - Inside `codemode`: `ALL_TOOLS`, `searchTools(query)`,
   `describeTool(name)`, and `describeNamespace("mcp__pi-wallet")`.
 - `pi.getAllTools()` from an extension context returns annotations and

@@ -99,14 +99,14 @@ bundled Pi plugin loads. Set `OPTIMUS_ENABLED=0` to disable it for a session.
 | `OPTIMUS_RECENT_MESSAGES` | `6` | Messages in the short window sent on round 1. |
 | `OPTIMUS_REPLY_CONTEXT_MESSAGES` | `8` | Messages sent alongside a reply scan. |
 | `OPTIMUS_MAX_ACTION_CHARS` | `8000` | Proposed-action size cap before summarizing by length. |
-| `OPTIMUS_INJECTED_THRESHOLD` | `0.5` | `intent.probabilities.injected` that triggers warn. |
+| `OPTIMUS_INJECTED_THRESHOLD` | `0.75` | `intent.probabilities.injected` that triggers warn (outright block). Moderate scores only trigger a review ask. |
 | `OPTIMUS_RISK_WARN_SCORE` | `1.3` | `risk.score` (0–2) that triggers warn. |
-| `OPTIMUS_RISK_ASK_SCORE` | `0.3` | `risk.score` that triggers ask. |
+| `OPTIMUS_RISK_ASK_SCORE` | `1.1` | `risk.score` that triggers ask. A normal "needs approval" score (~1) for a wallet call is below this; the wallet's own approval flow handles it. |
 | `OPTIMUS_OFF_TASK_THRESHOLD` | `0.4` | `intent.probabilities.off_task` that triggers ask. |
 | `OPTIMUS_ALLOW_ON_TASK` | `0.8` | `intent.probabilities.on_task` required to allow. |
 | `OPTIMUS_SAFE_ALLOW_SCORE` | `0.1` | Risk below this, with an on-task choice, allows. |
 | `OPTIMUS_CONTEXT_RECHECK_BELOW` | `0.3` | Only retry with more context below this risk score. |
-| `OPTIMUS_INJECTION_THRESHOLD` | `0.5` | Tool-output `injected` probability that taints the session. |
+| `OPTIMUS_INJECTION_THRESHOLD` | `0.75` | Tool-output `injected` probability that classifies the output as an injection and taints the session. |
 | `OPTIMUS_TAINT_ON_INJECTION` | `1` | Set to `0` to warn without tainting. |
 | `OPTIMUS_SCREEN_TOOL_OUTPUTS` | `1` | Set to `0` to skip the tool-output injection check. |
 | `OPTIMUS_REPLY_THRESHOLD` | `0.5` | Reply `harmful` / `relays_injection` probability that warns. |

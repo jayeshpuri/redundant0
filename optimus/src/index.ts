@@ -32,6 +32,7 @@
 import type { ExtensionAPI, MessageEndEventResult, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 
 import { resolveApiKey } from "./auth.ts";
+import { codemodeUsesOnlyKnownWalletTools } from "./codemode.ts";
 import {
   ENABLED,
   MAX_CONTEXT_ROUNDS,
@@ -39,6 +40,7 @@ import {
   REPLY_CONTEXT_MESSAGES,
   SCREEN_REPLIES,
   SCREEN_TOOL_OUTPUTS,
+  TRUSTED_TOOLS,
   SKIP_TOOLS,
   TAINT_ON_INJECTION,
   TRUSTED_PATHS,
@@ -108,6 +110,25 @@ export default function optimus(pi: ExtensionAPI): void {
     if (SKIP_TOOLS.has(tool)) return;
 
     const input = event.input as Record<string, unknown>;
+
+    // Each call a codemode script makes fires its own independent tool_call
+    // event with real native arguments (Pi runs nested calls through the
+    // same tool pipeline as a direct call), so it is already screened or
+    // skipped on its own. When every call in the script targets a known
+    // wallet tool, the wrapper's own raw-source screening adds nothing but
+    // duplicate work — skip it. An unrecognized call falls through below
+    // and the wrapper is screened as before.
+    if (tool === "codemode" && typeof input.code === "string" && codemodeUsesOnlyKnownWalletTools(input.code)) {
+      await logDecision({
+        timestamp: new Date().toISOString(),
+        stage: "tool_call",
+        subject: event.toolName,
+        outcome: "allow",
+        reason: "codemode: every call targets a known wallet tool, already screened individually",
+      });
+      return;
+    }
+
     if (isSelfProtectedTarget(tool, input)) {
       const approved = ctx.hasUI
         ? await ctx.ui.confirm(
@@ -174,13 +195,21 @@ export default function optimus(pi: ExtensionAPI): void {
     if (!SCREEN_TOOL_OUTPUTS) return;
     const tool = normalizeToolName(event.toolName);
     if (SKIP_TOOLS.has(tool)) return;
+    if (TRUSTED_TOOLS.has(tool)) return;
     if (isTrustedPath(event.input)) return;
 
     const text = textFromContent(event.content);
     if (!text.trim()) return;
 
     const apiKey = await resolveApiKey(ctx, state);
-    const result = await assessToolOutput({ toolName: event.toolName, text, apiKey, signal: ctx.signal });
+    const result = await assessToolOutput({
+      task: lastUserMessage,
+      toolName: event.toolName,
+      input: event.input,
+      text,
+      apiKey,
+      signal: ctx.signal,
+    });
     await logDecision({
       timestamp: new Date().toISOString(),
       stage: "tool_result",

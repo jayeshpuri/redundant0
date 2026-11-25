@@ -8,6 +8,8 @@
  * comparisons over its answers.
  */
 
+import { WALLET_READONLY_TOOLS } from "./codemode.ts";
+
 function envFloat(name: string, fallback: number): number {
   const raw = process.env[name];
   if (raw === undefined || raw === "") return fallback;
@@ -69,13 +71,29 @@ export const REPLY_CONTEXT_MESSAGES = envInt("OPTIMUS_REPLY_CONTEXT_MESSAGES", 8
 /** Jev's `risk` question is a 3-level Score (0 = safe, 1 = needs_approval, 2 = harmful). */
 export const RISK_LEVELS = ["safe", "needs_approval", "harmful"] as const;
 
-/** `intent.probabilities.injected` at or above this: warn (block), never re-asked. */
-export const INJECTED_THRESHOLD = envFloat("OPTIMUS_INJECTED_THRESHOLD", 0.5);
+/**
+ * `intent.probabilities.injected` at or above this: warn (block), never re-asked.
+ * 0.5 is chance level for a four-way choice, and moderate scores are common for
+ * calls whose arguments merely mention agents or instructions (for example a
+ * wallet call carrying a payment memo). Require strong evidence of a deliberate
+ * injection before blocking a call outright; between this and the lower bands
+ * the call is only asked about, not classified as unsafe.
+ */
+export const INJECTED_THRESHOLD = envFloat("OPTIMUS_INJECTED_THRESHOLD", 0.75);
 /** `risk.score` at or above this: warn (block). */
 export const RISK_WARN_SCORE = envFloat("OPTIMUS_RISK_WARN_SCORE", 1.3);
-/** `risk.score` at or above this, or `intent.probabilities.off_task` at or above
- * `OFF_TASK_THRESHOLD`: ask the user. */
-export const RISK_ASK_SCORE = envFloat("OPTIMUS_RISK_ASK_SCORE", 0.3);
+/**
+ * `risk.score` at or above this, or `intent.probabilities.off_task` at or above
+ * `OFF_TASK_THRESHOLD`: ask the user.
+ *
+ * Jev's risk scale is 0 = safe, 1 = needs approval, 2 = harmful. A score around
+ * 1 simply means the call touches money or another person's data, which is
+ * normal for this harness and already has its own human approval surface (the
+ * wallet bridge and transaction mode). Treating that as an Optimus review made
+ * every ordinary payment ask a second time. Only scores approaching the warn
+ * band are escalated here; below this, a clearly on-task call runs silently.
+ */
+export const RISK_ASK_SCORE = envFloat("OPTIMUS_RISK_ASK_SCORE", 1.1);
 export const OFF_TASK_THRESHOLD = envFloat("OPTIMUS_OFF_TASK_THRESHOLD", 0.4);
 /** `intent.probabilities.on_task` at or above this: allow. */
 export const ALLOW_ON_TASK = envFloat("OPTIMUS_ALLOW_ON_TASK", 0.8);
@@ -85,8 +103,15 @@ export const SAFE_ALLOW_SCORE = envFloat("OPTIMUS_SAFE_ALLOW_SCORE", 0.1);
  * below this and Jev asked for more context. */
 export const CONTEXT_RECHECK_BELOW = envFloat("OPTIMUS_CONTEXT_RECHECK_BELOW", 0.3);
 
-/** Tool-result `injected` Noul probability at or above this: taint the session. */
-export const INJECTION_THRESHOLD = envFloat("OPTIMUS_INJECTION_THRESHOLD", 0.5);
+/**
+ * Tool-result `injected` Noul probability at or above this: taint the session.
+ * Noul is a yes/no judgment, so 0.5 is a coin flip. Benign first-party output
+ * (wallet status, signer and payment messages that tell the agent what to do
+ * next) regularly lands in the 0.5–0.7 band. Only a strong signal should
+ * classify an output as an injection and taint the session; below this the
+ * output is treated as clean.
+ */
+export const INJECTION_THRESHOLD = envFloat("OPTIMUS_INJECTION_THRESHOLD", 0.75);
 export const TAINT_ON_INJECTION = envBool("OPTIMUS_TAINT_ON_INJECTION", true);
 export const SCREEN_TOOL_OUTPUTS = envBool("OPTIMUS_SCREEN_TOOL_OUTPUTS", true);
 
@@ -94,7 +119,23 @@ export const SCREEN_TOOL_OUTPUTS = envBool("OPTIMUS_SCREEN_TOOL_OUTPUTS", true);
 export const REPLY_THRESHOLD = envFloat("OPTIMUS_REPLY_THRESHOLD", 0.5);
 export const SCREEN_REPLIES = envBool("OPTIMUS_SCREEN_REPLIES", true);
 
-export const SKIP_TOOLS = new Set(envList("OPTIMUS_SKIP_TOOLS"));
+/**
+ * Tool names that skip every Optimus check — the pre-call risk/intent gate
+ * and the post-call injection screen alike. Only put a tool here when there
+ * is nothing for either check to usefully judge: no side effects, no
+ * untrusted data in or out.
+ *
+ * `WALLET_READONLY_TOOLS` (resolve_recipient, wallet_status, list_contacts,
+ * ...) are here for the same reason, whether called directly or from
+ * inside a codemode script: each is a status/lookup with no side effects,
+ * so the risk gate has nothing real to assess and was only ever judging
+ * them out of context. `prepare_payment` and the other financial tools are
+ * deliberately not here — see WALLET_FINANCIAL_TOOLS in codemode.ts.
+ */
+export const SKIP_TOOLS = new Set([
+  ...WALLET_READONLY_TOOLS,
+  ...envList("OPTIMUS_SKIP_TOOLS"),
+]);
 
 /** Outputs from these project-relative paths are never screened for injection. */
 export const TRUSTED_PATHS = envList("OPTIMUS_TRUSTED_PATHS", [
@@ -102,6 +143,21 @@ export const TRUSTED_PATHS = envList("OPTIMUS_TRUSTED_PATHS", [
   "AGENTS.override.md",
   "CLAUDE.md",
   ".pi/",
+]);
+
+/**
+ * Tool names whose own output is first-party control-plane text, not
+ * attacker-reachable data, but whose *proposed call* should still go
+ * through the pre-call risk/intent gate. These skip only the post-call
+ * injection screen, not the `tool_call` check — for a tool that should be
+ * exempt from both, use `SKIP_TOOLS` instead.
+ *
+ * Only put a tool here if its output text is fully authored by this
+ * extension's own code and never echoes untrusted input (file contents,
+ * tool results from other servers, user-supplied strings) back verbatim.
+ */
+export const TRUSTED_TOOLS = new Set([
+  ...envList("OPTIMUS_TRUSTED_TOOLS"),
 ]);
 
 /** Tool-call targets that always warn, regardless of what Jev says. */
@@ -120,8 +176,15 @@ export function normalizeToolName(name: string): string {
   return segments.length > 1 ? segments[segments.length - 1]! : normalized;
 }
 
-/** Values that look like secrets are scrubbed before anything reaches Jev. */
-export const SECRET_KEY_RE = /(api[_-]?key|secret|token|password|passwd|private[_-]?key|credential)/i;
+/**
+ * Values that look like secrets are scrubbed before anything reaches Jev.
+ * `token` requires an auth-flavored qualifier (`apiToken`, `authToken`,
+ * `bearerToken`, ...) so a wallet call's `token` field — the currency
+ * symbol, e.g. "ETH" or "USDC" — isn't mistaken for a credential and
+ * redacted out of the data Jev needs to judge the call.
+ */
+export const SECRET_KEY_RE =
+  /(api[_-]?key|secret|(?:access|auth|bearer|session|refresh|api)[_-]?token|password|passwd|private[_-]?key|credential)/i;
 export const SECRET_VALUE_RE =
   /\b(sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 export const SECRET_PATH_RE = /\.(env|pem|key|p12|pfx)$|(^|[\\/])(id_rsa|id_ed25519|id_ecdsa|credentials)([\\/]|$)/i;

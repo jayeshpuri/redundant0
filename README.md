@@ -187,14 +187,16 @@ chain with `DEMO_PORT=... DEMO_CHAIN_ID=... make demo`.
 
 ## Egress, PII, and Jev audit
 
-Every turn can append three audit blocks to the session chat:
+Three audit blocks can appear in the session chat:
 
-- `[egress]` — provider requests/responses, OpenRouter/Jev calls, wallet RPC
-  traffic (including shielded Tor/POI/broadcast rows), and sandbox access
-  requests.
-- `[pii]` — the user-facing prompt next to the rules-only redaction preview,
-  plus what a wallet payment publishes on-chain.
-- `[optimus]` — every Jev decision: stage, subject, outcome, and reason.
+- `[egress]` — one combined block at the end of each prompt: provider
+  requests/responses, OpenRouter/Jev calls, wallet RPC traffic (including
+  shielded Tor/POI/broadcast rows), and sandbox access requests.
+- `[pii]` — emitted immediately when it happens: the user-facing prompt next to
+  the rules-only redaction preview, plus what a wallet payment publishes
+  on-chain.
+- `[optimus]` — emitted immediately for every Jev decision: stage, subject,
+  outcome, and reason.
 
 The blocks are `custom_message` entries with `display: true`, so they appear in
 the TUI and in `/export` (HTML). They are also stripped from every LLM request

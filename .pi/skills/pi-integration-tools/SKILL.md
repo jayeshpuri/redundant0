@@ -211,10 +211,11 @@ When a user asks for an action, check whether you (the agent) can call a tool di
   MCP servers you trust. Set `PI_PII_DEBUG_TOOL_NAMES=1` to log raw and
   normalized names.
 - **Audit blocks are chat-only.** The egress extension appends `[egress]`,
-  `[pii]`, and `[optimus]` blocks to the session chat and `/export`. They are
-  custom messages with `display: true` and `triggerTurn: false`, and a
-  `context` filter strips them from every LLM request. Do not treat their
-  contents as model input.
+  `[pii]`, and `[optimus]` blocks to the session chat and `/export`. `[egress]`
+  flushes once at the end of each prompt; `[pii]` and `[optimus]` are emitted
+  immediately as they happen. They are custom messages with `display: true` and
+  `triggerTurn: false`, and a `context` filter strips them from every LLM
+  request. Do not treat their contents as model input.
 - **Payment approval.** `prepare_payment` evaluates the signed policy (allowed
   chains, tokens, per-transaction and daily caps, live sessions, contact
   verification). Approval goes through the Pi modal bridge, rate-limited to

@@ -7,6 +7,12 @@
  * `context_with_system` handlers strip these three types before every provider
  * call. That filter is the boundary; without it the rows reach the model.
  *
+ * Timing:
+ * - `[egress]` buffers every source (Pi provider, wallet MCP JSONL, sandbox,
+ *   Jev fetch) and flushes one combined block at the end of the prompt
+ *   (`agent_end`), so the table is complete when the turn finishes.
+ * - `[pii]` and `[optimus]` are emitted immediately when the event happens.
+ *
  * Sources:
  * - Pi provider requests/responses (`before_provider_request` /
  *   `after_provider_response`).
@@ -74,10 +80,31 @@ function pushBounded<T>(buffer: T[], row: T): void {
 
 export function registerEgress(pi: ExtensionAPI): void {
   const egress: EgressEvent[] = [];
-  const pii: PiiPair[] = [];
-  const optimus: OptimusDecisionRow[] = [];
   const tailer = createEgressTailer(process.env.EGRESS_LOG_FILE);
   let lastPrompt = "";
+
+  // -------------------------------------------------------------- chat blocks
+
+  const send = (
+    customType: "egress" | "pii" | "optimus",
+    content: string,
+  ): void => {
+    try {
+      pi.sendMessage(
+        { customType, content, display: true },
+        { triggerTurn: false },
+      );
+    } catch {
+      // Best effort: never let an audit block break the turn or shutdown.
+    }
+  };
+
+  /** PII rows are emitted as they happen, one block per event. */
+  const emitPii = (row: PiiPair): void => send("pii", renderPii([row]));
+
+  /** Jev decisions are emitted as they happen, one block per decision. */
+  const emitOptimus = (row: OptimusDecisionRow): void =>
+    send("optimus", renderOptimus([row]));
 
   // ------------------------------------------------------- agent-proof boundary
 
@@ -100,7 +127,7 @@ export function registerEgress(pi: ExtensionAPI): void {
     lastPrompt = event.prompt;
     const preview = redactionPreview(lastPrompt);
     if (preview.count === 0) return;
-    pushBounded(pii, {
+    emitPii({
       ts: new Date().toISOString(),
       surface: "llm prompt (preview)",
       userText: clip(lastPrompt),
@@ -157,7 +184,7 @@ export function registerEgress(pi: ExtensionAPI): void {
     ]
       .filter(Boolean)
       .join(" ");
-    pushBounded(pii, {
+    emitPii({
       ts: new Date().toISOString(),
       surface: `public chain (${tool})`,
       userText: lastPrompt ? clip(lastPrompt) : "[prompt not captured]",
@@ -186,7 +213,7 @@ export function registerEgress(pi: ExtensionAPI): void {
   });
 
   const unsubscribeDecisions = onDecision((entry) => {
-    pushBounded(optimus, {
+    emitOptimus({
       ts: entry.timestamp,
       stage: entry.stage,
       subject: clip(entry.subject),
@@ -195,42 +222,18 @@ export function registerEgress(pi: ExtensionAPI): void {
     });
   });
 
-  // -------------------------------------------------------------------- flushing
+  // ---------------------------------------------------------- end-of-prompt flush
 
-  const send = (
-    customType: "egress" | "pii" | "optimus",
-    content: string,
-  ): void => {
-    try {
-      pi.sendMessage(
-        { customType, content, display: true },
-        { triggerTurn: false },
-      );
-    } catch {
-      // Best effort: never let an audit block break the turn or shutdown.
-    }
-  };
-
-  const flush = (): void => {
+  const flushEgress = (): void => {
     for (const row of tailer.readNew()) pushBounded(egress, row);
-
-    if (egress.length > 0) {
-      const rows = egress.splice(0, egress.length);
-      send("egress", renderEgress(rows));
-    }
-    if (pii.length > 0) {
-      const rows = pii.splice(0, pii.length);
-      send("pii", renderPii(rows));
-    }
-    if (optimus.length > 0) {
-      const rows = optimus.splice(0, optimus.length);
-      send("optimus", renderOptimus(rows));
-    }
+    if (egress.length === 0) return;
+    const rows = egress.splice(0, egress.length);
+    send("egress", renderEgress(rows));
   };
 
-  pi.on("turn_end", () => flush());
+  pi.on("agent_end", () => flushEgress());
   pi.on("session_shutdown", () => {
-    flush();
+    flushEgress();
     unsubscribeDecisions();
     setOptimusEgressSink(undefined);
   });

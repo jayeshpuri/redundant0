@@ -73,7 +73,7 @@ test("the context filter removes egress, pii, and optimus messages only", () => 
   }
 });
 
-test("audit blocks are visible custom messages that never trigger a turn", () => {
+test("PII and Jev are live; egress is one combined block at prompt end", () => {
   const { api, sent, emit } = fakePi();
   registerEgress(api);
 
@@ -85,10 +85,20 @@ test("audit blocks are visible custom messages that never trigger a turn", () =>
     toolName: "mcp__pi-wallet__prepare_payment",
     input: { amount: "20", token: "USDC", recipient: "0x" + "11".repeat(20) },
   });
-  emit("before_provider_request", { payload: { model: "test-model", messages: [] } });
-  emit("turn_end", {});
 
-  assert.ok(sent.length >= 2, `expected egress and pii blocks, got ${sent.length}`);
+  // PII is already visible before the prompt ends.
+  assert.equal(sent.filter((entry) => entry.message.customType === "pii").length, 2);
+  assert.equal(sent.filter((entry) => entry.message.customType === "egress").length, 0);
+
+  emit("before_provider_request", { payload: { model: "test-model", messages: [] } });
+  emit("before_provider_request", { payload: { model: "test-model-2", messages: [] } });
+  emit("agent_end", {});
+
+  const egressBlocks = sent.filter((entry) => entry.message.customType === "egress");
+  assert.equal(egressBlocks.length, 1, "egress must be a single combined block");
+  const egressBody = String(egressBlocks[0]!.message.content);
+  assert.match(egressBody, /test-model/);
+  assert.match(egressBody, /test-model-2/);
 
   for (const entry of sent) {
     assert.equal(entry.message.display, true);
@@ -96,12 +106,13 @@ test("audit blocks are visible custom messages that never trigger a turn", () =>
     assert.match(String(entry.message.customType), /^(egress|pii|optimus)$/);
   }
 
-  const pii = sent.find((entry) => entry.message.customType === "pii");
-  assert.ok(pii, "missing pii block");
-  const body = String(pii.message.content);
-  assert.match(body, /pay alice@example\.com 20 USDC/);
-  assert.match(body, /\[EMAIL_ADDRESS_1\]/);
-  assert.match(body, /public chain \(prepare_payment\)/);
+  const piiBody = sent
+    .filter((entry) => entry.message.customType === "pii")
+    .map((entry) => String(entry.message.content))
+    .join("\n");
+  assert.match(piiBody, /pay alice@example\.com 20 USDC/);
+  assert.match(piiBody, /\[EMAIL_ADDRESS_1\]/);
+  assert.match(piiBody, /public chain \(prepare_payment\)/);
 });
 
 test("the redaction preview never keeps the raw identifier in the redacted column", () => {
@@ -110,8 +121,8 @@ test("the redaction preview never keeps the raw identifier in the redacted colum
   assert.equal(preview.count, 2);
 });
 
-test("Jev decisions are surfaced from the Optimus listener", async () => {
-  const { api, sent, emit } = fakePi();
+test("Jev decisions are surfaced immediately", async () => {
+  const { api, sent } = fakePi();
   registerEgress(api);
 
   await logDecision({
@@ -121,7 +132,6 @@ test("Jev decisions are surfaced from the Optimus listener", async () => {
     outcome: "warn",
     reason: "risk score 0.72 is above the warn threshold",
   });
-  emit("turn_end", {});
 
   const block = sent.find((entry) => entry.message.customType === "optimus");
   assert.ok(block, "missing optimus block");
@@ -148,7 +158,7 @@ test("the Jev fetch emits one egress row on success and one on failure", async (
       { status: 200, headers: { "content-type": "application/json" } },
     );
   await askOptimus({ task: "x" }, question, "test-key");
-  ok.emit("turn_end", {});
+  ok.emit("agent_end", {});
   const success = ok.sent.find((entry) => entry.message.customType === "egress");
   assert.ok(success, "missing success egress block");
   assert.match(String(success.message.content), /openrouter\/jev/);
@@ -157,7 +167,7 @@ test("the Jev fetch emits one egress row on success and one on failure", async (
   registerEgress(bad.api);
   globalThis.fetch = async () => new Response("nope", { status: 500 });
   await assert.rejects(() => askOptimus({ task: "x" }, question, "test-key"));
-  bad.emit("turn_end", {});
+  bad.emit("agent_end", {});
   const failure = bad.sent.find((entry) => entry.message.customType === "egress");
   assert.ok(failure, "missing failure egress block");
   assert.match(String(failure.message.content), /500/);
@@ -170,7 +180,7 @@ test("batching caps a block at 50 rows", () => {
   for (let index = 0; index < 60; index += 1) {
     emit("before_provider_request", { payload: { model: `m${index}`, messages: [] } });
   }
-  emit("turn_end", {});
+  emit("agent_end", {});
 
   const block = sent.find((entry) => entry.message.customType === "egress");
   assert.ok(block, "missing egress block");

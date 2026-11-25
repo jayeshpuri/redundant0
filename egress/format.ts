@@ -43,17 +43,17 @@ export function renderEgress(rows: EgressEvent[]): string {
 }
 
 export function renderPii(rows: PiiPair[]): string {
-  const body = table(
+  return table(
     "PII",
-    ["surface", "user-facing", "redacted / public", "categories"],
+    ["surface", "user-facing", "redacted / public", "engine", "categories"],
     rows.map((row) => [
       row.surface,
       row.userText,
       row.redactedText,
+      row.engine,
       row.count > 0 ? `${row.categories.join(", ")} (${row.count})` : "—",
     ]),
   );
-  return `${body}\n\n_Preview only — the PII guard is not enabled in this build._`;
 }
 
 export function renderOptimus(rows: OptimusDecisionRow[]): string {

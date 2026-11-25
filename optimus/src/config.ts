@@ -94,7 +94,23 @@ export const SCREEN_TOOL_OUTPUTS = envBool("OPTIMUS_SCREEN_TOOL_OUTPUTS", true);
 export const REPLY_THRESHOLD = envFloat("OPTIMUS_REPLY_THRESHOLD", 0.5);
 export const SCREEN_REPLIES = envBool("OPTIMUS_SCREEN_REPLIES", true);
 
-export const SKIP_TOOLS = new Set(envList("OPTIMUS_SKIP_TOOLS"));
+/**
+ * Tool names that skip every Optimus check — the pre-call risk/intent gate
+ * and the post-call injection screen alike. Only put a tool here when there
+ * is nothing for either check to usefully judge: no side effects, no
+ * untrusted data in or out.
+ *
+ * `transaction_bind` is a transaction-mode control-plane call: it records
+ * the user's payment intent and locks the tool loadout, but moves no funds
+ * and makes no network call. Jev's risk question ("does this touch money?")
+ * matches its arguments (recipient/amount/asset) even though the call
+ * itself is inert — `prepare_payment`, not `transaction_bind`, is where
+ * funds actually move and where a risk check has something real to assess.
+ */
+export const SKIP_TOOLS = new Set([
+  "transaction_bind",
+  ...envList("OPTIMUS_SKIP_TOOLS"),
+]);
 
 /** Outputs from these project-relative paths are never screened for injection. */
 export const TRUSTED_PATHS = envList("OPTIMUS_TRUSTED_PATHS", [
@@ -102,6 +118,21 @@ export const TRUSTED_PATHS = envList("OPTIMUS_TRUSTED_PATHS", [
   "AGENTS.override.md",
   "CLAUDE.md",
   ".pi/",
+]);
+
+/**
+ * Tool names whose own output is first-party control-plane text, not
+ * attacker-reachable data, but whose *proposed call* should still go
+ * through the pre-call risk/intent gate. These skip only the post-call
+ * injection screen, not the `tool_call` check — for a tool that should be
+ * exempt from both, use `SKIP_TOOLS` instead.
+ *
+ * Only put a tool here if its output text is fully authored by this
+ * extension's own code and never echoes untrusted input (file contents,
+ * tool results from other servers, user-supplied strings) back verbatim.
+ */
+export const TRUSTED_TOOLS = new Set([
+  ...envList("OPTIMUS_TRUSTED_TOOLS"),
 ]);
 
 /** Tool-call targets that always warn, regardless of what Jev says. */

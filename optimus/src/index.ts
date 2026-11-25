@@ -39,6 +39,7 @@ import {
   REPLY_CONTEXT_MESSAGES,
   SCREEN_REPLIES,
   SCREEN_TOOL_OUTPUTS,
+  TRUSTED_TOOLS,
   SKIP_TOOLS,
   TAINT_ON_INJECTION,
   TRUSTED_PATHS,
@@ -174,13 +175,21 @@ export default function optimus(pi: ExtensionAPI): void {
     if (!SCREEN_TOOL_OUTPUTS) return;
     const tool = normalizeToolName(event.toolName);
     if (SKIP_TOOLS.has(tool)) return;
+    if (TRUSTED_TOOLS.has(tool)) return;
     if (isTrustedPath(event.input)) return;
 
     const text = textFromContent(event.content);
     if (!text.trim()) return;
 
     const apiKey = await resolveApiKey(ctx, state);
-    const result = await assessToolOutput({ toolName: event.toolName, text, apiKey, signal: ctx.signal });
+    const result = await assessToolOutput({
+      task: lastUserMessage,
+      toolName: event.toolName,
+      input: event.input,
+      text,
+      apiKey,
+      signal: ctx.signal,
+    });
     await logDecision({
       timestamp: new Date().toISOString(),
       stage: "tool_result",

@@ -74,13 +74,27 @@ export class MockBackend implements WalletBackend {
     return this.broadcastMode === "broadcaster" && d.action !== "shield" ? BigInt(d.amountBase) / 100n : 0n;
   }
 
+  /** Mock pool price for private swaps: 1 input base unit -> 2 output base units. */
+  swapRate = 2n;
+
   async estimate(d: ResolvedDraft): Promise<Estimate> {
+    const swap = d.swap
+      ? (() => {
+          const expected = BigInt(d.amountBase) * this.swapRate;
+          return {
+            expectedOutBase: expected,
+            minOutBase: (expected * BigInt(10_000 - d.swap.slippageBps)) / 10_000n,
+            path: [d.tokenAddress, d.swap.tokenOutAddress],
+          };
+        })()
+      : undefined;
     return {
       gas: 900_000n,
       feeBase: this.fee(d),
       gasWei: 900_000n,
       maxFeePerGas: 1n,
       maxPriorityFeePerGas: 1n,
+      ...(swap ? { swap } : {}),
     };
   }
 
@@ -98,6 +112,21 @@ export class MockBackend implements WalletBackend {
       native,
       nativeValueWei: native && d.action === "shield" ? BigInt(d.amountBase) : 0n,
       verified: { target: true, token: true, amount: true, recipient: d.action === "unshield" },
+      ...(d.swap
+        ? {
+            contractsTouched: ["railgun", d.tokenAddress.toLowerCase(), d.swap.router.toLowerCase()],
+            swap: {
+              router: d.swap.router.toLowerCase(),
+              path: d.swap.path.map((p) => p.toLowerCase()),
+              amountIn: (BigInt(d.amountBase) * 9975n) / 10_000n,
+              minOut: BigInt(d.swap.minOutBase),
+              recipient: "relay-adapt",
+              approveSpender: d.swap.router.toLowerCase(),
+              approveAmount: (BigInt(d.amountBase) * 9975n) / 10_000n,
+              reshieldTokens: [d.swap.tokenOutAddress.toLowerCase()],
+            },
+          }
+        : {}),
       ...(this.tamper ?? {}),
     };
     return { raw: { mock: true }, effect };

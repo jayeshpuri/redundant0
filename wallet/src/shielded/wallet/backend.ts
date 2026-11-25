@@ -19,6 +19,8 @@ export interface Estimate {
   gasWei: bigint;
   maxFeePerGas: bigint;
   maxPriorityFeePerGas: bigint;
+  /** private_swap: on-chain quote taken by the backend. */
+  swap?: { expectedOutBase: bigint; minOutBase: bigint; path: string[] };
 }
 
 export interface Balance {
@@ -55,6 +57,19 @@ export interface TxEffect {
   /** `value` of the outer transaction in wei. */
   nativeValueWei: bigint;
   verified: { target: boolean; token: boolean; amount: boolean; recipient: boolean };
+  /** private_swap: decoded from the RelayAdapt calls. */
+  swap?: {
+    router: string;
+    path: string[];
+    /** Amount the router call swaps (after the unshield fee). */
+    amountIn: bigint;
+    minOut: bigint;
+    /** Who receives the swap output (must be RelayAdapt so it can reshield). */
+    recipient: string;
+    approveSpender?: string;
+    approveAmount?: bigint;
+    reshieldTokens: string[];
+  };
 }
 
 /** Opaque, ready-to-send transaction plus what the backend says it does. */

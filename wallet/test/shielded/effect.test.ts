@@ -198,3 +198,68 @@ test("two shield requests in one transaction are refused", () => {
   const data = SW.encodeFunctionData("shield", [[shieldRequest(USDC, 1n), shieldRequest(USDC, 2n)]]);
   assert.throws(() => decodeRailgunEffect(tx(CONTRACTS.proxy, data), CONTRACTS, bound({ action: "shield" }), 0n), /one shield request/);
 });
+
+test("testnet lock: the Railgun engine and the signer refuse mainnet chains", async () => {
+  const { RailgunBackend } = await import("../../src/shielded/wallet/railgun.ts");
+  assert.throws(
+    () => new RailgunBackend({ dir: "/nonexistent", chainId: 1, rpcUrls: [], simRpc: "", poiNodes: [], poiMode: "off", broadcastMode: "public_wallet", debug: false }),
+    /not a test network/,
+  );
+  const { Signer } = await import("../../src/shielded/signer.ts");
+  assert.throws(() => new Signer({ chainId: 137 } as never, {} as never, { onLock: undefined } as never, {} as never, {} as never), /not a test network/);
+});
+
+// ---------- private swap (RelayAdapt cross-contract calls) ----------
+
+const ROUTER = "0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3";
+const LEGS = new Interface([
+  "function approve(address spender, uint256 amount)",
+  "function swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline)",
+]);
+
+function swapRelay(opts: { swapTo?: string; approveSpender?: string; reshield?: string; extra?: { to: string; data: string }[]; approveAmount?: bigint } = {}) {
+  const amount = 10_000_000n; // 10 USDC unshielded
+  const swapIn = 9_975_000n; // after the 0.25% unshield fee
+  return RA.encodeFunctionData("relay", [
+    [transaction({ unshield: 1, npk: zeroPadValue(CONTRACTS.relayAdapt, 32), token: USDC, value: amount, adapt: CONTRACTS.relayAdapt })],
+    {
+      random: "0x" + "cd".repeat(31),
+      requireSuccess: true,
+      minGasLimit: 0,
+      calls: [
+        { to: USDC, data: LEGS.encodeFunctionData("approve", [opts.approveSpender ?? ROUTER, opts.approveAmount ?? swapIn]), value: 0 },
+        { to: ROUTER, data: LEGS.encodeFunctionData("swapExactTokensForTokens", [swapIn, 1_000n, [USDC, CONTRACTS.wrappedBase], opts.swapTo ?? CONTRACTS.relayAdapt, 9_999_999_999n]), value: 0 },
+        ...(opts.extra ?? []).map((c) => ({ ...c, value: 0 })),
+        { to: CONTRACTS.relayAdapt, data: RA.encodeFunctionData("shield", [[shieldRequest(opts.reshield ?? CONTRACTS.wrappedBase, 0n)]]), value: 0 },
+      ],
+    },
+  ]);
+}
+
+test("private swap: unshield, approve, router swap to RelayAdapt and reshield are decoded", () => {
+  const e = decodeRailgunEffect(tx(CONTRACTS.relayAdapt, swapRelay()), CONTRACTS, bound({ action: "private_swap" }), 0n);
+  assert.equal(e.action, "private_swap");
+  assert.equal(e.tokenAddress, USDC.toLowerCase());
+  assert.equal(e.amountBase, 10_000_000n);
+  assert.equal(e.swap!.router, ROUTER.toLowerCase());
+  assert.deepEqual(e.swap!.path, [USDC.toLowerCase(), CONTRACTS.wrappedBase.toLowerCase()]);
+  assert.equal(e.swap!.amountIn, 9_975_000n);
+  assert.equal(e.swap!.approveAmount, 9_975_000n);
+  assert.equal(e.swap!.minOut, 1_000n);
+  assert.deepEqual(e.swap!.reshieldTokens, [CONTRACTS.wrappedBase.toLowerCase()]);
+  assert.deepEqual(e.contractsTouched.sort(), ["railgun", ROUTER.toLowerCase(), USDC.toLowerCase()].sort());
+});
+
+test("private swap tampering is visible: output to an attacker, no reshield, extra calls", () => {
+  const stolen = decodeRailgunEffect(tx(CONTRACTS.relayAdapt, swapRelay({ swapTo: MALLORY })), CONTRACTS, bound({ action: "private_swap" }), 0n);
+  assert.ok(stolen.contractsTouched.includes("relay-call:swap-output-not-to-relay-adapt"));
+  const noReshield = decodeRailgunEffect(tx(CONTRACTS.relayAdapt, swapRelay({ reshield: USDC })), CONTRACTS, bound({ action: "private_swap" }), 0n);
+  assert.ok(noReshield.contractsTouched.includes("relay-call:swap-output-not-reshielded"));
+  const extra = decodeRailgunEffect(
+    tx(CONTRACTS.relayAdapt, swapRelay({ extra: [{ to: USDC, data: LEGS.encodeFunctionData("approve", [MALLORY, 1n]) }] })),
+    CONTRACTS, bound({ action: "private_swap" }), 0n,
+  );
+  assert.ok(extra.contractsTouched.includes("relay-call:extra-approve"));
+  const spender = decodeRailgunEffect(tx(CONTRACTS.relayAdapt, swapRelay({ approveSpender: MALLORY })), CONTRACTS, bound({ action: "private_swap" }), 0n);
+  assert.equal(spender.swap!.approveSpender, MALLORY.toLowerCase());
+});

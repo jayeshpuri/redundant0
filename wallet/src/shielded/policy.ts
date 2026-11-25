@@ -17,7 +17,7 @@ export interface Policy {
 
 export const DEFAULT_POLICY: Policy = {
   killSwitch: false,
-  allowedActions: ["private_transfer", "unshield", "shield"],
+  allowedActions: ["private_transfer", "unshield", "shield", "private_swap"],
   allowedTokens: ["USDC", "WETH"],
   perTxMax: { USDC: "100", WETH: "0.1" },
   dailyMax: { USDC: "300", WETH: "0.5" },
@@ -63,7 +63,11 @@ export class PolicyEngine {
     const units = (txt: string | undefined) => toBase(txt ?? "0", d.decimals);
 
     if (p.killSwitch) deny.push("kill_switch");
-    if (!p.allowedActions.includes(d.action)) deny.push("action_not_allowed");
+    // A private swap keeps funds inside the pool, so it follows private_transfer
+    // unless the policy names private_swap explicitly.
+    const actionAllowed =
+      p.allowedActions.includes(d.action) || (d.action === "private_swap" && p.allowedActions.includes("private_transfer"));
+    if (!actionAllowed) deny.push("action_not_allowed");
     if (!p.allowedTokens.includes(bucket)) deny.push("token_not_allowed");
     if (p.perTxMax[bucket] === undefined || amt > units(p.perTxMax[bucket])) deny.push("per_tx_cap");
     const dayCommitted = this.store.committed(bucket, now - 24 * 3600_000);

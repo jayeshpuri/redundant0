@@ -16,6 +16,9 @@ import { approvalBridgeFile } from "./src/bridge.ts";
 import type { ApprovalRequest } from "./src/mcp/approval.ts";
 
 const MAX_BODY = 32_768;
+/** Minimum time between two prompts being shown, so one keypress cannot answer both. */
+const MIN_PROMPT_GAP_MS = 3_000;
+const MAX_PROMPTS_PER_MINUTE = 5;
 
 export default function walletApprovalBridge(pi: ExtensionAPI): void {
   let server: Server | undefined;
@@ -38,18 +41,23 @@ export default function walletApprovalBridge(pi: ExtensionAPI): void {
   const ask = (request: ApprovalRequest): Promise<boolean> => {
     const now = Date.now();
     promptTimes = promptTimes.filter((at) => now - at < 60_000);
-    if (now - lastPromptAt < 3_000 || promptTimes.length >= 5) {
+    if (promptTimes.length >= MAX_PROMPTS_PER_MINUTE) {
       return Promise.reject(new Error("approval rate limit"));
     }
-    lastPromptAt = now;
     promptTimes.push(now);
-    const result = queue.then(() =>
-      requestPermission(uiContext, {
+    // Back-to-back requests (e.g. "send 20 USDC to Alice" then "shield 100 USDC")
+    // wait out the gap instead of being rejected, so a quick click on the first
+    // prompt cannot silently decline the second one.
+    const result = queue.then(async () => {
+      const wait = lastPromptAt + MIN_PROMPT_GAP_MS - Date.now();
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      lastPromptAt = Date.now();
+      return requestPermission(uiContext, {
         title: titleFor(request),
         description: descriptionFor(request),
         details: detailsFor(request),
-      }),
-    );
+      });
+    });
     queue = result.then(
       () => undefined,
       () => undefined,
@@ -148,6 +156,11 @@ async function handle(
   }
 }
 
+/** Exported for tests: the bridge's request validation. */
+export function validApprovalRequest(value: unknown): value is ApprovalRequest {
+  return valid(value);
+}
+
 function valid(value: unknown): value is ApprovalRequest {
   if (!value || typeof value !== "object") return false;
   const v = value as Partial<ApprovalRequest>;
@@ -158,7 +171,7 @@ function valid(value: unknown): value is ApprovalRequest {
   const list = (item: unknown) =>
     Array.isArray(item) &&
     item.length <= 20 &&
-    item.every((entry) => text(entry, 200));
+    item.every((entry) => text(entry, 300));
   const actionOk =
     v.kind === "agent_action"
       ? text(v.actionTitle, 80) && (v.actionTitle?.length ?? 0) > 0 &&
@@ -172,7 +185,8 @@ function valid(value: unknown): value is ApprovalRequest {
     /^\d+(?:\.\d{1,18})?$/.test(v.amount ?? "") &&
     text(v.tokenSymbol, 16) &&
     (v.tokenSymbol?.length ?? 0) > 0 &&
-    text(v.recipient, 120) &&
+    // Railgun 0zk addresses are ~127 chars; a tighter cap silently declined every shield.
+    text(v.recipient, 200) &&
     text(v.contactName, 120) &&
     text(v.networkName, 80) &&
     text(v.payloadHash, 128) &&

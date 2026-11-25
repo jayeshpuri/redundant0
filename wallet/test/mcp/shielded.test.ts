@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, before, test } from "node:test";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
@@ -12,9 +12,18 @@ import { Signer } from "../../src/shielded/signer.ts";
 import { Store } from "../../src/shielded/store.ts";
 import { MockBackend } from "../../src/shielded/wallet/mock.ts";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { startFakeBridge, type FakeBridge } from "./helpers/devchain.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "shielded-mcp-"));
-after(() => rmSync(temp, { recursive: true, force: true }));
+// Never fall through to the default ~/.pi bridge: that is a live Pi session's popup.
+let bridge: FakeBridge;
+before(async () => {
+  bridge = await startFakeBridge(temp);
+});
+after(async () => {
+  await bridge?.close();
+  rmSync(temp, { recursive: true, force: true });
+});
 
 async function connect(env: Record<string, string> = {}): Promise<Client> {
   const transport = new StdioClientTransport({
@@ -29,6 +38,7 @@ async function connect(env: Record<string, string> = {}): Promise<Client> {
       WALLET_SIGNER_CHAIN_ID: "11155111",
       WALLET_SHIELDED_BACKEND: "mock",
       WALLET_APPROVAL_TIMEOUT_MS: "1000",
+      WALLET_APPROVAL_BRIDGE: bridge.file,
       ...env,
     },
     stderr: "pipe",
@@ -153,7 +163,12 @@ test("a saved 0zk contact resolves before the signer sees it", async () => {
       amount: "5",
       recipient: "Alice",
     });
-    assert.equal(result.status, "pending_approval", JSON.stringify(result));
+    // The call waits for the window; the fake bridge denies by default.
+    assert.equal(result.status, "declined", JSON.stringify(result));
+    const shown = bridge.seen.at(-1)!;
+    assert.equal(shown.recipient, "0zk1" + "q".repeat(120));
+    assert.equal(shown.contactName, "Alice");
+    assert.deepEqual(bridge.rejected, []);
   } finally {
     await client.close();
   }

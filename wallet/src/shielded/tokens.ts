@@ -39,6 +39,28 @@ const LISTS: Record<number, TokenInfo[]> = {
   31337: HARDHAT,
 };
 
+/**
+ * Swap routers for private swaps (Uniswap V2 Router02 interface), pinned per
+ * chain like the tokens. Sepolia: Uniswap's official V2 deployment.
+ */
+const SWAP_ROUTERS: Record<number, { name: string; address: string }> = {
+  11155111: { name: "Uniswap V2", address: "0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3" },
+};
+
+export function swapRouterFor(chainId: number): { name: string; address: string } | undefined {
+  return SWAP_ROUTERS[chainId];
+}
+
+/** Replace a chain's pinned tokens (devnet only: addresses come from the local deployment). */
+export function registerChainTokens(chainId: number, tokens: TokenInfo[]): void {
+  LISTS[chainId] = tokens;
+}
+
+/** Pin a swap router for a chain (devnet only). */
+export function registerSwapRouter(chainId: number, router: { name: string; address: string }): void {
+  SWAP_ROUTERS[chainId] = router;
+}
+
 /** Policy bucket for a token: ETH counts against the WETH limits. */
 export function policySymbolFor(token: Pick<TokenInfo, "symbol" | "policySymbol">): string {
   return token.policySymbol ?? token.symbol;

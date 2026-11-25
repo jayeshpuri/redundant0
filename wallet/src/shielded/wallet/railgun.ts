@@ -28,6 +28,7 @@ import {
   gasEstimateForUnprovenUnshield, generateUnshieldProof, populateProvedUnshield,
   gasEstimateForUnprovenUnshieldBaseToken, generateUnshieldBaseTokenProof, populateProvedUnshieldBaseToken,
   gasEstimateForShield, populateShield, gasEstimateForShieldBaseToken, populateShieldBaseToken,
+  gasEstimateForUnprovenCrossContractCalls, generateCrossContractCallsProof, populateProvedCrossContractCalls,
   getShieldPrivateKeySignatureMessage, calculateBroadcasterFeeERC20Amount,
   getProver, refreshBalances, rescanFullUTXOMerkletreesAndWallets, walletForID, ArtifactStore, ArtifactDownloader,
   generatePOIsForWallet, refreshReceivePOIsForWallet, getChainTxidsStillPendingSpentPOIs,
@@ -52,6 +53,7 @@ import { WalletBalanceBucket } from "@railgun-community/engine";
 import type { BroadcastMode, PoiMode } from "../config.ts";
 import type { ResolvedDraft } from "../intent.ts";
 import { formatAmount, listShieldedPools, listTokens } from "../tokens.ts";
+import { Interface } from "ethers";
 import type {
   Balance,
   Estimate,
@@ -65,8 +67,14 @@ import type {
 } from "./backend.ts";
 import { WakuBroadcaster, type BroadcasterPayload, type BroadcasterQuote } from "./broadcaster.ts";
 import { decodeRailgunEffect, type RailgunContracts } from "./effect.ts";
+import { assertTestnetChain } from "../../testnet.ts";
 
 const TXID = TXIDVersion.V2_PoseidonMerkle;
+const SWAP_IFACE = new Interface([
+  "function approve(address spender, uint256 amount) returns (bool)",
+  "function getAmountsOut(uint256 amountIn, address[] path) view returns (uint256[] amounts)",
+  "function swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline) returns (uint256[] amounts)",
+]);
 const ERC20_ABI = [
   "function allowance(address owner, address spender) view returns (uint256)",
   "function approve(address spender, uint256 amount) returns (bool)",
@@ -111,6 +119,7 @@ export class RailgunBackend implements WalletBackend {
   private started = false;
 
   constructor(opts: RailgunBackendOptions) {
+    assertTestnetChain(opts.chainId, "Railgun engine");
     this.opts = opts;
     this.network = networkNameForChain(opts.chainId);
     const cfg = NETWORK_CONFIG[this.network];
@@ -256,6 +265,9 @@ export class RailgunBackend implements WalletBackend {
       // Shielding always comes from your public 0x, so it is self-signed in every mode.
       return this.estimateShield(d, w, encKeyHex, { maxFeePerGas, maxPriorityFeePerGas });
     }
+    if (d.action === "private_swap") {
+      return this.estimateSwap(d, w, encKeyHex, { maxFeePerGas, maxPriorityFeePerGas, gasPrice: feeData.gasPrice ?? maxFeePerGas });
+    }
 
     const viaBroadcaster = this.broadcastMode === "broadcaster";
     const gasDetails = this.gasDetails(viaBroadcaster, 0n, maxFeePerGas, maxPriorityFeePerGas, feeData.gasPrice ?? maxFeePerGas);
@@ -322,6 +334,10 @@ export class RailgunBackend implements WalletBackend {
         pre: d.native ? undefined : await this.allowancePre(d, w, encKeyHex),
         effect: decodeRailgunEffect(populated.transaction, this.contracts, bound, 0n),
       };
+    }
+
+    if (d.action === "private_swap") {
+      return this.proveSwap(d, w, encKeyHex, bound, gasLimit, maxFeePerGas, maxPriorityFeePerGas, progress);
     }
 
     const viaBroadcaster = this.broadcastMode === "broadcaster";
@@ -490,6 +506,133 @@ export class RailgunBackend implements WalletBackend {
   }
 
   // ---------- helpers ----------
+
+  // ---------- private swaps (RelayAdapt cross-contract calls) ----------
+
+  /** Railgun's unshield fee in basis points, read from the proxy (25 = 0.25%). */
+  private async unshieldFeeBps(): Promise<bigint> {
+    const proxy = new Contract(this.contracts.proxy, ["function unshieldFee() view returns (uint120)"], this.provider());
+    return BigInt(await proxy.unshieldFee());
+  }
+
+  /** What RelayAdapt actually receives (and so swaps) after the unshield fee. */
+  private async swapAmountIn(amountIn: bigint): Promise<bigint> {
+    const fee = await this.unshieldFeeBps();
+    return amountIn - (amountIn * fee) / 10_000n;
+  }
+
+  private swapCalls(d: ResolvedDraft, swapIn: bigint, minOut: bigint, path: string[]): ContractTransaction[] {
+    const router = d.swap!.router;
+    const deadline = BigInt(Math.floor(Date.now() / 1000) + 30 * 60);
+    return [
+      { to: d.tokenAddress, data: SWAP_IFACE.encodeFunctionData("approve", [router, swapIn]), value: 0n },
+      { to: router, data: SWAP_IFACE.encodeFunctionData("swapExactTokensForTokens", [swapIn, minOut, path, this.contracts.relayAdapt, deadline]), value: 0n },
+    ];
+  }
+
+  private swapAmounts(d: ResolvedDraft, w: WalletInfo) {
+    return {
+      unshield: [{ tokenAddress: d.tokenAddress, amount: BigInt(d.amountBase) }],
+      reshield: [{ tokenAddress: d.swap!.tokenOutAddress, recipientAddress: w.railgunAddress }],
+    };
+  }
+
+  private async estimateSwap(
+    d: ResolvedDraft,
+    w: WalletInfo,
+    encKeyHex: string,
+    fees: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; gasPrice: bigint },
+  ): Promise<Estimate> {
+    if (!d.swap) throw new Error("private swap without swap terms");
+    const router = new Contract(d.swap.router, SWAP_IFACE, this.provider());
+    const swapIn = await this.swapAmountIn(BigInt(d.amountBase));
+    // Direct pair first, then a route through the wrapped base token.
+    let path = [d.tokenAddress, d.swap.tokenOutAddress];
+    let amounts: bigint[];
+    try {
+      amounts = (await router.getAmountsOut(swapIn, path)) as bigint[];
+    } catch {
+      const wrapped = this.contracts.wrappedBase;
+      if ([d.tokenAddress, d.swap.tokenOutAddress].some((t) => t.toLowerCase() === wrapped.toLowerCase())) throw new Error("no pool for this pair on the router");
+      path = [d.tokenAddress, wrapped, d.swap.tokenOutAddress];
+      amounts = (await router.getAmountsOut(swapIn, path)) as bigint[];
+    }
+    const expectedOut = amounts[amounts.length - 1]!;
+    if (expectedOut <= 0n) throw new Error("router quotes zero output");
+    const minOut = (expectedOut * BigInt(10_000 - d.swap.slippageBps)) / 10_000n;
+
+    const viaBroadcaster = this.broadcastMode === "broadcaster";
+    const gasDetails = this.gasDetails(viaBroadcaster, 0n, fees.maxFeePerGas, fees.maxPriorityFeePerGas, fees.gasPrice);
+    let quote: BroadcasterQuote | undefined;
+    if (viaBroadcaster) quote = await this.broadcaster!.quote(d.tokenAddress, true);
+    const feeTokenDetails = quote ? { tokenAddress: quote.tokenAddress, feePerUnitGas: quote.feePerUnitGas } : undefined;
+    const { unshield, reshield } = this.swapAmounts(d, w);
+    const est = await gasEstimateForUnprovenCrossContractCalls(
+      TXID, this.network, w.walletId, encKeyHex, unshield, [], reshield, [],
+      this.swapCalls(d, swapIn, minOut, path), gasDetails, feeTokenDetails, !viaBroadcaster, undefined,
+    );
+    const feeBase = feeTokenDetails ? calculateBroadcasterFeeERC20Amount(feeTokenDetails, { ...gasDetails, gasEstimate: est.gasEstimate }).amount : 0n;
+    return {
+      gas: est.gasEstimate,
+      feeBase,
+      gasWei: viaBroadcaster ? 0n : est.gasEstimate * fees.maxFeePerGas,
+      maxFeePerGas: fees.maxFeePerGas,
+      maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+      swap: { expectedOutBase: expectedOut, minOutBase: minOut, path },
+    };
+  }
+
+  private async proveSwap(
+    d: ResolvedDraft,
+    w: WalletInfo,
+    encKeyHex: string,
+    bound: { action: ResolvedDraft["action"]; tokenAddress: string; amountBase: bigint; recipientAddress: string; native: boolean },
+    gasLimit: bigint,
+    maxFeePerGas: bigint,
+    maxPriorityFeePerGas: bigint,
+    progress: (value: number) => void,
+  ): Promise<PopulatedTx> {
+    if (!d.swap) throw new Error("private swap without swap terms");
+    const viaBroadcaster = this.broadcastMode === "broadcaster";
+    const gasDetails = this.gasDetails(viaBroadcaster, gasLimit, maxFeePerGas, maxPriorityFeePerGas, maxFeePerGas);
+    let quote: BroadcasterQuote | undefined;
+    let feeRecipient: RailgunERC20AmountRecipient | undefined;
+    let overallBatchMinGasPrice: bigint | undefined;
+    if (viaBroadcaster) {
+      quote = await this.broadcaster!.quote(d.tokenAddress, true);
+      const fee = calculateBroadcasterFeeERC20Amount({ tokenAddress: quote.tokenAddress, feePerUnitGas: quote.feePerUnitGas }, gasDetails);
+      feeRecipient = { ...fee, recipientAddress: quote.railgunAddress };
+      overallBatchMinGasPrice = calculateGasPrice(gasDetails);
+    }
+    const swapIn = await this.swapAmountIn(BigInt(d.amountBase));
+    // The approved minimum output is what goes on-chain; the router enforces it.
+    const calls = this.swapCalls(d, swapIn, BigInt(d.swap.minOutBase), d.swap.path);
+    const { unshield, reshield } = this.swapAmounts(d, w);
+    await generateCrossContractCallsProof(
+      TXID, this.network, w.walletId, encKeyHex, unshield, [], reshield, [], calls,
+      feeRecipient, !viaBroadcaster, overallBatchMinGasPrice, undefined, progress,
+    );
+    const populated = await populateProvedCrossContractCalls(
+      TXID, this.network, w.walletId, unshield, [], reshield, [], calls,
+      feeRecipient, !viaBroadcaster, overallBatchMinGasPrice, gasDetails,
+    );
+    progress(1);
+    const effect = decodeRailgunEffect(populated.transaction, this.contracts, bound, feeRecipient?.amount ?? 0n);
+    if (viaBroadcaster) effect.gasWei = 0n;
+    const broadcaster: BroadcasterPayload | undefined =
+      viaBroadcaster && quote && overallBatchMinGasPrice !== undefined
+        ? {
+            to: populated.transaction.to as string,
+            data: populated.transaction.data as string,
+            nullifiers: populated.nullifiers ?? [],
+            preTransactionPOIsPerTxidLeafPerList: populated.preTransactionPOIsPerTxidLeafPerList,
+            overallBatchMinGasPrice,
+            quote,
+          }
+        : undefined;
+    const raw = viaBroadcaster ? populated.transaction : { ...populated.transaction, from: w.publicAddress };
+    return { raw, effect, broadcaster };
+  }
 
   private recipients(d: ResolvedDraft): RailgunERC20AmountRecipient[] {
     return [{ tokenAddress: d.tokenAddress, amount: BigInt(d.amountBase), recipientAddress: d.recipientAddress }];

@@ -41,6 +41,7 @@ test("MCP server exposes wallet tools and fails closed without a key", async () 
         "privacy_status",
         "private_balances",
         "private_draft_status",
+        "private_swap",
         "private_transfer",
         "resolve_recipient",
         "shield",

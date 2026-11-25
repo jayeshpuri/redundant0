@@ -39,6 +39,13 @@ function renderApproval(draft: Described): string {
     `  recipient     ${draft.recipientLabel}${
       draft.recipientDisplaySource ? ` (${draft.recipientDisplaySource})` : ""
     }  (${draft.recipientAddress})`,
+    ...(draft.swap
+      ? [
+          `  router        ${draft.swap.router}`,
+          `  receive       at least ${draft.swap.minOut} (expected ${draft.swap.expectedOut}, slippage ${draft.swap.slippage})`,
+          `  note          ${draft.swap.note}`,
+        ]
+      : []),
     `  network       chain ${draft.chainId}`,
     ...(draft.maxFeeBase !== "0" ? [`  token fee     at most ${draft.maxFee}`] : []),
     `  gas           at most ${draft.maxGas}`,

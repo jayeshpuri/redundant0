@@ -79,6 +79,11 @@ async function makeBackend(): Promise<WalletBackend> {
     console.error("[wallet] mock backend: no chain, no real keys");
     return new MockBackend();
   }
+  if (process.env.WALLET_SHIELDED_BACKEND === "devnet") {
+    console.error("[wallet] devnet backend: simulated pool on local Anvil, no ZK proofs");
+    const { createDevnetBackend } = await import("../src/shielded/wallet/factory.ts");
+    return await createDevnetBackend(cfg);
+  }
   const transport = await assertTransport(cfg);
   console.error(`[wallet] transport: ${transport.mode}/${transport.endpoint} -> ${transport.detail}`);
   const { createRailgunBackend } = await import("../src/shielded/wallet/factory.ts");

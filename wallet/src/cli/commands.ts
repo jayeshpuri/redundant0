@@ -42,6 +42,8 @@ export async function runCommand(
       return submit("private_transfer", args, globals);
     case "unshield":
       return submit("unshield", args, globals);
+    case "swap":
+      return submit("private_swap", args, globals);
     case "drafts":
       return drafts(args, globals);
     case "policy":
@@ -204,13 +206,17 @@ function renderBalances(balances: Balance[]): string {
 }
 
 async function submit(
-  action: "shield" | "private_transfer" | "unshield",
+  action: "shield" | "private_transfer" | "unshield" | "private_swap",
   args: string[],
   globals: Globals,
 ): Promise<number> {
-  const token = option(args, "--token");
+  const swap = action === "private_swap";
+  const token = option(args, swap ? "--from" : "--token");
   const amount = option(args, "--amount");
-  const recipient = option(args, "--to") ?? (action === "shield" ? "self" : undefined);
+  const tokenOut = swap ? option(args, "--to") : undefined;
+  const slippage = option(args, "--slippage");
+  const recipient = swap ? "self" : option(args, "--to") ?? (action === "shield" ? "self" : undefined);
+  if (swap && (!token || !tokenOut || !amount)) throw new CliError(EXIT.usage, "Provide --from SYM --to SYM --amount N [--slippage PCT].");
   if (!token || !amount) throw new CliError(EXIT.usage, "Provide --token SYM --amount N.");
   if (!recipient) throw new CliError(EXIT.usage, "Provide --to <0x|0zk|ens>.");
 
@@ -223,6 +229,7 @@ async function submit(
       amount,
       recipient,
       chainId: runtime.cfg.chainId,
+      ...(swap ? { tokenOut, slippageBps: Math.round(Number(slippage ?? "0.5") * 100) } : {}),
     });
     if (reply.status === "pending_approval") {
       if (globals.json) {
@@ -582,6 +589,7 @@ Usage: pi-wallet [--dir PATH] [--chain ID] [--json] [--debug] <command> [args]
   shield --token SYM --amount N [--to self|0zk]
   send --to <0x|0zk|ens> --token SYM --amount N
   unshield --to <0x|ens> --token SYM --amount N
+  swap --from SYM --to SYM --amount N [--slippage PCT]   private swap inside Railgun
   drafts [list|show <id>|approve <id>|decline <id>]
   policy [show|set --token SYM --per-tx N --daily N --auto N|kill on|off]
   audit [tail] [--limit N]

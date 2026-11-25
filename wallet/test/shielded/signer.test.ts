@@ -365,3 +365,59 @@ test("broadcaster mode: fee in the sent token, disclosure names the broadcaster"
   const sent = bstore.auditFor(r.id!).find((x) => x.event === "signed_and_sent")!;
   assert.match(sent.disclosed, /Broadcaster/);
 });
+
+// ---------- private swap (mock backend) ----------
+
+const swap = (over: Partial<{ token: string; tokenOut: string; amount: string; slippageBps: number }> = {}) =>
+  signer.submit({ action: "private_swap", token: "USDC", tokenOut: "WETH", amount: "10", recipient: "ignored", chainId: CHAIN, slippageBps: 100, ...over });
+
+test("private swap: quoted, bound to router/min-out, self-sign rule, then confirmed", async () => {
+  const r = await swap();
+  assert.equal(r.status, "pending_approval", JSON.stringify(r));
+  assert.ok(r.rules!.includes("self_sign_links_public_address"));
+  const d = signer.describe(r.id!)!;
+  assert.equal(d.title, "Private swap (inside Railgun)");
+  assert.equal(d.recipientAddress, signer.walletInfo()!.railgunAddress); // always reshields to self
+  assert.match(d.swap!.router, /Uniswap V2 0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3/);
+  assert.equal(d.swap!.slippage, "1%");
+  assert.equal((await signer.approve(r.id!, d.hash)).status, "confirmed");
+});
+
+test("private swap: a lower min-out or a different router after approval is refused", async () => {
+  const a = await swap();
+  backend.tamper = { swap: { router: "0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3".toLowerCase(), path: [], amountIn: 1n, minOut: 0n, recipient: "x", approveSpender: "0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3".toLowerCase(), approveAmount: 1n, reshieldTokens: [] } };
+  const out = await signer.approve(a.id!, signer.describe(a.id!)!.hash);
+  assert.equal(out.status, "failed");
+  assert.match(out.message, /swap_min_out/);
+  assert.match(out.message, /swap_reshield/);
+
+  backend.tamper = { contractsTouched: ["railgun", "0xbad0000000000000000000000000000000000bad"] };
+  const b = await swap();
+  const out2 = await signer.approve(b.id!, signer.describe(b.id!)!.hash);
+  assert.equal(out2.status, "failed");
+  assert.match(out2.message, /unexpected_contract/);
+  assert.equal(backend.broadcasts.length, 0);
+});
+
+test("private swap: malformed inputs are refused before any estimate", async () => {
+  assert.match((await swap({ tokenOut: "DOGE" })).message, /not in the pinned token list/);
+  assert.match((await swap({ tokenOut: "USDC" })).message, /same/);
+  assert.match((await swap({ slippageBps: 900 })).message, /Slippage/);
+  assert.match((await swap({ token: "ETH" })).message, /WETH/);
+});
+
+test("private swap: a different swap terms hash than the approved screen fails", async () => {
+  const a = await swap({ slippageBps: 50 });
+  const b = await swap({ slippageBps: 300 });
+  assert.notEqual(signer.describe(a.id!)!.hash, signer.describe(b.id!)!.hash);
+});
+
+test("an approval window that fails is reported as a window error, not as the user declining", async () => {
+  const r = await send();
+  const out = signer.decline(r.id!, { reason: "window_error", details: "Pi approval bridge returned 400: invalid approval request" });
+  assert.equal(out.status, "declined");
+  assert.ok(out.rules!.some((rule) => rule.startsWith("approval_window_error")));
+  assert.match(signer.status(r.id!).message, /approval window failed/);
+  const user = await send();
+  assert.equal(signer.decline(user.id!).message, "The user declined.");
+});

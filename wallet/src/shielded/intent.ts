@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
  * What the model may PROPOSE (via the MCP server). Note what is missing on purpose:
  * no decimals, no calldata, no "source" claim, no fee. The signer works those out itself.
  */
-export type Action = "private_transfer" | "unshield" | "shield";
+export type Action = "private_transfer" | "unshield" | "shield" | "private_swap";
 
 export interface DraftInput {
   action: Action;
@@ -15,6 +15,22 @@ export interface DraftInput {
   /** Display-only provenance from the MCP contact book. Never affects policy or the hash. */
   recipientLabel?: string;
   resolutionSource?: string;
+  /** private_swap only: token to receive (symbol) and max slippage in basis points (default 50, max 500). */
+  tokenOut?: string;
+  slippageBps?: number;
+}
+
+/** private_swap: what the user approves beyond the input token and amount. */
+export interface SwapTerms {
+  router: string;
+  routerName: string;
+  tokenOutAddress: string;
+  tokenOutSymbol: string;
+  tokenOutDecimals: number;
+  path: string[];
+  expectedOutBase: string;
+  minOutBase: string;
+  slippageBps: number;
 }
 
 /** After the signer resolved everything from its own data. */
@@ -29,6 +45,8 @@ export interface ResolvedDraft {
   native?: boolean;
   /** Policy/ledger bucket (ETH uses WETH's limits). */
   policySymbol?: string;
+  /** private_swap only. */
+  swap?: SwapTerms;
   amountBase: string;           // bigint as string
   recipientAddress: string;
   recipientLabel: string;       // ENS name, or "unverified address"
@@ -53,8 +71,18 @@ export function approvalHash(d: ResolvedDraft): string {
     recipientAddress: d.recipientAddress.toLowerCase(),
     maxFeeBase: d.maxFeeBase,
     maxFeeWei: d.maxFeeWei,
-    // Only present for native ETH so existing ERC-20 hashes stay unchanged.
+    // Only present when used, so existing hashes stay unchanged.
     ...(d.native ? { native: true } : {}),
+    ...(d.swap
+      ? {
+          swap: {
+            router: d.swap.router.toLowerCase(),
+            tokenOut: d.swap.tokenOutAddress.toLowerCase(),
+            path: d.swap.path.map((p) => p.toLowerCase()),
+            minOutBase: d.swap.minOutBase,
+          },
+        }
+      : {}),
   };
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
@@ -82,6 +110,9 @@ export function recipientKindError(action: Action, address: string, label: strin
   }
   if (action === "unshield" && zk) {
     return `unshield sends to a public 0x address, but ${label} is a Railgun 0zk… address. Use a private transfer instead.`;
+  }
+  if (action === "private_swap" && !zk) {
+    return `a private swap reshields to your own 0zk address, but ${label} is not a 0zk… address.`;
   }
   if (action === "shield" && !zk) {
     return `shield deposits into the Railgun pool, but ${label} is not a 0zk… address.`;

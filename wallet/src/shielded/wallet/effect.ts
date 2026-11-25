@@ -16,6 +16,10 @@
  *   RelayAdapt, then unwrapBase + transfer(ETH -> recipient).
  * - private transfer: target = proxy, no unshield, chain id. Token, amount
  *   and recipient are encrypted on-chain and stay bound to the SDK input.
+ * - private swap: target = RelayAdapt relay: unshield token A to RelayAdapt,
+ *   approve(router, n) on A, router.swapExactTokensForTokens(n, minOut,
+ *   [A..B], RelayAdapt, deadline), RelayAdapt.shield([B]). The reshield npk
+ *   is encrypted and stays bound to the SDK input (your own 0zk).
  */
 import { getAddress, Interface, dataSlice, ZeroAddress, type Result } from "ethers";
 import { ABIRailgunSmartWallet, ABIRelayAdapt } from "@railgun-community/engine";
@@ -24,6 +28,31 @@ import type { Action } from "../intent.ts";
 import type { TxEffect } from "./backend.ts";
 
 const SMART_WALLET = new Interface(ABIRailgunSmartWallet as never);
+const SWAP_LEGS = new Interface([
+  "function approve(address spender, uint256 amount) returns (bool)",
+  "function swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline) returns (uint256[] amounts)",
+]);
+
+type SwapLeg =
+  | { kind: "approve"; spender: string; amount: bigint }
+  | { kind: "swap"; amountIn: bigint; minOut: bigint; path: string[]; to: string };
+
+function decodeSwapLeg(data: string): SwapLeg | undefined {
+  try {
+    const parsed = SWAP_LEGS.parseTransaction({ data });
+    if (!parsed) return undefined;
+    if (parsed.name === "approve") return { kind: "approve", spender: lower(parsed.args[0]), amount: big(parsed.args[1]) };
+    return {
+      kind: "swap",
+      amountIn: big(parsed.args[0]),
+      minOut: big(parsed.args[1]),
+      path: [...(parsed.args[2] as string[])].map(lower),
+      to: lower(parsed.args[3]),
+    };
+  } catch {
+    return undefined;
+  }
+}
 const RELAY_ADAPT = new Interface(ABIRelayAdapt as never);
 
 /** UnshieldType in RailgunSmartWallet: 0 NONE, 1 NORMAL, 2 REDIRECT. */
@@ -264,9 +293,24 @@ export function decodeRailgunEffect(
     for (const adapt of decoded.adaptContracts) if (adapt !== relayAdapt) touched.add(adapt);
     let recipient: string | undefined;
     let unwrapped = false;
+    let swap: NonNullable<TxEffect["swap"]> | undefined;
+    let approve: { token: string; spender: string; amount: bigint } | undefined;
+    const reshieldTokens: string[] = [];
     for (const inner of [...call.args[1].calls] as Result[]) {
-      if (lower(inner.to) !== relayAdapt) {
-        touched.add(lower(inner.to));
+      const target = lower(inner.to);
+      if (target !== relayAdapt) {
+        // Private swap legs: an ERC-20 approve on the input token, then the router swap.
+        const leg = decodeSwapLeg(inner.data);
+        if (leg?.kind === "approve" && !approve) {
+          approve = { token: target, spender: leg.spender, amount: leg.amount };
+          touched.add(target);
+        } else if (leg?.kind === "swap" && !swap) {
+          swap = { router: target, path: leg.path, amountIn: leg.amountIn, minOut: leg.minOut, recipient: leg.to, reshieldTokens };
+          touched.add(target);
+        } else {
+          touched.add(target);
+          if (leg) touched.add(`relay-call:extra-${leg.kind}`);
+        }
         continue;
       }
       const innerCall = parse(RELAY_ADAPT, inner.data, "RelayAdapt relay");
@@ -278,11 +322,44 @@ export function decodeRailgunEffect(
           if (recipient && lower(recipient) !== lower(transfer.to)) touched.add("relay-call:multiple-recipients");
           recipient = getAddress(transfer.to);
         }
+      } else if (innerCall.name === "shield") {
+        for (const request of decodeShieldRequests(innerCall.args[0])) {
+          if (request.tokenType !== TOKEN_ERC20) throw new EffectDecodeError("reshield of a non-ERC-20 token");
+          reshieldTokens.push(request.token);
+        }
       } else {
         touched.add(`relay-call:${innerCall.name}`);
       }
     }
-    if (!unwrapped || !recipient) throw new EffectDecodeError("RelayAdapt relay is not unwrapBase + transfer");
+
+    if (swap) {
+      // Private swap: unshield A to RelayAdapt -> approve router -> swap A->B to RelayAdapt -> reshield B.
+      if (unwrapped || recipient) touched.add("relay-call:swap-mixed-with-unshield");
+      if (!approve) touched.add("relay-call:swap-without-approve");
+      else {
+        swap.approveSpender = approve.spender;
+        swap.approveAmount = approve.amount;
+        if (approve.token !== unshield.token) touched.add("relay-call:approve-wrong-token");
+      }
+      if (swap.path[0] !== unshield.token) touched.add("relay-call:swap-path-not-from-unshielded-token");
+      if (lower(swap.recipient) !== relayAdapt) touched.add("relay-call:swap-output-not-to-relay-adapt");
+      if (!reshieldTokens.includes(swap.path[swap.path.length - 1]!)) touched.add("relay-call:swap-output-not-reshielded");
+      return {
+        ...base,
+        action: "private_swap",
+        chainId,
+        tokenAddress: unshield.token,
+        amountBase: unshield.value,
+        recipientAddress: bound.recipientAddress, // reshield npk is encrypted: bound to SDK input
+        contractsTouched: [...touched],
+        native: false,
+        swap,
+        verified: { target: true, token: true, amount: true, recipient: false },
+      };
+    }
+
+    if (!unwrapped || !recipient) throw new EffectDecodeError("RelayAdapt relay is neither unwrapBase + transfer nor a swap");
+    if (reshieldTokens.length) touched.add("relay-call:shield-in-unshield");
     return {
       ...base,
       action: "unshield",

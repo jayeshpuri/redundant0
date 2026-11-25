@@ -4,7 +4,8 @@ import { approvalHash, isAddress, recipientKindError, type DraftInput, type Reso
 import type { Keystore } from "./keystore.ts";
 import { DEFAULT_POLICY, type Policy, type PolicyEngine } from "./policy.ts";
 import type { Store } from "./store.ts";
-import { findToken, formatAmount, parseAmount, policySymbolFor } from "./tokens.ts";
+import { assertTestnetChain } from "../testnet.ts";
+import { findToken, formatAmount, parseAmount, policySymbolFor, swapRouterFor } from "./tokens.ts";
 import type { Balance, WalletBackend, WalletInfo } from "./wallet/backend.ts";
 
 /**
@@ -66,6 +67,7 @@ export class Signer {
     policy: PolicyEngine,
     backend: WalletBackend,
   ) {
+    assertTestnetChain(cfg.chainId, "shielded signer");
     this.cfg = cfg;
     this.store = store;
     this.keys = keys;
@@ -150,10 +152,28 @@ export class Signer {
     try { amountBase = parseAmount(input.amount, token.decimals); }
     catch (e) { return this.reject(id, input, ["bad_amount"], (e as Error).message); }
 
+    // private_swap always reshields to this wallet; shield defaults to it.
     const recipientRef =
-      input.action === "shield" && (!input.recipient.trim() || input.recipient.trim().toLowerCase() === "self")
+      input.action === "private_swap" ||
+      (input.action === "shield" && (!input.recipient.trim() || input.recipient.trim().toLowerCase() === "self"))
         ? this.wallet!.railgunAddress
         : input.recipient;
+    let swapTerms: ResolvedDraft["swap"];
+    if (input.action === "private_swap") {
+      if (token.native) return this.reject(id, input, ["unsupported_token"], "Swap from WETH: inside Railgun, ETH is held as WETH.");
+      const out = findToken(this.cfg.chainId, input.tokenOut ?? "");
+      if (!out || out.native) return this.reject(id, input, ["unknown_token"], `Token to receive "${input.tokenOut ?? ""}" is not in the pinned token list (use WETH, not ETH).`);
+      if (out.address.toLowerCase() === token.address.toLowerCase()) return this.reject(id, input, ["bad_swap"], "Input and output token are the same.");
+      const router = swapRouterFor(this.cfg.chainId);
+      if (!router) return this.reject(id, input, ["no_swap_router"], `No swap router is pinned for chain ${this.cfg.chainId}.`);
+      const slippageBps = Math.round(input.slippageBps ?? 50);
+      if (!(slippageBps >= 0 && slippageBps <= 500)) return this.reject(id, input, ["bad_slippage"], "Slippage must be between 0 and 5% (0-500 bps).");
+      swapTerms = {
+        router: router.address, routerName: router.name,
+        tokenOutAddress: out.address, tokenOutSymbol: out.symbol, tokenOutDecimals: out.decimals,
+        path: [], expectedOutBase: "0", minOutBase: "0", slippageBps,
+      };
+    }
     const r = await this.resolveRecipient(recipientRef);
     if ("clarify" in r) return { status: "needs_clarification", message: r.clarify, options: r.options };
     if ("error" in r) return this.reject(id, input, ["bad_recipient"], r.error);
@@ -178,6 +198,7 @@ export class Signer {
       recipientAddress: r.address, recipientLabel: displayLabel ?? r.label,
       recipientDisplaySource: displaySource, recipientSource: r.source,
       maxFeeBase: "0", maxFeeWei: "0", gasLimit: "0", maxFeePerGas: "0", maxPriorityFeePerGas: "0",
+      ...(swapTerms ? { swap: swapTerms } : {}),
       createdAt: now, expiresAt: now + this.cfg.approvalTimeoutMs,
     };
 
@@ -189,6 +210,13 @@ export class Signer {
       draft.gasLimit = est.gas.toString();
       draft.maxFeePerGas = est.maxFeePerGas.toString();
       draft.maxPriorityFeePerGas = est.maxPriorityFeePerGas.toString();
+      if (draft.swap) {
+        // The backend's on-chain quote becomes part of what the user approves.
+        if (!est.swap || est.swap.minOutBase <= 0n) throw new Error("no swap quote from the router");
+        draft.swap.path = est.swap.path;
+        draft.swap.expectedOutBase = est.swap.expectedOutBase.toString();
+        draft.swap.minOutBase = est.swap.minOutBase.toString();
+      }
     } catch (e) {
       return this.reject(id, input, ["estimate_failed"], `Could not prepare: ${(e as Error).message}`);
     }
@@ -196,7 +224,7 @@ export class Signer {
     // 3. Policy.
     const pol = this.policy.evaluate(draft);
     if (pol.decision === "deny") return this.reject(id, input, pol.rules, "Blocked by your limits.", draft);
-    if (this.backend.broadcastMode === "public_wallet" && draft.action === "private_transfer") {
+    if (this.backend.broadcastMode === "public_wallet" && (draft.action === "private_transfer" || draft.action === "private_swap")) {
       // Self-signing puts your 0x on the Railgun transaction: always ask, and say why.
       pol.decision = "require_approval";
       pol.rules = [...pol.rules, "self_sign_links_public_address"];
@@ -260,6 +288,18 @@ export class Signer {
       chainId: d.chainId,
       title: titleFor(d.action, Boolean(d.native)),
       amount: fmt(d.amountBase),
+      ...(d.swap
+        ? {
+            swap: {
+              router: `${d.swap.routerName} ${d.swap.router}`,
+              receive: d.swap.tokenOutSymbol,
+              expectedOut: `${formatAmount(BigInt(d.swap.expectedOutBase), d.swap.tokenOutDecimals)} ${d.swap.tokenOutSymbol}`,
+              minOut: `${formatAmount(BigInt(d.swap.minOutBase), d.swap.tokenOutDecimals)} ${d.swap.tokenOutSymbol}`,
+              slippage: `${d.swap.slippageBps / 100}%`,
+              note: "Railgun's 0.25% unshield and shield fees apply; the output is reshielded to your 0zk.",
+            },
+          }
+        : {}),
       amountBase: d.amountBase,
       tokenSymbol: d.tokenSymbol,
       decimals: d.decimals,
@@ -293,14 +333,21 @@ export class Signer {
     return this.execute(rec, "user clicked approve");
   }
 
-  decline(id: string): DraftReply {
+  /**
+   * Decline a pending draft. `why` distinguishes a user's "Deny" from an
+   * approval window that never appeared (bridge error, timeout), so the agent
+   * can tell the user what actually happened instead of "you declined".
+   */
+  decline(id: string, why?: { reason: string; details?: string }): DraftReply {
     const rec = this.load(id);
     if (!rec || rec.status !== "pending_approval") return { id, status: "failed", message: "not pending" };
     rec.status = "declined";
+    const userDenied = !why || why.reason === "denied";
+    if (!userDenied) rec.rules = [...rec.rules, `approval_${why.reason}${why.details ? `:${why.details.slice(0, 160)}` : ""}`];
     this.store.settle(id, "released");
     this.save(rec);
-    this.audit(rec, "declined");
-    return { id, status: "declined", message: "The user declined." };
+    this.audit(rec, "declined", userDenied ? {} : { authorised: `no approval window result: ${why.reason}` });
+    return { id, status: "declined", rules: rec.rules, message: userDenied ? "The user declined." : `Not approved: the approval window failed (${why.reason}).` };
   }
 
   // ---------- execution ----------
@@ -340,7 +387,24 @@ export class Signer {
       if (e.nativeValueWei !== expectedValue) mismatch.push("native_value");
       if (e.feeBase > BigInt(d.maxFeeBase)) mismatch.push("fee_above_cap");
       if (e.gasWei > BigInt(d.maxFeeWei)) mismatch.push("gas_above_cap");
-      if (e.contractsTouched.some((c) => c !== "railgun" && c !== d.tokenAddress.toLowerCase())) mismatch.push("unexpected_contract");
+      const allowedContracts = new Set(["railgun", d.tokenAddress.toLowerCase(), ...(d.swap ? [d.swap.router.toLowerCase()] : [])]);
+      if (e.contractsTouched.some((c) => !allowedContracts.has(c))) mismatch.push("unexpected_contract");
+      if (d.swap) {
+        const s = e.swap;
+        const path = d.swap.path.map((p) => p.toLowerCase());
+        if (!s) mismatch.push("swap_missing");
+        else {
+          if (s.router !== d.swap.router.toLowerCase()) mismatch.push("swap_router");
+          if (s.path.join() !== path.join()) mismatch.push("swap_path");
+          if (s.minOut < BigInt(d.swap.minOutBase)) mismatch.push("swap_min_out");
+          if (s.approveSpender !== d.swap.router.toLowerCase()) mismatch.push("swap_approve_spender");
+          if (s.approveAmount !== s.amountIn) mismatch.push("swap_approve_amount");
+          if (s.amountIn > BigInt(d.amountBase)) mismatch.push("swap_amount_in");
+          if (!s.reshieldTokens.includes(d.swap.tokenOutAddress.toLowerCase())) mismatch.push("swap_reshield");
+        }
+      } else if (e.swap) {
+        mismatch.push("unexpected_swap");
+      }
       if (!e.verified.target) mismatch.push("target_not_railgun");
       if (mismatch.length) return this.fail(rec, `built_tx_mismatch:${mismatch.join(",")}`);
 
@@ -521,6 +585,7 @@ function cleanDisplay(value: string | undefined, max: number): string | undefine
 
 function titleFor(a: ResolvedDraft["action"], native = false) {
   if (a === "private_transfer") return "Private transfer";
+  if (a === "private_swap") return "Private swap (inside Railgun)";
   if (a === "unshield") return native ? "Unshield as native ETH (public payment)" : "Unshield (public payment)";
   return native ? "Shield ETH into Railgun" : "Shield into Railgun";
 }
@@ -539,6 +604,12 @@ function statusMessage(rec: DraftRecord): string {
       return `Confirmed in block ${rec.blockNumber ?? "?"}.`;
     case "sent":
       return "Sent.";
+    case "declined": {
+      const windowError = rec.rules.find((rule) => rule.startsWith("approval_"));
+      return windowError
+        ? `Not approved: the approval window failed (${windowError}). Nothing was sent; check that Pi is open and retry.`
+        : "The user declined.";
+    }
     default:
       return rec.status;
   }
@@ -550,6 +621,9 @@ export function disclosure(d: ResolvedDraft, via: "broadcaster" | "public_wallet
   if (d.action === "shield") out.push("Public chain: your 0x address, token and amount");
   if (d.action === "unshield") out.push("Public chain: recipient address, token and amount");
   if (d.action === "private_transfer") out.push("Public chain: only that a Railgun transaction happened and its fee");
+  if (d.action === "private_swap") {
+    out.push(`Public chain: a Railgun RelayAdapt swap on ${d.swap?.routerName ?? "the router"} (tokens and amounts are visible, not whose notes)`);
+  }
   out.push(via === "broadcaster" ? "Broadcaster: the proved transaction, fee token and timing" : "Public chain: your 0x address paid the gas");
   out.push("RPC (via Tor): reads only, not your IP");
   return out;

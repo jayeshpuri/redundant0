@@ -12,7 +12,7 @@ import type { DraftInput } from "../shielded/intent.ts";
 import { Keystore } from "../shielded/keystore.ts";
 import { formatAmount } from "../shielded/tokens.ts";
 import { PolicyEngine } from "../shielded/policy.ts";
-import { Signer } from "../shielded/signer.ts";
+import { Signer, type DraftReply } from "../shielded/signer.ts";
 import { Store } from "../shielded/store.ts";
 import {
   assertTransport,
@@ -22,7 +22,7 @@ import {
 import type { WalletBackend } from "../shielded/wallet/backend.ts";
 import { MockBackend } from "../shielded/wallet/mock.ts";
 
-export type ShieldedAction = "shield" | "private_transfer" | "unshield";
+export type ShieldedAction = "shield" | "private_transfer" | "unshield" | "private_swap";
 
 interface ShieldedRuntime {
   cfg: SignerConfig;
@@ -32,6 +32,49 @@ interface ShieldedRuntime {
 }
 
 let runtimePromise: Promise<ShieldedRuntime> | undefined;
+
+/** Statuses that change without the agent doing anything: approval, proof, broadcast, receipt. */
+const IN_FLIGHT = new Set(["pending_approval", "approved", "generating_proof", "sending", "submitted"]);
+/** Stay under Pi's 180 s MCP call timeout; the approval itself expires after 120 s by default. */
+const WAIT_BUDGET_MS = Number(process.env.WALLET_TOOL_WAIT_MS ?? 165_000);
+const WAIT_POLL_MS = 250;
+
+/**
+ * Keep the tool call open until the user approves or declines and the draft
+ * settles, so the agent can report the outcome in the same reply instead of
+ * asking the user whether they approved.
+ */
+async function waitForOutcome(runtime: ShieldedRuntime, first: DraftReply): Promise<DraftReply> {
+  if (!first.id || !IN_FLIGHT.has(first.status)) return first;
+  const deadline = Date.now() + WAIT_BUDGET_MS;
+  let current = first;
+  while (IN_FLIGHT.has(current.status) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS));
+    current = await runtime.signer.refreshStatus(first.id);
+  }
+  if (IN_FLIGHT.has(current.status)) {
+    return { ...current, message: `${current.message} Still in progress; poll private_draft_status with this id.` };
+  }
+  return current;
+}
+
+async function submitAndMaybeWait(runtime: ShieldedRuntime, input: DraftInput, wait: boolean) {
+  const submitted = await runtime.signer.submit(input);
+  return reply(wait ? await waitForOutcome(runtime, submitted) : submitted);
+}
+
+const waitForFinalSchema = z
+  .boolean()
+  .optional()
+  .describe(
+    "Default true: the call stays open until the user approves or declines in Pi and the draft settles, " +
+      "then returns the final status. Set false only to get the draft id immediately and poll private_draft_status.",
+  );
+
+const WAIT_GUIDANCE =
+  "By default the call waits for the user's decision and returns the final status " +
+  "(`confirmed`, `declined`, `denied`, `expired`, `failed`). Report that result directly, e.g. done with the txHash or declined; " +
+  "never ask the user whether they approved. Only if the status is still in progress, poll `private_draft_status`.";
 
 function reply(value: unknown, isError = false) {
   return {
@@ -69,6 +112,10 @@ async function createRuntime(): Promise<ShieldedRuntime> {
   if (process.env.WALLET_SHIELDED_BACKEND === "mock") {
     backend = new MockBackend();
     console.error("[pi-wallet-mcp] shielded backend: mock (no chain, no real keys)");
+  } else if (process.env.WALLET_SHIELDED_BACKEND === "devnet") {
+    const { createDevnetBackend } = await import("../shielded/wallet/factory.ts");
+    backend = await createDevnetBackend(cfg);
+    console.error("[pi-wallet-mcp] shielded backend: devnet simulation (local Anvil pool, no ZK proofs)");
   } else {
     transport = await assertTransport(cfg);
     console.error(
@@ -191,6 +238,12 @@ async function approveDraft(runtime: ShieldedRuntime, id: string): Promise<void>
         : []),
       ...(d.native && d.action === "shield" ? ["Wraps native ETH and shields it (held as WETH inside Railgun)."] : []),
       ...(d.native && d.action === "unshield" ? ["Unwraps and pays native ETH to the recipient."] : []),
+      ...(d.swap
+        ? [
+            `Private swap on ${d.swap.router}: receive at least ${d.swap.minOut} (expected ${d.swap.expectedOut}, slippage ${d.swap.slippage}), reshielded to your 0zk.`,
+            d.swap.note,
+          ]
+        : []),
     ],
     timeoutMs: runtime.cfg.approvalTimeoutMs,
   }).catch((error: unknown) => ({
@@ -202,7 +255,10 @@ async function approveDraft(runtime: ShieldedRuntime, id: string): Promise<void>
   if (approval.allowed) {
     await runtime.signer.approve(id, d.hash);
   } else {
-    runtime.signer.decline(id);
+    if (approval.reason !== "denied") {
+      console.error(`[pi-wallet-mcp] approval window failed for ${id}: ${approval.reason} ${approval.details ?? ""}`);
+    }
+    runtime.signer.decline(id, { reason: approval.reason, details: approval.details });
   }
 }
 
@@ -245,8 +301,9 @@ async function privacyStatus() {
 
 async function submitDraft(
   action: ShieldedAction,
-  args: { token: string; amount: string; recipient?: string; chainId?: number },
+  args: { token: string; amount: string; recipient?: string; chainId?: number; waitForFinal?: boolean },
 ) {
+  const wait = args.waitForFinal !== false;
   const recipient = args.recipient?.trim() || (action === "shield" ? "self" : "");
   if (!recipient) {
     return reply(
@@ -304,7 +361,7 @@ async function submitDraft(
         ...(label ? { recipientLabel: label } : {}),
         ...(source ? { resolutionSource: source } : {}),
       };
-      return reply(await shielded.signer.submit(input));
+      return await submitAndMaybeWait(shielded, input, wait);
     }
     const input: DraftInput = {
       action,
@@ -313,7 +370,7 @@ async function submitDraft(
       recipient: target,
       chainId: args.chainId ?? shielded.cfg.chainId,
     };
-    return reply(await shielded.signer.submit(input));
+    return await submitAndMaybeWait(shielded, input, wait);
   } catch (error) {
     return reply(
       {
@@ -354,6 +411,37 @@ async function privateBalances() {
         reasons: ["shielded_unavailable"],
         message: error instanceof Error ? error.message : String(error),
       },
+      true,
+    );
+  }
+}
+
+async function privateSwap(args: {
+  tokenIn: string;
+  tokenOut: string;
+  amount: string;
+  slippagePct?: number;
+  chainId?: number;
+  waitForFinal?: boolean;
+}) {
+  try {
+    const shielded = await getShielded();
+    return await submitAndMaybeWait(
+      shielded,
+      {
+        action: "private_swap",
+        token: args.tokenIn,
+        amount: args.amount,
+        recipient: "self",
+        chainId: args.chainId ?? shielded.cfg.chainId,
+        tokenOut: args.tokenOut,
+        slippageBps: Math.round((args.slippagePct ?? 0.5) * 100),
+      },
+      args.waitForFinal !== false,
+    );
+  } catch (error) {
+    return reply(
+      { status: "failed", reasons: ["shielded_unavailable"], message: error instanceof Error ? error.message : String(error) },
       true,
     );
   }
@@ -404,7 +492,7 @@ export function registerShieldedTools(server: McpServer): void {
         "1. Distinguish Action: Shielding moves public 0x funds INTO the private pool. Do not confuse with `private_transfer` (private-to-private) or `unshield` (withdrawing back to public).\n" +
         "2. Parameters: Specify `token` and `amount`. `recipient` defaults to the user's own shielded 0zk address if omitted or set to 'self'.\n" +
         "3. Mandatory Confirmation: Shielding touches public funds, so it ALWAYS opens a local human confirmation prompt. Payment approvals are automatically queued so the agent does not need to repeat requests unless specified.\n" +
-        "4. Follow-up Polling: Extract the returned draft `id` and poll `private_draft_status` until the shielding deposit settles.",
+        "4. Outcome: " + WAIT_GUIDANCE,
       inputSchema: {
         token: z
           .string()
@@ -433,6 +521,7 @@ export function registerShieldedTools(server: McpServer): void {
           .describe(
             "Target EVM chain ID. Thought process: Defaults to signer's configured chain if omitted."
           ),
+        waitForFinal: waitForFinalSchema,
       },
     },
     async (args) => submitDraft("shield", args),
@@ -450,7 +539,7 @@ export function registerShieldedTools(server: McpServer): void {
         "2. Recipient: Must be a Railgun 0zk address, an ENS name, or a saved contact with a 0zk address. Verify with `resolve_recipient` or `list_contacts` if unsure.\n" +
         "3. Check Signer: Ensure `privacy_status` shows signer is unlocked.\n" +
         "4. ZK Proof & Confirmation: Publishes only a zero-knowledge proof. New or over-limit recipients trigger a local confirmation prompt. Payment approvals are automatically queued so the agent does not need to repeat requests unless specified.\n" +
-        "5. Mandatory Polling: Extract returned draft `id` and poll `private_draft_status` until proof generation and broadcasting complete.",
+        "5. Outcome: " + WAIT_GUIDANCE,
       inputSchema: {
         token: z
           .string()
@@ -479,6 +568,7 @@ export function registerShieldedTools(server: McpServer): void {
           .describe(
             "Target EVM chain ID. Thought process: Defaults to signer's configured chain if omitted."
           ),
+        waitForFinal: waitForFinalSchema,
       },
     },
     async (args) => submitDraft("private_transfer", args),
@@ -495,7 +585,7 @@ export function registerShieldedTools(server: McpServer): void {
         "1. Privacy Implication: Unshielding exits the privacy pool. It publicizes the recipient address and amount on the blockchain. Warn the user if they intended a private transfer.\n" +
         "2. Recipient: Must be a public 0x address or ENS name (NOT a 0zk address).\n" +
         "3. Approval Requirement: Always requires human confirmation because it de-anonymizes funds upon exit. Payment approvals are automatically queued so the agent does not need to repeat requests unless specified.\n" +
-        "4. Follow-up: Extract the draft `id` and poll `private_draft_status` until completion.",
+        "4. Outcome: " + WAIT_GUIDANCE,
       inputSchema: {
         token: z
           .string()
@@ -521,9 +611,33 @@ export function registerShieldedTools(server: McpServer): void {
           .describe(
             "Target EVM chain ID. Thought process: Defaults to signer's configured chain if omitted."
           ),
+        waitForFinal: waitForFinalSchema,
       },
     },
     async (args) => submitDraft("unshield", args),
+  );
+
+  server.registerTool(
+    "private_swap",
+    {
+      description:
+        "Swap shielded tokens privately inside Railgun (like Railway): one zero-knowledge transaction unshields to Railgun's RelayAdapt, swaps on the pinned Uniswap V2 router, and reshields the output to your own 0zk. The signer quotes on-chain and the minimum output is part of what the user approves.\n\n" +
+        "WHEN TO USE: the user wants to trade shielded funds without moving them to a public address (e.g. 'privately swap 0.01 WETH to USDC').\n\n" +
+        "AGENT THOUGHT PROCESS:\n" +
+        "1. Funds must be spendable in the pool (`private_balances`). ETH is held as WETH: swap from or to WETH.\n" +
+        "2. Always opens an approval window. While the broadcaster is off it is self-signed and linked to the public 0x.\n" +
+        "3. Railgun charges 0.25% to unshield and 0.25% to reshield, on top of the 0.3% pool fee.\n" +
+        "4. Outcome: " + WAIT_GUIDANCE,
+      inputSchema: {
+        tokenIn: z.string().describe("Shielded token to sell, e.g. 'WETH' or 'USDC'."),
+        tokenOut: z.string().describe("Token to receive back into the pool, e.g. 'USDC'."),
+        amount: z.string().describe("Decimal amount of tokenIn, e.g. '0.01'."),
+        slippagePct: z.number().min(0).max(5).optional().describe("Max slippage in percent (0-5), default 0.5."),
+        chainId: z.number().int().positive().optional(),
+        waitForFinal: waitForFinalSchema,
+      },
+    },
+    async (args) => privateSwap(args),
   );
 
   server.registerTool(

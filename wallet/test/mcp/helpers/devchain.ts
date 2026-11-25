@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
+import { validApprovalRequest } from "../../../approval-bridge.ts";
+
 export const ANVIL_KEY_0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 export const ANVIL_ADDR_0 = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
 export const ANVIL_ADDR_1 = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
@@ -84,13 +86,15 @@ export interface FakeBridge {
   seen: Array<Record<string, unknown>>;
   /** Next decisions; when empty the bridge denies. */
   decisions: boolean[];
+  /** Requests the real Pi bridge would reject as malformed (answered 400, no decision used). */
+  rejected: Array<Record<string, unknown>>;
   close(): Promise<void>;
 }
 
 /** Fake Pi approval bridge: answers from `decisions` and records every request. */
 export async function startFakeBridge(dir: string): Promise<FakeBridge> {
   const token = "test-bridge-token";
-  const bridge: FakeBridge = { file: join(dir, "approval-bridge.json"), seen: [], decisions: [], close: async () => {} };
+  const bridge: FakeBridge = { file: join(dir, "approval-bridge.json"), seen: [], decisions: [], rejected: [], close: async () => {} };
   const server: Server = createHttpServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => {
@@ -106,6 +110,14 @@ export async function startFakeBridge(dir: string): Promise<FakeBridge> {
       }
       bridge.seen.push(parsed);
       res.setHeader("content-type", "application/json");
+      // Same validation as the real Pi bridge, so a request it would refuse
+      // (e.g. an over-long 0zk recipient) fails here instead of passing silently.
+      if (!validApprovalRequest(parsed)) {
+        bridge.rejected.push(parsed);
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: "invalid approval request" }));
+        return;
+      }
       res.end(JSON.stringify({ allowed: ok && (bridge.decisions.shift() ?? false) }));
     });
   });

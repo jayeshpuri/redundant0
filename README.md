@@ -199,9 +199,11 @@ Three audit blocks can appear in the session chat:
   that turn (stage, subject, outcome, reason).
 
 The blocks are `custom_message` entries with `display: true`, so they appear in
-the TUI and in `/export` (HTML). They are also stripped from every LLM request
-by a `context` / `context_with_system` filter, so the model never sees them.
-`triggerTurn: false` means the agent never reacts to a block.
+the TUI and in `/export` (HTML). In the TUI they render collapsed — label,
+row count, the first two rows, and a `ctrl+o` hint; the full table is shown
+after expanding. They are also stripped from every LLM request by a `context` /
+`context_with_system` filter, so the model never sees them. `triggerTurn: false`
+means the agent never reacts to a block.
 
 The wallet MCP server runs in a separate process, so it appends redacted JSONL
 to `EGRESS_LOG_FILE` (the devnet sets `.demo/egress.jsonl`) and the host tails

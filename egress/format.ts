@@ -1,9 +1,13 @@
-/** Markdown table rendering for the audit blocks. */
+/** Markdown tables and structured rows for the audit blocks. */
 
 import type { EgressEvent, OptimusDecisionRow, PiiPair } from "./types.ts";
 
 const MAX_ROWS = 50;
 const MAX_CELL = 90;
+
+export const EGRESS_HEADERS = ["dest", "purpose", "status", "bytes"];
+export const PII_HEADERS = ["surface", "user-facing", "redacted / public", "engine", "categories"];
+export const OPTIMUS_HEADERS = ["stage", "subject", "outcome", "reason"];
 
 function cell(value: unknown): string {
   const text = String(value ?? "")
@@ -29,37 +33,37 @@ export function table(title: string, header: string[], rows: string[][]): string
   return lines.join("\n");
 }
 
+export function egressRows(rows: EgressEvent[]): string[][] {
+  return rows.map((row) => [
+    row.dest,
+    row.purpose,
+    row.detail ? `${row.status ?? ""} (${row.detail})` : (row.status ?? ""),
+    row.bytes !== undefined ? String(row.bytes) : "",
+  ]);
+}
+
+export function piiRows(rows: PiiPair[]): string[][] {
+  return rows.map((row) => [
+    row.surface,
+    row.userText,
+    row.redactedText,
+    row.engine,
+    row.count > 0 ? `${row.categories.join(", ")} (${row.count})` : "—",
+  ]);
+}
+
+export function optimusRows(rows: OptimusDecisionRow[]): string[][] {
+  return rows.map((row) => [row.stage, row.subject, row.outcome, row.reason]);
+}
+
 export function renderEgress(rows: EgressEvent[]): string {
-  return table(
-    "Egress",
-    ["dest", "purpose", "status", "bytes"],
-    rows.map((row) => [
-      row.dest,
-      row.purpose,
-      row.detail ? `${row.status ?? ""} (${row.detail})` : (row.status ?? ""),
-      row.bytes !== undefined ? String(row.bytes) : "",
-    ]),
-  );
+  return table("Egress", EGRESS_HEADERS, egressRows(rows));
 }
 
 export function renderPii(rows: PiiPair[]): string {
-  return table(
-    "PII",
-    ["surface", "user-facing", "redacted / public", "engine", "categories"],
-    rows.map((row) => [
-      row.surface,
-      row.userText,
-      row.redactedText,
-      row.engine,
-      row.count > 0 ? `${row.categories.join(", ")} (${row.count})` : "—",
-    ]),
-  );
+  return table("PII", PII_HEADERS, piiRows(rows));
 }
 
 export function renderOptimus(rows: OptimusDecisionRow[]): string {
-  return table(
-    "Jev (Optimus)",
-    ["stage", "subject", "outcome", "reason"],
-    rows.map((row) => [row.stage, row.subject, row.outcome, row.reason]),
-  );
+  return table("Jev (Optimus)", OPTIMUS_HEADERS, optimusRows(rows));
 }

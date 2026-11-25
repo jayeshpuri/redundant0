@@ -29,7 +29,18 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { setOptimusEgressSink } from "../optimus/src/client.ts";
 import { onDecision } from "../optimus/src/state.ts";
 import { clip, redactionPreview } from "./redact.ts";
-import { renderEgress, renderOptimus, renderPii } from "./format.ts";
+import {
+  EGRESS_HEADERS,
+  OPTIMUS_HEADERS,
+  PII_HEADERS,
+  egressRows,
+  optimusRows,
+  piiRows,
+  renderEgress,
+  renderOptimus,
+  renderPii,
+} from "./format.ts";
+import { createAuditRenderer, type AuditDetails } from "./renderer.ts";
 import { createEgressTailer } from "./tail.ts";
 import type { EgressEvent, OptimusDecisionRow, PiiPair } from "./types.ts";
 
@@ -91,10 +102,11 @@ export function registerEgress(pi: ExtensionAPI): void {
   const send = (
     customType: "egress" | "pii" | "optimus",
     content: string,
+    details: AuditDetails,
   ): void => {
     try {
       pi.sendMessage(
-        { customType, content, display: true },
+        { customType, content, display: true, details },
         { triggerTurn: false },
       );
     } catch {
@@ -102,8 +114,16 @@ export function registerEgress(pi: ExtensionAPI): void {
     }
   };
 
+  // Collapsed by default; ctrl+o expands to the full markdown table.
+  pi.registerMessageRenderer<AuditDetails>("egress", createAuditRenderer("egress"));
+  pi.registerMessageRenderer<AuditDetails>("pii", createAuditRenderer("pii"));
+  pi.registerMessageRenderer<AuditDetails>("optimus", createAuditRenderer("optimus"));
+
   /** PII rows are emitted as they happen, one block per event. */
-  const emitPii = (row: PiiPair): void => send("pii", renderPii([row]));
+  const emitPii = (row: PiiPair): void => {
+    const rows = piiRows([row]);
+    send("pii", renderPii([row]), { kind: "pii", headers: PII_HEADERS, rows });
+  };
 
   // ------------------------------------------------------- agent-proof boundary
 
@@ -227,14 +247,22 @@ export function registerEgress(pi: ExtensionAPI): void {
   const flushOptimus = (): void => {
     if (optimus.length === 0) return;
     const rows = optimus.splice(0, optimus.length);
-    send("optimus", renderOptimus(rows));
+    send("optimus", renderOptimus(rows), {
+      kind: "optimus",
+      headers: OPTIMUS_HEADERS,
+      rows: optimusRows(rows),
+    });
   };
 
   const flushEgress = (): void => {
     for (const row of tailer.readNew()) pushBounded(egress, row);
     if (egress.length === 0) return;
     const rows = egress.splice(0, egress.length);
-    send("egress", renderEgress(rows));
+    send("egress", renderEgress(rows), {
+      kind: "egress",
+      headers: EGRESS_HEADERS,
+      rows: egressRows(rows),
+    });
   };
 
   pi.on("turn_end", () => flushOptimus());

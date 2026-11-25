@@ -8,6 +8,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { registerEgress } from "../index.ts";
 import { redactionPreview } from "../redact.ts";
+import { createAuditRenderer } from "../renderer.ts";
 import { createEgressTailer } from "../tail.ts";
 import { askOptimus } from "../../optimus/src/client.ts";
 import { logDecision } from "../../optimus/src/state.ts";
@@ -201,6 +202,43 @@ test("batching caps a block at 50 rows", () => {
   const block = sent.find((entry) => entry.message.customType === "egress");
   assert.ok(block, "missing egress block");
   assert.match(String(block.message.content), /…10 more/);
+});
+
+test("collapsed blocks show a summary, two rows, and an expand hint", () => {
+  const theme = {
+    fg: (_color: string, text: string) => text,
+    bold: (text: string) => text,
+  } as never;
+  const options = {
+    expanded: false,
+    outputPad: 1,
+    keyText: () => "ctrl+o",
+    keyHint: (_binding: string, description: string) => `ctrl+o ${description}`,
+  } as never;
+  const details = {
+    kind: "egress" as const,
+    headers: ["dest", "purpose", "status"],
+    rows: [
+      ["llm provider", "request", "sent"],
+      ["openrouter/jev", "decisions", "200"],
+      ["rpc", "broadcast", "ok"],
+    ],
+  };
+  const message = { customType: "egress", role: "custom", content: "", display: true, details } as never;
+
+  const renderer = createAuditRenderer("egress");
+  const component = renderer(message, options, theme);
+  assert.ok(component, "collapsed renderer must return a component");
+  const lines = component.render(120);
+  assert.match(lines[0]!, /\[egress\]/);
+  assert.match(lines[0]!, /3 rows/);
+  assert.equal(lines.length, 4, "summary + 2 rows + hint");
+  assert.match(lines.join("\n"), /openrouter\/jev/);
+  assert.match(lines.join("\n"), /…1 more/);
+  assert.match(lines.join("\n"), /ctrl\+o to expand/);
+
+  assert.equal(renderer(message, { ...options, expanded: true } as never, theme), undefined);
+  assert.equal(renderer({ ...message, details: undefined } as never, options, theme), undefined);
 });
 
 test("the wallet JSONL tailer reads incrementally and dedupes by seq", () => {

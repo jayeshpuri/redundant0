@@ -16,8 +16,7 @@
  *   mm token assets               -> wallet_token_info
  *   mm tx history / mm tx --hash  -> wallet_tx_history / wallet_tx
  *
- * Every signature and transaction opens the approval window; none of these
- * tools is available in transaction mode.
+ * Every signature and transaction opens the approval window.
  */
 import { existsSync } from "node:fs";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";

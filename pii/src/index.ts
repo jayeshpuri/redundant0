@@ -14,17 +14,12 @@
  *
  * Environment:
  *   PI_PII_ENABLED=0               disable the extension
- *   PI_PII_FAKE=1                  rules-only engine (tests)
- *   PI_PII_MODEL_DIR=<dir>         GLiNER ONNX model directory
- *   PI_PII_SCORE_THRESHOLD=<n>     GLiNER threshold (default 0.30)
- *   PI_PII_FINANCE_THRESHOLD=<n>   finance threshold (default 0.35)
  *   PI_PII_MAX_CHARS=<n>           tool-result scan budget, 0 = unlimited
  *   PI_PII_RESTORE_TOOLS=a,b,c     extra tools allowed to receive raw values
- *   PI_PII_READY_WAIT_MS=<ms>      how long a prompt waits for model load
+ *   PI_PII_READY_WAIT_MS=<ms>      how long a prompt waits for the engine
  *   PI_PII_START_TIMEOUT_MS=<ms>
  *   PI_PII_ANONYMIZE_TIMEOUT_MS=<ms>
  *   PI_PII_SANITIZE_TIMEOUT_MS=<ms>
- *   PI_PII_ALLOW_RULES_FALLBACK=0  fail instead of rules-only mode
  */
 
 import type {
@@ -95,21 +90,14 @@ export default function (pi: ExtensionAPI) {
       );
     }
 
-    ctx.ui.setStatus("pii", "PII: loading models…");
+    ctx.ui.setStatus("pii", "PII: starting…");
     void ensureReady(READY_WAIT_MS, ctx)
       .then((info) => {
         if (info.ready) {
-          ctx.ui.setStatus("pii", info.fake ? "PII: ready (rules only)" : "PII: ready");
-          if (info.fake && info.error) {
-            state.degradedReason = info.error;
-            ctx.ui.notify(
-              `PII model unavailable: ${info.error}. Using rules-only mode.`,
-              "warning",
-            );
-          }
+          ctx.ui.setStatus("pii", "PII: ready (rules only)");
           return;
         }
-        degrade(info.error ?? "model initialization failed", ctx);
+        degrade(info.error ?? "engine initialization failed", ctx);
       })
       .catch((error) => degrade(error, ctx));
   });
@@ -130,7 +118,7 @@ export default function (pi: ExtensionAPI) {
 
     try {
       const info = await ensureReady(READY_WAIT_MS, ctx);
-      if (!info.ready) throw new Error(info.error ?? "models unavailable");
+      if (!info.ready) throw new Error(info.error ?? "engine unavailable");
 
       const response = await pii.request<PiiAnonymizeResult>(
         "anonymize",
@@ -369,11 +357,10 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand("pii-status", {
     description: "Show PII engine status, mapping size, and scan mode",
     handler: async (_args, ctx) => {
-      const status = pii.status;
       const lines = [
-        `engine: ${pii.running ? (pii.ready ? "ready" : "loading") : "stopped"}`,
+        `engine: ${pii.running ? (pii.ready ? "ready" : "starting") : "stopped"}`,
         `mapping: ${state.mapping.size} placeholder(s)`,
-        `mode: ${pii.ready ? (status?.fake ? "rules only" : "GLiNER + rules") : "degraded (regex only)"}`,
+        `mode: ${pii.ready ? "rules only" : "degraded (regex only)"}`,
       ];
       if (state.degradedReason) lines.push(`reason: ${state.degradedReason}`);
       if (state.lastStderr && state.degradedReason) lines.push(`stderr: ${state.lastStderr}`);
@@ -397,7 +384,7 @@ export default function (pi: ExtensionAPI) {
       state.textScrub = undefined;
       state.numericScrub = undefined;
         ctx.ui.notify("PII mapping cleared for this session", "info");
-      ctx.ui.setStatus("pii", pii.ready ? "PII: ready" : "PII: degraded (regex only)");
+      ctx.ui.setStatus("pii", pii.ready ? "PII: ready (rules only)" : "PII: degraded (regex only)");
     },
   });
 }

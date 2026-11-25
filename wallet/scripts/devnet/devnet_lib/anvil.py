@@ -177,10 +177,10 @@ def move_off_busy_port(reason: str) -> None:
     if port_is_explicit():
         raise DemoError(f"{reason}. Choose another DEMO_PORT or stop the other node.")
     busy = port()
-    # 8546 (simulation fork) and 8547 (dev POI node) belong to the private demo.
-    replacement = free_port(DEFAULT_PORT + 10, DEFAULT_PORT + 100)
+    # 8547 (dev POI node) and 8555/8556 (Sepolia fork) belong to the private demo.
+    replacement = free_port(DEFAULT_PORT + 20, DEFAULT_PORT + 100)
     if replacement is None:
-        raise DemoError(f"{reason}, and no free port was found in {DEFAULT_PORT + 10}-{DEFAULT_PORT + 99}")
+        raise DemoError(f"{reason}, and no free port was found in {DEFAULT_PORT + 20}-{DEFAULT_PORT + 99}")
     warn(f"{reason}; using port {replacement} for the local devnet instead of {busy}")
     use_port(replacement)
 

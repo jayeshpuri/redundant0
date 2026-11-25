@@ -8,21 +8,9 @@ import { LocalPiiClient } from "./local-client.ts";
 import type { PiiReady } from "./engine/types.ts";
 import { state } from "./state.ts";
 
-let fallbackWarned = false;
-
 export const pii = new LocalPiiClient({
   maxChars: MAX_CHARS,
   startTimeoutMs: START_TIMEOUT_MS,
-  onFallback: (message) => {
-    state.degradedReason = message;
-    if (!fallbackWarned) {
-      fallbackWarned = true;
-      state.ui?.notify(
-        `PII ONNX inference failed: ${message}. Using rules-only mode.`,
-        "warning",
-      );
-    }
-  },
 });
 
 export async function ensureReady(
@@ -34,7 +22,7 @@ export async function ensureReady(
       throw new Error("PII engine restart limit reached; start a new session");
     }
     state.restartCount += 1;
-    ctx.ui.setStatus("pii", "PII: loading model…");
+    ctx.ui.setStatus("pii", "PII: starting…");
     void pii.start().catch(() => undefined);
   }
   const info = await pii.waitReady(waitMs);

@@ -68,6 +68,7 @@ import type {
 import { WakuBroadcaster, type BroadcasterPayload, type BroadcasterQuote } from "./broadcaster.ts";
 import { decodeRailgunEffect, type RailgunContracts } from "./effect.ts";
 import { assertTestnetChain } from "../../testnet.ts";
+import { describeHost, nowIso, recordWalletEgress } from "../../mcp/egress.ts";
 
 const TXID = TXIDVersion.V2_PoseidonMerkle;
 const SWAP_IFACE = new Interface([
@@ -391,6 +392,7 @@ export class RailgunBackend implements WalletBackend {
   async simulate(tx: PopulatedTx) {
     const url = this.opts.simRpc || this.opts.rpcUrls[0];
     const provider = new JsonRpcProvider(url, this.opts.chainId, { staticNetwork: true });
+    const host = describeHost(url);
     const raw = tx.raw as ContractTransaction & { from?: string };
     try {
       if (tx.pre?.length) {
@@ -404,10 +406,19 @@ export class RailgunBackend implements WalletBackend {
         return await this.simulateWithPre(provider, tx);
       }
       await provider.call(raw);
+      recordWalletEgress({ ts: nowIso(), dest: host, purpose: "shielded:simulate", status: "ok" });
       return { ok: true };
     } catch (e) {
       const err = e as { shortMessage?: string; message?: string };
-      return { ok: false, reason: err.shortMessage ?? err.message ?? "revert" };
+      const reason = err.shortMessage ?? err.message ?? "revert";
+      recordWalletEgress({
+        ts: nowIso(),
+        dest: host,
+        purpose: "shielded:simulate",
+        status: "error",
+        detail: reason.replace(/\s+/g, " ").slice(0, 120),
+      });
+      return { ok: false, reason };
     }
   }
 
@@ -446,12 +457,15 @@ export class RailgunBackend implements WalletBackend {
     // Default path: self-sign with the public wallet (reveals your 0x address; the signer asks first).
     const provider = this.provider();
     const pub = (await this.publicWallet(encKeyHex, w.walletId)).connect(provider); // key lives only for this call
+    const host = describeHost(this.opts.rpcUrls[0]);
     for (const pre of tx.pre ?? []) {
       const approval = await pub.sendTransaction(pre.raw as ContractTransaction);
+      recordWalletEgress({ ts: nowIso(), dest: host, purpose: "shielded:allowance", status: "ok" });
       const receipt = await approval.wait();
       if (!receipt || receipt.status !== 1) throw new Error(`prerequisite approval ${approval.hash} reverted`);
     }
     const sent = await pub.sendTransaction(tx.raw as ContractTransaction);
+    recordWalletEgress({ ts: nowIso(), dest: host, purpose: "shielded:broadcast", status: "ok" });
     return { txHash: sent.hash, via: "public_wallet" as const };
   }
 
@@ -713,8 +727,22 @@ export class RailgunBackend implements WalletBackend {
       try {
         const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [] }), signal: AbortSignal.timeout(5000) });
+        recordWalletEgress({
+          ts: nowIso(),
+          dest: describeHost(url),
+          purpose: `poi:${method}`,
+          status: "ok",
+        });
         return ((await r.json()) as { result?: unknown }).result;
-      } catch { return undefined; }
+      } catch {
+        recordWalletEgress({
+          ts: nowIso(),
+          dest: describeHost(url),
+          purpose: `poi:${method}`,
+          status: "error",
+        });
+        return undefined;
+      }
     };
     const fakes = [];
     for (const u of poiNodeURLs) if ((await rpc(u, "dev_poi_stub")) === true) fakes.push(u);

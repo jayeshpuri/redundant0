@@ -45,7 +45,7 @@ Advanced flows are direct scripts, not Make targets:
 npm run wallet:mcp                  # merged MCP server (stdio)
 npm run test:wallet                 # both suites
 npm run typecheck:wallet
-bash wallet/scripts/chain.sh up     # Sepolia fork (:8545) + simulation (:8546)
+bash wallet/scripts/chain.sh up     # Sepolia fork (:8555) + simulation (:8556)
 bash wallet/scripts/tor.sh up       # public Tor network, SOCKS on 9050
 bash wallet/scripts/demo-private.sh start
 bash wallet/scripts/demo-private.sh stop
@@ -125,7 +125,7 @@ MetaMask Delegation Framework permissions. See
 | `WALLET_SIGNER_POI_NODES` | per mode | `dev`: `http://127.0.0.1:8547`; `real`: `https://ppoi.fdi.network` |
 | `WALLET_SIGNER_CONFIRMATIONS` | `1` | receipts to wait for before `confirmed` |
 | `WALLET_SIGNER_RECEIPT_TIMEOUT_MS` | `120000` | after this a draft stays `submitted`; polling re-checks |
-| `WALLET_SIGNER_TOR_MODE` | `docker` | `docker`, `system`, or `external` |
+| `WALLET_SIGNER_TOR_MODE` | `system` | `system`, `external`, or `docker` (legacy) |
 | `WALLET_SIGNER_TOR_SOCKS` | `127.0.0.1:9050` | SOCKS5 endpoint |
 | `WALLET_SIGNER_TOR_BREAKGLASS` | unset | developer-only direct RPC; refused in release |
 | `WALLET_SIGNER_RELEASE` | unset | `1` refuses the break-glass |

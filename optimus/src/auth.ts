@@ -1,0 +1,63 @@
+/**
+ * Resolves an OpenRouter API key, preferring whatever Pi already has
+ * configured for the `openrouter` provider — an `OPENROUTER_API_KEY`
+ * environment variable or any credential already set up in Pi — and only
+ * falling back to an interactive prompt when neither exists.
+ */
+
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+import { PROVIDER_ID } from "./config.ts";
+import type { OptimusState } from "./state.ts";
+
+/**
+ * Returns a usable OpenRouter API key, or `undefined` if none is configured
+ * and the user declined (or couldn't be asked) to connect one. Caches the
+ * result on `state` so a session prompts at most once, and a decline isn't
+ * repeated on every tool call.
+ */
+export async function resolveApiKey(ctx: ExtensionContext, state: OptimusState): Promise<string | undefined> {
+  if (state.apiKey) return state.apiKey;
+
+  const configured = await ctx.modelRegistry.getApiKeyForProvider(PROVIDER_ID).catch(() => undefined);
+  if (configured) {
+    state.apiKey = configured;
+    return configured;
+  }
+
+  if (state.declinedConnect) return undefined;
+  if (!ctx.hasUI) return undefined;
+
+  const connect = await ctx.ui.confirm(
+    "Optimus: connect OpenRouter",
+    "Optimus judges tool calls, tool output, and replies with Jev, served through OpenRouter. " +
+      "No OpenRouter API key is configured yet (checked Pi's provider settings and OPENROUTER_API_KEY). " +
+      "Connect one now? Get a key at https://openrouter.ai/settings/keys",
+  );
+  if (!connect) {
+    state.declinedConnect = true;
+    ctx.ui.notify(
+      "Optimus: no OpenRouter key. Tool calls will ask for approval instead of auto-checking with Jev. " +
+        "Run /optimus-connect any time to add one.",
+      "warning",
+    );
+    return undefined;
+  }
+
+  const key = await ctx.ui.input("OpenRouter API key", "sk-or-...");
+  const trimmed = key?.trim();
+  if (!trimmed) {
+    state.declinedConnect = true;
+    ctx.ui.notify("Optimus: no key entered. Tool calls will ask for approval.", "warning");
+    return undefined;
+  }
+
+  // Scoped to this process only: never written to a config file or the
+  // repo. `getApiKeyForProvider` also checks this env var, so Pi's own
+  // chat-model auth benefits from it too for the rest of the session.
+  process.env.OPENROUTER_API_KEY = trimmed;
+  state.apiKey = trimmed;
+  state.declinedConnect = false;
+  ctx.ui.notify("Optimus: connected to OpenRouter for this session.", "info");
+  return trimmed;
+}

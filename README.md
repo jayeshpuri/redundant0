@@ -4,8 +4,9 @@ One Pi plugin bundling:
 
 - `contactbook/` — contact book and permission prompts
 - `notifications/` — native notifications
-- `pii/` — native TypeScript/ONNX PII guard
-- `sandbox/` — filesystem and network sandbox
+- `optimus/` — agent guardrail backed by Jev (OpenRouter Decisions API)
+- `pii/` — deterministic TypeScript PII guard
+- `cybertron/` — filesystem and network sandbox (Cybertron)
 - `index.ts` — the single plugin entry point
 
 `wallet/` is the MCP server and shielded signer. `wallet/src/mcp` holds the public EVM wallet and MCP tools; `wallet/src/shielded` holds the Railgun signer. It includes
@@ -27,6 +28,14 @@ re0/
   notifications/
     src/index.ts
     test/notifications.test.ts
+  optimus/
+    src/index.ts      # Pi extension: tool_call / tool_result / reply hooks
+    src/config.ts      # OPTIMUS_* env vars and thresholds
+    src/client.ts       # OpenRouter Decisions API client (Jev)
+    src/guard.ts         # decision logic, secret scrubbing
+    src/state.ts          # session taint flag, conversation buffer, decision log
+    test/optimus.test.ts
+    README.md
   pii/
     src/index.ts
     src/config.ts
@@ -36,15 +45,10 @@ re0/
     src/runtime.ts
     src/engine/
       index.ts
-      model.ts
       rules.ts
       anonymize.ts
-      config.ts
       types.ts
     test/pii-guard-check.ts
-    test/pii-guard-onnx.ts
-    test/onnx-engine.test.ts
-    scripts/fetch-model.mjs
   wallet/
     src/mcp/          public EVM wallet, MCP tools, Pi approval bridge
     src/shielded/     Railgun signer, policy, Tor transport
@@ -55,38 +59,45 @@ re0/
     docs/             integration, ADR, residual-risk notes
     examples/         policy/networks/MCP examples
     README.md
-  sandbox/
+  cybertron/
     index.ts
     src/
     test/
     README.md
 ```
 
-## PII model
+## Agent guardrail (Optimus)
 
-PII detection runs fully in Node with `onnxruntime-node` and
-[`@lmoe/gliner-onnx`](https://www.npmjs.com/package/@lmoe/gliner-onnx). No
-Python sidecar is used at runtime.
-
-Fetch the model once:
+[`optimus/`](./optimus/README.md) judges tool calls, tool outputs, and
+assistant replies with [Jev](https://openrouter.ai/typesafe/jev-1.13), a
+structured-decision model served through OpenRouter's Decisions API — the
+same idea as [jev-sentinel](https://github.com/harshwasan/jev-sentinel),
+rebuilt against OpenRouter instead of TypeSafe's direct API. It is wired into
+`index.ts` and runs whenever the plugin loads. It uses whatever OpenRouter
+credential Pi already has configured (`OPENROUTER_API_KEY`, or an OpenRouter
+provider already set up in Pi); if neither exists, it prompts once per
+session to connect one (`/optimus-connect` to retry). Until connected, it
+fails closed and asks before every tool call.
 
 ```bash
-npm run fetch:pii-model
+npm run test:optimus
 ```
 
-The default model is
-[`knowledgator/gliner-pii-base-v1.0`](https://huggingface.co/knowledgator/gliner-pii-base-v1.0)
-(Apache-2.0, DeBERTa-v3-small). The downloader uses its `quint8` ONNX export
-(~188 MB) and stores it as `pii/models/gliner-pii-base-v1.0/onnx/model.onnx`.
-It is gitignored. Set `PI_PII_MODEL_DIR` to use a different directory.
+See [`optimus/README.md`](./optimus/README.md) for the full threshold
+reference and the `/optimus` and `/optimus-reset` commands.
 
-The label groups and thresholds mirror the Python pipeline:
-identity / medical / context / crypto at `0.30`, finance at `0.35`.
-Deterministic rules cover emails, phones, credit cards with Luhn, IBAN,
-SSN, IP/MAC addresses, URLs, and crypto wallets/amounts.
+## PII guard
 
-If the model is missing, the guard falls back to rules-only mode. Set
-`PI_PII_ALLOW_RULES_FALLBACK=0` to fail instead.
+PII detection runs fully in Node with deterministic rules (regex, Luhn, and
+checksum validators). There is no model download, no Python sidecar, and no
+native inference dependency.
+
+Rules cover emails, phones, credit cards with Luhn, IBAN, SSN, PAN/IFSC, UPI,
+bank accounts, IP/MAC addresses, URLs, and crypto wallets/amounts. Because the
+engine is model-free it loads instantly and reports `PII: ready (rules only)`.
+
+The guard is currently disabled in `index.ts`; the `[pii]` audit block computes
+the same rules-only preview so the chat still shows what would be redacted.
 
 ### Tool-name normalization
 
@@ -106,21 +117,12 @@ MCP tool calls (`tools.mcp__pi_wallet__resolve_recipient({ input: "[PERSON_1]" }
 A placeholder anywhere else in the script (`console.log("[PERSON_1]")`, a
 non-wallet tool, a variable) blocks the whole script.
 
-### If ONNX fails
+### If the engine fails
 
-- Missing model files, a missing/incompatible `onnxruntime-node` binding, or
-  session creation failure switches to the rules-only engine. Status shows
-  `PII: ready (rules only)` and a warning explains why.
-- An inference error after a successful load switches to the rules engine,
-  preserves the existing placeholder mapping, and warns once. The current
-  request is retried on the rules engine.
-- With `PI_PII_ALLOW_RULES_FALLBACK=0`, startup fails instead. The guard then
-  becomes `PII: degraded (regex only)`; input uses wallet/ENS regexes and tool
-  results are withheld rather than released unsanitized.
-- Timeouts and aborts never trigger fallback; they return the request error.
-
-See [`pii/COMPARISON.md`](./pii/COMPARISON.md) for the field-by-field
-comparison with the Python reference pipeline.
+- A rules-engine error switches the guard to `PII: degraded (regex only)`;
+  input uses wallet/ENS regexes and tool results are withheld rather than
+  released unsanitized.
+- Timeouts and aborts return the request error.
 
 ## Run
 
@@ -134,7 +136,7 @@ pi -e "$PWD/index.ts"
 pi install "$PWD"
 ```
 
-The sandbox is documented separately in [`sandbox/README.md`](./sandbox/README.md).
+The sandbox is documented separately in [`cybertron/README.md`](./cybertron/README.md).
 The normal EVM wallet MCP server is documented in
 [`wallet/README.md`](./wallet/README.md). Create its signed policy once:
 
@@ -150,8 +152,9 @@ edited `~/.pi/wallet/policy.json` after a permission prompt.
 For a disposable local setup that uses **this repo's own wallet**:
 
 ```bash
-make demo               # our wallet (default): new seed, encrypted keystore, private wallet
-make demo WALLET=anvil  # the old mode: Anvil test account #0 signs, no private wallet
+make demo               # our wallet (default): new seed, encrypted keystore, simulated private wallet
+make demo WALLET=anvil  # Anvil test account #0 signs; shielded tools off
+make demo-private       # real Railgun signer on a Sepolia fork over live Tor; fails closed if Tor is down
 make demo-stop          # stop Anvil and the x402 demo seller
 ```
 
@@ -192,10 +195,19 @@ seller, all signed into the demo policy. Try "swap 50 USDC to ETH", "deposit
 The advanced devnet commands are available directly:
 `python3 wallet/scripts/devnet/devnet.py {status|reset|logs|token|accounts}`.
 
+`make demo` requires the approval modal for every payment
+(`autoApproveBelowWei: "0"`), and demo sessions expire two hours after they are
+created. With `WALLET=anvil` it sets `WALLET_SIGNER_ENABLED=0`, so shielded
+tools are unavailable. In both modes no privacy claim is made: the default
+mode's private wallet is a labelled simulation. `make demo-private` runs the
+real shielded Railgun demo; it starts the system Tor client (`brew install tor`
+or `apt install tor`) on `127.0.0.1:9050` and refuses to launch when Tor cannot
+be confirmed, so there is no direct-RPC fallback.
+
 `make demo` deploys from Anvil account #0, writes the demo wallet to
 `.demo/wallet` (`.demo/signer` for the private wallet), creates a demo contact
-book (Alice, Bob and Alice Private confirmed, Carol unverified, Dave
-mainnet-only), enables USDC in the signed
+book (Alice, Bob, Carol, Dave and Alice Private, all confirmed and scoped to
+the local Anvil chain), enables USDC in the signed
 policy, writes `.demo/accounts.json` with the public Anvil private keys, probes
 `wallet_status` plus `wallet_token_catalog`, and then starts Pi with the
 generated `.demo/env.sh`. That env points the Pi host, `/policy`, the contact
@@ -209,7 +221,7 @@ The generated `.demo/` and `.pi/mcp.json` are gitignored. If Anvil is already
 running on the port, the script reuses it; if it starts a fresh chain, it
 rotates `ledger.jsonl`/`audit.jsonl` before deploying. If port 8545 is taken
 by another node (for example the Sepolia fork from `wallet/scripts/chain.sh`),
-the devnet moves to the next free port from 8555 and remembers it in
+the devnet moves to the next free port from 8565 and remembers it in
 `.demo/state.json`. Override the port or chain with
 `DEMO_PORT=... DEMO_CHAIN_ID=... make demo`; an explicit `DEMO_PORT` is never
 moved. The startup probe runs with the shielded signer off, so it works while a
@@ -225,45 +237,55 @@ fund a zkAPI note from this wallet under policy and approval, show its status,
 list models, make a paid `zkapi_delegate` call, and withdraw (including the
 gasless ERC-4337 path on Sepolia).
 
-### Slack demo MCP
+## Egress, PII, and Jev audit
 
-[`slack-demo/`](./slack-demo/README.md) is a local, read-only stand-in for the
-official Slack MCP. It serves four ETH-payment emails over stdio and exposes
-four tools: `slack_list_emails`, `slack_search_emails`, `slack_read_email`, and
-`slack_summarize_inbox`. Pi registers it as the `slack` server with codemode
-exposure, so the model calls `tools.mcp__slack__<tool>`.
+Three audit blocks can appear in the session chat:
 
-```bash
-npm run test:slack
-```
+- `[egress]` — one combined block at the end of each prompt: provider
+  requests/responses, OpenRouter/Jev calls, wallet RPC traffic (including
+  shielded Tor/POI/broadcast rows), and sandbox access requests.
+- `[pii]` — emitted immediately when it happens: the user-facing prompt next to
+  the rules-only redaction preview, plus what a wallet payment publishes
+  on-chain.
+- `[optimus]` — one table per assistant turn, grouping every Jev decision in
+  that turn (stage, subject, outcome, reason).
 
-The probe verifies both Pi's connection report and a direct stdio call to every
-tool. Only the read-only tools are in the PII restore allowlist; Slack write
-tools stay blocked. See [`slack-demo/README.md`](./slack-demo/README.md) for the
-email data and the path to swap in the official OAuth server.
+By default the blocks are hidden in the session chat (`EGRESS_CHAT=hidden`):
+the message is still recorded with `display: true`, so `/export` shows the full
+table, while the TUI renderer draws nothing (`ctrl+o` still expands it inline).
+`EGRESS_CHAT=collapsed` shows a compact summary (label, row count, two rows,
+`ctrl+o` to expand); `EGRESS_CHAT=full` shows the whole table inline.
+
+Every block is stripped from LLM requests by a `context` /
+`context_with_system` filter, so the model never sees them. `triggerTurn: false`
+means the agent never reacts to a block.
+
+The wallet MCP server runs in a separate process, so it appends redacted JSONL
+to `EGRESS_LOG_FILE` (the devnet sets `.demo/egress.jsonl`) and the host tails
+it. Set `EGRESS_ENABLED=0` to disable wallet egress logging. With the PII guard
+disabled in `index.ts`, the `[pii]` block is explicitly labeled a preview.
 
 ## Local skill
 
-[`.pi/skills/pi-integration-tools/`](./.pi/skills/pi-integration-tools/SKILL.md)
+[`.pi/skills/ethereum-access-layer/`](./.pi/skills/ethereum-access-layer/SKILL.md)
 is a project skill that documents the harness inventory: built-in Pi tools,
 sandbox tools, wallet MCP tools, user-only slash commands, and the PII/payment guardrails
 that constrain them. It provides an explicit guide for the agent to distinguish
 model-executable tools from human-only slash commands (such as `/policy sign`, `/contactbook`,
 `/contact-add`, `/contact-verify`, `/sandbox-allow`, and `/pii-clear`). Load it with
-`/skill:pi-integration-tools` or let Pi pick it when a task asks what the harness can do.
-Update it when tools or commands change; [`references/source-map.md`](./.pi/skills/pi-integration-tools/references/source-map.md)
+`/skill:ethereum-access-layer` or let Pi pick it when a task asks what the harness can do.
+Update it when tools or commands change; [`references/source-map.md`](./.pi/skills/ethereum-access-layer/references/source-map.md)
 maps each surface to its implementation.
 
 ## Tests
 
 ```bash
 npm test                  # all feature tests
-npm run test:pii          # guard integration (rules/fake mode)
-npm run test:pii-onnx     # ONNX engine + guard integration
+npm run test:pii          # guard integration (rules mode)
 npm run test:contactbook
 npm run test:notifications
+npm run test:cybertron
 npm run test:wallet
-npm run test:sandbox
-npm run test:slack        # Slack demo MCP connectivity probe
+npm run test:optimus
 npm run typecheck         # PII + wallet MCP + sandbox
 ```

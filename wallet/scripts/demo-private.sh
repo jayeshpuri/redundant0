@@ -104,9 +104,9 @@ start() {
   export WALLET_SIGNER_DIR="$DEMO/signer"
   export WALLET_SIGNER_PASSPHRASE_FILE="$PASSFILE"
   export WALLET_SIGNER_CHAIN_ID=11155111
-  export WALLET_SIGNER_RPC_URLS="http://127.0.0.1:8545"
-  # Simulate on the chain fork itself: the :8546 fork is copied from :8545 at
-  # startup and does not see later funding or shields.
+  export WALLET_SIGNER_RPC_URLS="http://127.0.0.1:${SIGNER_CHAIN_PORT:-8555}"
+  # Simulate on the chain fork itself: the sim fork is copied from the chain
+  # fork at startup and does not see later funding or shields.
   export WALLET_SIGNER_SIM_RPC=""
   # DEFAULT modes for local testing (both alternatives are DISABLED BY DEFAULT):
   # self-signing (WALLET_SIGNER_BROADCAST=waku for a Railgun broadcaster) and
@@ -114,10 +114,12 @@ start() {
   export WALLET_SIGNER_BROADCAST="${WALLET_SIGNER_BROADCAST:-public_wallet}"
   export WALLET_SIGNER_POI="${WALLET_SIGNER_POI:-dev}"
   export WALLET_SIGNER_POI_NODES="http://127.0.0.1:8547"
-  export WALLET_SIGNER_TOR_MODE=docker
+  export WALLET_SIGNER_TOR_MODE=system
   export WALLET_APPROVAL_MODE="${WALLET_APPROVAL_MODE:-auto}"
   export WALLET_SIGNER_DEMO=1
   export WALLET_SHIELDED_BACKEND="${WALLET_SHIELDED_BACKEND:-railgun}"
+  export EGRESS_ENABLED=1
+  export EGRESS_LOG_FILE="$DEMO/egress.jsonl"
   export ROOT
   export DEV_POI_PORT=8547
 
@@ -157,6 +159,8 @@ export WALLET_SHIELDED_BACKEND="$WALLET_SHIELDED_BACKEND"
 export WALLET_APPROVAL_MODE="$WALLET_APPROVAL_MODE"
 export WALLET_SIGNER_DEMO=1
 export EVM_CHAIN_ID="$WALLET_SIGNER_CHAIN_ID"
+export EGRESS_ENABLED="$EGRESS_ENABLED"
+export EGRESS_LOG_FILE="$EGRESS_LOG_FILE"
 EOF
 
   # Point the project MCP entry at the in-process shielded wallet. `.pi/mcp.json`
@@ -187,11 +191,13 @@ env.update({
     "WALLET_APPROVAL_MODE": os.environ["WALLET_APPROVAL_MODE"],
     "WALLET_SIGNER_DEMO": "1",
     "EVM_CHAIN_ID": os.environ["WALLET_SIGNER_CHAIN_ID"],
+    "EGRESS_ENABLED": "1",
+    "EGRESS_LOG_FILE": os.environ["EGRESS_LOG_FILE"],
 })
 path.write_text(json.dumps(data, indent=2) + "\n")
 PYEOF
 
-  echo "[demo-private] Tor: $(bash "$ROOT/wallet/scripts/tor.sh" status 2>/dev/null | tail -1)"
+  echo "[demo-private] Tor: $(bash "$ROOT/wallet/scripts/tor.sh" status 2>/dev/null | grep '^\[tor\]' | head -1)"
   echo "[demo-private] chain: $(bash "$ROOT/wallet/scripts/chain.sh" status | tr '\n' ' ')"
   echo "[demo-private] logs: $DEMO/poi.log"
   echo "[demo-private] stop: bash wallet/scripts/demo-private.sh stop"
@@ -199,10 +205,15 @@ PYEOF
   set -a
   . "$DEMO/env.sh"
   set +a
-  if command -v pi >/dev/null 2>&1; then
-    pi -e "$ROOT/index.ts"
+  PI_BIN="${PI:-pi}"
+  MODEL_FLAG=""
+  if [ -n "${TEST_MODEL:-}" ]; then MODEL_FLAG="--model $TEST_MODEL"; fi
+  EXTRA="$(printf '%s %s' "${PI_FLAGS:-}" "$MODEL_FLAG" | xargs)"
+  if command -v "$PI_BIN" >/dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    "$PI_BIN" $EXTRA -e "$ROOT/index.ts"
   else
-    echo "[demo-private] 'pi' not found; run: source $DEMO/env.sh && pi -e $ROOT/index.ts"
+    echo "[demo-private] '$PI_BIN' not found; run: source $DEMO/env.sh && $PI_BIN $EXTRA -e $ROOT/index.ts"
   fi
 }
 

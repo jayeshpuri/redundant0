@@ -101,6 +101,41 @@ test("shielded tools run in-process and fail closed while locked", async () => {
 });
 
 
+test("shielded tools fail closed when Tor is down and no break-glass is set", async () => {
+  // Real railgun path (not the mock backend): no SOCKS proxy is listening and
+  // WALLET_SIGNER_TOR_BREAKGLASS is unset, so every shielded entry point must
+  // refuse instead of falling back to direct RPC.
+  const client = await connect({
+    WALLET_SIGNER_ENABLED: "1",
+    WALLET_SHIELDED_BACKEND: "railgun",
+    WALLET_SIGNER_TOR_MODE: "external",
+    WALLET_SIGNER_TOR_SOCKS: "127.0.0.1:1",
+    WALLET_SIGNER_TOR_BREAKGLASS: "",
+  });
+  try {
+    const status = await call(client, "privacy_status", {});
+    assert.equal(status.configured, false);
+    assert.match(String(status.error), /Tor is not ready/);
+
+    const shield = await call(client, "shield", { token: "USDC", amount: "20" });
+    assert.equal(shield.status, "failed");
+    assert.deepEqual(shield.reasons, ["shielded_unavailable"]);
+    assert.match(String(shield.message), /Tor is not ready/);
+
+    const transfer = await call(client, "private_transfer", {
+      token: "USDC",
+      amount: "5",
+      recipient: "0zk1" + "q".repeat(120),
+    });
+    assert.equal(transfer.status, "failed");
+    assert.deepEqual(transfer.reasons, ["shielded_unavailable"]);
+    assert.match(String(transfer.message), /Tor is not ready/);
+  } finally {
+    await client.close();
+  }
+});
+
+
 test("a saved 0zk contact resolves before the signer sees it", async () => {
   const signerDir = join(temp, "signer-contact");
   const store = new Store(signerDir);

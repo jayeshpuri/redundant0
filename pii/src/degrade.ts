@@ -22,7 +22,7 @@ export function degrade(error: unknown, ctx: { ui: UiLike }): void {
   if (!state.warnedDegraded) {
     state.warnedDegraded = true;
     ctx.ui.notify(
-      `PII models are unavailable (${message}). Only known values and wallet/ENS patterns are redacted; avoid sending other personal data.`,
+      `PII engine is unavailable (${message}). Only known values and wallet/ENS patterns are redacted; avoid sending other personal data.`,
       "warning",
     );
   }

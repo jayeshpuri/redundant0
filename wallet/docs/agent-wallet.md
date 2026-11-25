@@ -7,7 +7,6 @@ The rules are the same as for payments:
 
 - The model can propose, but only a human approves.
 - Every signature and every transaction opens the approval window.
-- None of these tools is available in transaction mode.
 
 ## What maps to what
 

@@ -9,27 +9,26 @@
     "pi-wallet": "wallet/scripts/pi-wallet.mjs"
   },
   "type": "module",
-  "description": "Single Pi plugin: contact book, notifications, payment window, PII guard, and sandbox",
+  "description": "Single Pi plugin: contact book, notifications, payment window, PII guard, sandbox, and Optimus agent guardrail",
   "pi": {
     "extensions": [
       "./index.ts"
     ]
   },
   "scripts": {
-    "test": "npm run test:pii && npm run test:pii-onnx && npm run test:contactbook && npm run test:notifications && npm run check:legacy-prefix && npm run test:wallet && npm run test:sandbox && npm run test:transaction-mode && npm run test:contracts",
+    "test": "npm run test:pii && npm run test:audit && npm run test:contactbook && npm run test:notifications && npm run check:legacy-prefix && npm run test:wallet && npm run test:cybertron && npm run test:optimus && npm run test:contracts",
     "test:pii": "node pii/test/pii-guard-check.ts",
+    "test:audit": "node --test audit/test/*.test.ts",
     "check:legacy-prefix": "node wallet/scripts/check-legacy-prefix.mjs",
     "test:contactbook": "node --test contactbook/test/*.test.ts",
     "test:notifications": "node --test notifications/test/*.test.ts",
-    "test:sandbox": "node --test sandbox/test/*.test.ts",
-    "test:slack": "node slack-demo/scripts/probe.mjs",
-    "test:transaction-mode": "node --test transaction-mode/test/*.test.ts",
-    "typecheck:sandbox": "tsc --noEmit -p sandbox/tsconfig.json",
-    "fetch:pii-model": "node pii/scripts/fetch-model.mjs",
-    "test:pii-onnx": "node --test pii/test/onnx-engine.test.ts && node pii/test/pii-guard-onnx.ts",
+    "test:cybertron": "node --test cybertron/test/*.test.ts",
+    "test:optimus": "node --test optimus/test/*.test.ts",
+    "typecheck:cybertron": "tsc --noEmit -p cybertron/tsconfig.json",
+    "typecheck:optimus": "tsc --noEmit -p optimus/tsconfig.json",
     "typecheck:pii": "tsc --noEmit -p pii/tsconfig.json",
     "typecheck:root": "tsc --noEmit -p tsconfig.root.json",
-    "typecheck": "npm run typecheck:root && npm run typecheck:pii && npm run typecheck:wallet && npm run typecheck:sandbox",
+    "typecheck": "npm run typecheck:root && npm run typecheck:pii && npm run typecheck:wallet && npm run typecheck:cybertron && npm run typecheck:optimus",
     "wallet": "tsx wallet/src/cli.ts",
     "wallet:mcp": "node wallet/src/mcp/server.ts",
     "wallet:mcp:init": "node wallet/scripts/mcp/init-policy.ts",
@@ -41,7 +40,6 @@
   },
   "dependencies": {
     "@carderne/sandbox-runtime": "^0.0.80",
-    "@lmoe/gliner-onnx": "^0.2.0",
     "@metamask/delegation-abis": "2.0.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@railgun-community/shared-models": "7.6.1",
@@ -52,7 +50,6 @@
     "level": "8.0.1",
     "leveldown": "6.1.1",
     "node-notifier": "^12.1.0",
-    "onnxruntime-node": "^1.31.1",
     "snarkjs": "0.7.6",
     "zod": "^4.6.7"
   },

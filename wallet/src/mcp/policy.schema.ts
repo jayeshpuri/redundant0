@@ -240,7 +240,7 @@ export function evaluatePolicy(
     ) {
       deny.push("session_cap");
     }
-    if (proposal.amountWei > BigInt(policy.autoApproveBelowWei)) {
+    if (proposal.amountWei > autoApproveThreshold(policy, proposal, token)) {
       ask.push("above_auto_approve");
     }
   } else {
@@ -255,6 +255,26 @@ export function evaluatePolicy(
   if (deny.length > 0) return { action: "deny", reasons: deny };
   if (ask.length > 0) return { action: "clarify", reasons: ask };
   return { action: "allow", reasons: [] };
+}
+
+/**
+ * `autoApproveBelowWei` is a wei-denominated amount (18 decimals). ERC-20
+ * proposals carry `amountWei` in the token's own base units, so the threshold
+ * must be rebased onto the token's decimals before comparing. Without this a
+ * demo value of `0.1` wei (1e17) would auto-approve every 6-decimal USDC
+ * transfer up to the token cap instead of 0.1 USDC.
+ */
+function autoApproveThreshold(
+  policy: Policy,
+  proposal: PaymentProposal,
+  token: PolicyToken | undefined,
+): bigint {
+  const base = BigInt(policy.autoApproveBelowWei);
+  if (proposal.kind === "transfer_eth") return base;
+  const decimals = token?.decimals ?? 18;
+  if (decimals === 18) return base;
+  if (decimals > 18) return base * 10n ** BigInt(decimals - 18);
+  return base / 10n ** BigInt(18 - decimals);
 }
 
 function isSessionLive(

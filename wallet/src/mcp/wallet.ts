@@ -16,6 +16,7 @@ import {
 import { decodeSetCodeTx, delegatedTo, signAuthorization, signSetCodeTx } from "./agent/eip7702.ts";
 import type { WalletMcpConfig } from "./config.ts";
 import { assertTestnetChain } from "../testnet.ts";
+import { describeHost, nowIso, recordWalletEgress } from "./egress.ts";
 import {
   loadNetworks,
   NetworksError,
@@ -203,7 +204,9 @@ export class NormalWallet {
     if (!this.provider) {
       return { ...base, error: this.connectionError ?? "not connected to an RPC" };
     }
-    const balance = await this.provider.getBalance(this.addressValue);
+    const balance = await this.traceRpc("rpc:getBalance", () =>
+      this.provider!.getBalance(this.addressValue),
+    );
     const formatted = formatEther(balance);
     return {
       ...base,
@@ -226,7 +229,9 @@ export class NormalWallet {
 
     const provider = new JsonRpcProvider(network.rpcUrl, network.chainId);
     try {
-      const detected = await provider.getNetwork();
+      const detected = await this.traceRpcOn(describeHost(network.rpcUrl), "rpc:getNetwork", () =>
+        provider.getNetwork(),
+      );
       if (Number(detected.chainId) !== network.chainId) {
         throw new Error(
           `RPC chain ID ${detected.chainId} does not match configured chainId ${network.chainId} for ${network.name}`,
@@ -403,7 +408,7 @@ export class NormalWallet {
 
   async resolveName(name: string): Promise<string | null> {
     const provider = this.requireProvider();
-    return provider.resolveName(name);
+    return this.traceRpc("rpc:resolveName", () => provider.resolveName(name));
   }
 
   async prepare(request: PaymentRequest): Promise<PreparedPayment> {
@@ -440,20 +445,24 @@ export class NormalWallet {
       data = ERC20.encodeFunctionData("transfer", [to, value]);
     }
 
-    const feeData = await provider.getFeeData();
+    const feeData = await this.traceRpc("rpc:getFeeData", () => provider.getFeeData());
     const maxFeePerGas = feeData.maxFeePerGas ?? feeData.gasPrice;
     if (!maxFeePerGas || maxFeePerGas <= 0n) throw new Error("RPC returned no usable gas price");
 
-    const estimate = await provider.estimateGas({
-      from: this.addressValue,
-      to: transactionTo,
-      value: transactionValue,
-      data,
-    });
+    const estimate = await this.traceRpc("rpc:estimateGas", () =>
+      provider.estimateGas({
+        from: this.addressValue,
+        to: transactionTo,
+        value: transactionValue,
+        data,
+      }),
+    );
     const gasLimit = (estimate * 12n) / 10n;
     const feeWei = gasLimit * maxFeePerGas;
 
-    const nativeBalance = await provider.getBalance(this.addressValue);
+    const nativeBalance = await this.traceRpc("rpc:getBalance", () =>
+      provider.getBalance(this.addressValue),
+    );
     if (nativeBalance < feeWei) {
       throw new Error(
         `Insufficient ${this.active.nativeSymbol} for fees: have ${formatEther(nativeBalance)}, need ${formatEther(feeWei)}`,
@@ -516,13 +525,15 @@ export class NormalWallet {
       chainId: prepared.chainId,
     };
 
-    await provider.call({
-      from: this.addressValue,
-      to: request.to,
-      value: request.value,
-      data: request.data,
-      gasLimit: request.gasLimit,
-    });
+    await this.traceRpc("rpc:simulate", () =>
+      provider.call({
+        from: this.addressValue,
+        to: request.to,
+        value: request.value,
+        data: request.data,
+        gasLimit: request.gasLimit,
+      }),
+    );
 
     const currentHash = paymentPayloadHash(
       prepared.to,
@@ -534,7 +545,9 @@ export class NormalWallet {
 
     const nonce =
       this.nextNonce ??
-      (await provider.getTransactionCount(this.addressValue, "pending"));
+      (await this.traceRpc("rpc:getTransactionCount", () =>
+        provider.getTransactionCount(this.addressValue, "pending"),
+      ));
     try {
       const populated = await wallet.populateTransaction({ ...request, nonce });
       const { from: _from, ...unsigned } = populated;
@@ -544,7 +557,9 @@ export class NormalWallet {
       const mismatch = signedFieldsMismatch(prepared, parsed);
       if (mismatch) throw new SignedFieldMismatchError(mismatch);
 
-      const response = await provider.broadcastTransaction(signed);
+      const response = await this.traceRpc("rpc:broadcast", () =>
+        provider.broadcastTransaction(signed),
+      );
       this.nextNonce = nonce + 1;
       return response.hash;
     } catch (error) {
@@ -572,11 +587,40 @@ export class NormalWallet {
 
   private async tokenBalance(tokenAddress: string): Promise<bigint> {
     const provider = this.requireProvider();
-    const result = await provider.call({
-      to: tokenAddress,
-      data: ERC20.encodeFunctionData("balanceOf", [this.addressValue]),
-    });
+    const result = await this.traceRpc("rpc:balanceOf", () =>
+      provider.call({
+        to: tokenAddress,
+        data: ERC20.encodeFunctionData("balanceOf", [this.addressValue]),
+      }),
+    );
     return ERC20.decodeFunctionResult("balanceOf", result)[0] as bigint;
+  }
+
+  private async traceRpc<T>(purpose: string, run: () => Promise<T>): Promise<T> {
+    return this.traceRpcOn(describeHost(this.active.rpcUrl), purpose, run);
+  }
+
+  private async traceRpcOn<T>(
+    host: string,
+    purpose: string,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      const result = await run();
+      recordWalletEgress({ ts: nowIso(), dest: host, purpose, status: "ok" });
+      return result;
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error);
+      const detail = raw.split(this.active.rpcUrl).join(host);
+      recordWalletEgress({
+        ts: nowIso(),
+        dest: host,
+        purpose,
+        status: "error",
+        detail: detail.replace(/\s+/g, " ").slice(0, 120),
+      });
+      throw error;
+    }
   }
 }
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import json
 import shlex
+import time
 from pathlib import Path
 
 from .common import (
@@ -65,6 +66,11 @@ def agent_section(contracts: dict | None, x402: dict | None, delegation: dict | 
 
 def default_policy(token_address: str, contracts: dict | None = None, x402: dict | None = None, delegation: dict | None = None) -> dict:
     weth = (contracts or {}).get("weth")
+    # Short, explicit demo session windows. Round the start down to the hour so
+    # repeated `make demo` runs within the same hour keep the signed policy
+    # stable, and expire two hours later instead of the year 2100.
+    starts_at = (int(time.time()) // 3600) * 3600 * 1000
+    expires_at = starts_at + 2 * 60 * 60 * 1000
     return {
         "version": 1,
         "chains": [chain_id()],
@@ -95,7 +101,8 @@ def default_policy(token_address: str, contracts: dict | None = None, x402: dict
             if weth
             else []
         ),
-        "autoApproveBelowWei": str(parse_ether("0.1")),
+        # Require the approval modal for every payment in the default demo.
+        "autoApproveBelowWei": "0",
         "contacts": {"allowUnverified": False},
         "sessions": [
             {
@@ -105,8 +112,8 @@ def default_policy(token_address: str, contracts: dict | None = None, x402: dict
                 "chainId": chain_id(),
                 "capWei": str(parse_ether("0.1")),
                 "perTxCapWei": str(parse_ether("0.05")),
-                "startsAt": 0,
-                "expiresAt": 4102444800000,
+                "startsAt": starts_at,
+                "expiresAt": expires_at,
             },
             {
                 "id": "demo-usdc",
@@ -115,8 +122,8 @@ def default_policy(token_address: str, contracts: dict | None = None, x402: dict
                 "chainId": chain_id(),
                 "capWei": "50000000",
                 "perTxCapWei": "25000000",
-                "startsAt": 0,
-                "expiresAt": 4102444800000,
+                "startsAt": starts_at,
+                "expiresAt": expires_at,
             },
         ],
         "disclosure": {
@@ -232,25 +239,28 @@ def ensure_contacts(p: dict[str, Path]) -> None:
             "address": ANVIL_ACCOUNT_3,
             "chain": "eip155:*",
             "aliases": ["carol"],
-            "notes": "Unverified demo contact — the window must show the badge",
-            "verification": "unverified",
-            "verifiedAt": None,
+            "notes": "Third local devnet recipient",
+            "verification": "user_confirmed",
+            "verifiedAt": stamp,
             "createdAt": stamp,
             "updatedAt": stamp,
         },
         {
-            "id": "dave-mainnet",
+            "id": "dave",
             "name": "Dave",
             "address": ANVIL_ACCOUNT_4,
-            "chain": "eip155:1",
+            "chain": "eip155:*",
             "aliases": ["dave"],
-            "notes": "Wrong-chain demo contact (mainnet) — should not match chain 31337",
+            "notes": "Fourth local devnet recipient",
             "verification": "user_confirmed",
             "verifiedAt": stamp,
             "createdAt": stamp,
             "updatedAt": stamp,
         },
     ]
+    # Older seeds shipped Dave as a mainnet-only contact under a different id.
+    # Leaving it behind would make "dave" resolve to two candidates.
+    obsolete_ids = {"dave-mainnet"}
     existing: list[dict] = []
     if p["contacts"].exists():
         try:
@@ -261,7 +271,7 @@ def ensure_contacts(p: dict[str, Path]) -> None:
                 backup(p["contacts"], "invalid-contacts")
         except json.JSONDecodeError:
             backup(p["contacts"], "invalid-contacts")
-    by_id = {item.get("id"): item for item in existing}
+    by_id = {item.get("id"): item for item in existing if item.get("id") not in obsolete_ids}
     for item in defaults:
         by_id[item["id"]] = item
     atomic_write(
@@ -295,9 +305,10 @@ def ensure_env_file(p: dict[str, Path], x402_url: str | None = None) -> None:
         "EVM_CHAIN_ID": str(chain_id()),
         "WALLET_APPROVAL_MODE": "auto",
         "WALLET_NOTIFICATIONS": "0",
-        "WALLET_SIGNER_ENABLED": "1",
-        "WALLET_SIGNER_TOR_BREAKGLASS": "1",
+        "WALLET_SIGNER_ENABLED": "0",
         "WALLET_SIGNER_CHAIN_ID": str(chain_id()),
+        "EGRESS_ENABLED": "1",
+        "EGRESS_LOG_FILE": str(p["base"] / "egress.jsonl"),
     }
     if x402_url:
         values["WALLET_X402_DEMO_URL"] = x402_url

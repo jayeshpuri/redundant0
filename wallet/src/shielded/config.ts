@@ -57,7 +57,7 @@ export function loadConfig(env = process.env): SignerConfig {
   const defaultPoi = poiMode === "real" ? REAL_POI_NODE : poiMode === "dev" ? DEV_POI_NODE : "";
   const mode = env.WALLET_SIGNER_TOR_MODE;
   const torMode: TorMode =
-    mode === "system" || mode === "external" ? mode : "docker";
+    mode === "docker" || mode === "external" ? mode : "system";
   return {
     dir: env.WALLET_SIGNER_DIR ?? join(homedir(), ".pi", "wallet-signer"),
     chainId: Number(env.WALLET_SIGNER_CHAIN_ID ?? 11155111), // Sepolia (an Anvil fork of Sepolia keeps this id)

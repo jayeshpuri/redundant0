@@ -11,7 +11,9 @@
  * - `[egress]` buffers every source (Pi provider, wallet MCP JSONL, sandbox,
  *   Jev fetch) and flushes one combined block at the end of the prompt
  *   (`agent_end`), so the table is complete when the turn finishes.
- * - `[pii]` and `[optimus]` are emitted immediately when the event happens.
+ * - `[pii]` is emitted immediately when the event happens.
+ * - `[optimus]` is grouped per assistant turn (`turn_end`), so a burst of Jev
+ *   decisions becomes one table instead of several.
  *
  * Sources:
  * - Pi provider requests/responses (`before_provider_request` /
@@ -80,6 +82,7 @@ function pushBounded<T>(buffer: T[], row: T): void {
 
 export function registerEgress(pi: ExtensionAPI): void {
   const egress: EgressEvent[] = [];
+  const optimus: OptimusDecisionRow[] = [];
   const tailer = createEgressTailer(process.env.EGRESS_LOG_FILE);
   let lastPrompt = "";
 
@@ -101,10 +104,6 @@ export function registerEgress(pi: ExtensionAPI): void {
 
   /** PII rows are emitted as they happen, one block per event. */
   const emitPii = (row: PiiPair): void => send("pii", renderPii([row]));
-
-  /** Jev decisions are emitted as they happen, one block per decision. */
-  const emitOptimus = (row: OptimusDecisionRow): void =>
-    send("optimus", renderOptimus([row]));
 
   // ------------------------------------------------------- agent-proof boundary
 
@@ -213,7 +212,7 @@ export function registerEgress(pi: ExtensionAPI): void {
   });
 
   const unsubscribeDecisions = onDecision((entry) => {
-    emitOptimus({
+    pushBounded(optimus, {
       ts: entry.timestamp,
       stage: entry.stage,
       subject: clip(entry.subject),
@@ -222,7 +221,14 @@ export function registerEgress(pi: ExtensionAPI): void {
     });
   });
 
-  // ---------------------------------------------------------- end-of-prompt flush
+  // ------------------------------------------------------- end-of-turn flushes
+
+  /** One Jev table per assistant turn, so a burst of decisions is one block. */
+  const flushOptimus = (): void => {
+    if (optimus.length === 0) return;
+    const rows = optimus.splice(0, optimus.length);
+    send("optimus", renderOptimus(rows));
+  };
 
   const flushEgress = (): void => {
     for (const row of tailer.readNew()) pushBounded(egress, row);
@@ -231,8 +237,13 @@ export function registerEgress(pi: ExtensionAPI): void {
     send("egress", renderEgress(rows));
   };
 
-  pi.on("agent_end", () => flushEgress());
+  pi.on("turn_end", () => flushOptimus());
+  pi.on("agent_end", () => {
+    flushOptimus();
+    flushEgress();
+  });
   pi.on("session_shutdown", () => {
+    flushOptimus();
     flushEgress();
     unsubscribeDecisions();
     setOptimusEgressSink(undefined);

@@ -121,8 +121,8 @@ test("the redaction preview never keeps the raw identifier in the redacted colum
   assert.equal(preview.count, 2);
 });
 
-test("Jev decisions are surfaced immediately", async () => {
-  const { api, sent } = fakePi();
+test("Jev decisions are grouped into one block per turn", async () => {
+  const { api, sent, emit } = fakePi();
   registerEgress(api);
 
   await logDecision({
@@ -132,12 +132,28 @@ test("Jev decisions are surfaced immediately", async () => {
     outcome: "warn",
     reason: "risk score 0.72 is above the warn threshold",
   });
+  await logDecision({
+    timestamp: new Date().toISOString(),
+    stage: "tool_result",
+    subject: "read",
+    outcome: "allow",
+    reason: "clean",
+  });
 
-  const block = sent.find((entry) => entry.message.customType === "optimus");
-  assert.ok(block, "missing optimus block");
-  assert.match(String(block.message.content), /tool_call/);
-  assert.match(String(block.message.content), /bash/);
-  assert.match(String(block.message.content), /risk score 0\.72/);
+  assert.equal(
+    sent.filter((entry) => entry.message.customType === "optimus").length,
+    0,
+    "Jev rows must wait for the turn boundary",
+  );
+
+  emit("turn_end", {});
+
+  const blocks = sent.filter((entry) => entry.message.customType === "optimus");
+  assert.equal(blocks.length, 1, "a burst of decisions must be one block");
+  const body = String(blocks[0]!.message.content);
+  assert.match(body, /bash/);
+  assert.match(body, /risk score 0\.72/);
+  assert.match(body, /read/);
 });
 
 test("the Jev fetch emits one egress row on success and one on failure", async (t) => {

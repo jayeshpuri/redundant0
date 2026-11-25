@@ -195,8 +195,8 @@ Three audit blocks can appear in the session chat:
 - `[pii]` — emitted immediately when it happens: the user-facing prompt next to
   the rules-only redaction preview, plus what a wallet payment publishes
   on-chain.
-- `[optimus]` — emitted immediately for every Jev decision: stage, subject,
-  outcome, and reason.
+- `[optimus]` — one table per assistant turn, grouping every Jev decision in
+  that turn (stage, subject, outcome, reason).
 
 The blocks are `custom_message` entries with `display: true`, so they appear in
 the TUI and in `/export` (HTML). They are also stripped from every LLM request

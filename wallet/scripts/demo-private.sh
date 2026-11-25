@@ -58,6 +58,8 @@ start() {
   export WALLET_APPROVAL_MODE="${WALLET_APPROVAL_MODE:-auto}"
   export WALLET_SIGNER_DEMO=1
   export WALLET_SHIELDED_BACKEND="${WALLET_SHIELDED_BACKEND:-railgun}"
+  export EGRESS_ENABLED=1
+  export EGRESS_LOG_FILE="$DEMO/egress.jsonl"
   export ROOT
   export DEV_POI_PORT=8547
 
@@ -93,8 +95,8 @@ export WALLET_SHIELDED_BACKEND="$WALLET_SHIELDED_BACKEND"
 export WALLET_APPROVAL_MODE="$WALLET_APPROVAL_MODE"
 export WALLET_SIGNER_DEMO=1
 export EVM_CHAIN_ID="$WALLET_SIGNER_CHAIN_ID"
-export EGRESS_ENABLED=1
-export EGRESS_LOG_FILE="$DEMO/egress.jsonl"
+export EGRESS_ENABLED="$EGRESS_ENABLED"
+export EGRESS_LOG_FILE="$EGRESS_LOG_FILE"
 EOF
 
   # Point the project MCP entry at the in-process shielded wallet. `.pi/mcp.json`
@@ -129,7 +131,7 @@ env.update({
 path.write_text(json.dumps(data, indent=2) + "\n")
 PYEOF
 
-  echo "[demo-private] Tor: $(bash "$ROOT/wallet/scripts/tor.sh" status 2>/dev/null | tail -1)"
+  echo "[demo-private] Tor: $(bash "$ROOT/wallet/scripts/tor.sh" status 2>/dev/null | grep '^\[tor\]' | head -1)"
   echo "[demo-private] chain: $(bash "$ROOT/wallet/scripts/chain.sh" status | tr '\n' ' ')"
   echo "[demo-private] logs: $DEMO/poi.log"
   echo "[demo-private] stop: bash wallet/scripts/demo-private.sh stop"
@@ -140,11 +142,12 @@ PYEOF
   PI_BIN="${PI:-pi}"
   MODEL_FLAG=""
   if [ -n "${TEST_MODEL:-}" ]; then MODEL_FLAG="--model $TEST_MODEL"; fi
+  EXTRA="$(printf '%s %s' "${PI_FLAGS:-}" "$MODEL_FLAG" | xargs)"
   if command -v "$PI_BIN" >/dev/null 2>&1; then
     # shellcheck disable=SC2086
-    "$PI_BIN" ${PI_FLAGS:-} $MODEL_FLAG -e "$ROOT/index.ts"
+    "$PI_BIN" $EXTRA -e "$ROOT/index.ts"
   else
-    echo "[demo-private] '$PI_BIN' not found; run: source $DEMO/env.sh && $PI_BIN ${PI_FLAGS:-} $MODEL_FLAG -e $ROOT/index.ts"
+    echo "[demo-private] '$PI_BIN' not found; run: source $DEMO/env.sh && $PI_BIN $EXTRA -e $ROOT/index.ts"
   fi
 }
 

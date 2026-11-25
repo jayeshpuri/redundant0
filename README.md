@@ -199,10 +199,10 @@ Three audit blocks can appear in the session chat:
   that turn (stage, subject, outcome, reason).
 
 By default the blocks are hidden in the session chat (`EGRESS_CHAT=hidden`):
-they are stored as `display: false` custom messages, so `/export` still contains
-the full description — click **Show hidden messages** or press `H` to reveal
-them. `EGRESS_CHAT=collapsed` shows a compact summary (label, row count, two
-rows, `ctrl+o` to expand); `EGRESS_CHAT=full` shows the whole table inline.
+the message is still recorded with `display: true`, so `/export` shows the full
+table, while the TUI renderer draws nothing (`ctrl+o` still expands it inline).
+`EGRESS_CHAT=collapsed` shows a compact summary (label, row count, two rows,
+`ctrl+o` to expand); `EGRESS_CHAT=full` shows the whole table inline.
 
 Every block is stripped from LLM requests by a `context` /
 `context_with_system` filter, so the model never sees them. `triggerTurn: false`

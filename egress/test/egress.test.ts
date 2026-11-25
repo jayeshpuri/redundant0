@@ -24,6 +24,7 @@ type Handler = (event: Record<string, unknown>) => unknown;
 function fakePi() {
   const handlers = new Map<string, Handler[]>();
   const sent: Array<{ message: Record<string, unknown>; options?: Record<string, unknown> }> = [];
+  const renderers = new Map<string, unknown>();
   const api = {
     on(event: string, handler: Handler) {
       const list = handlers.get(event) ?? [];
@@ -34,7 +35,9 @@ function fakePi() {
     sendMessage(message: Record<string, unknown>, options?: Record<string, unknown>) {
       sent.push({ message, options });
     },
-    registerMessageRenderer() {},
+    registerMessageRenderer(customType: string, renderer: unknown) {
+      renderers.set(customType, renderer);
+    },
     registerCommand() {},
   } as unknown as ExtensionAPI;
 
@@ -44,7 +47,7 @@ function fakePi() {
     return results;
   };
 
-  return { api, sent, emit, handlers };
+  return { api, sent, emit, handlers, renderers };
 }
 
 function custom(customType: string) {
@@ -207,11 +210,11 @@ test("batching caps a block at 50 rows", () => {
   assert.match(String(block.message.content), /…10 more/);
 });
 
-test("hidden mode keeps the TUI clean but still writes the blocks", () => {
+test("hidden mode keeps the TUI empty but keeps the block in the session", () => {
   const previous = process.env.EGRESS_CHAT;
   process.env.EGRESS_CHAT = "hidden";
   try {
-    const { api, sent, emit } = fakePi();
+    const { api, sent, emit, renderers } = fakePi();
     registerEgress(api);
 
     emit("before_agent_start", {
@@ -223,9 +226,28 @@ test("hidden mode keeps the TUI clean but still writes the blocks", () => {
 
     assert.ok(sent.length >= 2, "blocks must still be recorded");
     for (const entry of sent) {
-      assert.equal(entry.message.display, false, "hidden mode must set display:false");
+      assert.equal(entry.message.display, true, "export needs display:true");
       assert.ok(String(entry.message.content).length > 0);
     }
+
+    const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t } as never;
+    const collapsed = {
+      expanded: false,
+      outputPad: 1,
+      keyText: () => "ctrl+o",
+      keyHint: () => "ctrl+o to expand",
+    } as never;
+    const renderer = renderers.get("egress") as (
+      message: unknown,
+      options: unknown,
+      theme: unknown,
+    ) => { render(width: number): readonly string[] } | undefined;
+    const egressEntry = sent.find((entry) => entry.message.customType === "egress");
+    assert.ok(egressEntry, "missing egress block");
+    const component = renderer(egressEntry.message, collapsed, theme);
+    assert.ok(component, "hidden renderer must return a component");
+    assert.deepEqual(component.render(120), [], "hidden renderer draws no rows");
+    assert.equal(renderer(egressEntry.message, { ...collapsed, expanded: true } as never, theme), undefined);
   } finally {
     if (previous === undefined) delete process.env.EGRESS_CHAT;
     else process.env.EGRESS_CHAT = previous;

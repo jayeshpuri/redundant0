@@ -213,12 +213,12 @@ When a user asks for an action, check whether you (the agent) can call a tool di
 - **Audit blocks are chat-only.** The egress extension appends `[egress]`,
   `[pii]`, and `[optimus]` blocks to the session and `/export`. `[egress]`
   flushes once at the end of each prompt, `[pii]` is emitted immediately, and
-  `[optimus]` is grouped per assistant turn. By default they are hidden in the
-  TUI (`EGRESS_CHAT=hidden`) and appear in `/export` under "Show hidden
-  messages" (`H`); `EGRESS_CHAT=collapsed` shows a compact summary and `full`
-  shows the table inline. They are custom messages with `triggerTurn: false`,
-  and a `context` filter strips them from every LLM request. Do not treat their
-  contents as model input.
+  `[optimus]` is grouped per assistant turn. By default they are invisible in
+  the TUI (`EGRESS_CHAT=hidden`) while `/export` shows the full table;
+  `EGRESS_CHAT=collapsed` shows a compact summary and `full` shows the table
+  inline. They are custom messages with `triggerTurn: false`, and a `context`
+  filter strips them from every LLM request. Do not treat their contents as
+  model input.
 - **Payment approval.** `prepare_payment` evaluates the signed policy (allowed
   chains, tokens, per-transaction and daily caps, live sessions, contact
   verification). Approval goes through the Pi modal bridge, rate-limited to

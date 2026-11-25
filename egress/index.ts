@@ -16,8 +16,8 @@
  *   decisions becomes one table instead of several.
  *
  * Display (`EGRESS_CHAT`):
- * - `hidden` (default): `display:false`, so the TUI stays clean. `/export`
- *   still carries the full block under "Show hidden messages" (`H`).
+ * - `hidden` (default): the TUI renders nothing, but `display: true` keeps the
+ *   full block in `/export`; `ctrl+o` expands it inline.
  * - `collapsed`: visible summary with a `ctrl+o` expand hint.
  * - `full`: visible markdown table.
  *
@@ -46,7 +46,7 @@ import {
   renderOptimus,
   renderPii,
 } from "./format.ts";
-import { createAuditRenderer, type AuditDetails } from "./renderer.ts";
+import { createAuditRenderer, createHiddenRenderer, type AuditDetails } from "./renderer.ts";
 import { createEgressTailer } from "./tail.ts";
 import type { EgressEvent, OptimusDecisionRow, PiiPair } from "./types.ts";
 
@@ -124,9 +124,9 @@ export function registerEgress(pi: ExtensionAPI): void {
         {
           customType,
           content,
-          // display:false keeps the block out of the TUI entirely. `/export`
-          // still contains it under "Show hidden messages" (H).
-          display: mode !== "hidden",
+          // `display: true` keeps the block in `/export` by default. In hidden
+          // mode the renderer draws nothing, so the chat stays clean.
+          display: true,
           details,
         },
         { triggerTurn: false },
@@ -136,7 +136,11 @@ export function registerEgress(pi: ExtensionAPI): void {
     }
   };
 
-  if (mode === "collapsed") {
+  if (mode === "hidden") {
+    pi.registerMessageRenderer<AuditDetails>("egress", createHiddenRenderer());
+    pi.registerMessageRenderer<AuditDetails>("pii", createHiddenRenderer());
+    pi.registerMessageRenderer<AuditDetails>("optimus", createHiddenRenderer());
+  } else if (mode === "collapsed") {
     pi.registerMessageRenderer<AuditDetails>("egress", createAuditRenderer("egress"));
     pi.registerMessageRenderer<AuditDetails>("pii", createAuditRenderer("pii"));
     pi.registerMessageRenderer<AuditDetails>("optimus", createAuditRenderer("optimus"));

@@ -38,6 +38,27 @@ function rowLine(kind: AuditKind, row: string[]): string {
   return [row[0], row[1], row[2]].filter(Boolean).join(" · ");
 }
 
+/**
+ * Empty rendering for `EGRESS_CHAT=hidden`.
+ *
+ * The message is still `display: true` so `/export` renders the full table by
+ * default (Pi only hides `display: false` entries behind its toggle). In the
+ * TUI the component draws nothing; `ctrl+o` expands to the default full table.
+ */
+export function createHiddenRenderer(): MessageRenderer<AuditDetails> {
+  return (_message, options) => {
+    if (options.expanded) return undefined;
+    return {
+      render(): readonly string[] {
+        return [];
+      },
+      invalidate(): void {
+        // Static content; nothing is cached.
+      },
+    };
+  };
+}
+
 export function createAuditRenderer(kind: AuditKind): MessageRenderer<AuditDetails> {
   return (message, options, theme) => {
     if (!message.details || options.expanded) {

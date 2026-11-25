@@ -7,12 +7,17 @@ code, or when changing one.
 
 `index.ts` loads the extensions in this order:
 
-1. `pii/src/index.ts` — restores placeholders before the sandbox inspects args
-2. `cybertron/index.ts` — replaces bash and registers sandbox tools
-3. `contactbook/src/index.ts` — permission prompts and contact commands
-4. `wallet/approval-bridge.ts` — exposes the wallet approval prompt to the MCP server
-5. `notifications/src/index.ts` — desktop notifications
-6. `policy-command.ts` — `/policy`
+1. `egress/index.ts` — `[egress]`/`[pii]`/`[optimus]` audit blocks and the context filter
+2. `optimus/src/index.ts` — Jev guardrail
+3. `transaction-mode/extension.ts` — payment-intent gating
+4. `cybertron/index.ts` — replaces bash and registers sandbox tools
+5. `contactbook/src/index.ts` — permission prompts and contact commands
+6. `wallet/approval-bridge.ts` — exposes the wallet approval prompt to the MCP server
+7. `notifications/src/index.ts` — desktop notifications
+8. `policy-command.ts` — `/policy`
+
+`pii/src/index.ts` is currently disabled in `index.ts`; enabling it must come
+after `optimus` so Jev sees placeholders, not restored raw values.
 
 ## Where each surface is defined
 
@@ -29,6 +34,8 @@ code, or when changing one.
 | Contacts resolution and masking | `wallet/src/mcp/contacts.ts` |
 | Approval bridge and rate limits | `wallet/approval-bridge.ts`, `wallet/src/mcp/approval.ts` |
 | PII guard and slash commands (`/pii-status`, `/pii-clear`), placeholder release | `pii/src/index.ts`, `pii/src/engine/` |
+| `[egress]` / `[pii]` / `[optimus]` audit blocks, context filter, wallet JSONL tail | `egress/index.ts`, `egress/format.ts`, `egress/tail.ts`, `wallet/src/mcp/egress.ts` |
+| Jev decision subscription and outbound fetch egress | `optimus/src/state.ts` (`onDecision`), `optimus/src/client.ts` (`setOptimusEgressSink`) |
 | Contact book commands (`/contactbook`, `/contact-add`, `/contact-edit`, `/contact-verify`), `/permission-test`, permission UI | `contactbook/src/index.ts` |
 | Notification command (`/notify-test`) | `notifications/src/index.ts` |
 | Policy command (`/policy`, `/policy sign`) | `policy-command.ts` |
@@ -77,6 +84,8 @@ enforces it for codemode scripts.
 | `WALLET_SIGNER_RELEASE` | `1` refuses the break-glass path. |
 | `WALLET_SHIELDED_BACKEND` | `mock` for tests only. |
 | `WALLET_SIGNER_DEMO` | `1` allows the demo passphrase and test auto-unlock. |
+| `EGRESS_ENABLED` | `0` disables the wallet MCP egress JSONL. |
+| `EGRESS_LOG_FILE` | JSONL file the wallet MCP writes and the host tails (devnet: `.demo/egress.jsonl`). |
 
 ## Checks to run after changing a surface
 

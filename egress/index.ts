@@ -1,0 +1,242 @@
+/**
+ * Egress / PII / Jev audit blocks in the session chat, never in the LLM context.
+ *
+ * Every block is a `custom_message` with `display: true` (visible in the TUI and
+ * in `/export`) and `triggerTurn: false` (the agent never reacts to it). Custom
+ * messages *are* included in the transcript by default, so the `context` and
+ * `context_with_system` handlers strip these three types before every provider
+ * call. That filter is the boundary; without it the rows reach the model.
+ *
+ * Sources:
+ * - Pi provider requests/responses (`before_provider_request` /
+ *   `after_provider_response`).
+ * - The Optimus guard: Jev decisions via `onDecision`, and its outbound fetch
+ *   via the sink in `optimus/src/client.ts`.
+ * - The wallet MCP process, which appends redacted JSONL that `tail.ts` reads.
+ * - The user prompt, previewed through deterministic rules redaction.
+ */
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+import { setOptimusEgressSink } from "../optimus/src/client.ts";
+import { onDecision } from "../optimus/src/state.ts";
+import { clip, redactionPreview } from "./redact.ts";
+import { renderEgress, renderOptimus, renderPii } from "./format.ts";
+import { createEgressTailer } from "./tail.ts";
+import type { EgressEvent, OptimusDecisionRow, PiiPair } from "./types.ts";
+
+const AUDIT_TYPES = new Set(["egress", "pii", "optimus"]);
+const MAX_BUFFER = 500;
+
+/** Wallet tools whose recipient/amount become public on-chain. */
+const WALLET_PUBLIC_TOOLS = new Set([
+  "prepare_payment",
+  "prepare_transfer",
+  "shield",
+  "private_transfer",
+  "unshield",
+]);
+
+function isAuditMessage(message: { role?: unknown; customType?: unknown }): boolean {
+  return (
+    message.role === "custom" &&
+    typeof message.customType === "string" &&
+    AUDIT_TYPES.has(message.customType)
+  );
+}
+
+function normalizeToolName(name: string): string {
+  const normalized = name.trim().toLowerCase();
+  const segments = normalized.split("__");
+  return segments.length > 1 ? segments[segments.length - 1]! : normalized;
+}
+
+function payloadBytes(payload: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(payload) ?? "", "utf8");
+  } catch {
+    return 0;
+  }
+}
+
+function payloadModel(payload: unknown): string | undefined {
+  if (payload && typeof payload === "object" && "model" in payload) {
+    const model = (payload as { model?: unknown }).model;
+    if (typeof model === "string") return model;
+  }
+  return undefined;
+}
+
+function pushBounded<T>(buffer: T[], row: T): void {
+  buffer.push(row);
+  if (buffer.length > MAX_BUFFER) buffer.splice(0, buffer.length - MAX_BUFFER);
+}
+
+export function registerEgress(pi: ExtensionAPI): void {
+  const egress: EgressEvent[] = [];
+  const pii: PiiPair[] = [];
+  const optimus: OptimusDecisionRow[] = [];
+  const tailer = createEgressTailer(process.env.EGRESS_LOG_FILE);
+  let lastPrompt = "";
+
+  // ------------------------------------------------------- agent-proof boundary
+
+  const filterAudit = (event: { messages: unknown[] }) => {
+    const messages = event.messages as Array<{ role?: unknown; customType?: unknown }>;
+    if (!messages.some(isAuditMessage)) return;
+    return {
+      messages: (event.messages as never[]).filter(
+        (message) => !isAuditMessage(message as { role?: unknown; customType?: unknown }),
+      ),
+    };
+  };
+  pi.on("context", filterAudit);
+  pi.on("context_with_system", filterAudit);
+
+  // --------------------------------------------------------------- PII preview
+
+  pi.on("before_agent_start", (event) => {
+    if (event.messageType !== "user") return;
+    lastPrompt = event.prompt;
+    const preview = redactionPreview(lastPrompt);
+    if (preview.count === 0) return;
+    pushBounded(pii, {
+      ts: new Date().toISOString(),
+      surface: "llm prompt (preview)",
+      userText: clip(lastPrompt),
+      redactedText: clip(preview.text),
+      categories: Object.keys(preview.categories),
+      count: preview.count,
+      engine: "rules-only",
+    });
+  });
+
+  // ---------------------------------------------------------- provider + sandbox
+
+  pi.on("before_provider_request", (event) => {
+    const model = payloadModel(event.payload);
+    pushBounded(egress, {
+      ts: new Date().toISOString(),
+      dest: "llm provider",
+      purpose: model ? `request (${model})` : "request",
+      bytes: payloadBytes(event.payload),
+      status: "sent",
+    });
+  });
+
+  pi.on("after_provider_response", (event) => {
+    pushBounded(egress, {
+      ts: new Date().toISOString(),
+      dest: "llm provider",
+      purpose: "response",
+      status: String(event.status),
+    });
+  });
+
+  pi.on("tool_call", (event) => {
+    const tool = normalizeToolName(event.toolName);
+    const input = (event.input ?? {}) as Record<string, unknown>;
+
+    if (tool === "sandbox_request_access") {
+      pushBounded(egress, {
+        ts: new Date().toISOString(),
+        dest: clip(String(input.target ?? "sandbox"), 60),
+        purpose: `sandbox ${String(input.kind ?? "access")}`,
+        status: "requested",
+      });
+      return;
+    }
+
+    if (!WALLET_PUBLIC_TOOLS.has(tool)) return;
+
+    const preview = redactionPreview(lastPrompt);
+    const publicBits = [
+      input.amount !== undefined ? String(input.amount) : "",
+      input.token !== undefined ? String(input.token) : "",
+      input.recipient !== undefined ? `→ ${String(input.recipient)}` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    pushBounded(pii, {
+      ts: new Date().toISOString(),
+      surface: `public chain (${tool})`,
+      userText: lastPrompt ? clip(lastPrompt) : "[prompt not captured]",
+      redactedText: clip(
+        publicBits
+          ? `${preview.text} — public: ${publicBits}`
+          : `${preview.text} — recipient/amount become public on-chain`,
+      ),
+      categories: [...Object.keys(preview.categories), "public_chain"],
+      count: preview.count + 1,
+      engine: "rules-only",
+    });
+  });
+
+  // ---------------------------------------------------------------- Optimus/Jev
+
+  setOptimusEgressSink((record) => {
+    pushBounded(egress, {
+      ts: record.ts ?? new Date().toISOString(),
+      dest: record.dest,
+      purpose: record.purpose,
+      bytes: record.bytes,
+      status: record.status,
+      detail: record.detail ? clip(record.detail) : undefined,
+    });
+  });
+
+  const unsubscribeDecisions = onDecision((entry) => {
+    pushBounded(optimus, {
+      ts: entry.timestamp,
+      stage: entry.stage,
+      subject: clip(entry.subject),
+      outcome: entry.outcome,
+      reason: clip(entry.reason),
+    });
+  });
+
+  // -------------------------------------------------------------------- flushing
+
+  const send = (
+    customType: "egress" | "pii" | "optimus",
+    content: string,
+  ): void => {
+    try {
+      pi.sendMessage(
+        { customType, content, display: true },
+        { triggerTurn: false },
+      );
+    } catch {
+      // Best effort: never let an audit block break the turn or shutdown.
+    }
+  };
+
+  const flush = (): void => {
+    for (const row of tailer.readNew()) pushBounded(egress, row);
+
+    if (egress.length > 0) {
+      const rows = egress.splice(0, egress.length);
+      send("egress", renderEgress(rows));
+    }
+    if (pii.length > 0) {
+      const rows = pii.splice(0, pii.length);
+      send("pii", renderPii(rows));
+    }
+    if (optimus.length > 0) {
+      const rows = optimus.splice(0, optimus.length);
+      send("optimus", renderOptimus(rows));
+    }
+  };
+
+  pi.on("turn_end", () => flush());
+  pi.on("session_shutdown", () => {
+    flush();
+    unsubscribeDecisions();
+    setOptimusEgressSink(undefined);
+  });
+}
+
+export default registerEgress;
+
+/** Test-only hooks. */
+export const __egressTest = { isAuditMessage, normalizeToolName };

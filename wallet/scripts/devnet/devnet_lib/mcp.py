@@ -42,6 +42,8 @@ def mcp_entry(p: dict[str, Path]) -> dict:
             # separate private flow, which enables the signer with live Tor.
             "WALLET_SIGNER_ENABLED": "0",
             "WALLET_SIGNER_CHAIN_ID": str(chain_id()),
+            "EGRESS_ENABLED": "1",
+            "EGRESS_LOG_FILE": str(p["base"] / "egress.jsonl"),
         },
     }
 

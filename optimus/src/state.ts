@@ -70,7 +70,29 @@ export interface DecisionLogEntry {
   error?: string;
 }
 
+export type DecisionListener = (entry: DecisionLogEntry) => void;
+
+const decisionListeners = new Set<DecisionListener>();
+
+/**
+ * Subscribe to every Optimus decision. Used by the egress audit block to show
+ * Jev's outcome in the session chat without a file round-trip.
+ */
+export function onDecision(listener: DecisionListener): () => void {
+  decisionListeners.add(listener);
+  return () => {
+    decisionListeners.delete(listener);
+  };
+}
+
 export async function logDecision(entry: DecisionLogEntry): Promise<void> {
+  for (const listener of decisionListeners) {
+    try {
+      listener(entry);
+    } catch {
+      // An audit listener must never change a security decision.
+    }
+  }
   if (!LOG_FILE) return;
   try {
     await appendFile(LOG_FILE, `${JSON.stringify(entry)}\n`, "utf8");

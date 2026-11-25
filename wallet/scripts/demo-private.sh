@@ -93,6 +93,8 @@ export WALLET_SHIELDED_BACKEND="$WALLET_SHIELDED_BACKEND"
 export WALLET_APPROVAL_MODE="$WALLET_APPROVAL_MODE"
 export WALLET_SIGNER_DEMO=1
 export EVM_CHAIN_ID="$WALLET_SIGNER_CHAIN_ID"
+export EGRESS_ENABLED=1
+export EGRESS_LOG_FILE="$DEMO/egress.jsonl"
 EOF
 
   # Point the project MCP entry at the in-process shielded wallet. `.pi/mcp.json`
@@ -121,6 +123,8 @@ env.update({
     "WALLET_APPROVAL_MODE": os.environ["WALLET_APPROVAL_MODE"],
     "WALLET_SIGNER_DEMO": "1",
     "EVM_CHAIN_ID": os.environ["WALLET_SIGNER_CHAIN_ID"],
+    "EGRESS_ENABLED": "1",
+    "EGRESS_LOG_FILE": os.environ["EGRESS_LOG_FILE"],
 })
 path.write_text(json.dumps(data, indent=2) + "\n")
 PYEOF

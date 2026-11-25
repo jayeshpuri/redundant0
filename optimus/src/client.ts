@@ -87,6 +87,33 @@ export class OptimusApiError extends Error {
   }
 }
 
+/** One outbound Jev request, recorded for the egress audit block. */
+export interface OptimusEgressRecord {
+  ts?: string;
+  dest: string;
+  purpose: string;
+  bytes?: number;
+  status?: string;
+  detail?: string;
+}
+
+export type OptimusEgressSink = (record: OptimusEgressRecord) => void;
+
+let egressSink: OptimusEgressSink | undefined;
+
+/** Registered by the egress extension so this module stays independent of it. */
+export function setOptimusEgressSink(sink: OptimusEgressSink | undefined): void {
+  egressSink = sink;
+}
+
+function emitEgress(record: OptimusEgressRecord): void {
+  try {
+    egressSink?.(record);
+  } catch {
+    // Egress auditing must never change a security decision.
+  }
+}
+
 /**
  * Sends `state` and typed `questions` to Jev and returns one validated answer
  * per question key. Throws on a missing API key, a non-2xx response, a
@@ -113,6 +140,9 @@ export async function askOptimus(
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort);
 
+  const body = JSON.stringify({ model: MODEL, state, questions });
+  const bytes = Buffer.byteLength(body, "utf8");
+
   let res: Response;
   try {
     res = await fetch(BASE_URL, {
@@ -121,10 +151,17 @@ export async function askOptimus(
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ model: MODEL, state, questions }),
+      body,
       signal: controller.signal,
     });
   } catch (error) {
+    emitEgress({
+      dest: "openrouter/jev",
+      purpose: "decisions",
+      bytes,
+      status: "error",
+      detail: controller.signal.aborted ? "timeout" : (error as Error).message,
+    });
     if (controller.signal.aborted) {
       throw new OptimusApiError(`Decisions request timed out after ${TIMEOUT_MS}ms`);
     }
@@ -133,6 +170,13 @@ export async function askOptimus(
     clearTimeout(timeout);
     signal?.removeEventListener("abort", onAbort);
   }
+
+  emitEgress({
+    dest: "openrouter/jev",
+    purpose: "decisions",
+    bytes,
+    status: String(res.status),
+  });
 
   if (!res.ok) {
     const body = await res.text().catch(() => "");

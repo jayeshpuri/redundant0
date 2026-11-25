@@ -3,9 +3,11 @@
 ## Project Structure
 
 This repository is a standalone TypeScript Pi plugin. `index.ts` composes the
-features. `contactbook/`, `cybertron/`, `wallet/`, `notifications/`,
+features. `contactbook/`, `cybertron/`, `egress/`, `wallet/`, `notifications/`,
 `optimus/`, `pii/`, and `transaction-mode/` contain isolated extensions and
-their tests. `cybertron/` is the filesystem/network sandbox extension.
+their tests. `egress/` shows `[egress]`, `[pii]`, and `[optimus]` audit blocks in
+the session chat and `/export`; its `context` filter keeps them out of every LLM
+request. `cybertron/` is the filesystem/network sandbox extension.
 `optimus/` is the agent guardrail backed by Jev (`typesafe/jev-1.13`) through
 OpenRouter's Decisions API; it reuses any OpenRouter credential already
 configured in Pi (or `OPENROUTER_API_KEY`), otherwise prompts to connect one,
@@ -31,6 +33,7 @@ npm install                 # install Node dependencies
 npm test                    # run the complete test suite
 npm run typecheck           # type-check root and feature projects
 npm run test:wallet         # run public and shielded wallet tests
+npm run test:egress         # run the egress/PII/Jev audit tests
 npm run test:cybertron      # run Cybertron sandbox tests
 npm run test:optimus        # run Optimus guard tests (fetch mocked, no API key needed)
 npm run test:pii            # run PII guard tests (rules mode, no model needed)

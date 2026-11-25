@@ -16,6 +16,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import contactbook from "./contactbook/src/index.ts";
+import egress from "./egress/index.ts";
 import jazz from "./notifications/src/index.ts";
 import optimus from "./optimus/src/index.ts";
 // import arcee from "./pii/src/index.ts";
@@ -25,6 +26,9 @@ import transactionMode from "./transaction-mode/extension.ts";
 import walletApprovalBridge from "./wallet/approval-bridge.ts";
 
 export default function piIntegration(pi: ExtensionAPI): void {
+  // Egress/PII/Jev audit blocks. Registered first so its context filter is in
+  // place before any other extension can add messages, and before Optimus runs.
+  egress(pi);
   // Restore PII placeholders before the sandbox inspects tool arguments.
   // arcee(pi);
   optimus(pi);

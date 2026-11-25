@@ -211,6 +211,27 @@ running on the port, the script reuses it; if it starts a fresh chain, it
 rotates `ledger.jsonl`/`audit.jsonl` before deploying. Override the port or
 chain with `DEMO_PORT=... DEMO_CHAIN_ID=... make demo`.
 
+## Egress, PII, and Jev audit
+
+Every turn can append three audit blocks to the session chat:
+
+- `[egress]` — provider requests/responses, OpenRouter/Jev calls, wallet RPC
+  traffic (including shielded Tor/POI/broadcast rows), and sandbox access
+  requests.
+- `[pii]` — the user-facing prompt next to the rules-only redaction preview,
+  plus what a wallet payment publishes on-chain.
+- `[optimus]` — every Jev decision: stage, subject, outcome, and reason.
+
+The blocks are `custom_message` entries with `display: true`, so they appear in
+the TUI and in `/export` (HTML). They are also stripped from every LLM request
+by a `context` / `context_with_system` filter, so the model never sees them.
+`triggerTurn: false` means the agent never reacts to a block.
+
+The wallet MCP server runs in a separate process, so it appends redacted JSONL
+to `EGRESS_LOG_FILE` (the devnet sets `.demo/egress.jsonl`) and the host tails
+it. Set `EGRESS_ENABLED=0` to disable wallet egress logging. With the PII guard
+disabled in `index.ts`, the `[pii]` block is explicitly labeled a preview.
+
 ## Local skill
 
 [`.pi/skills/pi-integration-tools/`](./.pi/skills/pi-integration-tools/SKILL.md)

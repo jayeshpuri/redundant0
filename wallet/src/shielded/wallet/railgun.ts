@@ -39,6 +39,7 @@ import { WalletBalanceBucket } from "@railgun-community/engine";
 
 import type { ResolvedDraft } from "../intent.ts";
 import { formatAmount, listTokens } from "../tokens.ts";
+import { describeHost, nowIso, recordWalletEgress } from "../../mcp/egress.ts";
 import type { Balance, Estimate, PopulatedTx, PreTransaction, WalletBackend, WalletInfo } from "./backend.ts";
 
 const TXID = TXIDVersion.V2_PoseidonMerkle;
@@ -314,12 +315,22 @@ export class RailgunBackend implements WalletBackend {
     }
     // Simulate on the configured RPC (routed via Tor).
     const provider = new JsonRpcProvider(this.opts.rpcUrls[0], this.opts.chainId, { staticNetwork: true });
+    const host = describeHost(this.opts.rpcUrls[0]);
     try {
       await provider.call(tx.raw as ContractTransaction);
+      recordWalletEgress({ ts: nowIso(), dest: host, purpose: "shielded:simulate", status: "ok" });
       return { ok: true };
     } catch (e) {
       const err = e as { shortMessage?: string; message?: string };
-      return { ok: false, reason: err.shortMessage ?? err.message ?? "revert" };
+      const reason = err.shortMessage ?? err.message ?? "revert";
+      recordWalletEgress({
+        ts: nowIso(),
+        dest: host,
+        purpose: "shielded:simulate",
+        status: "error",
+        detail: reason.replace(/\s+/g, " ").slice(0, 120),
+      });
+      return { ok: false, reason };
     }
   }
 
@@ -328,11 +339,14 @@ export class RailgunBackend implements WalletBackend {
     // Sepolia path: BroadcasterTransaction.create(...).send() via waku-broadcaster-client-node.
     const provider = new JsonRpcProvider(this.opts.rpcUrls[0]);
     const pub = (await this.publicWallet(encKeyHex, w.walletId)).connect(provider); // key lives only for this call
+    const host = describeHost(this.opts.rpcUrls[0]);
     for (const pre of tx.pre ?? []) {
       const approval = await pub.sendTransaction(pre.raw as ContractTransaction);
+      recordWalletEgress({ ts: nowIso(), dest: host, purpose: "shielded:allowance", status: "ok" });
       await approval.wait();
     }
     const sent = await pub.sendTransaction(tx.raw as ContractTransaction);
+    recordWalletEgress({ ts: nowIso(), dest: host, purpose: "shielded:broadcast", status: "ok" });
     return { txHash: sent.hash, via: "public_wallet" as const };
   }
 
@@ -342,8 +356,22 @@ export class RailgunBackend implements WalletBackend {
       try {
         const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [] }), signal: AbortSignal.timeout(5000) });
+        recordWalletEgress({
+          ts: nowIso(),
+          dest: describeHost(url),
+          purpose: `poi:${method}`,
+          status: "ok",
+        });
         return ((await r.json()) as { result?: unknown }).result;
-      } catch { return undefined; }
+      } catch {
+        recordWalletEgress({
+          ts: nowIso(),
+          dest: describeHost(url),
+          purpose: `poi:${method}`,
+          status: "error",
+        });
+        return undefined;
+      }
     };
     const fakes = [];
     for (const u of poiNodeURLs) if ((await rpc(u, "dev_poi_stub")) === true) fakes.push(u);

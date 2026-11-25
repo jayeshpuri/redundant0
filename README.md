@@ -179,12 +179,20 @@ edited `~/.pi/wallet/policy.json` after a permission prompt.
 For a disposable Anvil + MockUSDC + policy + project MCP setup:
 
 ```bash
-make demo       # full setup, then start Pi with the demo contact book
-make demo-stop  # stop the Anvil process
+make demo          # public wallet only, then start Pi with the demo contact book
+make demo-private  # shielded signer over live Tor; fails closed if Tor is down
+make demo-stop     # stop the Anvil process
 ```
 
 The advanced devnet commands are available directly:
 `python3 wallet/scripts/devnet.py {status|reset|logs|token|accounts}`.
+
+`make demo` is the public demo: it sets `WALLET_SIGNER_ENABLED=0`, so shielded
+tools are unavailable and no privacy claim is made. It requires the approval
+modal for every payment (`autoApproveBelowWei: "0"`) and demo sessions expire
+two hours after they are created. `make demo-private` runs the shielded Railgun
+demo; it starts Tor first and refuses to launch when Tor cannot be confirmed, so
+there is no direct-RPC fallback.
 
 `make demo` uses Anvil account #0 as the wallet and deployer, writes a
 disposable wallet to `.demo/wallet`, creates a demo contact book (Alice, Bob,
@@ -223,8 +231,8 @@ npm run test:pii          # guard integration (rules/fake mode)
 npm run test:pii-onnx     # ONNX engine + guard integration
 npm run test:contactbook
 npm run test:notifications
-npm run test:wallet
 npm run test:cybertron
+npm run test:wallet
 npm run test:optimus
 npm run typecheck         # PII + wallet MCP + sandbox
 ```

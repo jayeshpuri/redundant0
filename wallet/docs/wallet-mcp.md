@@ -127,8 +127,9 @@ stderr.
 From the `pi-integration` root:
 
 ```bash
-make demo       # Anvil + MockUSDC + policy + MCP + contacts, then start Pi
-make demo-stop  # stop the Anvil process
+make demo          # public wallet only, no shielded tools
+make demo-private  # shielded signer over live Tor; fails closed without Tor
+make demo-stop     # stop the Anvil process
 ```
 
 Advanced commands:
@@ -137,7 +138,9 @@ Advanced commands:
 `make demo` writes a disposable wallet to `.demo/`, deploys MockUSDC, adds it
 to the signed policy with 100 USDC/tx and 1000 USDC/day caps, creates the demo
 contact book (Alice and Bob confirmed, Carol unverified, Dave mainnet-only),
-runs the MCP probe, and starts Pi with the generated `.demo/env.sh`. The Pi
+runs the MCP probe, and starts Pi with the generated `.demo/env.sh`. It sets
+`WALLET_SIGNER_ENABLED=0`, requires the approval modal for every payment
+(`autoApproveBelowWei: "0"`), and gives sessions a two-hour expiry. The Pi
 host, `/policy`, the contact book, and the wallet MCP server then use the same
 demo files. For a manual start: `source .demo/env.sh && pi -e index.ts`.
 Restart Pi after `make demo` if an older session is still open. `.demo/accounts.json`

@@ -22,7 +22,7 @@ The harness bundles six integrated subsystems loaded via `index.ts`:
 2. **Execution Sandbox (`cybertron/`)**: Replaces the default `bash` tool with `@carderne/sandbox-runtime`. Restricts filesystem reads/writes to project boundaries, forbids access to secret paths (`.ssh`, `.env`, keys), blocks untrusted network calls, and surfaces dynamic access request tools.
 3. **Contact Book & Modal Permissions (`contactbook/`)**: Maintains user contacts, manages verification states (`user_confirmed` vs `unverified`), provides UI pickers, and displays audible modal confirmation dialogs for permission requests.
 4. **Wallet Approval Bridge (`wallet/approval-bridge.ts`)**: Runs an in-process, authenticated local HTTP bridge between the decoupled MCP server process and Pi's interactive terminal UI so payments trigger TUI modal confirmations.
-5. **Native Notifications (`notifications/`)**: Delivers OS-level desktop alerts via `node-notifier` for approvals and transaction results.
+5. **Native Notifications (`jazz/`)**: Delivers OS-level desktop alerts via `node-notifier` for approvals and transaction results.
 6. **Wallet Engine (`wallet/`)**: Houses both a public EVM wallet MCP server (balances, tokens, network switching, policy verification, contact listing, payment drafting) and a shielded Railgun signer using zero-knowledge proofs over Tor.
 
 ## Route a task to the right tool

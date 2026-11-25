@@ -101,7 +101,7 @@ export type OptimusEgressSink = (record: OptimusEgressRecord) => void;
 
 let egressSink: OptimusEgressSink | undefined;
 
-/** Registered by the egress extension so this module stays independent of it. */
+/** Registered by the audit extension so this module stays independent of it. */
 export function setOptimusEgressSink(sink: OptimusEgressSink | undefined): void {
   egressSink = sink;
 }

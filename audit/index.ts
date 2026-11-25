@@ -105,7 +105,7 @@ function pushBounded<T>(buffer: T[], row: T): void {
   if (buffer.length > MAX_BUFFER) buffer.splice(0, buffer.length - MAX_BUFFER);
 }
 
-export function registerEgress(pi: ExtensionAPI): void {
+export function registerAudit(pi: ExtensionAPI): void {
   const egress: EgressEvent[] = [];
   const optimus: OptimusDecisionRow[] = [];
   const tailer = createEgressTailer(process.env.EGRESS_LOG_FILE);
@@ -305,7 +305,7 @@ export function registerEgress(pi: ExtensionAPI): void {
   });
 }
 
-export default registerEgress;
+export default registerAudit;
 
 /** Test-only hooks. */
 export const __egressTest = { isAuditMessage, normalizeToolName };

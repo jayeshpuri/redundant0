@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import { registerEgress } from "../index.ts";
+import { registerAudit } from "../index.ts";
 import { redactionPreview } from "../redact.ts";
 import { createAuditRenderer } from "../renderer.ts";
 import { createEgressTailer } from "../tail.ts";
@@ -56,7 +56,7 @@ function custom(customType: string) {
 
 test("the context filter removes egress, pii, and optimus messages only", () => {
   const { api, emit } = fakePi();
-  registerEgress(api);
+  registerAudit(api);
 
   const messages = [
     { role: "user", content: "hello" },
@@ -82,7 +82,7 @@ test("the context filter removes egress, pii, and optimus messages only", () => 
 
 test("PII and Jev are live; egress is one combined block at prompt end", () => {
   const { api, sent, emit } = fakePi();
-  registerEgress(api);
+  registerAudit(api);
 
   emit("before_agent_start", {
     messageType: "user",
@@ -130,7 +130,7 @@ test("the redaction preview never keeps the raw identifier in the redacted colum
 
 test("Jev decisions are grouped into one block per turn", async () => {
   const { api, sent, emit } = fakePi();
-  registerEgress(api);
+  registerAudit(api);
 
   await logDecision({
     timestamp: new Date().toISOString(),
@@ -172,7 +172,7 @@ test("the Jev fetch emits one egress row on success and one on failure", async (
   const question = { risk: { type: "score", instructions: "rate", criteria: [] } };
 
   const ok = fakePi();
-  registerEgress(ok.api);
+  registerAudit(ok.api);
   globalThis.fetch = async () =>
     new Response(
       JSON.stringify({
@@ -187,7 +187,7 @@ test("the Jev fetch emits one egress row on success and one on failure", async (
   assert.match(String(success.message.content), /openrouter\/jev/);
 
   const bad = fakePi();
-  registerEgress(bad.api);
+  registerAudit(bad.api);
   globalThis.fetch = async () => new Response("nope", { status: 500 });
   await assert.rejects(() => askOptimus({ task: "x" }, question, "test-key"));
   bad.emit("agent_end", {});
@@ -198,7 +198,7 @@ test("the Jev fetch emits one egress row on success and one on failure", async (
 
 test("batching caps a block at 50 rows", () => {
   const { api, sent, emit } = fakePi();
-  registerEgress(api);
+  registerAudit(api);
 
   for (let index = 0; index < 60; index += 1) {
     emit("before_provider_request", { payload: { model: `m${index}`, messages: [] } });
@@ -215,7 +215,7 @@ test("hidden mode keeps the TUI empty but keeps the block in the session", () =>
   process.env.EGRESS_CHAT = "hidden";
   try {
     const { api, sent, emit, renderers } = fakePi();
-    registerEgress(api);
+    registerAudit(api);
 
     emit("before_agent_start", {
       messageType: "user",

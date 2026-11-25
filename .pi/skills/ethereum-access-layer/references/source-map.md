@@ -7,7 +7,7 @@ code, or when changing one.
 
 `index.ts` loads the extensions in this order:
 
-1. `egress/index.ts` — `[egress]`/`[pii]`/`[optimus]` audit blocks and the context filter
+1. `audit/index.ts` — `[egress]`/`[pii]`/`[optimus]` audit blocks and the context filter
 2. `optimus/src/index.ts` — Jev guardrail
 3. `cybertron/index.ts` — replaces bash and registers sandbox tools
 4. `contactbook/src/index.ts` — permission prompts and contact commands
@@ -33,7 +33,7 @@ after `optimus` so Jev sees placeholders, not restored raw values.
 | Contacts resolution and masking | `wallet/src/mcp/contacts.ts` |
 | Approval bridge and rate limits | `wallet/approval-bridge.ts`, `wallet/src/mcp/approval.ts` |
 | PII guard and slash commands (`/pii-status`, `/pii-clear`), placeholder release | `pii/src/index.ts`, `pii/src/engine/` |
-| `[egress]` / `[pii]` / `[optimus]` audit blocks, context filter, wallet JSONL tail | `egress/index.ts`, `egress/format.ts`, `egress/tail.ts`, `wallet/src/mcp/egress.ts` |
+| `[egress]` / `[pii]` / `[optimus]` audit blocks, context filter, wallet JSONL tail | `audit/index.ts`, `audit/format.ts`, `audit/tail.ts`, `wallet/src/mcp/egress.ts` |
 | Jev decision subscription and outbound fetch egress | `optimus/src/state.ts` (`onDecision`), `optimus/src/client.ts` (`setOptimusEgressSink`) |
 | Contact book commands (`/contactbook`, `/contact-add`, `/contact-edit`, `/contact-verify`), `/permission-test`, permission UI | `contactbook/src/index.ts` |
 | Notification command (`/notify-test`) | `notifications/src/index.ts` |

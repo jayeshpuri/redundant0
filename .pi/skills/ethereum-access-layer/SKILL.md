@@ -210,7 +210,7 @@ When a user asks for an action, check whether you (the agent) can call a tool di
   so `anything__prepare_payment` normalizes to `prepare_payment`. Only connect
   MCP servers you trust. Set `PI_PII_DEBUG_TOOL_NAMES=1` to log raw and
   normalized names.
-- **Audit blocks are chat-only.** The egress extension appends `[egress]`,
+- **Audit blocks are chat-only.** The audit extension appends `[egress]`,
   `[pii]`, and `[optimus]` blocks to the session and `/export`. `[egress]`
   flushes once at the end of each prompt, `[pii]` is emitted immediately, and
   `[optimus]` is grouped per assistant turn. By default they are invisible in

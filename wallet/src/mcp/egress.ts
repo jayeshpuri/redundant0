@@ -3,7 +3,7 @@
  *
  * The wallet server runs as a separate process from the Pi host, so it cannot
  * call the host's audit buffers directly. It appends one JSON line per
- * outbound call and the host's `egress/tail.ts` reads the new lines.
+ * outbound call and the host's `audit/tail.ts` reads the new lines.
  *
  * Disabled when `EGRESS_ENABLED=0` or no file is configured. Writes are
  * best-effort: a failure must never affect a payment.

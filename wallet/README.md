@@ -45,7 +45,7 @@ Advanced flows are direct scripts, not Make targets:
 npm run wallet:mcp                  # merged MCP server (stdio)
 npm run test:wallet                 # both suites
 npm run typecheck:wallet
-bash wallet/scripts/chain.sh up     # Sepolia fork (:8545) + simulation (:8546)
+bash wallet/scripts/chain.sh up     # Sepolia fork (:8555) + simulation (:8556)
 bash wallet/scripts/tor.sh up       # public Tor network, SOCKS on 9050
 bash wallet/scripts/demo-private.sh start
 bash wallet/scripts/demo-private.sh stop

@@ -1,44 +1,125 @@
 #!/usr/bin/env bash
-# Local chain for the signer: two Anvil forks of Sepolia, run with Docker.
-#   :8545  chain       (fork of Sepolia; the signer reads and sends here)
-#   :8546  simulation  (fork of :8545; the signer only calls eth_call here)
+# Local chain for the signer: two native Anvil forks of Sepolia.
+#   :8555  chain       (fork of Sepolia; the signer reads and sends here)
+#   :8556  simulation  (fork of :8555; the signer only calls eth_call here)
+# Separate ports from the public devnet (:8545) so both demos can coexist.
 # Sepolia's Railgun contracts are on the fork, and the Anvil test accounts have free ETH.
 #
 # Usage: scripts/chain.sh up | down | status | logs
 set -euo pipefail
 
-IMAGE="${ANVIL_IMAGE:-ghcr.io/foundry-rs/foundry:stable}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+STATE="${CHAIN_STATE_DIR:-$ROOT/.demo/private/chain}"
 UPSTREAM="${SEPOLIA_UPSTREAM_RPC:-https://ethereum-sepolia-rpc.publicnode.com}"
-CHAIN=signer-anvil-chain
-SIM=signer-anvil-sim
+CHAIN_ID=11155111
+CHAIN_PORT="${SIGNER_CHAIN_PORT:-8555}"
+SIM_PORT="${SIGNER_SIM_PORT:-8556}"
+CHAIN_PID="$STATE/chain.pid"
+SIM_PID="$STATE/sim.pid"
 
-rpc_ready() {
-  curl -s -m 2 -X POST "http://127.0.0.1:$1" -H 'content-type: application/json' \
-    -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' | grep -q '"result"'
+rpc_chain_id() { # port -> decimal chain id or empty
+  local hex
+  hex="$(curl -s -m 2 -X POST "http://127.0.0.1:$1" -H 'content-type: application/json' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' 2>/dev/null \
+    | sed -n 's/.*"result"[[:space:]]*:[[:space:]]*"\(0x[0-9a-fA-F]*\)".*/\1/p')"
+  if [ -n "$hex" ]; then printf '%d' "$hex"; fi
+  return 0
 }
 
-wait_for() {
-  for _ in $(seq 1 60); do rpc_ready "$1" && return 0; sleep 1; done
-  echo "anvil on :$1 did not come up; see: docker logs $2" >&2; exit 1
+running_pid() {
+  [ -f "$1" ] || return 1
+  local pid
+  pid="$(cat "$1" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
 }
 
-start() { # name port fork-url
-  docker rm -f "$1" >/dev/null 2>&1 || true
-  # Host networking keeps it simple; anvil binds 127.0.0.1 only by default.
-  docker run -d --name "$1" --network host --entrypoint anvil "$IMAGE" \
-    --port "$2" --fork-url "$3" --chain-id 11155111 >/dev/null
+start() { # name pidfile port fork-url
+  mkdir -p "$STATE"
+  echo "[chain] starting $1 on :$3..."
+  anvil --port "$3" --fork-url "$4" --chain-id "$CHAIN_ID" >"$STATE/$1.log" 2>&1 &
+  echo $! >"$2"
+}
+
+wait_for() { # port name
+  for _ in $(seq 1 60); do
+    [ "$(rpc_chain_id "$1")" = "$CHAIN_ID" ] && return 0
+    sleep 1
+  done
+  echo "[chain] anvil on :$1 did not come up; see: $STATE/$2.log" >&2
+  return 1
+}
+
+stop_legacy_containers() {
+  command -v docker >/dev/null 2>&1 || return 0
+  docker rm -f signer-anvil-chain signer-anvil-sim >/dev/null 2>&1 || true
+}
+
+require_port() { # port label
+  local current
+  current="$(rpc_chain_id "$1")"
+  [ -z "$current" ] && return 0
+  if [ "$current" != "$CHAIN_ID" ]; then
+    echo "error: port $1 is serving chain $current, not the Sepolia fork ($CHAIN_ID)." >&2
+    echo "Free the port or set SIGNER_CHAIN_PORT/SIGNER_SIM_PORT to unused ports." >&2
+    exit 1
+  fi
+  echo "[chain] reusing $2 on :$1"
+}
+
+up() {
+  command -v anvil >/dev/null || {
+    echo "anvil (Foundry) is required for the private demo: brew install foundry" >&2
+    exit 1
+  }
+  stop_legacy_containers
+
+  require_port "$CHAIN_PORT" "the fork"
+  if [ -z "$(rpc_chain_id "$CHAIN_PORT")" ]; then
+    running_pid "$CHAIN_PID" || start chain "$CHAIN_PID" "$CHAIN_PORT" "$UPSTREAM"
+    wait_for "$CHAIN_PORT" chain
+  fi
+
+  require_port "$SIM_PORT" "the simulation fork"
+  if [ -z "$(rpc_chain_id "$SIM_PORT")" ]; then
+    running_pid "$SIM_PID" ||
+      start sim "$SIM_PID" "$SIM_PORT" "http://127.0.0.1:$CHAIN_PORT"
+    wait_for "$SIM_PORT" sim
+  fi
+
+  echo "chain: http://127.0.0.1:$CHAIN_PORT  sim: http://127.0.0.1:$SIM_PORT  (Sepolia fork, chainId $CHAIN_ID)"
+}
+
+down() {
+  local pidfile pid
+  for pidfile in "$CHAIN_PID" "$SIM_PID"; do
+    if running_pid "$pidfile"; then
+      pid="$(cat "$pidfile")"
+      kill "$pid" 2>/dev/null || true
+      for _ in $(seq 1 20); do running_pid "$pidfile" || break; sleep 0.2; done
+    fi
+    rm -f "$pidfile"
+  done
+  stop_legacy_containers
+  echo "stopped"
+}
+
+status() {
+  local current
+  for port in "$CHAIN_PORT" "$SIM_PORT"; do
+    current="$(rpc_chain_id "$port")"
+    if [ -n "$current" ]; then echo ":$port up (chain $current)"; else echo ":$port down"; fi
+  done
 }
 
 case "${1:-up}" in
-  up)
-    # Reuse a running chain: restarting it would reset state under a running signer.
-    rpc_ready 8545 || { start "$CHAIN" 8545 "$UPSTREAM"; wait_for 8545 "$CHAIN"; }
-    rpc_ready 8546 || { start "$SIM" 8546 http://127.0.0.1:8545; wait_for 8546 "$SIM"; }
-    echo "chain: http://127.0.0.1:8545  sim: http://127.0.0.1:8546  (Sepolia fork, chainId 11155111)"
+  up) up ;;
+  down) down ;;
+  status) status ;;
+  logs)
+    tail -n 50 "$STATE/chain.log" "$STATE/sim.log" 2>/dev/null || true
     ;;
-  down) docker rm -f "$CHAIN" "$SIM" >/dev/null 2>&1 || true; echo "stopped" ;;
-  status)
-    for p in 8545 8546; do rpc_ready $p && echo ":$p up" || echo ":$p down"; done ;;
-  logs) docker logs -f "$CHAIN" ;;
-  *) echo "usage: $0 up|down|status|logs" >&2; exit 2 ;;
+  *)
+    echo "usage: $0 up|down|status|logs" >&2
+    exit 2
+    ;;
 esac

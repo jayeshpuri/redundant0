@@ -4,8 +4,9 @@
 
 This repository is a standalone TypeScript Pi plugin. `index.ts` composes the
 features. `contactbook/`, `cybertron/`, `wallet/`, `notifications/`,
-`optimus/`, `pii/`, and `transaction-mode/` contain isolated extensions and
-their tests. `cybertron/` is the filesystem/network sandbox extension.
+`optimus/`, and `pii/` contain isolated extensions and their tests. The
+wallet's signed policy and human approval are authoritative for payments.
+`cybertron/` is the filesystem/network sandbox extension.
 `optimus/` is the agent guardrail backed by Jev (`typesafe/jev-1.13`) through
 OpenRouter's Decisions API; it reuses any OpenRouter credential already
 configured in Pi (or `OPENROUTER_API_KEY`), otherwise prompts to connect one,
@@ -13,16 +14,14 @@ and fails closed until it has a key. `wallet/` contains the public EVM MCP
 server, human CLI, Railgun signer, deployment helpers, documentation, and
 wallet tests. `pii/` is the PII guard (ONNX GLiNER + regex rules, placeholder
 restore policy). `notifications/` delivers native desktop notifications.
-`transaction-mode/` gates transaction tools behind approval flow and spend
-limits. `.pi/skills/` documents the tools exposed to Pi. Keep feature logic and
+`.pi/skills/` documents the tools exposed to Pi. Keep feature logic and
 regression tests together in the relevant directory.
 
 Older commits, PRs, and external notes may still use codename directories — the
 mapping is: `sandbox/`→`cybertron/`, `megatron/`→`wallet/`, `arcee/`→`pii/`,
-`jazz/`→`notifications/`, `prowl/`→`transaction-mode/`. Keep user-facing
-identifiers (`sandbox.json`, `/sandbox` commands, the `pi-wallet` MCP server
-name, `WALLET_*` env vars, `~/.pi/wallet/` state, `PI_PII_*` env vars,
-`transaction-mode` status labels) unchanged.
+`jazz/`→`notifications/`. Keep user-facing identifiers (`sandbox.json`,
+`/sandbox` commands, the `pi-wallet` MCP server name, `WALLET_*` env vars,
+`~/.pi/wallet/` state, `PI_PII_*` env vars) unchanged.
 
 ## Build, Test, and Development Commands
 
@@ -35,7 +34,6 @@ npm run test:cybertron      # run Cybertron sandbox tests
 npm run test:optimus        # run Optimus guard tests (fetch mocked, no API key needed)
 npm run test:pii            # run PII guard tests (rules mode, no model needed)
 npm run test:notifications  # run notification tests
-npm run test:transaction-mode # run transaction-mode tests
 make demo                   # start the local Anvil wallet demo and Pi
 make demo-stop              # stop its Anvil process
 ```

@@ -3,8 +3,8 @@
  *
  * Bundles the contact book / permission UI, Jazz (native notifications),
  * Optimus (Jev agent guardrail), Cybertron (filesystem/network sandbox),
- * transaction-mode gating, Megatron (wallet approval bridge), and
- * the wallet policy command. Arcee (PII guard) is currently disabled below.
+ * Megatron (wallet approval bridge), and the wallet policy command. Arcee
+ * (PII guard) is currently disabled below.
  *
  * Run the whole plugin with:
  *
@@ -21,14 +21,12 @@ import optimus from "./optimus/src/index.ts";
 // import arcee from "./pii/src/index.ts";
 import policyCommand from "./policy-command.ts";
 import cybertron from "./cybertron/index.ts";
-import transactionMode from "./transaction-mode/extension.ts";
 import walletApprovalBridge from "./wallet/approval-bridge.ts";
 
 export default function piIntegration(pi: ExtensionAPI): void {
   // Restore PII placeholders before the sandbox inspects tool arguments.
   // arcee(pi);
   optimus(pi);
-  transactionMode(pi);
   cybertron(pi);
   contactbook(pi);
   walletApprovalBridge(pi);

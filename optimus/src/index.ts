@@ -32,6 +32,7 @@
 import type { ExtensionAPI, MessageEndEventResult, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 
 import { resolveApiKey } from "./auth.ts";
+import { codemodeUsesOnlyKnownWalletTools } from "./codemode.ts";
 import {
   ENABLED,
   MAX_CONTEXT_ROUNDS,
@@ -109,6 +110,25 @@ export default function optimus(pi: ExtensionAPI): void {
     if (SKIP_TOOLS.has(tool)) return;
 
     const input = event.input as Record<string, unknown>;
+
+    // Each call a codemode script makes fires its own independent tool_call
+    // event with real native arguments (Pi runs nested calls through the
+    // same tool pipeline as a direct call), so it is already screened or
+    // skipped on its own. When every call in the script targets a known
+    // wallet tool, the wrapper's own raw-source screening adds nothing but
+    // duplicate work — skip it. An unrecognized call falls through below
+    // and the wrapper is screened as before.
+    if (tool === "codemode" && typeof input.code === "string" && codemodeUsesOnlyKnownWalletTools(input.code)) {
+      await logDecision({
+        timestamp: new Date().toISOString(),
+        stage: "tool_call",
+        subject: event.toolName,
+        outcome: "allow",
+        reason: "codemode: every call targets a known wallet tool, already screened individually",
+      });
+      return;
+    }
+
     if (isSelfProtectedTarget(tool, input)) {
       const approved = ctx.hasUI
         ? await ctx.ui.confirm(

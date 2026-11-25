@@ -183,9 +183,26 @@ test("scrubSecrets redacts secret-looking keys and values", () => {
   assert.equal(scrubbed.token, "[REDACTED]");
 });
 
+test("scrubSecrets does not redact a wallet call's currency `token` field", () => {
+  const scrubbed = scrubSecrets({
+    to: "0xabc",
+    amount: "0.002",
+    token: "ETH",
+    apiToken: "should-be-redacted",
+  }) as Record<string, unknown>;
+  assert.equal(scrubbed.token, "ETH");
+  assert.equal(scrubbed.apiToken, "[REDACTED]");
+});
+
 test("SKIP_TOOLS exempts transaction_bind from both checks by default", () => {
   assert.ok(SKIP_TOOLS.has("transaction_bind"));
   assert.ok(!TRUSTED_TOOLS.has("transaction_bind"));
+});
+
+test("SKIP_TOOLS exempts read-only wallet tools (resolve_recipient, wallet_status, ...) but not prepare_payment", () => {
+  assert.ok(SKIP_TOOLS.has("resolve_recipient"));
+  assert.ok(SKIP_TOOLS.has("wallet_status"));
+  assert.ok(!SKIP_TOOLS.has("prepare_payment"));
 });
 
 test("assessToolOutput sends the user's task and the tool call alongside the output", async () => {
@@ -215,4 +232,47 @@ test("assessToolOutput sends the user's task and the tool call alongside the out
 test("isSelfProtectedTarget matches agent settings paths", () => {
   assert.equal(isSelfProtectedTarget("edit", { path: "/home/user/.claude/settings.json" }), true);
   assert.equal(isSelfProtectedTarget("edit", { path: "/project/src/index.ts" }), false);
+});
+
+// -------------------------------------------------------------- codemode.ts
+
+const { codemodeUsesOnlyKnownWalletTools, WALLET_READONLY_TOOLS } = await import("../src/codemode.ts");
+
+test("codemodeUsesOnlyKnownWalletTools: true for an all-readonly script", () => {
+  const code = `const [recipient, status] = await Promise.allSettled([
+  tools.mcp__pi_wallet__resolve_recipient({ input: "alice" }),
+  tools.mcp__pi_wallet__wallet_status({}),
+]);
+text(JSON.stringify({ recipient, status }, null, 2));`;
+  assert.equal(codemodeUsesOnlyKnownWalletTools(code), true);
+});
+
+test("codemodeUsesOnlyKnownWalletTools: true for a script with a financial call, memo and all", () => {
+  // The exact shape seen in live sessions, including a memo containing
+  // parentheses ("Payment to Alice (contact)") that could desync naive
+  // paren-counting if this function tried to parse arguments (it doesn't).
+  const code = `const result = await tools.mcp__pi_wallet__prepare_payment({
+  to: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+  amount: "0.00023432",
+  token: "ETH",
+  memo: "Payment to Alice (contact)",
+  waitForFinal: true,
+});
+text(JSON.stringify(result, null, 2));`;
+  assert.equal(codemodeUsesOnlyKnownWalletTools(code), true);
+});
+
+test("codemodeUsesOnlyKnownWalletTools: false when any call targets an unrecognized tool", () => {
+  const code = `await tools.mcp__pi_wallet__wallet_status({});
+await tools.mcp__pi_wallet__some_future_tool({ x: 1 });`;
+  assert.equal(codemodeUsesOnlyKnownWalletTools(code), false);
+});
+
+test("codemodeUsesOnlyKnownWalletTools: false for a script with no recognized wallet calls at all", () => {
+  assert.equal(codemodeUsesOnlyKnownWalletTools(`text("hello");`), false);
+});
+
+test("WALLET_READONLY_TOOLS includes the tools seen flagged in isolation (resolve_recipient, wallet_status)", () => {
+  assert.ok(WALLET_READONLY_TOOLS.has("resolve_recipient"));
+  assert.ok(WALLET_READONLY_TOOLS.has("wallet_status"));
 });

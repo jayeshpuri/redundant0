@@ -8,6 +8,8 @@
  * comparisons over its answers.
  */
 
+import { WALLET_READONLY_TOOLS } from "./codemode.ts";
+
 function envFloat(name: string, fallback: number): number {
   const raw = process.env[name];
   if (raw === undefined || raw === "") return fallback;
@@ -106,9 +108,17 @@ export const SCREEN_REPLIES = envBool("OPTIMUS_SCREEN_REPLIES", true);
  * matches its arguments (recipient/amount/asset) even though the call
  * itself is inert — `prepare_payment`, not `transaction_bind`, is where
  * funds actually move and where a risk check has something real to assess.
+ *
+ * `WALLET_READONLY_TOOLS` (resolve_recipient, wallet_status, list_contacts,
+ * ...) are here for the same reason, whether called directly or from
+ * inside a codemode script: each is a status/lookup with no side effects,
+ * so the risk gate has nothing real to assess and was only ever judging
+ * them out of context. `prepare_payment` and the other financial tools are
+ * deliberately not here — see WALLET_FINANCIAL_TOOLS in codemode.ts.
  */
 export const SKIP_TOOLS = new Set([
   "transaction_bind",
+  ...WALLET_READONLY_TOOLS,
   ...envList("OPTIMUS_SKIP_TOOLS"),
 ]);
 
@@ -151,8 +161,15 @@ export function normalizeToolName(name: string): string {
   return segments.length > 1 ? segments[segments.length - 1]! : normalized;
 }
 
-/** Values that look like secrets are scrubbed before anything reaches Jev. */
-export const SECRET_KEY_RE = /(api[_-]?key|secret|token|password|passwd|private[_-]?key|credential)/i;
+/**
+ * Values that look like secrets are scrubbed before anything reaches Jev.
+ * `token` requires an auth-flavored qualifier (`apiToken`, `authToken`,
+ * `bearerToken`, ...) so a wallet call's `token` field — the currency
+ * symbol, e.g. "ETH" or "USDC" — isn't mistaken for a credential and
+ * redacted out of the data Jev needs to judge the call.
+ */
+export const SECRET_KEY_RE =
+  /(api[_-]?key|secret|(?:access|auth|bearer|session|refresh|api)[_-]?token|password|passwd|private[_-]?key|credential)/i;
 export const SECRET_VALUE_RE =
   /\b(sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 export const SECRET_PATH_RE = /\.(env|pem|key|p12|pfx)$|(^|[\\/])(id_rsa|id_ed25519|id_ecdsa|credentials)([\\/]|$)/i;

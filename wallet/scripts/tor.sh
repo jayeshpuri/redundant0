@@ -58,8 +58,22 @@ up() {
     sleep 1
   done
 
-  # Fail closed: this also confirms a real Tor exit, not a direct proxy.
-  check
+  # Fail closed: confirm a real Tor exit, not a direct proxy. Circuits and the
+  # public check endpoint are sometimes transiently unavailable, so retry a few
+  # times before refusing to start.
+  echo "[tor] confirming a Tor exit..."
+  local status
+  for _ in $(seq 1 8); do
+    if status="$(check 2>/dev/null)"; then
+      printf '%s\n' "$status"
+      return 0
+    fi
+    sleep 5
+  done
+
+  echo "error: Tor is running but no public exit could be confirmed after 8 attempts." >&2
+  check >&2 || true
+  exit 1
 }
 
 down() {

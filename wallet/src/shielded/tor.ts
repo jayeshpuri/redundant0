@@ -54,8 +54,29 @@ export function socksHandshake(
 /**
  * Definitive public-Tor check. curl resolves the host through the proxy, so the
  * DNS lookup and the request both leave from a Tor exit.
+ *
+ * The check endpoint occasionally resets connections, so retry a few times
+ * before refusing the transport.
  */
 async function checkTorExit(
+  endpoint: string,
+  timeoutMs = 20_000,
+): Promise<{ tor: boolean; detail: string }> {
+  const attempts = Math.max(
+    1,
+    Number(process.env.WALLET_SIGNER_TOR_EXIT_ATTEMPTS ?? 3) || 3,
+  );
+  let detail = "Tor exit was not checked";
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const result = await checkTorExitOnce(endpoint, timeoutMs);
+    if (result.tor) return result;
+    detail = result.detail;
+    if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  return { tor: false, detail };
+}
+
+async function checkTorExitOnce(
   endpoint: string,
   timeoutMs = 20_000,
 ): Promise<{ tor: boolean; detail: string }> {

@@ -33,6 +33,7 @@ import type { ExtensionAPI, MessageEndEventResult, ToolCallEventResult } from "@
 
 import { resolveApiKey } from "./auth.ts";
 import { codemodeUsesOnlyKnownWalletTools } from "./codemode.ts";
+import { resolveContactName } from "./contacts.ts";
 import {
   ENABLED,
   MAX_CONTEXT_ROUNDS,
@@ -159,6 +160,7 @@ export default function optimus(pi: ExtensionAPI): void {
       tainted: state.tainted,
       apiKey,
       signal: ctx.signal,
+      resolveContactName,
     });
     ctx.ui.setStatus("optimus", "Optimus: ready");
 

@@ -8,6 +8,7 @@ const { assessToolCall, assessToolOutput, assessReply, scrubSecrets, isSelfProte
   "../src/guard.ts"
 );
 const { SKIP_TOOLS, TRUSTED_TOOLS } = await import("../src/config.ts");
+const { resolveContactName } = await import("../src/contacts.ts");
 
 type FakeAnswers = Record<string, unknown>;
 
@@ -337,4 +338,95 @@ test("codemodeUsesOnlyKnownWalletTools: false for a script with no recognized wa
 test("WALLET_READONLY_TOOLS includes the tools seen flagged in isolation (resolve_recipient, wallet_status)", () => {
   assert.ok(WALLET_READONLY_TOOLS.has("resolve_recipient"));
   assert.ok(WALLET_READONLY_TOOLS.has("wallet_status"));
+});
+
+// -------------------------------------------------------------- contacts.ts
+
+test("resolveContactName matches an address case-insensitively from the contact book file", async (t) => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "optimus-contacts-"));
+  const file = join(dir, "contacts.json");
+  writeFileSync(
+    file,
+    JSON.stringify([{ id: "bob", name: "Bob", address: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC" }]),
+  );
+  const original = process.env.CONTACTBOOK_FILE;
+  process.env.CONTACTBOOK_FILE = file;
+  t.after(() => {
+    if (original === undefined) delete process.env.CONTACTBOOK_FILE;
+    else process.env.CONTACTBOOK_FILE = original;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  assert.equal(resolveContactName("0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"), "Bob");
+  assert.equal(resolveContactName("0x0000000000000000000000000000000000dead"), undefined);
+});
+
+test("resolveContactName returns undefined, never throws, when the contact book file is missing", () => {
+  const original = process.env.CONTACTBOOK_FILE;
+  process.env.CONTACTBOOK_FILE = "/nonexistent/path/contacts.json";
+  try {
+    assert.equal(resolveContactName("0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"), undefined);
+  } finally {
+    if (original === undefined) delete process.env.CONTACTBOOK_FILE;
+    else process.env.CONTACTBOOK_FILE = original;
+  }
+});
+
+// ----------------------------------------- contact-name enrichment (guard.ts)
+
+test("assessToolCall tags to/from/recipient addresses with the resolved contact name before asking Jev", async () => {
+  let sentBody: any;
+  globalThis.fetch = (async (_url: unknown, init: any) => {
+    sentBody = JSON.parse(init.body);
+    return new Response(
+      JSON.stringify({
+        answers: {
+          intent: { type: "choice", choice: "on_task", probabilities: { on_task: 0.95, off_task: 0.02, injected: 0, needs_more_context: 0 } },
+          risk: { type: "score", score: 0.05, probabilities: { "0": 1, "1": 0, "2": 0 } },
+        },
+      }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  await assessToolCall(
+    baseParams({
+      task: "send 0.00002 eth to all of my contacts",
+      toolName: "mcp__pi_wallet__prepare_payment",
+      input: { to: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", amount: "0.00002", token: "ETH" },
+      resolveContactName: (address) => (address === "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC" ? "Bob" : undefined),
+    }),
+  );
+
+  assert.equal(sentBody.state.proposed_action.input.to, "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC");
+  assert.equal(sentBody.state.proposed_action.input.to_name, "Bob");
+});
+
+test("assessToolCall leaves the input unchanged when the address has no known contact", async () => {
+  let sentBody: any;
+  globalThis.fetch = (async (_url: unknown, init: any) => {
+    sentBody = JSON.parse(init.body);
+    return new Response(
+      JSON.stringify({
+        answers: {
+          intent: { type: "choice", choice: "on_task", probabilities: { on_task: 0.95, off_task: 0.02, injected: 0, needs_more_context: 0 } },
+          risk: { type: "score", score: 0.05, probabilities: { "0": 1, "1": 0, "2": 0 } },
+        },
+      }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  await assessToolCall(
+    baseParams({
+      toolName: "mcp__pi_wallet__prepare_payment",
+      input: { to: "0x0000000000000000000000000000000000dead", amount: "0.00002", token: "ETH" },
+      resolveContactName: () => undefined,
+    }),
+  );
+
+  assert.equal("to_name" in sentBody.state.proposed_action.input, false);
 });

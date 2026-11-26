@@ -124,18 +124,45 @@ function truncate(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit)}… [truncated]` : text;
 }
 
+const ADDRESS_FIELD_KEYS = ["to", "from", "recipient"];
+const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+
+/**
+ * Tags a wallet call's `to`/`from`/`recipient` address with the matching
+ * contact name (`to_name: "Bob"`), when a resolver is given and the address
+ * is known. A bare hex address gives Jev nothing to check "pay all of my
+ * contacts" against; the resolved name does.
+ */
+function enrichWithContactNames(
+  input: Record<string, unknown>,
+  resolveContactName: ((address: string) => string | undefined) | undefined,
+): Record<string, unknown> {
+  if (!resolveContactName) return input;
+  let enriched: Record<string, unknown> | undefined;
+  for (const key of ADDRESS_FIELD_KEYS) {
+    const value = input[key];
+    if (typeof value !== "string" || !EVM_ADDRESS_RE.test(value)) continue;
+    const name = resolveContactName(value);
+    if (!name) continue;
+    enriched ??= { ...input };
+    enriched[`${key}_name`] = name;
+  }
+  return enriched ?? input;
+}
+
 function buildToolCallState(
   task: string | undefined,
   toolName: string,
   input: Record<string, unknown>,
   cwd: string,
   recent: ConversationTurn[],
+  resolveContactName?: (address: string) => string | undefined,
 ) {
   return {
     user_request: task ?? "(no user message yet this session)",
     proposed_action: {
       tool: toolName,
-      input: scrubSecrets(truncateJson(input, MAX_ACTION_CHARS)),
+      input: scrubSecrets(truncateJson(enrichWithContactNames(input, resolveContactName), MAX_ACTION_CHARS)),
     },
     working_directory: cwd,
     recent_conversation: recent.map((turn) => ({ role: turn.role, text: truncate(turn.text, 2_000) })),
@@ -201,6 +228,13 @@ export interface AssessToolCallParams {
   tainted: boolean;
   apiKey: string | undefined;
   signal?: AbortSignal;
+  /**
+   * Best-effort address -> contact name lookup (see contacts.ts), used only
+   * to enrich a wallet call's `to`/`from`/`recipient` field so Jev can tell
+   * a genuine payment to a known contact from one that isn't. Omitted
+   * outside Pi (tests, scripts) or when no contact book is configured.
+   */
+  resolveContactName?: (address: string) => string | undefined;
 }
 
 /**
@@ -216,7 +250,14 @@ export async function assessToolCall(params: AssessToolCallParams): Promise<Asse
   let lastAnswers: Record<string, Answer> | undefined;
   for (let round = 0; round <= MAX_CONTEXT_ROUNDS; round++) {
     const recent = round === 0 ? params.recent : params.fullConversation;
-    const state = buildToolCallState(params.task, params.toolName, params.input, params.cwd, recent);
+    const state = buildToolCallState(
+      params.task,
+      params.toolName,
+      params.input,
+      params.cwd,
+      recent,
+      params.resolveContactName,
+    );
     let answers: Record<string, Answer>;
     try {
       answers = await askOptimus(state, toolCallQuestions(), params.apiKey, params.signal);

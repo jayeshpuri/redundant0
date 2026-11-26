@@ -2,8 +2,43 @@ import assert from "node:assert/strict";
 
 const { default: guard } = await import("../src/index.ts");
 const { normalizeToolName } = await import("../src/config.ts");
+const { detectRules } = await import("../src/engine/rules.ts");
 const { restoreCodemodeMetadata } = await import("../src/codemode.ts");
 const { updateMapping } = await import("../src/state.ts");
+
+const zk = "0zk1" + "q".repeat(120);
+assert.ok(
+  detectRules(`pay ${zk}`).some((span) => span.category === "CRYPTO_WALLET_ADDRESS"),
+  "0zk addresses must be detected",
+);
+assert.ok(
+  detectRules("mail alice@example.com").some((span) => span.category === "EMAIL_ADDRESS"),
+  "emails must be detected",
+);
+assert.ok(
+  detectRules("call 9876543210").some((span) => span.category === "PHONE_NUMBER"),
+  "phone numbers must be detected",
+);
+assert.ok(
+  detectRules("host 10.0.0.1").some((span) => span.category === "IP_ADDRESS"),
+  "IPv4 addresses must be detected",
+);
+assert.equal(
+  detectRules("send 0.2 eth").some((span) => span.category === "CRYPTO_AMOUNT"),
+  false,
+  "crypto amounts must not be redacted",
+);
+for (const [label, text] of [
+  ["credit card", "4111111111111111"],
+  ["PAN", "ABCDE1234F"],
+  ["URL", "https://example.com/path"],
+] as const) {
+  assert.equal(
+    detectRules(text).length,
+    0,
+    `${label} must not be redacted by the trimmed rule set`,
+  );
+}
 
 assert.equal(normalizeToolName("mcp__pi-wallet__prepare_payment"), "prepare_payment");
 assert.equal(normalizeToolName("pi-wallet__prepare_payment"), "prepare_payment");
@@ -71,7 +106,11 @@ const input = await call("input", {
 });
 assert.equal(input.action, "transform");
 assert.ok(!input.text.includes(wallet), "raw wallet must not reach the model");
-assert.equal(input.text, "send [CRYPTO_AMOUNT_1] to [CRYPTO_WALLET_ADDRESS_1]");
+assert.equal(input.text, "send 1 eth to [CRYPTO_WALLET_ADDRESS_1]");
+
+// Crypto amounts are no longer auto-redacted; seed the mapping so the restore
+// path below is still exercised.
+updateMapping({ "[CRYPTO_AMOUNT_1]": "1 eth" });
 
 const generic = {
   type: "tool_call",

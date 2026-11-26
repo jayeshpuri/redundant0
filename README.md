@@ -92,8 +92,10 @@ PII detection runs fully in Node with deterministic rules (regex, Luhn, and
 checksum validators). There is no model download, no Python sidecar, and no
 native inference dependency.
 
-Rules cover emails, phones, credit cards with Luhn, IBAN, SSN, PAN/IFSC, UPI,
-bank accounts, IP/MAC addresses, URLs, and crypto wallets/amounts. Because the
+Rules cover wallet addresses (`0x`, `0zk`, and ENS), email addresses, phone
+numbers, and IPv4 addresses. Everything else — amounts, cards, IBAN/SSN,
+PAN/IFSC/UPI, URLs, MAC addresses, dates, and free-text PII — is intentionally
+not redacted. Because the
 engine is model-free it loads instantly and reports `PII: ready (rules only)`.
 
 The guard is currently disabled in `index.ts`; the `[pii]` audit block computes

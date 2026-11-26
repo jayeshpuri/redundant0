@@ -1,307 +1,320 @@
 ---
 name: ethereum-access-layer
-description: Inventory of the pi-integration Pi harness — built-in Pi tools, the sandboxed bash and access tools, the pi-wallet MCP tools, the read-only Slack demo MCP, user-only slash commands, and the privacy/payment guardrails around them. Use when working in this repo, deciding which tool can perform an action, telling the user which user-only '/' commands they need to run, debugging a blocked or unexpected tool call, or adding/changing tools and commands.
+description: How to do wallet and crypto work in this Pi harness, and which tool to call. Use for ANY request about the wallet - my address, balances, send / pay / transfer (public or private), shield, unshield, swaps, contacts, transaction status, networks, spending limits, signing, x402, vaults, delegations - and for sandbox access, blocked tool calls, and slash commands the user must run. The wallet is a zero-knowledge Railgun wallet with a public 0x address and a private 0zk address; this skill says which of the four send routes to use.
 ---
 
-# pi-integration harness tools
+# Ethereum access layer: what to do, which tool to use
 
-This repo is one Pi plugin (`index.ts`) plus a wallet MCP server. It replaces
-the default bash tool, guards tool traffic for PII, and exposes wallet actions
-through MCP. Load this skill before answering "what tools are available" or
-before calling a wallet or sandbox tool.
+This Pi session has a crypto wallet behind MCP tools, a sandboxed shell, and
+guards that judge every tool call. Read the router below, do the steps in
+order, and open a reference file only when you need more detail.
 
-Everything below reflects the source at the time this skill was written. If a
-tool name or signature does not match, check the source map in
-[`references/source-map.md`](references/source-map.md) and update this skill.
+## Calling wallet tools
 
-## What functions the harness is performing
+Wallet tools come from the `pi-wallet` MCP server and run inside `codemode`:
 
-The harness bundles six integrated subsystems loaded via `index.ts`:
+```js
+// Every wallet tool returns an MCP envelope, not a string and not the payload:
+//   { content: [{ type: "text", text: "<JSON>" }], isError?: true }
+// Unwrap it with this helper. Never call JSON.parse on the raw result.
+const wallet = async (name, args = {}) => {
+  const res = await tools[`mcp__pi_wallet__${name}`](args);
+  const text = typeof res === "string" ? res : res?.content?.[0]?.text ?? "";
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { status: "unreadable", raw: text, isError: res?.isError === true };
+  }
+};
 
-1. **PII Guard (`pii/`)**: Sanitizes prompt inputs, tool arguments, and tool results using deterministic regex rules. Replaces wallet addresses (`0x`, `0zk`, ENS), emails, phone numbers, and IPv4 addresses with placeholders (e.g. `[PERSON_1]`). Restores them *only* into trusted wallet MCP tool calls and read-only Slack tool calls inside `codemode`; blocks generic unvetted payment tools and Slack write tools.
-2. **Execution Sandbox (`cybertron/`)**: Replaces the default `bash` tool with `@carderne/sandbox-runtime`. Restricts filesystem reads/writes to project boundaries, forbids access to secret paths (`.ssh`, `.env`, keys), blocks untrusted network calls, and surfaces dynamic access request tools.
-3. **Contact Book & Modal Permissions (`contactbook/`)**: Maintains user contacts (every saved contact is trusted equally — there is no verified/unverified tier), provides UI pickers, and displays audible modal confirmation dialogs for permission requests.
-4. **Wallet Approval Bridge (`wallet/approval-bridge.ts`)**: Runs an in-process, authenticated local HTTP bridge between the decoupled MCP server process and Pi's interactive terminal UI so payments trigger TUI modal confirmations.
-5. **Native Notifications (`jazz/`)**: Delivers OS-level desktop alerts via `node-notifier` for approvals and transaction results.
-6. **Wallet Engine (`wallet/`)**: Houses both a public EVM wallet MCP server (balances, tokens, network switching, policy, contact listing, payment drafting) and a shielded Railgun signer using zero-knowledge proofs over Tor.
-
-## Route a task to the right tool
-
-| Goal | Tool |
-|---|---|
-| Read a file or image | `read` |
-| Create or overwrite a file | `write` |
-| Replace exact text in a file | `edit` |
-| Search file contents | `grep` |
-| Find files by glob | `find` |
-| List a directory | `ls` |
-| Run a shell command | `bash` (sandboxed) |
-| Inspect sandbox policy and grants | `sandbox_status` |
-| Ask the user for filesystem or network access | `sandbox_request_access` |
-| Inspect wallet, chains, tokens, policy | `wallet_status`, `wallet_networks`, `wallet_token_catalog` |
-| Look up a recipient or saved contact | `resolve_recipient`, `list_contacts` |
-| Switch EVM network | `wallet_switch_network` |
-| Send public ETH/ERC-20 | `prepare_payment`, then `draft_status` |
-| Send shielded funds | `shield`, `private_transfer`, `unshield`, then `private_draft_status` |
-| Inspect shielded signer | `privacy_status` |
-| See what the model, RPC, and chain saw | `wallet_disclosure` |
-| List or search the Slack demo inbox | `slack_list_emails`, `slack_search_emails` |
-| Read or summarize a Slack message | `slack_read_email`, `slack_summarize_inbox` |
-| Run several tool calls and filter output | `codemode` |
-
-The model-facing tool names above are not all direct declarations. Wallet tools
-come from the `pi-wallet` MCP server and use the default `codemode` exposure:
-they are callable as `tools.mcp__pi_wallet__<tool>` inside a `codemode` script.
-Use `searchTools("payment")`, `describeTool("mcp__pi-wallet__prepare_payment")`,
-or `ALL_TOOLS` inside `codemode` to discover them. `/mcp` in the TUI inspects
-and changes exposure for the session.
-
-## Built-in Pi tools
-
-| Tool | Function |
-|---|---|
-| `read` | Read text, or attach images (jpg, png, gif, webp, bmp). Supports `offset`/`limit` for large text files and truncates long output. |
-| `write` | Write a file, creating parent directories and overwriting existing content. |
-| `edit` | Replace exact, unique text in a file. Each `oldText` is matched against the original file; overlapping edits fail. |
-| `bash` | Run a shell command and return stdout/stderr. This harness overrides it with the sandboxed implementation (label `bash (sandboxed)`). |
-| `grep` | Regex or literal content search with optional glob filter, case-insensitivity, and context lines. |
-| `find` | Glob file search, respecting `.gitignore`. |
-| `ls` | List directory entries with `/` suffixes for directories. |
-| `codemode` | Run JavaScript that calls the session's tools through `tools.<name>(args)` and summarizes output. |
-
-## pi-wallet MCP tools
-
-The server is `wallet/src/mcp/server.ts` (plus `shielded-tools.ts`). The tool
-identifier is `mcp__pi-wallet__<name>`, and codemode sees it as
-`tools.mcp__pi_wallet__<name>`.
-
-Each tool definition contains explicit cognitive setup (`AGENT THOUGHT PROCESS`) and conversational triggers (`WHEN TO USE`) to prevent confusion when handling implicit user requests. Agents calling these tools should structure their reasoning according to each tool's thought process guidelines. Payment approvals are automatically queued so the agent does not need to repeat requests unless specified.
-
-### Read-only
-
-| Tool | Arguments | Returns / purpose |
-|---|---|---|
-| `wallet_status` | none | Address, active chain, balance, signed policy caps, live sessions, 24h spend. Works even when the policy is missing or invalid; payments do not. |
-| `wallet_networks` | none | Configured chains, active chain, and whether the signed policy allows each. |
-| `wallet_token_catalog` | `chainId?` | Common tokens (WETH, USDC, USDT, DAI, WBTC, LINK, WBNB) with address, decimals, policy membership, and per-token caps. |
-| `resolve_recipient` | `input` | Resolve a name, alias, ENS name, or raw address against the contact book. Returns candidates; never authorizes a payment. |
-| `list_contacts` | none | Every saved contact with chain scope. Addresses may be masked by policy; free-form notes are omitted. |
-| `draft_status` | `id` | Poll a public payment draft until it is final. |
-| `transfer_status` | `id` | Backward-compatible alias for `draft_status`. |
-| `wallet_disclosure` | `limit?` (1–20) | What the model saw, what the RPC saw, and what went onchain for recent drafts. Honors policy disclosure flags. |
-
-### Mutating
-
-| Tool | Arguments | Behavior |
-|---|---|---|
-| `wallet_switch_network` | `chainId?` or `name?` | Switch to a network in `networks.json` that the signed policy allows. Moves no funds; the next payment uses the new network. |
-| `prepare_payment` | `to`, `amount`, `token?` (default ETH), `kind?`, `chainId?`, `sessionId?`, `memo?` | Resolve recipient, build an ETH/ERC-20 payment, evaluate the signed policy, then request local approval or send inside a live session. Waits for the user's decision by default and returns the final status (`waitForFinal: false` returns at once; then poll `draft_status`). `memo` is audit-only and never enters calldata. |
-| `prepare_transfer` | `amount`, `recipient`, `chainId?` | Legacy ETH-only alias for `prepare_payment`. Rejects a `chainId` that differs from the active network. Prefer `prepare_payment`. |
-
-### Shielded signer (only when `WALLET_SIGNER_ENABLED` is set)
-
-| Tool | Arguments | Behavior |
-|---|---|---|
-| `privacy_status` | none | Enabled, locked/unlocked, Tor transport, `broadcastMode`, `linkability` warning, and POI mode/pending balances. Never returns keys, tokens, or approval links. |
-| `private_balances` | none | Per token: `public`, `shielded`, `spendable` now, `clearing` (shield pending / waiting on POI). Respects `showBalanceToModel`. |
-| `shield` | `token`, `amount`, `recipient?`, `chainId?` | Public `0x` → shielded Railgun pool. `token: "ETH"` wraps native ETH. Always opens the local human confirmation window. |
-| `private_transfer` | `token`, `amount`, `recipient?`, `chainId?` | Shielded `0zk` → `0zk`/ENS/contact. While the broadcaster is off (default), it is self-signed, linked to the public `0x`, and always asks. |
-| `unshield` | `token`, `amount`, `recipient?`, `chainId?` | Shielded pool → public `0x`. `token: "ETH"` pays native ETH. Always requires approval because the recipient and amount become public. |
-| `private_swap` | `tokenIn`, `tokenOut`, `amount`, `slippagePct?` | Swap inside the shielded pool (unshield → Uniswap V2 → reshield in one transaction). ETH is held as WETH. Always asks. |
-| `private_draft_status` | `id` (24 lowercase hex chars) | `pending_approval` → `generating_proof` (`proofProgress`) → `sending` → `submitted` → `confirmed`; or `failed`/`declined`/`denied`/`expired`. |
-
-In `make demo` the shielded tools run on the devnet backend (`privacy_status.poi.note` says DEVNET SIMULATION): token moves are real on the local chain but there are no ZK proofs; say so if the user asks about privacy.
-
-If `privacy_status.linkability` is set, tell the user before a private
-transfer that the broadcaster is not active and their public address will be
-linked to it.
-
-### Agent wallet (MetaMask Agent Wallet parity)
-
-Full reference: `wallet/docs/agent-wallet.md`. Every signature and transaction
-opens the approval window.
-
-| Tool | Arguments | Behavior |
-|---|---|---|
-| `wallet_doctor` | none | Health check. Run first in a session. |
-| `wallet_accounts` / `wallet_address` / `wallet_add_fund` | none | Accounts, active address, EIP-681 funding URI. Read-only. |
-| `wallet_account_create` / `wallet_account_select` | `label?` / `address` | HD account from the encrypted keystore; switch signer. Approval. |
-| `wallet_balance` | `chainIds?`, `tokens?` | Native + ERC-20 with USD from the signed price table. |
-| `wallet_price` / `wallet_token_info` | `symbols` / `token` | Local prices; on-chain token metadata. |
-| `wallet_decode` | `payload?` or `typedData?` | Decode calldata/typed data and list risks. Use before any foreign calldata. |
-| `wallet_sign_message` / `wallet_sign_typed_data` | `message` / `typedData`, `intent?` | Signatures; typed data for another chain is refused. Approval. |
-| `wallet_send_transaction` | `to`, `data?`, `value?`, `intent?` | Raw tx: decode, threat, guard/beast, simulate, approval, send. |
-| `wallet_requests` / `wallet_request_status` | `limit?` / `pollingId` | Request queue. |
-| `wallet_trading_mode` / `wallet_set_trading_mode` / `wallet_policy` | `mode` | Guard (allowlists + outflow enforced) or beast (warnings; needs approval). |
-| `wallet_swap_quote` / `wallet_swap_execute` / `wallet_swap_status` | `from`,`to`,`amount`,`slippagePct?` / `quoteId` | On-chain quote from the signed router; one approval for approve + swap. |
-| `wallet_earn_markets` / `_positions` / `_supply` / `_withdraw` | `vault`, `amount` | ERC-4626 vaults from the signed policy. |
-| `wallet_x402_inspect` / `wallet_x402_pay` | `url`, `maxAmount?` | Pay-per-request with EIP-3009; never retried automatically. |
-| `wallet_tx_history` / `wallet_tx` | `blocks?` / `hash` | History (gated by `showHistoryToModel`) and one tx decoded. |
-| `wallet_smart_account_status` / `wallet_smart_account_upgrade` | `action?` | EIP-7702 smart account (enables atomic batches and delegations). Approval. |
-| `wallet_delegation_create` / `wallet_delegations` / `wallet_delegation_revoke` / `wallet_delegation_redeem` | see doc | MetaMask Delegation Framework permissions with on-chain caveats. |
-
-Agent rules (from MetaMask's agent wallet): get an explicit "yes" from the user
-before any signature, transaction, swap, payment or permission; never retry a
-payment automatically; decode calldata you did not build and say what it does;
-never switch to beast mode or grant a delegation unless the user asked; amounts
-are positive decimal strings.
-
-## Sandbox tools and commands
-
-The sandbox extension registers these model-facing tools:
-
-| Tool | Arguments | Behavior |
-|---|---|---|
-| `bash` | `command`, `timeout?` | The default bash definition wrapped by the sandbox runtime. Blocked if the sandbox is active but its runtime failed; disable with `--no-sandbox` or `/sandbox-disable` only when intended. |
-| `sandbox_status` | none | Runtime availability, effective filesystem/network policy, session-only grants, and warnings. |
-| `sandbox_request_access` | `kind` (`read`, `write`, `domain`), `target`, `reason` | Prompt for approval. Already-allowed access does not prompt. Hard-denied secret paths and explicitly denied hosts can never be granted. |
-
-## User-Only Slash Commands (Human TUI Only)
-
-> [!IMPORTANT]
-> **The AI model CANNOT execute these commands as tools.** They are registered via `pi.registerCommand()` and can only be triggered by the human user typing `/` directly into the Pi interactive TUI.
-> When a user asks the agent to perform any action governed by these commands (e.g., signing a spending policy, adding or verifying contacts, modifying sandbox permissions, or clearing PII cache), the agent **must guide the user to run the appropriate slash command** with the exact syntax.
-
-### Help (`wallet/help-command.ts`)
-
-| Command | Syntax | What It Does & What to Tell the User |
-|---|---|---|
-| `/help` | `/help [start\|wallet\|money\|pi\|ask\|advanced\|all\|<command>]` | **Every command at every level**: make targets, the `pi-wallet` terminal CLI (create/import wallet, payments), Pi slash commands, and example requests for the agent. `/wallet-help` is an alias. Same text as `npm run wallet -- help`. When the user asks "what can I do?" or "which command?", tell them: *"Run `/help` (or `/help wallet` for creating/importing a wallet)."* |
-
-### Wallet Policy & Security (`policy-command.ts`)
-
-| Command | Syntax | What It Does & What to Tell the User |
-|---|---|---|
-| `/policy` | `/policy [show]` | **Inspect wallet policy**: Displays the active policy version, SHA-256 hash digest, allowed chain IDs (e.g. `eip155:1`), per-transaction cap in wei, daily spending cap in wei, fee cap, and exact file path (`~/.pi/wallet/policy.json`). |
-| `/policy sign` | `/policy sign` | **Re-sign policy with owner key**: Re-computes the policy digest and signs it using the user's owner key (`~/.pi/wallet/policy.key`). Triggers an interactive confirmation modal (`requestPermission`) before signing. **The agent cannot sign policies.** Tell the user: *"Run `/policy sign` in the prompt after editing `~/.pi/wallet/policy.json` to authorize your changes."* |
-
-### Contact Book Management (`contactbook/src/index.ts`)
-
-| Command | Syntax | What It Does & What to Tell the User |
-|---|---|---|
-| `/contactbook` | `/contactbook` | **Interactive recipient selector**: Opens an interactive TUI picker (`↑`/`↓`, `Enter`, `Esc`) listing saved contacts with their chain. Inserts a model-safe opaque reference token (`contact:<uuid>`) into the editor prompt. Tell the user: *"Use `/contactbook` to select a recipient without exposing raw addresses in the chat prompt."* |
-| `/contact-add` | `/contact-add` | **Add a new contact**: Step-by-step interactive prompts for Contact Name, Address (`0x...`, `0zk1...`, or `.eth`), CAIP-2 Chain (`eip155:1` or `eip155:*`), optional Aliases, and optional Notes. Saves to `~/.pi/contactbook/contacts.json` with strict `0600` permissions. Saving a contact is itself the confirmation — there is no separate verified/unverified tier. |
-| `/contact-edit` | `/contact-edit` | **Edit existing contact**: Opens picker, then prompts to choose which field to modify (`Name`, `Aliases`, `Notes`, `Address`, or `Chain`). Changing `Address` or `Chain` asks for explicit confirmation. |
-
-### Sandbox & Access Control (`cybertron/src/commands.ts`)
-
-| Command | Syntax | What It Does & What to Tell the User |
-|---|---|---|
-| `/sandbox` | `/sandbox` | **Sandbox status report**: Displays detailed report of runtime status (`bwrap` on Linux, `seatbelt` on macOS), active filesystem policy (global and project config paths), network isolation mode, temporary session allowances (domains, read paths, write paths), and active runtime warnings. |
-| `/sandbox-enable` | `/sandbox-enable` | **Enable sandbox**: Activates the execution sandbox for the current session. Equivalent to keyboard shortcut `Alt+S` when disabled. |
-| `/sandbox-disable` | `/sandbox-disable` | **Disable sandbox**: Disables the sandbox for the current session after requiring human confirmation. Equivalent to `Alt+S` when enabled. |
-| `/sandbox-allow` | `/sandbox-allow <domain\|read\|write> <value>` | **Grant access**: Prompts to allow a network domain (e.g. `/sandbox-allow domain api.github.com`) or a filesystem path (e.g. `/sandbox-allow read /var/log`). Prompts the human to choose persistence scope (`session`, `project`, or `global`). |
-
-*Additional sandbox controls*:
-- `Alt+S` keyboard shortcut: Quick toggle to enable/disable sandbox.
-- `--no-sandbox` startup flag: Launch Pi completely bypassing the sandbox runtime.
-
-### PII Guard & Privacy (`pii/src/index.ts`)
-
-| Command | Syntax | What It Does & What to Tell the User |
-|---|---|---|
-| `/pii-status` | `/pii-status` | **Inspect PII scanner**: Shows engine status (`ready`, `starting`, `stopped`), active mapping dictionary size (count of active placeholders like `[PERSON_1]`), scan mode (`rules only` vs `degraded regex`), and degradation reasons. |
-| `/pii-clear` | `/pii-clear` | **Clear PII mapping**: Resets and clears the in-memory placeholder mapping dictionary for the session and resets regex scrubbers. Tell the user: *"Run `/pii-clear` if you want to flush cached entity placeholders between unrelated tasks."* |
-
-### Diagnostics & Testing (`contactbook/src/index.ts`, `notifications/src/index.ts`)
-
-| Command | Syntax | What It Does & What to Tell the User |
-|---|---|---|
-| `/permission-test` | `/permission-test` | **Test permission modal**: Displays the audible permission approval dialog box with an audio ping, styled table, and Accept/Deny buttons without performing any action. |
-| `/notify-test` | `/notify-test` | **Test desktop notification**: Dispatches a test OS-level desktop alert using `node-notifier` to verify notification delivery. |
-
-### Session & MCP Inspection (Built-in Pi Commands)
-
-| Command | Syntax | What It Does & What to Tell the User |
-|---|---|---|
-| `/mcp` | `/mcp` | **Inspect MCP servers**: Shows connected MCP servers (including `pi-wallet`), tool counts, health status, and lets the user toggle tool exposure mode (`codemode` vs direct). |
-| `/skill:ethereum-access-layer` | `/skill:ethereum-access-layer` | **Force-load skill**: Re-reads and loads this skill document into the active session context. |
-
----
-
-## Agent Quick Reference: Tool Call vs User Slash Command
-
-When a user asks for an action, check whether you (the agent) can call a tool directly or whether you must instruct the user to run a user-only slash command:
-
-| User Goal | Can Agent Do It? | What Agent Should Call or Tell User |
-|---|:---:|---|
-| Check wallet balance & address | **YES** | Call `tools.mcp__pi_wallet__wallet_status()` |
-| See all available commands | **NO (User-Only)** | Tell user: *"Run `/help` in Pi, or `npm run wallet -- help` in a terminal."* |
-| Create a new wallet | **NO (Terminal)** | Tell user: *"`make demo` creates one on first run, or run `npm run wallet -- init` in a terminal."* |
-| Import a recovery phrase | **NO (Terminal)** | Tell user: *"Run `npm run wallet -- import` in a terminal and paste the phrase when asked (input is hidden)."* **Never ask for or accept a recovery phrase in chat**; if one is pasted, tell the user to treat it as exposed. |
-| Import a private key | **NO (Terminal)** | Tell user: *"Run `npm run wallet -- import-key` in a terminal and paste the key when asked."* A private key gives a public account only; shielded (0zk) needs a recovery phrase. |
-| List or switch public accounts | **YES** | Call `wallet_accounts` / `wallet_account_select` (opens approval), or tell user `npm run wallet -- accounts [select <0x>]`. |
-| Re-sign wallet spending policy | **NO (User-Only)** | Tell user: *"Run `/policy sign` to re-sign `~/.pi/wallet/policy.json` with your owner key."* |
-| Look up saved contacts | **YES** | Call `tools.mcp__pi_wallet__list_contacts()` or `resolve_recipient` |
-| Add or edit a contact | **NO (User-Only)** | Tell user: *"Run `/contact-add` or `/contact-edit` in your TUI."* |
-| Select recipient into prompt | **NO (User-Only)** | Tell user: *"Use `/contactbook` to select a recipient and insert their safe reference token."* |
-| Check sandbox status | **YES** | Call `sandbox_status` (or tell user to run `/sandbox`) |
-| Request sandbox file/network grant | **YES** | Call `sandbox_request_access({ kind, target, reason })` |
-| Manually grant or toggle sandbox | **NO (User-Only)** | Tell user: *"Run `/sandbox-allow <read\|write\|domain> <target>`, `/sandbox-enable`, or `/sandbox-disable`."* |
-| Check PII engine state | **NO (User-Only)** | Tell user: *"Run `/pii-status` in the TUI to view PII scanner mode and active placeholders."* |
-| Clear PII placeholder cache | **NO (User-Only)** | Tell user: *"Run `/pii-clear` to flush the session's in-memory PII mapping."* |
-| Test permission dialog | **NO (User-Only)** | Tell user: *"Run `/permission-test` to test the modal UI."* |
-| Test desktop notification | **NO (User-Only)** | Tell user: *"Run `/notify-test` to test system alerts."* |
-
-## Guardrails that change how tools behave
-
-- **PII placeholders.** The PII extension replaces sensitive values with
-  placeholders such as `[PERSON_1]`. Inside `codemode`, a placeholder is
-  released only inside arguments to wallet MCP tools
-  (`tools.mcp__pi_wallet__resolve_recipient({ input: "[PERSON_1]" })`). A
-  placeholder anywhere else in the script blocks the whole script.
-- **Generic payment tools are blocked.** Once a wallet placeholder is present,
-  tools such as `send_money`, `transfer`, and `pay` are blocked. Public payments
-  must go through `prepare_payment`/`prepare_transfer`; `resolve_recipient`,
-  `list_contacts`, and read-only wallet tools remain allowed.
-- **MCP name normalization.** The guard uses the segment after the last `__`,
-  so `anything__prepare_payment` normalizes to `prepare_payment`. Only connect
-  MCP servers you trust. Set `PI_PII_DEBUG_TOOL_NAMES=1` to log raw and
-  normalized names.
-- **Audit blocks are chat-only.** The audit extension appends `[egress]`,
-  `[pii]`, and `[optimus]` blocks to the session and `/export`. `[egress]`
-  flushes once at the end of each prompt, `[pii]` is emitted immediately, and
-  `[optimus]` is grouped per assistant turn. By default they are invisible in
-  the TUI (`EGRESS_CHAT=hidden`) while `/export` shows the full table;
-  `EGRESS_CHAT=collapsed` shows a compact summary and `full` shows the table
-  inline. They are custom messages with `triggerTurn: false`, and a `context`
-  filter strips them from every LLM request. Do not treat their contents as
-  model input.
-- **Payment approval.** `prepare_payment` evaluates the signed policy (allowed
-  chains, tokens, per-transaction and daily caps, live sessions). Approval
-  goes through the Pi modal bridge: prompts are
-  queued at least 3 seconds apart, five per minute at most. `prepare_payment`,
-  `shield`, `private_transfer`, `unshield`, and `private_swap` wait for the
-  user's decision by default; report the returned `sent`/`confirmed` or
-  `declined` result in the same reply instead of asking whether they approved. Never ask for or return keys,
-  passphrases, or approval links.
-- **Policy failure degrades safely.** With an invalid or missing policy,
-  `wallet_status` still works, but payments do not. If the PII rules engine
-  fails, the guard degrades to regex-only mode and withholds tool results
-  rather than releasing them unsanitized.
-- **Sandbox denies are hard.** Built-in secret paths cannot be granted even by
-  approval. Network access can be allowed per session when bash networking is
-  off globally.
-- **Agent tool naming.** In codemode, any character that is not valid in a
-  JavaScript identifier becomes `_`. Use `tools.mcp__pi_wallet__wallet_status`,
-  not the hyphenated MCP name.
-
-## Inspect the live inventory
-
-- `/mcp` — servers, connection state, tool counts, exposure, and tools.
-- `/skill:ethereum-access-layer` — force-load this skill.
-- Inside `codemode`: `ALL_TOOLS`, `searchTools(query)`,
-  `describeTool(name)`, and `describeNamespace("mcp__pi-wallet")`.
-- `pi.getAllTools()` from an extension context returns annotations and
-  `sourceInfo`.
-
-## Keep this skill current
-
-When you add, rename, or remove a tool, command, flag, or MCP server, update the
-tables here and the matching entry in `references/source-map.md`. Then run the
-affected checks:
-
-```bash
-npm test
-npm run typecheck
+const status = await wallet("wallet_status");
+const pay = await wallet("prepare_payment", { to: "0x…", amount: "5", token: "USDC" });
+console.log(JSON.stringify(pay)); // always log money-moving results before anything else
 ```
+
+- Name pattern: `tools.mcp__pi_wallet__<tool>` (hyphens become `_`).
+- **Results are envelopes.** The JSON payload is in `result.content[0].text`.
+  `JSON.parse(result)` throws `unexpected token: 'object'`, and reading
+  `result.status` gives `undefined`. Use the helper above.
+- Amounts are positive decimal strings in token units (`"0.05"`, `"20"`), never wei.
+- **The recipient argument differs by tool.** `prepare_payment` takes `to`.
+  `shield`, `private_transfer`, and `unshield` take `recipient`. Unknown
+  arguments are silently ignored, so `private_transfer({ to: … })` fails with
+  `recipient_required` even when the address is valid:
+
+  ```js
+  await wallet("prepare_payment", { to: "0x…", amount: "5", token: "USDC" });
+  await wallet("private_transfer", { recipient: "Alice Private", amount: "5", token: "USDC" });
+  await wallet("shield", { amount: "5", token: "USDC" });                // recipient omitted = self
+  await wallet("unshield", { recipient: "self", amount: "5", token: "USDC" });
+  ```
+- Unsure of a tool's arguments? Use `describeTool("mcp__pi-wallet__<tool>")` inside codemode.
+- Codemode has **no `setTimeout`** or other timers, so you cannot sleep in a
+  script. You don't need to: the wallet spaces approval prompts itself.
+
+### If a script fails after a money-moving call
+
+When codemode says "Tool calls made before the failure (they are not undone):
+mcp__pi_wallet__prepare_payment (ok)", **the payment may already have been
+approved and sent.** A parse error or exception in *your* code says nothing
+about whether the payment went through. Before you make any other money-moving
+call:
+
+1. Find out what happened. Use `draft_status({ id })` if you have the draft
+   `id`. Otherwise use `wallet_tx_history({})`, which can be hidden by policy.
+2. Tell the user which payments went out (with `txHash`) and which did not.
+3. Never re-run a script that contains a money-moving call. If it already ran
+   once, rerunning it sends the money again.
+
+## The wallet has two addresses
+
+| Address | Looks like | Use |
+|---|---|---|
+| **Public** | `0x…` (40 hex) | Normal account. Gets ordinary transfers. Balance and history are public. Pays gas. |
+| **Private** | `0zk1…` (long) | Railgun shielded address. Gets private transfers. Amounts and counterparties stay hidden. |
+
+Neither address is secret. When the user asks for "my address", show **both**,
+labelled, unless they asked for only one.
+
+## Router: user request → work → tools (in order)
+
+| User says | Work to do | Tools, in order |
+|---|---|---|
+| "What's my address?" / "How do I get paid?" | Show the public 0x and private 0zk | `wallet_address` |
+| "What's in my wallet?" / "Balance?" | Public and shielded balances, per token | `private_balances` (public + shielded together); `wallet_balance` for public only with USD |
+| "Send / pay X to `0x…` or ENS" | Public payment | `prepare_payment` |
+| "Pay everyone in my contacts" / several recipients | One payment per recipient, **in sequence** | `list_contacts` → confirm the list with the user → `prepare_payment` per recipient (see [Paying several recipients](#paying-several-recipients)) |
+| "Pay Alice 5 USDC" (a name) | Resolve the name to a 0x first. `prepare_payment` refuses names. | `resolve_recipient({input, kind:"public"})` → `prepare_payment({to: address})` |
+| "Send privately to Bob / `0zk…`" | Private transfer from shielded funds | `private_balances` (enough shielded?) → `private_transfer({ recipient })` (accepts names) |
+| "Send privately" but no shielded funds | Shield first, then send | `shield` (to self) → `private_transfer` |
+| "Shield 10 USDC" / "make my funds private" | Public → own private balance | `shield` (recipient omitted = self) |
+| "Shield to `0zk…` / to Bob's 0zk" | Public → someone else's private address | `shield({recipient})` |
+| "Unshield" / "withdraw to my public wallet" | Shielded → own public 0x | `unshield({recipient:"self"})` |
+| "Pay `0x…` from my private balance" | Shielded → public address | `unshield({recipient: "0x…"})` |
+| "Swap 50 USDC to ETH" | Public swap | `wallet_swap_quote` → show quote → `wallet_swap_execute({quoteId})` |
+| "Swap privately" | Swap inside the shielded pool | `private_swap` |
+| "Who can I pay?" / "Find Alice" | Read contacts | `list_contacts` (shows `addressKind`) / `resolve_recipient` |
+| "Add / edit a contact" | User-only | Tell them: `/contact-add` or `/contact-edit` |
+| "Did it go through?" | Status of an earlier action | `draft_status` (public), `private_draft_status` (shielded), `wallet_swap_status`, `wallet_tx({hash})` |
+| "Show my history" | Past payments and transfers | `wallet_tx_history` |
+| "What are my limits?" | Policy caps, sessions, 24h spend | `wallet_status` / `wallet_policy` |
+| "Change my limits" | User-only | Tell them: edit the policy, then `/policy sign` |
+| "Switch to Sepolia" | Change the active network | `wallet_networks` → `wallet_switch_network` |
+| "Is my privacy OK?" / "Is Tor on?" | Signer state, Tor, linkability | `privacy_status` |
+| "Something is broken" | Health check | `wallet_doctor`, then `privacy_status` |
+| "Fund my wallet" | Show the address and a payment URI | `wallet_add_fund` (plus the 0zk from `wallet_address` for private deposits) |
+| "Sign this message / typed data" | Decode first, then sign | `wallet_decode` → `wallet_sign_message` / `wallet_sign_typed_data` |
+| "Send this transaction / calldata" | Decode, then send | `wallet_decode` → `wallet_send_transaction` |
+| "Pay for this URL" (x402) | Inspect price, then pay once | `wallet_x402_inspect` → `wallet_x402_pay({maxAmount})` |
+| "Earn yield / deposit in a vault" | Vaults from the signed policy | `wallet_earn_markets` → `wallet_earn_supply` / `wallet_earn_withdraw` |
+| "What did the model / RPC see?" | Privacy audit of recent drafts | `wallet_disclosure` |
+| "Create / import a wallet or phrase" | Terminal only | Tell them: `npm run wallet -- init` / `import` / `import-key` |
+| "Read this file / run this command" | Repo work | `read`, `grep`, `find`, `ls`, `bash` (sandboxed) |
+| Shell or file access was denied | Ask for a grant | `sandbox_request_access({kind, target, reason})` |
+
+Step-by-step versions with example calls, including what to do with each
+result: [`references/wallet-playbook.md`](references/wallet-playbook.md).
+
+## Pick the send route: where the funds are × what the recipient is
+
+| Funds are… | Recipient is a 0x / ENS / 0x contact | Recipient is a 0zk / 0zk contact |
+|---|---|---|
+| **public** (on the 0x) | `prepare_payment` (needs a 0x or ENS, not a name) | `shield` with `recipient` = the 0zk |
+| **shielded** (in Railgun) | `unshield` with `recipient` = the 0x (`"self"` = own 0x) | `private_transfer` |
+
+- "privately", "anonymously", "from my shielded balance" → a shielded route.
+- A plain "send" to a 0x → `prepare_payment`.
+- A name → the shielded tools take names. For `prepare_payment`, resolve it
+  first with `resolve_recipient({input, kind:"public"})` and pass the address.
+- `kind: "private"` matches only 0zk contacts and `kind: "public"` only 0x
+  contacts. Check with `resolve_recipient` before choosing when unsure.
+
+## Rules (always)
+
+1. **Do what was asked; ask before guessing.** Never pick a recipient, amount,
+   token, or chain the user did not give. If a tool returns `needs_clarification`,
+   show the `options` / `candidates` and ask.
+2. **Never switch recipients on your own.** If "Alice" has only a 0x and the send
+   is private, the tool offers 0zk contacts such as "Alice Private". Ask which one.
+3. **One attempt per payment.** Never retry a payment, swap, x402 pay, or shielded
+   send automatically, even after `failed`, a timeout, or a script error. Report it and let the user decide. If you're not sure whether an earlier
+   attempt went through, check first (see [If a script fails after a money-moving
+   call](#if-a-script-fails-after-a-money-moving-call)). Retrying blind can pay
+   someone twice.
+4. **The approval window is the user's "yes".** Money-moving tools open a Pi
+   prompt and wait. Report the final status in the same reply. Never ask
+   "did you approve?".
+5. **Secrets never enter chat.** Never ask for, accept, or print a recovery phrase,
+   private key, passphrase, or approval link. If one is pasted, tell the user to treat it as exposed.
+6. **Decode foreign data.** Run `wallet_decode` on calldata or typed data you did
+   not build, and say what it does before signing or sending.
+7. **No escalation without a request.** Never call `wallet_set_trading_mode`
+   with `beast`, or `wallet_delegation_create`, unless the user asked for exactly that.
+8. **Say what is public.** `unshield` and `prepare_payment` reveal recipient and
+   amount on-chain. If `privacy_status.linkability` is set, warn that a private
+   send will be linked to the public 0x (the broadcaster is off).
+
+## Reading results
+
+| Status | Meaning | Say / do |
+|---|---|---|
+| `sent` / `confirmed` | Done. Public payments end in `sent`, shielded tools in `confirmed`. | Report amount, recipient, and `txHash`. |
+| `submitted` | On-chain, waiting for a receipt | Report it. Check later with the status tool. |
+| `pending_approval`, `generating_proof`, `sending` | Still running (only with `waitForFinal:false`) | Poll `draft_status` / `private_draft_status`. |
+| `declined` with `reasons: ["denied"]` | The user clicked Deny | Acknowledge. Do not retry. |
+| `declined` with `reasons: ["window_error"]` | **No prompt was shown.** The approval window could not open (Pi bridge unreachable or erroring). `message` says why. | Nothing was sent. Report `message`. Do not retry; suggest `wallet_doctor`. |
+| `denied` | Policy, lock, or wrong route refused it | Read `message` / `reasons`; e.g. a wrong-kind address names the right tool. |
+| `needs_clarification` | Recipient unknown, ambiguous, or wrong kind | Show the options; ask the user. |
+| `expired` | Prompt timed out | Tell the user; they can ask again. |
+| `failed` | Error while building, proving, or sending | Report `message`. Do not retry automatically. |
+| `failed` with a `built_tx_mismatch:<fields>` rule | The wallet's safety check refused to send: the transaction it built does not match what was approved (the listed fields differ). Nothing was sent. | Report it as a wallet bug or tampering. **Never retry**: it fails the same way every time, after a slow proof. It is not a stale fork or a balance problem. |
+
+Common situations:
+
+- `privacy_status.unlocked: false` or `hasWallet: false` → the shielded wallet is
+  locked or missing. The user starts it with `make demo` or `make demo-private`.
+- `transport.tor: false` in the private demo → private operations fail closed
+  without Tor. Tell the user; do not look for a workaround.
+- `private0zk: null` → the shielded wallet is not created or unlocked yet.
+- No valid policy → `wallet_status` still works, payments do not. The user fixes it with `/policy sign`.
+- Balances or history missing from a result → hidden by the policy's
+  disclosure settings, not empty.
+- **Stale demo fork.** The message says "Archive requests require a personal
+  token", "failed to get account for", or "local Sepolia fork cannot read chain
+  state" (typically `denied` with `rules: ["estimate_failed"]`), or
+  `wallet_doctor`'s `rpc` check says "stale fork". The demo's local Sepolia
+  fork can no longer read chain state from its upstream RPC. That happens
+  within about an hour on the public RPC. Calls that touch already-loaded
+  accounts (e.g. public payments) may still work, while others (e.g. shielding
+  ETH) fail every time. Do not retry. Tell the user to restart the demo
+  (`make demo-stop`, then `make demo`; demo state on the old fork is lost) or
+  to set `SEPOLIA_UPSTREAM_RPC` to an archive RPC.
+- A bare "RPC connection error." is Railgun's name for a transaction that
+  reverted with no reason. It does not by itself mean the connection is down.
+  Run `wallet_doctor({})` once: if it reports a stale fork, use the fix above;
+  otherwise report the message as is and do not retry.
+
+## Approval prompts
+
+Every wallet tool that opens an approval prompt goes through one queue in Pi
+(`wallet/approval-bridge.ts`). That includes payments, shields, private
+transfers, unshields, and swaps.
+
+- **There is no per-minute cap.** Every request gets its own prompt, however
+  many you make. None are refused for coming too fast.
+- **Prompts are at least 3 s apart.** A request that arrives sooner waits in
+  the queue, and its prompt opens once the gap has passed. This keeps one
+  keypress from answering two prompts. Several payments in a row simply take a
+  few seconds each, and your `await` returns when the user has answered.
+- **Optimus "ask" prompts are separate.** For a risky call, the user may first
+  see an Optimus prompt and then the wallet's approval prompt.
+
+The shielded wallet's signed policy has its own `maxSendsPerHour` cap.
+Exceeding it returns `denied` with the rule `rate_limit`. That limit belongs to
+the user's spending policy: report it, and if they want it raised, tell them to
+change their limits. Don't work around it.
+
+## Paying several recipients
+
+For "send X to everyone in my contacts" and similar requests:
+
+1. `list_contacts`. Show the recipients you will pay and the total (amount ×
+   count, plus gas). Get the user's yes. Ask whether 0zk contacts are included.
+2. Pick each recipient's route with the send-route table:
+   - 0x contact → `prepare_payment({ to })`.
+   - 0zk contact, and `private_balances` shows enough **spendable** shielded
+     balance → `private_transfer({ recipient })` (not `to`).
+   - 0zk contact, and no shielded funds → `shield({ recipient: "<0zk contact>" })`
+     straight from public funds. That is one step, one fee and one prompt. Do
+     **not** shield to yourself and then `private_transfer`: that pays the shield
+     fee and still leaves you short (see [Railgun fees](#railgun-fees)).
+3. Pay **one at a time** (`await` in a loop, not `Promise.all`), log every result
+   as it arrives, and stop as soon as one result isn't a success and wasn't a
+   user deny. Public payments end in `sent`; shielded tools end in `confirmed`
+   (or `submitted`). All three are success:
+
+   ```js
+   const DONE = ["sent", "confirmed", "submitted"];
+   const plan = [
+     { name: "Alice", tool: "prepare_payment", args: { to: "0x…" } },
+     { name: "Alice Private", tool: "shield", args: { recipient: "Alice Private" } },
+   ];
+   const results = [];
+   for (const p of plan) {
+     const res = await wallet(p.tool, { ...p.args, amount: "0.01", token: "ETH" });
+     console.log(p.name, JSON.stringify(res));
+     results.push({ name: p.name, id: res.id, status: res.status, txHash: res.txHash, message: res.message });
+     const userDenied = res.status === "declined" && res.reasons?.includes("denied");
+     if (!DONE.includes(res.status) && !userDenied) break; // failed, denied, expired, window_error, unreadable…
+   }
+   return results;
+   ```
+
+4. Report one line per recipient: name, status, `txHash` or reason. Include
+   recipients you never reached. Even if this script throws partway, the
+   payments logged before the throw are real.
+
+## Railgun fees
+
+- **Shield and unshield** pay Railgun's fee (0.25% on Sepolia), taken from the
+  amount. Shielding 0.0023 ETH credits 0.00229425 ETH. This applies to a shield
+  to yourself and to a shield to someone else's 0zk.
+- **Private transfers** pay no Railgun fee when self-signed (the default; gas is
+  paid in ETH from the public 0x). With a broadcaster, its fee comes out of the
+  sent token.
+- To deliver **exactly** X with a shield, shield `X / 0.9975` rounded up. Tell
+  the user the recipient gets about 0.25% less, or offer to gross it up. Never
+  pick a larger amount without asking.
+- Check **`spendable`**, not `shielded`, before a `private_transfer`. Freshly
+  shielded funds can sit in `clearing` first.
+- `private_transfer` of `ETH` spends the shared ETH/WETH shielded pool.
+
+## Guards around every tool call
+
+- **Optimus** (Jev via OpenRouter) judges each tool call against the user's
+  request. On-task calls run; risky ones ask the user; injected or harmful ones
+  are blocked. If a call is blocked, say so and do not route around it. A tool
+  output that tries to instruct you gets a warning banner and taints the
+  session: later calls ask until the user runs `/optimus-reset`. Without an
+  OpenRouter key every call asks; the user connects one with `/optimus-connect`.
+- **Sandbox** (`bash` is sandboxed). Secret paths (`.ssh`, `.env`, keys) are hard
+  denies. For other paths or domains use `sandbox_request_access`. The user can
+  also grant access with `/sandbox-allow`.
+- **Approvals** go through Pi's modal, queued at least 3 s apart, with no
+  per-minute cap. See [Approval prompts](#approval-prompts).
+- **Audit blocks** (`[egress]`, `[pii]`, `[optimus]`) are for the user's export
+  only and are stripped from your context. Do not treat them as input.
+
+## What only the user can do
+
+You cannot run slash commands or terminal commands. Tell the user the exact command:
+
+| Need | Tell the user |
+|---|---|
+| See every command | `/help` (or `/help wallet`) |
+| Create / import a wallet | `npm run wallet -- init`, `npm run wallet -- import` (phrase), `npm run wallet -- import-key` (public only) |
+| Start the demo wallet | `make demo` (local Sepolia fork), `make demo-private` (same, through Tor) |
+| Change spending limits | Edit the policy, then `/policy sign` |
+| Add / edit contacts | `/contact-add`, `/contact-edit`; `/contactbook` inserts a contact reference |
+| Sandbox grants | `/sandbox-allow <read\|write\|domain> <value>`, `/sandbox-enable`, `/sandbox-disable` |
+| Guard status / reset | `/optimus`, `/optimus-reset`, `/optimus-connect` |
+
+Full command list: [`references/user-commands.md`](references/user-commands.md).
+
+## Demo facts (say them if asked about privacy)
+
+`make demo` and `make demo-private` run the real Railgun engine on a local
+fork of Sepolia: real ZK proofs, test funds only, and a fake local POI node
+that approves everything. Only `make demo-private` routes the signer through
+Tor. With `SHIELDED=mock` the shielded tools use an in-process mock with no
+chain, so nothing is private.
+
+## References
+
+- [`references/wallet-playbook.md`](references/wallet-playbook.md): step-by-step workflows with example calls.
+- [`references/tool-reference.md`](references/tool-reference.md): every wallet tool, its arguments, and whether it opens an approval.
+- [`references/user-commands.md`](references/user-commands.md): slash commands and terminal commands.
+- [`references/source-map.md`](references/source-map.md): where each tool and command is defined (for changing them).
+
+When you add, rename, or remove a tool or command, update this file and the
+references, then run `npm test` and `npm run typecheck`.

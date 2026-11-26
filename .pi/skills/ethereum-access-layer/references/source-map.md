@@ -28,10 +28,14 @@ after `optimus` so Jev sees placeholders, not restored raw values.
 | Sandbox slash commands (`/sandbox`, `/sandbox-enable`, `/sandbox-disable`, `/sandbox-allow`), shortcut `Alt+S`, flag `--no-sandbox` | `cybertron/src/commands.ts`, `cybertron/src/tools.ts` |
 | Public wallet MCP tools | `wallet/src/mcp/server.ts` |
 | Shielded MCP tools | `wallet/src/mcp/shielded-tools.ts` |
+| Both addresses (`private0zk`, `walletType`, `routes`) in `wallet_address` / `wallet_status` | `wallet/src/mcp/addresses.ts` (reads the signer store via `shieldedAddresses()` in `shielded-tools.ts`) |
+| Agent-wallet tools (`wallet_address`, `wallet_balance`, swaps, x402, earn, delegations, …) | `wallet/src/mcp/agent/tools.ts`, `defi.ts`, `x402.ts`, `smart-account.ts` |
 | `prepare_payment` / `prepare_transfer` handling | `wallet/src/mcp/server.ts`, `wallet/src/mcp/draft.ts`, `wallet/src/mcp/payment.ts` |
 | Policy schema and evaluation | `wallet/src/mcp/policy.schema.ts`, `wallet/src/mcp/policy.ts` |
-| Contacts resolution and masking | `wallet/src/mcp/contacts.ts` |
-| Approval bridge and rate limits | `wallet/approval-bridge.ts`, `wallet/src/mcp/approval.ts` |
+| Contacts resolution and masking; `addressKind` (0x vs 0zk) matching | `wallet/src/mcp/contacts.ts` |
+| `/help` text (also `npm run wallet -- help`) | `wallet/src/help.ts`, `wallet/help-command.ts` |
+| Optimus commands (`/optimus`, `/optimus-reset`, `/optimus-connect`) | `optimus/src/index.ts` |
+| Approval bridge (3 s prompt gap) | `wallet/approval-bridge.ts`, `wallet/src/mcp/approval.ts` |
 | PII guard and slash commands (`/pii-status`, `/pii-clear`), placeholder release | `pii/src/index.ts`, `pii/src/engine/` |
 | `[egress]` / `[pii]` / `[optimus]` audit blocks, context filter, wallet JSONL tail | `audit/index.ts`, `audit/format.ts`, `audit/tail.ts`, `wallet/src/mcp/egress.ts` |
 | Jev decision subscription and outbound fetch egress | `optimus/src/state.ts` (`onDecision`), `optimus/src/client.ts` (`setOptimusEgressSink`) |

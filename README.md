@@ -160,6 +160,8 @@ make help                      # every command: make targets, wallet CLI, Pi com
 make demo                      # our wallet (default) on the Sepolia fork, real Railgun ZK, no Tor
 make demo WALLET_PHRASE=FILE   # first run: use your own recovery phrase (0600 file) instead
 make demo WALLET=anvil         # Anvil test account #0 signs; shielded tools off
+make demo SHIELDED=mock        # zk tools on the in-process mock (no chain)
+make demo SHIELDED=off         # zk/shielded tools disabled
 make demo-private              # the same demo with the signer behind Tor; fails closed if Tor is down
 make demo-start [TOR=1]        # set the demo up without opening Pi
 make demo-stop                 # stop the fork, fake POI node, x402 seller and Tor
@@ -217,6 +219,14 @@ signed into the demo policy. Try "swap 50 USDC to ETH", "deposit
 
 The advanced devnet commands are available directly:
 `python3 wallet/scripts/devnet/devnet.py {status|reset|logs|token|accounts}`.
+
+`make demo`, `make demo-private` and `make test` take `SHIELDED=railgun|mock|off`
+(default `railgun` with `WALLET=ours`, `off` with `WALLET=anvil`):
+
+- `railgun` — the real Railgun wallet on the Sepolia fork (real ZK proofs, fake
+  local POI node). `devnet` is accepted as an old name for it.
+- `mock` — the in-process `MockBackend`; no chain at all, useful for UI tests.
+- `off` — no shielded tools.
 
 `make demo` requires the approval modal for every payment
 (`autoApproveBelowWei: "0"`), and demo sessions expire two hours after they are

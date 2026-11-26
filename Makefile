@@ -18,6 +18,11 @@ PI_FLAGS ?=
 # shielded Railgun wallet from the same seed). WALLET=anvil: Anvil test key #0
 # with the shielded tools off.
 WALLET ?= ours
+# SHIELDED=railgun (default with WALLET=ours): the real Railgun wallet on the
+# fork. SHIELDED=mock: in-process MockBackend, no chain (works with
+# WALLET=anvil). SHIELDED=off: no shielded tools (default with WALLET=anvil).
+# SHIELDED=devnet is accepted as an old name for railgun.
+SHIELDED ?=
 # WALLET_PHRASE=<0600 file>: on the first `make demo`, use this recovery phrase
 # for the demo wallet instead of generating one (test funds only).
 WALLET_PHRASE ?=
@@ -36,6 +41,8 @@ help:
 	@echo "make targets:"
 	@echo "  make setup                    install dependencies"
 	@echo "  make demo                     Sepolia fork + real Railgun ZK + your own new wallet + Pi (no Tor)"
+	@echo "  make demo SHIELDED=mock       same, zk tools on the in-process mock (no chain)"
+	@echo "  make demo SHIELDED=off        same, zk/shielded tools disabled"
 	@echo "  make demo WALLET_PHRASE=FILE  same, but import your recovery phrase (0600 file) on the first run"
 	@echo "  make demo WALLET=anvil        Anvil test key #0, shielded tools off"
 	@echo "  make demo-private             the same demo with Tor (fails closed without Tor)"
@@ -58,7 +65,7 @@ $(STAMP): package.json $(wildcard package-lock.json)
 # with-node22.sh: Node 22.13+ (via nvm if needed) and Foundry on PATH, for the
 # setup and for Pi, so the wallet MCP server Pi spawns gets the right node too.
 WITH_NODE = bash "$(CURDIR)/wallet/scripts/with-node22.sh"
-DEMO_SETUP = DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" $(WITH_NODE) $(PYTHON) wallet/scripts/devnet/devnet.py start
+DEMO_SETUP = DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" DEMO_SHIELDED=$(SHIELDED) $(WITH_NODE) $(PYTHON) wallet/scripts/devnet/devnet.py start
 # Opens Pi on the demo env written by devnet.py.
 define START_PI
 	@set -a; . "$(CURDIR)/.demo/env.sh"; set +a; \

@@ -50,7 +50,7 @@ from .common import (
 )
 from .contracts import ensure_contracts, ensure_delegation, ensure_x402, seed, stop_x402
 from .mcp import ensure_mcp, probe, remove_mcp_entry
-from .ourwallet import ensure_our_wallet, wallet_mode, wallet_paths
+from .ourwallet import ensure_our_wallet, shielded_mode, wallet_mode, wallet_paths
 from .policy import ensure_accounts, ensure_contacts, ensure_env_file, ensure_networks, ensure_policy
 from .services import ensure_dev_poi, ensure_tor, stop_dev_poi, stop_tor
 
@@ -67,6 +67,8 @@ def archive_signer_for_new_fork(p: dict) -> None:
 
 def cmd_start(_args: argparse.Namespace) -> None:
     require_tools()
+    # Validate the mode combination before starting anything.
+    shielded_mode()
     p = paths()
     ensure_dir(p["base"])
     ensure_dir(p["wallet"])

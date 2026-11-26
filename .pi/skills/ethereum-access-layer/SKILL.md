@@ -95,7 +95,7 @@ labelled, unless they asked for only one.
 | "Swap privately" | Swap inside the shielded pool | `private_swap` |
 | "Who can I pay?" / "Find Alice" | Read contacts | `list_contacts` (shows `addressKind`) / `resolve_recipient` |
 | "Add / edit a contact" | User-only | Tell them: `/contact-add` or `/contact-edit` |
-| "Did it go through?" | Status of an earlier action | `draft_status` (public), `private_draft_status` (shielded), `wallet_swap_status`, `wallet_tx({hash})` |
+| "Did it go through?" | Status of an earlier action | `draft_status` (public `prepare_payment` ids), `private_draft_status` (`shield` / `private_transfer` / `unshield` / `private_swap` ids), `wallet_swap_status`, `wallet_tx({hash})` |
 | "Show my history" | Past payments and transfers | `wallet_tx_history` |
 | "What are my limits?" | Policy caps, sessions, 24h spend | `wallet_status` / `wallet_policy` |
 | "Change my limits" | User-only | Tell them: edit the policy, then `/policy sign` |
@@ -124,6 +124,11 @@ result: [`references/wallet-playbook.md`](references/wallet-playbook.md).
 
 - "privately", "anonymously", "from my shielded balance" → a shielded route.
 - A plain "send" to a 0x → `prepare_payment`.
+- **A shield to someone else's 0zk funds them, not you.** It never adds to
+  your own `spendable`. "Shield 1 ETH to Alice Private, then send her 0.002"
+  is two shields from public funds, not a shield and a `private_transfer`.
+  Decide where the funds are from `private_balances`, called before you plan,
+  never from shields earlier in the same request.
 - A name → the shielded tools take names. For `prepare_payment`, resolve it
   first with `resolve_recipient({input, kind:"public"})` and pass the address.
 - `kind: "private"` matches only 0zk contacts and `kind: "public"` only 0x
@@ -164,6 +169,7 @@ result: [`references/wallet-playbook.md`](references/wallet-playbook.md).
 | `declined` with `reasons: ["denied"]` | The user clicked Deny | Acknowledge. Do not retry. |
 | `declined` with `reasons: ["window_error"]` | **No prompt was shown.** The approval window could not open (Pi bridge unreachable or erroring). `message` says why. | Nothing was sent. Report `message`. Do not retry; suggest `wallet_doctor`. |
 | `denied` | Policy, lock, or wrong route refused it | Read `message` / `reasons`; e.g. a wrong-kind address names the right tool. |
+| `denied` with rule `insufficient_shielded_balance` | Your **own** spendable shielded balance is too low. `message` gives the spendable and clearing amounts. Nothing was sent. | Quote the amounts. Say "still clearing" only if `message` says so. If clearing is 0, the funds are not there: offer `shield({ recipient })` from public funds for a 0zk recipient. Do not switch routes without asking. The same `private_transfer` fails the same way every time: do not retry it, even when the user says "try again". Offer the shield route instead. |
 | `needs_clarification` | Recipient unknown, ambiguous, or wrong kind | Show the options; ask the user. |
 | `expired` | Prompt timed out | Tell the user; they can ask again. |
 | `failed` | Error while building, proving, or sending | Report `message`. Do not retry automatically. |
@@ -222,6 +228,8 @@ For "send X to everyone in my contacts" and similar requests:
    count, plus gas). Get the user's yes. Ask whether 0zk contacts are included.
 2. Pick each recipient's route with the send-route table:
    - 0x contact → `prepare_payment({ to })`.
+   - Call `private_balances` **before** building the plan. Shields in the same
+     plan to other people's 0zk do not count towards your balance.
    - 0zk contact, and `private_balances` shows enough **spendable** shielded
      balance → `private_transfer({ recipient })` (not `to`).
    - 0zk contact, and no shielded funds → `shield({ recipient: "<0zk contact>" })`
@@ -265,8 +273,9 @@ For "send X to everyone in my contacts" and similar requests:
 - To deliver **exactly** X with a shield, shield `X / 0.9975` rounded up. Tell
   the user the recipient gets about 0.25% less, or offer to gross it up. Never
   pick a larger amount without asking.
-- Check **`spendable`**, not `shielded`, before a `private_transfer`. Freshly
-  shielded funds can sit in `clearing` first.
+- Check **`spendable`**, not `shielded`, before a `private_transfer`. Funds
+  you just shielded **to yourself** can sit in `clearing` first. A shield to
+  someone else never shows up in your balances at all.
 - `private_transfer` of `ETH` spends the shared ETH/WETH shielded pool.
 
 ## Guards around every tool call

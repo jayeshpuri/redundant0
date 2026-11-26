@@ -595,7 +595,17 @@ async function draftStatus({ id }: { id: string }) {
   // This is the draft id the model already holds, not a history surface.
   // Aggregate spend/history is gated by showHistoryToModel in wallet_status.
   const draft = settleDraft(id);
-  if (!draft) return reply({ status: "failed", message: "Unknown draft id." }, true);
+  if (!draft) {
+    return reply(
+      {
+        status: "failed",
+        message:
+          "Unknown public draft id. Shield, private transfer, unshield and private swap drafts " +
+          "are checked with private_draft_status.",
+      },
+      true,
+    );
+  }
   return reply(serializeDraft(draft));
 }
 

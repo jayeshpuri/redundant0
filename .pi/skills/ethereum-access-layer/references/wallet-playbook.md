@@ -67,6 +67,8 @@ User: "Send 10 USDC to 0zk1… from my public balance" or "shield to Bob's 0zk".
 3. Railgun's shield fee (0.25%) comes out of the amount: the recipient gets
    about 0.25% less. Say so; to deliver exactly X, offer to shield `X / 0.9975`.
 4. This is the route for a 0zk recipient when the user has no shielded funds.
+   The shielded amount belongs to the recipient. It never shows up in the user's
+   `private_balances`, so it cannot pay for a later `private_transfer`.
    Don't shield to self and then `private_transfer`: that pays the fee and
    leaves the transfer short.
 
@@ -166,6 +168,6 @@ History: `wallet_tx_history({})`. It may be hidden by the policy's
 | A message with "Archive requests require a personal token" / "failed to get account for" / "local Sepolia fork cannot read chain state", or `wallet_doctor` reports "stale fork" | The demo's local Sepolia fork is stale: it can no longer read chain state from its upstream RPC. Do not retry. The user restarts the demo (`make demo-stop`, then `make demo`; old fork state is lost) or sets `SEPOLIA_UPSTREAM_RPC` to an archive RPC. |
 | Bare "RPC connection error." (no node error after it) | Railgun's name for a transaction that reverted with no reason. Run `wallet_doctor({})` once: a stale fork → the row above; otherwise report the message and do not retry. |
 | `failed` with `built_tx_mismatch:<fields>` | The wallet's pre-send safety check refused a transaction that differs from the approval. Nothing was sent. Report it as a wallet bug; never retry (it fails identically after another slow proof). Not a stale fork, not a balance problem. |
-| `estimate_failed` "spendable private balance too low … Amount required: X. Balance: Y" | Not enough spendable shielded funds. If you just shielded, Railgun's 0.25% shield fee made Y smaller than X. For a 0zk recipient with no shielded funds, `shield({ recipient })` straight to them instead of shield-then-transfer. |
+| `denied` with rules `estimate_failed` + `insufficient_shielded_balance` ("not enough spendable shielded …") | Your own spendable shielded balance is too low. The message gives the spendable and clearing amounts. If clearing is 0, nothing is on the way: do not say "still clearing". A shield you sent to someone else's 0zk does not count. If you shielded to yourself, Railgun's 0.25% fee may leave you short. For a 0zk recipient, offer `shield({ recipient })` straight from public funds. Ask before switching routes. Never retry the same `private_transfer`, even when the user says "try again": it fails the same way until your own shielded balance changes. |
 | `failed` with a revert (e.g. "Invalid Snark Proof") | Report it as is. Do not retry. It is a wallet or chain problem, not something to work around. |
 | Anything else | `wallet_doctor({})` and report the failed checks. |

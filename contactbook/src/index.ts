@@ -1,6 +1,6 @@
 /**
  * Pi contact book extension.
- * Commands: /contactbook (pick or Manage → add/edit), /contact-add, /contact-edit
+ * Commands: /contactbook (pick or Manage → add/edit)
  * Local JSON persistence, no wallet connectivity or on-chain verification.
  * Every saved contact is trusted equally; there is no per-contact
  * verification tier to manage.
@@ -153,8 +153,8 @@ async function chooseContact(
   }
 }
 
-/** Shared by /contact-add and the picker's Manage menu. */
-async function addContactFlow(ctx: any): Promise<Contact | undefined> {
+/** Run from /contactbook → Manage → Add new contact. */
+export async function addContactFlow(ctx: any): Promise<Contact | undefined> {
   if (!ctx.hasUI) return undefined;
   try {
     const name = validateLabel((await ctx.ui.input("Contact name", "e.g. Alice")) ?? "");
@@ -214,8 +214,8 @@ async function addContactFlow(ctx: any): Promise<Contact | undefined> {
   }
 }
 
-/** Shared by /contact-edit and the picker's Manage menu. */
-async function editContactFlow(ctx: any): Promise<boolean> {
+/** Run from /contactbook → Manage → Edit a contact. */
+export async function editContactFlow(ctx: any): Promise<boolean> {
   if (!ctx.hasUI) return false;
   try {
     const selected = await chooseContact(ctx, "Edit which contact?", { manage: false });
@@ -583,20 +583,6 @@ export default function (pi: ExtensionAPI) {
       } catch (error) {
         ctx.ui.notify(`Contact book error: ${String(error)}`, "error");
       }
-    },
-  });
-
-  pi.registerCommand("contact-add", {
-    description: "Add a 0x, 0zk, or ENS recipient (also in /contactbook → Manage)",
-    handler: async (_args, ctx) => {
-      await addContactFlow(ctx);
-    },
-  });
-
-  pi.registerCommand("contact-edit", {
-    description: "Edit a saved contact (also in /contactbook → Manage)",
-    handler: async (_args, ctx) => {
-      await editContactFlow(ctx);
     },
   });
 }

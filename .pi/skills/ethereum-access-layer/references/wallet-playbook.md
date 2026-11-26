@@ -117,7 +117,7 @@ Private swap (inside the shielded pool):
   `"private 0zk"`. A person may have two contacts (e.g. "Alice" and "Alice Private").
 - Look up: `resolve_recipient({ input, kind })`, where `kind` is `"public"` or
   `"private"` for the route you plan to use.
-- Add or edit: the user runs `/contact-add` or `/contact-edit`. You cannot write contacts.
+- Add or edit: the user runs `/contactbook` and chooses Manage contacts. You cannot write contacts.
 
 ## 10. Status and history
 

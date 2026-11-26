@@ -308,7 +308,7 @@ is a project skill that documents the harness inventory: built-in Pi tools,
 sandbox tools, wallet MCP tools, user-only slash commands, and the PII/payment guardrails
 that constrain them. It provides an explicit guide for the agent to distinguish
 model-executable tools from human-only slash commands (such as `/policy sign`, `/contactbook`,
-`/contact-add`, `/contact-verify`, `/sandbox-allow`, and `/pii-clear`). Load it with
+`/sandbox-allow`, and `/pii-clear`). Load it with
 `/skill:ethereum-access-layer` or let Pi pick it when a task asks what the harness can do.
 Update it when tools or commands change; [`references/source-map.md`](./.pi/skills/ethereum-access-layer/references/source-map.md)
 maps each surface to its implementation.

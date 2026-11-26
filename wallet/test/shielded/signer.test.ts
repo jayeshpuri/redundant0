@@ -293,6 +293,35 @@ test("self-signing a private transfer always asks, even inside the auto-approve 
   assert.equal(d.linksPublicAddress, true);
 });
 
+// ---------- estimate failures ----------
+
+test("estimate failure on a stale fork names the RPC node's error and the fix, not just 'RPC connection error.'", async () => {
+  // What Railgun's sanitizeError throws when Anvil cannot read upstream state.
+  const ethersError = Object.assign(new Error('missing revert data (action="estimateGas", transaction={ "data": "0xd5774a28" })'), {
+    code: "CALL_EXCEPTION",
+    info: { error: { code: -32603, message: "failed to get account for 0x7e3d929EbD5bDC84d02Bd3205c777578f33A214D: HTTP error 403 with body: Archive requests require a personal token." } },
+  });
+  backend.estimate = async () => {
+    throw new Error("RPC connection error.", { cause: ethersError });
+  };
+  const r = await signer.submit({ action: "shield", token: "ETH", amount: "0.0003", recipient: "", chainId: CHAIN });
+  assert.equal(r.status, "denied");
+  assert.deepEqual(r.rules, ["estimate_failed"]);
+  assert.match(r.message, /^Could not prepare: RPC connection error\. \(RPC node said: failed to get account for 0x7e3d929E/);
+  assert.match(r.message, /Archive requests require a personal token/);
+  assert.match(r.message, /make demo-stop/);
+  assert.doesNotMatch(r.message, /0xd5774a28/, "the transaction payload stays out of the message");
+});
+
+test("estimate failure without a node error keeps the plain message and no stale-fork hint", async () => {
+  backend.estimate = async () => {
+    throw new Error("public ETH balance 0 is below 0.0003");
+  };
+  const r = await signer.submit({ action: "shield", token: "ETH", amount: "0.0003", recipient: "", chainId: CHAIN });
+  assert.equal(r.status, "denied");
+  assert.equal(r.message, "Could not prepare: public ETH balance 0 is below 0.0003");
+});
+
 // ---------- recipient kinds (same rules for real and mock backends) ----------
 
 test("malformed: a private transfer to a public 0x address is refused before any estimate", async () => {

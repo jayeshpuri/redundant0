@@ -10,9 +10,9 @@
 #
 # A fork reads untouched state from its upstream lazily. Public RPCs such as
 # publicnode only serve recent blocks without a token, so a fork left running
-# for a day or more starts failing with "Archive requests require a personal
-# token". `up` detects that and tells you to `restart` (fresh fork, state reset)
-# or to set SEPOLIA_UPSTREAM_RPC to an archive-capable RPC.
+# for about an hour (often less) starts failing with "Archive requests require
+# a personal token". `up` detects that and tells you to `restart` (fresh fork,
+# state reset) or to set SEPOLIA_UPSTREAM_RPC to an archive-capable RPC.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

@@ -24,6 +24,7 @@ import { Contract, JsonRpcProvider, formatUnits, getAddress, hashMessage, id as 
 import { z } from "zod";
 
 import { approvalBridgeFile } from "../../bridge.ts";
+import { forkStaleness } from "../../rpc-error.ts";
 import { loadNetworks } from "../networks.ts";
 import { drafts, serializeDraft } from "../payment.ts";
 import { savePolicy } from "../policy.ts";
@@ -90,6 +91,14 @@ export function registerAgentTools(server: McpServer): void {
             const net = await wallet.readProvider().getNetwork();
             ok = Number(net.chainId) === wallet.chainId;
             detail = `chain ${net.chainId} via ${wallet.activeNetwork.name}`;
+            // A local fork answers getNetwork even when it can no longer read untouched
+            // state from its upstream RPC. Read a random address (never cached by the
+            // fork) to catch that; on a normal RPC this is just a zero balance.
+            const stale = await forkStaleness(wallet.readProvider());
+            if (stale) {
+              ok = false;
+              detail = `${detail}; ${stale}`;
+            }
           } catch (error) {
             ok = false;
             detail = errorText(error);

@@ -103,7 +103,8 @@ def chain_id() -> int:
 
 def upstream_rpc() -> str:
     """RPC the fork reads Sepolia from. An archive-capable one (Alchemy, Infura)
-    is much faster and does not go stale after a day like publicnode."""
+    is much faster and never goes stale; on publicnode a fork goes stale within
+    about an hour, once its fork block is older than publicnode serves."""
     return os.environ.get("SEPOLIA_UPSTREAM_RPC", "").strip() or DEFAULT_UPSTREAM
 
 

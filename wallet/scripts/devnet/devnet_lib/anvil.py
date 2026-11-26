@@ -42,8 +42,6 @@ TEST_ACCOUNTS = [
     "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f",
     "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
 ]
-# Never touched by the demo, so reading it makes the fork fetch from upstream.
-STALENESS_PROBE = "0x000000000000000000000000000000000000dEaD"
 
 def port_open() -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -157,9 +155,13 @@ def kill_pid(pid: int) -> None:
 
 
 def fork_is_stale() -> str | None:
-    """A fork left running for a day or more stops working on RPCs that only
-    serve recent blocks ("Archive requests require a personal token")."""
-    result = run(["cast", "balance", STALENESS_PROBE, "--rpc-url", rpc_url()], timeout=30, check=False)
+    """A fork stops reading untouched state once its fork block falls out of
+    the window a public RPC serves without a token ("Archive requests require a
+    personal token"); on publicnode that is within about an hour, often less.
+    The probe is a fresh random address each time: a fixed one (e.g. 0x…dEaD)
+    is cached by the fork after its first read and would pass on a stale fork."""
+    probe = "0x" + os.urandom(20).hex()
+    result = run(["cast", "balance", probe, "--rpc-url", rpc_url()], timeout=30, check=False)
     if result.returncode == 0:
         return None
     lines = ((result.stdout or "") + (result.stderr or "")).strip().splitlines()

@@ -170,8 +170,9 @@ make demo-reset                # stop and archive .demo; the next make demo star
 
 The fork needs internet. It reads Sepolia from a public RPC by default; set
 `SEPOLIA_UPSTREAM_RPC` to an archive RPC (Alchemy, Infura) for a much faster
-start. A fork that has gone stale (about a day on the public RPC) is replaced
-automatically, which starts the shielded wallet's data over on the new fork.
+start. A fork that has gone stale (within about an hour on the public RPC) is
+replaced automatically on the next `make demo`, which starts the shielded
+wallet's data over on the new fork.
 
 Inside Pi, `/help` shows the same guide. To bring an existing wallet, run
 `npm run wallet -- import` (recovery phrase) or `npm run wallet -- import-key`

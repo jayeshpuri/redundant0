@@ -4,6 +4,7 @@ import { approvalHash, isAddress, recipientKindError, type DraftInput, type Reso
 import type { Keystore } from "./keystore.ts";
 import { DEFAULT_POLICY, type Policy, type PolicyEngine } from "./policy.ts";
 import type { Store } from "./store.ts";
+import { isStaleForkError, rpcNodeError, STALE_FORK_HINT } from "../rpc-error.ts";
 import { assertTestnetChain } from "../testnet.ts";
 import { findToken, formatAmount, parseAmount, policySymbolFor, swapRouterFor } from "./tokens.ts";
 import type { Balance, WalletBackend, WalletInfo } from "./wallet/backend.ts";
@@ -225,7 +226,7 @@ export class Signer {
         draft.swap.minOutBase = est.swap.minOutBase.toString();
       }
     } catch (e) {
-      return this.reject(id, input, ["estimate_failed"], `Could not prepare: ${(e as Error).message}`);
+      return this.reject(id, input, ["estimate_failed"], estimateFailure(e));
     }
 
     // 3. Policy.
@@ -598,6 +599,19 @@ function titleFor(a: ResolvedDraft["action"], native = false) {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Why an estimate failed, including the RPC node's own error. Railgun reports
+ * e.g. a stale fork's upstream 403 only as "RPC connection error.".
+ */
+function estimateFailure(error: unknown): string {
+  const message = errorText(error);
+  const node = rpcNodeError(error);
+  let text = `Could not prepare: ${message}`;
+  if (node && !message.includes(node)) text += ` (RPC node said: ${node})`;
+  if (isStaleForkError(`${message} ${node ?? ""}`)) text += ` ${STALE_FORK_HINT}`;
+  return text;
 }
 
 function statusMessage(rec: DraftRecord): string {

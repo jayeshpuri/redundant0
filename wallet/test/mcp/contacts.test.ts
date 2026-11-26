@@ -191,3 +191,79 @@ test("public payment resolution refuses a 0zk recipient", async () => {
   assert.equal(result.address, undefined);
   assert.ok(result.warnings.includes("recipient_must_be_address_or_ens"));
 });
+
+// ---- address kind: public 0x routes vs private 0zk routes ----
+const ZK_ALICE = "0zk1" + "q".repeat(120);
+const ZK_CAROL = "0zk1" + "p".repeat(120);
+const zkAlice = () =>
+  contact({ id: "alice-private", name: "Alice Private", address: ZK_ALICE, aliases: ["alice 0zk"] });
+
+test("private sends match only 0zk contacts; public sends match only 0x contacts", async () => {
+  const contacts = [contact(), zkAlice()];
+  const privateSend = await resolveRecipient("Alice Private", { contacts, chainId: 11155111, addressKind: "railgun" });
+  assert.equal(privateSend.address, ZK_ALICE);
+  assert.equal(privateSend.needsClarification, false);
+
+  const publicSend = await resolveRecipient("Alice", { contacts, chainId: 11155111, addressKind: "evm" });
+  assert.equal(publicSend.address, ALICE);
+
+  const zkAlias = await resolveRecipient("alice 0zk", { contacts, chainId: 11155111, addressKind: "evm" });
+  assert.equal(zkAlias.address, undefined, "a 0zk alias never resolves for a public send");
+  assert.ok(zkAlias.warnings.includes("contact_has_no_0x_address"));
+});
+
+test("a private send to a name that only has a 0x asks and offers the 0zk contact", async () => {
+  const result = await resolveRecipient("Alice", {
+    contacts: [contact(), zkAlice()],
+    chainId: 11155111,
+    addressKind: "railgun",
+  });
+  assert.equal(result.address, undefined, "never switches recipient silently");
+  assert.equal(result.needsClarification, true);
+  assert.ok(result.warnings.includes("contact_has_no_0zk_address"));
+  assert.deepEqual(result.candidates.map((c) => c.address), [ZK_ALICE]);
+});
+
+test("a private send to a 0x-only name with no 0zk lookalike asks with no offers", async () => {
+  const result = await resolveRecipient("Bob", {
+    contacts: [contact({ id: "bob", name: "Bob", address: BOB, aliases: [] }), zkAlice()],
+    chainId: 11155111,
+    addressKind: "railgun",
+  });
+  assert.equal(result.address, undefined);
+  assert.ok(result.warnings.includes("contact_has_no_0zk_address"));
+  assert.deepEqual(result.candidates, []);
+});
+
+test("raw addresses of the wrong kind are refused with the route to use", async () => {
+  const zkForPublic = await resolveRecipient(ZK_CAROL, {
+    contacts: [],
+    chainId: 11155111,
+    allowNames: false,
+    allowRailgun: false,
+    addressKind: "evm",
+  });
+  assert.equal(zkForPublic.address, undefined);
+  assert.ok(zkForPublic.warnings.includes("railgun_address_needs_shield_or_private_transfer"));
+
+  for (const publicInput of [BOB, "bob.eth"]) {
+    const result = await resolveRecipient(publicInput, { contacts: [], chainId: 11155111, addressKind: "railgun" });
+    assert.equal(result.address, undefined, publicInput);
+    assert.ok(result.warnings.includes("public_address_needs_unshield"), publicInput);
+  }
+});
+
+test("contact: selectors respect the address kind", async () => {
+  const contacts = [contact(), zkAlice()];
+  const wrong = await resolveRecipient("contact:c1", { contacts, chainId: 11155111, addressKind: "railgun" });
+  assert.equal(wrong.address, undefined);
+  assert.ok(wrong.warnings.includes("contact_has_no_0zk_address"));
+  const right = await resolveRecipient("contact:alice-private", { contacts, chainId: 11155111, addressKind: "railgun" });
+  assert.equal(right.address, ZK_ALICE);
+});
+
+test("without addressKind, resolution is unchanged (0x and 0zk contacts both match)", async () => {
+  const contacts = [contact(), zkAlice()];
+  assert.equal((await resolveRecipient("Alice", { contacts, chainId: 11155111 })).address, ALICE);
+  assert.equal((await resolveRecipient("Alice Private", { contacts, chainId: 11155111 })).address, ZK_ALICE);
+});

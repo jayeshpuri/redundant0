@@ -100,11 +100,17 @@ export class Signer {
     this.keys.unlock(passphrase);
     this.wallet = await this.backend.loadWallet(this.keys.encryptionKeyHex(), this.store.getMeta("walletId")!);
     this.store.setMeta("publicAddress", this.wallet.publicAddress);
+    this.store.setMeta("railgunAddress", this.wallet.railgunAddress);
   }
 
   /** Public 0x of the shielded wallet (not secret); readable while locked. */
   publicAddress(): string | undefined {
     return this.store.getMeta("publicAddress");
+  }
+
+  /** Private 0zk receive address (not secret, like an account number); readable while locked. */
+  railgunAddress(): string | undefined {
+    return this.wallet?.railgunAddress ?? this.store.getMeta("railgunAddress");
   }
 
   lock() { this.keys.lock(); }
@@ -129,6 +135,7 @@ export class Signer {
   private afterWallet(info: WalletInfo) {
     this.store.setMeta("walletId", info.walletId);
     this.store.setMeta("publicAddress", info.publicAddress);
+    this.store.setMeta("railgunAddress", info.railgunAddress);
     this.wallet = info;
     if (!this.store.getPolicyRow()) this.policy.save(DEFAULT_POLICY);
   }

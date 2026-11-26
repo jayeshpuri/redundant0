@@ -6,6 +6,7 @@ import { isTestnetChain, tokensForChain } from "./catalogs.ts";
 import { loadContacts, resolveRecipient } from "./contacts.ts";
 import { redactRpcUrl } from "./networks.ts";
 import { registerShieldedTools, stopShielded } from "./shielded-tools.ts";
+import { addressSummary } from "./addresses.ts";
 import { registerAgentTools } from "./agent/tools.ts";
 import { acquireWalletLock } from "../cli/lock.ts";
 import { loadConfig as loadShieldedConfig } from "../shielded/config.ts";
@@ -37,7 +38,7 @@ server.registerTool(
   "wallet_status",
   {
     description:
-      "Inspect public EVM wallet status: account address, active network/chainId, balance, signed policy limits, live sessions, and 24-hour spend ledger.\n\n" +
+      "Inspect wallet status: public 0x account address, the private 0zk address when the zero-knowledge (Railgun) signer is on, active network/chainId, public balance, signed policy limits, live sessions, and 24-hour spend ledger. Shielded balances come from `private_balances`.\n\n" +
       "WHEN TO USE:\n" +
       "- Trigger whenever the user asks about their wallet balance, address, available funds, network connection, or spending limits (e.g., 'what's in my wallet?', 'how much ETH do I have?', 'can I afford this?', 'am I on Sepolia?').\n" +
       "- Also use as an essential pre-flight step before creating payments when you need to verify the active chain, confirm sufficient funds, or check remaining daily spend caps.\n\n" +
@@ -131,6 +132,7 @@ server.registerTool(
 
       return reply({
         ...status,
+        ...addressSummary(wallet.address),
         networks: wallet.listNetworks().map((network) => ({
           ...network,
           policyAllowed:
@@ -460,6 +462,8 @@ server.registerTool(
       "WHEN TO USE:\n" +
       "- Trigger whenever the user wants to make a public payment, send funds, tip someone, or pay an invoice (e.g., 'pay Alice 5 USDC', 'send 0.05 ETH to 0x123...', 'transfer 10 DAI').\n" +
       "- For private/shielded transfers, use `private_transfer` instead.\n\n" +
+      "This is the public route only: it pays 0x addresses and ENS names from the public 0x balance. A 0zk recipient is refused; " +
+      "pay it with `shield` (from public funds) or `private_transfer` (from shielded funds). Shielded funds to a 0x go through `unshield`.\n\n" +
       "AGENT THOUGHT PROCESS:\n" +
       "1. Verify Privacy Intent: Confirm the user wants a standard public payment. If they asked for privacy or zero-knowledge, route to `shield` or `private_transfer`.\n" +
       "2. Recipient Resolution: If the recipient is a name or alias, call `resolve_recipient` first to resolve the unambiguous address.\n" +
@@ -516,12 +520,19 @@ server.registerTool(
       input: z
         .string()
         .describe(
-          "Recipient identifier to resolve: contact name, alias, ENS domain, or raw 0x address (e.g., 'Alice', 'bob.eth', '0x123...'). " +
+          "Recipient identifier to resolve: contact name, alias, ENS domain, raw 0x address, or 0zk address (e.g., 'Alice', 'bob.eth', '0x123...', '0zk1...'). " +
           "Thought process: Call this first whenever an informal or named recipient is mentioned."
+        ),
+      kind: z
+        .enum(["public", "private"])
+        .optional()
+        .describe(
+          "Which address the send needs: 'public' (0x: prepare_transfer, unshield) or 'private' (0zk: private_transfer, shield to someone). " +
+          "Set it when you know the route, so a contact saved with only the other kind is reported instead of matched."
         ),
     },
   },
-  async ({ input }) => {
+  async ({ input, kind }) => {
     let contacts;
     try {
       contacts = loadContacts(runtime.config.contactbookFile);
@@ -532,6 +543,7 @@ server.registerTool(
       contacts,
       chainId: runtime.wallet?.chainId ?? runtime.config.chainId,
       resolveEns: runtime.wallet?.resolveName.bind(runtime.wallet),
+      ...(kind ? { addressKind: kind === "private" ? ("railgun" as const) : ("evm" as const) } : {}),
     });
     return reply({
       ...resolution,
@@ -569,6 +581,8 @@ server.registerTool(
         id: contact.id,
         name: contact.name,
         address: maybeMask(contact.address),
+        // private 0zk contacts take private_transfer (or shield); public ones take prepare_payment (or unshield).
+        addressKind: contact.address.startsWith("0zk1") ? "private 0zk" : "public 0x",
         chain: contact.chain,
         aliases: contact.aliases,
         updatedAt: contact.updatedAt,

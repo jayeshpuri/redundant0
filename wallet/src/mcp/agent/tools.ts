@@ -28,6 +28,7 @@ import { loadNetworks } from "../networks.ts";
 import { drafts, serializeDraft } from "../payment.ts";
 import { savePolicy } from "../policy.ts";
 import { auditBase, maybeMask, policySummary, refreshPolicy, runtime, safeAudit } from "../state.ts";
+import { addressSummary } from "../addresses.ts";
 import {
   accounts,
   askHuman,
@@ -120,11 +121,27 @@ export function registerAgentTools(server: McpServer): void {
 
   server.registerTool(
     "wallet_address",
-    { description: "Active account address and network (MetaMask `mm wallet address`). Read-only.", inputSchema: {} },
+    {
+      description:
+        "This wallet's addresses (MetaMask `mm wallet address`). It is a zero-knowledge (Railgun) wallet with TWO addresses: " +
+        "the public 0x account (`address`, receives normal transfers, visible on-chain) and the private 0zk address " +
+        "(`private0zk`, receives private transfers into the shielded pool). Use this whenever the user asks for their " +
+        "address, receive address, or how to get paid, and show BOTH unless they asked for only one. Read-only.",
+      inputSchema: {},
+    },
     async () => {
       const wallet = runtime.wallet;
-      if (!wallet) return reply({ error: runtime.startupError }, true);
-      return reply({ address: wallet.address, chainId: wallet.chainId, network: wallet.activeNetwork.name });
+      if (!wallet) {
+        // The public account is unavailable, but the private 0zk may still be known.
+        const summary = addressSummary(undefined);
+        return reply({ address: null, error: runtime.startupError, ...summary }, !summary.private0zk);
+      }
+      return reply({
+        address: maybeMask(wallet.address),
+        chainId: wallet.chainId,
+        network: wallet.activeNetwork.name,
+        ...addressSummary(wallet.address),
+      });
     },
   );
 

@@ -135,6 +135,7 @@ export async function handlePreparePayment(args: {
     resolveEns: wallet.resolveName.bind(wallet),
     allowNames: false,
     allowRailgun: false,
+    addressKind: "evm",
   });
 
   const draft = newDraft({
@@ -153,10 +154,15 @@ export async function handlePreparePayment(args: {
   draft.candidates = resolution.candidates;
 
   if (resolution.needsClarification || !resolution.address) {
-    draft.status = "needs_clarification";
-    draft.message = resolution.warnings.includes("recipient_must_be_address_or_ens")
-      ? "Recipient must be a 0x address or an ENS name. Contact names are handled by the contact book, not the wallet."
-      : "Recipient is ambiguous or unknown; ask the user to choose.";
+    // A 0zk is not ambiguous, just the wrong route: deny and name the right tool.
+    draft.status = resolution.warnings.includes("railgun_address_needs_shield_or_private_transfer")
+      ? "denied"
+      : "needs_clarification";
+    draft.message = resolution.warnings.includes("railgun_address_needs_shield_or_private_transfer")
+      ? "That is a private 0zk address, which a public transfer cannot pay. From public funds use `shield` with this 0zk as the recipient; from shielded funds use `private_transfer`."
+      : resolution.warnings.includes("recipient_must_be_address_or_ens")
+        ? "Recipient must be a 0x address or an ENS name. Contact names are handled by the contact book, not the wallet."
+        : "Recipient is ambiguous or unknown; ask the user to choose.";
     drafts.set(draft.id, draft);
     safeAudit({
       ...auditBase(draft.id),

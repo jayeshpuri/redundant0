@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -32,6 +33,46 @@ interface ShieldedRuntime {
 }
 
 let runtimePromise: Promise<ShieldedRuntime> | undefined;
+/** Set once the runtime has started, so address lookups never wait on engine start-up. */
+let startedRuntime: ShieldedRuntime | undefined;
+
+export interface WalletAddresses {
+  /** Private Railgun receive address: share it to get paid privately. */
+  private0zk: string | null;
+  /** Public 0x of the shielded wallet: pays gas and is where unshield sends by default. */
+  shieldedPublic0x: string | null;
+}
+
+/**
+ * This wallet's private 0zk and shielded-public 0x, without starting the
+ * Railgun engine (read from the signer's own store; neither is secret).
+ * undefined when the shielded signer is disabled.
+ */
+export function shieldedAddresses(): WalletAddresses | undefined {
+  if (process.env.WALLET_SIGNER_ENABLED !== "1") return undefined;
+  if (startedRuntime) {
+    return {
+      private0zk: startedRuntime.signer.railgunAddress() ?? null,
+      shieldedPublic0x: startedRuntime.signer.publicAddress() ?? null,
+    };
+  }
+  try {
+    const cfg = loadConfig();
+    // Never create the signer directory just to look: no file means no wallet yet.
+    if (!existsSync(join(cfg.dir, "signer.db"))) return { private0zk: null, shieldedPublic0x: null };
+    const store = new Store(cfg.dir);
+    try {
+      return {
+        private0zk: store.getMeta("railgunAddress") ?? null,
+        shieldedPublic0x: store.getMeta("publicAddress") ?? null,
+      };
+    } finally {
+      store.db.close();
+    }
+  } catch {
+    return { private0zk: null, shieldedPublic0x: null };
+  }
+}
 
 /** Statuses that change without the agent doing anything: approval, proof, broadcast, receipt. */
 const IN_FLIGHT = new Set(["pending_approval", "approved", "generating_proof", "sending", "submitted"]);
@@ -84,6 +125,23 @@ function reply(value: unknown, isError = false) {
 }
 
 function resolutionMessage(resolution: Awaited<ReturnType<typeof resolveRecipient>>): string {
+  if (resolution.warnings.includes("public_address_needs_unshield")) {
+    return `"${resolution.input}" is a public 0x address or ENS name. A private send needs a 0zk address. ` +
+      "To pay a public address from shielded funds use `unshield` with it as the recipient; from public funds use `prepare_transfer`.";
+  }
+  if (resolution.warnings.includes("railgun_address_needs_shield_or_private_transfer")) {
+    return `"${resolution.input}" is a private 0zk address; unshield pays only public 0x addresses. Use \`private_transfer\` to pay it from shielded funds.`;
+  }
+  if (resolution.warnings.includes("contact_has_no_0zk_address")) {
+    return resolution.candidates.length
+      ? `"${resolution.input}" has only a public 0x address saved. Did you mean one of these private (0zk) contacts? Or unshield to their 0x instead.`
+      : `"${resolution.input}" has only a public 0x address saved, so it cannot receive a private transfer. Ask for their 0zk address, or unshield to their 0x.`;
+  }
+  if (resolution.warnings.includes("contact_has_no_0x_address")) {
+    return resolution.candidates.length
+      ? `"${resolution.input}" has only a private 0zk address saved. Did you mean one of these public (0x) contacts? Or use private_transfer to their 0zk.`
+      : `"${resolution.input}" has only a private 0zk address saved; unshield needs a public 0x. Use private_transfer to their 0zk instead.`;
+  }
   if (resolution.warnings.includes("ens_unresolved")) {
     return `ENS name "${resolution.input}" could not be resolved.`;
   }
@@ -93,7 +151,7 @@ function resolutionMessage(resolution: Awaited<ReturnType<typeof resolveRecipien
   if (resolution.candidates.length > 1) {
     return `More than one contact matches "${resolution.input}". Which one?`;
   }
-  return `No contact called "${resolution.input}". Use a 0zk address, an ENS name, or a saved contact.`;
+  return `No contact called "${resolution.input}". Use a 0zk or 0x address, or a saved contact.`;
 }
 
 function approvalMode(): ApprovalMode {
@@ -143,6 +201,7 @@ async function createRuntime(): Promise<ShieldedRuntime> {
     }
   }
   const runtime: ShieldedRuntime = { cfg, signer, backend, transport };
+  startedRuntime = runtime;
   signer.onApprovalNeeded = (id) => {
     void approveDraft(runtime, id).catch((error) => {
       console.error(
@@ -179,6 +238,7 @@ async function createRuntime(): Promise<ShieldedRuntime> {
 export async function stopShielded(): Promise<void> {
   const pending = runtimePromise;
   runtimePromise = undefined;
+  startedRuntime = undefined;
   if (!pending) return;
   const runtime = await pending.catch(() => undefined);
   await runtime?.backend.stop().catch(() => undefined);
@@ -281,6 +341,12 @@ async function privacyStatus() {
       chainId: runtime.cfg.chainId,
       hasWallet: runtime.signer.hasWallet(),
       unlocked,
+      // This is a zero-knowledge (Railgun) wallet with two addresses. Show both
+      // when the user asks for their address.
+      addresses: {
+        private0zk: runtime.signer.railgunAddress() ?? null,
+        shieldedPublic0x: runtime.signer.publicAddress() ?? null,
+      },
       broadcastMode: runtime.cfg.broadcastMode,
       linkability: linkabilityWarning(runtime.cfg),
       poi,
@@ -312,7 +378,7 @@ async function submitDraft(
         message:
           action === "unshield"
             ? "unshield needs a public 0x recipient."
-            : "private_transfer needs a 0zk recipient, an ENS name, or a saved contact.",
+            : "private_transfer needs a 0zk recipient or a saved contact with a 0zk address.",
       },
       true,
     );
@@ -321,6 +387,32 @@ async function submitDraft(
   try {
     const shielded = await getShielded();
     let target = recipient;
+    if (action === "unshield" && recipient.toLowerCase() === "self") {
+      // The user's own public 0x of this wallet; never a model-supplied value.
+      const own = shielded.signer.publicAddress();
+      if (!own) {
+        return reply(
+          {
+            status: "failed",
+            reasons: ["own_public_address_unknown"],
+            message: "The wallet's public 0x is not known until the shielded wallet is unlocked once; check privacy_status.",
+          },
+          true,
+        );
+      }
+      return await submitAndMaybeWait(
+        shielded,
+        {
+          action,
+          token: args.token,
+          amount: args.amount,
+          recipient: own,
+          chainId: args.chainId ?? shielded.cfg.chainId,
+          recipientLabel: "your public 0x",
+        },
+        wait,
+      );
+    }
     if (action !== "shield" || recipient !== "self") {
       const contacts = loadContacts(mcpRuntime.config.contactbookFile);
       const resolution = await resolveRecipient(recipient, {
@@ -329,7 +421,19 @@ async function submitDraft(
         resolveEns: mcpRuntime.wallet?.resolveName.bind(mcpRuntime.wallet),
         allowNames: true,
         allowRailgun: action !== "unshield",
+        // unshield pays a public 0x; shield-to-someone and private_transfer pay a 0zk.
+        addressKind: action === "unshield" ? "evm" : "railgun",
       });
+      const wrongRoute = resolution.warnings.find(
+        (warning) =>
+          warning === "public_address_needs_unshield" ||
+          warning === "railgun_address_needs_shield_or_private_transfer",
+      );
+      if (wrongRoute) {
+        // Not ambiguous: the address is the wrong kind for this tool. Fail
+        // closed and name the tool that pays it.
+        return reply({ status: "denied", reasons: [wrongRoute], message: resolutionMessage(resolution) });
+      }
       if (resolution.needsClarification || !resolution.address) {
         return reply({
           status: "needs_clarification",
@@ -467,7 +571,7 @@ export function registerShieldedTools(server: McpServer): void {
     "privacy_status",
     {
       description:
-        "Inspect the shielded Railgun signer: whether it is enabled and unlocked, the Tor transport, the broadcast mode (`public_wallet` self-signing links your 0x; `broadcaster` does not), and POI (Proof of Innocence) mode plus balances still waiting on POI.\n\n" +
+        "Inspect the shielded Railgun signer (this is a zero-knowledge wallet): its addresses (`addresses.private0zk` to receive private transfers, `addresses.shieldedPublic0x`), whether it is enabled and unlocked, the Tor transport, the broadcast mode (`public_wallet` self-signing links your 0x; `broadcaster` does not), and POI (Proof of Innocence) mode plus balances still waiting on POI.\n\n" +
         "WHEN TO USE:\n" +
         "- Trigger whenever the user asks about private transactions, Railgun zero-knowledge mode, Tor anonymity, or BEFORE initiating any shielded operation (`shield`, `private_transfer`, `unshield`).\n\n" +
         "AGENT THOUGHT PROCESS:\n" +
@@ -530,12 +634,12 @@ export function registerShieldedTools(server: McpServer): void {
     "private_transfer",
     {
       description:
-        "Execute a zero-knowledge private transfer of shielded tokens entirely within the Railgun privacy pool to a 0zk address, ENS handle, or saved contact.\n\n" +
+        "Execute a zero-knowledge private transfer of shielded tokens entirely within the Railgun privacy pool to a 0zk address or a saved contact that has a 0zk address.\n\n" +
         "WHEN TO USE:\n" +
         "- Trigger when the user wants to send tokens privately, anonymously, or without revealing sender/recipient on-chain (e.g., 'send 10 USDC privately to Bob', 'private transfer to 0zk...').\n\n" +
         "AGENT THOUGHT PROCESS:\n" +
         "1. Prerequisite: Funds must ALREADY be inside the shielded pool. If the user only has public funds, they must `shield` first.\n" +
-        "2. Recipient: Must be a Railgun 0zk address, an ENS name, or a saved contact with a 0zk address. Verify with `resolve_recipient` or `list_contacts` if unsure.\n" +
+        "2. Recipient: Must be a Railgun 0zk address or a saved contact with a 0zk address (`list_contacts` shows `addressKind`). A 0x address or ENS name cannot receive a private transfer: use `unshield` to pay it from shielded funds. If a name has only a 0x contact, the tool asks and offers 0zk contacts with a similar name (e.g. 'Alice Private').\n" +
         "3. Check Signer: Ensure `privacy_status` shows signer is unlocked.\n" +
         "4. ZK Proof & Confirmation: Publishes only a zero-knowledge proof. New or over-limit recipients trigger a local confirmation prompt. Payment approvals are automatically queued so the agent does not need to repeat requests unless specified.\n" +
         "5. Outcome: " + WAIT_GUIDANCE,
@@ -556,7 +660,7 @@ export function registerShieldedTools(server: McpServer): void {
           .string()
           .optional()
           .describe(
-            "Recipient 0zk Railgun address, ENS handle, or saved contact name. " +
+            "Recipient 0zk Railgun address or saved contact name with a 0zk address. " +
             "Thought process: Must resolve to a valid 0zk address. For public 0x addresses, use prepare_payment or unshield instead."
           ),
         chainId: z
@@ -582,7 +686,7 @@ export function registerShieldedTools(server: McpServer): void {
         "- Trigger when the user asks to unshield funds, withdraw from Railgun, or send private funds to a public Ethereum address (e.g., 'unshield 15 USDC to 0x123...', 'withdraw private funds to my public wallet').\n\n" +
         "AGENT THOUGHT PROCESS:\n" +
         "1. Privacy Implication: Unshielding exits the privacy pool. It publicizes the recipient address and amount on the blockchain. Warn the user if they intended a private transfer.\n" +
-        "2. Recipient: Must be a public 0x address or ENS name (NOT a 0zk address).\n" +
+        "2. Recipient: Must be a public 0x address, ENS name, or saved contact with a 0x address (NOT a 0zk address; use `private_transfer` for that). Use 'self' to withdraw to the user's own public 0x.\n" +
         "3. Approval Requirement: Always requires human confirmation because it de-anonymizes funds upon exit. Payment approvals are automatically queued so the agent does not need to repeat requests unless specified.\n" +
         "4. Outcome: " + WAIT_GUIDANCE,
       inputSchema: {
@@ -599,7 +703,7 @@ export function registerShieldedTools(server: McpServer): void {
           .string()
           .optional()
           .describe(
-            "Public EVM 0x address (or ENS name) that receives the unshielded funds. " +
+            "Public EVM 0x address, ENS name, saved contact, or 'self' (the user's own public 0x) that receives the unshielded funds. " +
             "Thought process: Must be a public 0x address, not a 0zk address."
           ),
         chainId: z

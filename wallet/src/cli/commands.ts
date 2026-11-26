@@ -176,6 +176,9 @@ async function status(globals: Globals): Promise<number> {
       dir: cfg.dir,
       chainId: cfg.chainId,
       hasWallet: store.getMeta("walletId") !== undefined,
+      // Both addresses of this zero-knowledge wallet; neither is secret.
+      publicAddress: store.getMeta("publicAddress") ?? null,
+      railgunAddress: store.getMeta("railgunAddress") ?? null,
       initialised: keys.isInitialised(),
       lockedBy: lock,
       transport,

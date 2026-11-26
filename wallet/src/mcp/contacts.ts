@@ -40,6 +40,13 @@ export interface ResolveOptions {
   allowNames?: boolean;
   /** Public payments must reject 0zk; the contact-book/shielded door may use it. */
   allowRailgun?: boolean;
+  /**
+   * Which kind of address the payment needs: "evm" (0x/ENS: public sends,
+   * unshield) or "railgun" (0zk: shield to someone, private_transfer). Contacts
+   * of the other kind never match; if only those match, the result asks the
+   * user and offers same-named contacts of the right kind.
+   */
+  addressKind?: "evm" | "railgun";
 }
 
 export class ContactBookError extends Error {
@@ -74,6 +81,13 @@ export async function resolveRecipient(
   const value = input.trim();
   const chain = `eip155:${options.chainId}`;
 
+  if (options.addressKind === "railgun" && (isAddress(value) || ENS_RE.test(value))) {
+    return notFound(value, ["public_address_needs_unshield"]);
+  }
+  if (options.addressKind === "evm" && RAILGUN_RE.test(value)) {
+    return notFound(value, ["railgun_address_needs_shield_or_private_transfer"]);
+  }
+
   if (
     options.allowNames === false &&
     !isAddress(value) &&
@@ -86,6 +100,9 @@ export async function resolveRecipient(
   if (value.toLowerCase().startsWith("contact:")) {
     const id = value.slice("contact:".length);
     const contact = options.contacts.find((entry) => entry.id === id);
+    if (contact && onChain(contact, chain) && !kindOk(contact, options.addressKind)) {
+      return notFound(value, [wrongKindWarning(options.addressKind!)]);
+    }
     if (contact && onChain(contact, chain)) {
       return fromContact(value, contact, "contact_selector", [], options.resolveEns);
     }
@@ -93,7 +110,7 @@ export async function resolveRecipient(
   }
 
   const nameMatches = options.contacts.filter(
-    (entry) => onChain(entry, chain) && matchesName(entry, value),
+    (entry) => onChain(entry, chain) && kindOk(entry, options.addressKind) && matchesName(entry, value),
   );
   const uniqueNames = uniqueByAddress(nameMatches);
   if (uniqueNames.length === 1) {
@@ -111,6 +128,7 @@ export async function resolveRecipient(
     options.contacts.filter(
       (entry) =>
         onChain(entry, chain) &&
+        kindOk(entry, options.addressKind) &&
         entry.aliases.some((alias) => normalizeLabel(alias) === normalizeLabel(value)),
     ),
   );
@@ -124,6 +142,36 @@ export async function resolveRecipient(
     );
   }
   if (aliasMatches.length > 1) return ambiguous(value, aliasMatches);
+
+  // The name exists, but only with the other kind of address (e.g. "Alice" is
+  // a 0x contact and this is a private send). Never switch silently: ask, and
+  // offer contacts of the right kind whose name or alias contains the word.
+  if (options.addressKind && !value.toLowerCase().startsWith("contact:")) {
+    const otherKind = options.contacts.some(
+      (entry) =>
+        onChain(entry, chain) &&
+        !kindOk(entry, options.addressKind) &&
+        (matchesName(entry, value) ||
+          entry.aliases.some((alias) => normalizeLabel(alias) === normalizeLabel(value))),
+    );
+    if (otherKind) {
+      const word = normalizeLabel(value);
+      const offers = uniqueByAddress(
+        options.contacts.filter(
+          (entry) =>
+            onChain(entry, chain) &&
+            kindOk(entry, options.addressKind) &&
+            word.length > 0 &&
+            [entry.name, ...entry.aliases].some((label) => normalizeLabel(label).includes(word)),
+        ),
+      );
+      return {
+        ...ambiguous(value, offers),
+        contactName: "Recipient has no address of this kind",
+        warnings: [wrongKindWarning(options.addressKind)],
+      };
+    }
+  }
 
   if (ENS_RE.test(value)) {
     let resolved: string | null = null;
@@ -274,6 +322,19 @@ function notFound(input: string, warnings: string[]): RecipientResolution {
     requiresWindow: true,
     needsClarification: true,
   };
+}
+
+function isRailgunContact(contact: Contact): boolean {
+  return RAILGUN_RE.test(contact.address);
+}
+
+function kindOk(contact: Contact, kind: ResolveOptions["addressKind"]): boolean {
+  if (!kind) return true;
+  return kind === "railgun" ? isRailgunContact(contact) : !isRailgunContact(contact);
+}
+
+function wrongKindWarning(kind: "evm" | "railgun"): string {
+  return kind === "railgun" ? "contact_has_no_0zk_address" : "contact_has_no_0x_address";
 }
 
 function matchesName(contact: Contact, value: string): boolean {

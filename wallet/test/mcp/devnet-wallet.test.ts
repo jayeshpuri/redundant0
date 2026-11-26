@@ -172,6 +172,7 @@ test("denials and malformed input: declined window, over-balance unshield, wrong
   assert.equal(tooMuch.status, "denied");
   const wrongKind = await call(client, "private_transfer", { token: "USDC", amount: "1", recipient: BOB });
   assert.equal(wrongKind.status, "denied");
+  assert.match(String(wrongKind.message), /unshield/, "a 0x recipient for a private send points at unshield");
   assert.deepEqual(bridge.rejected, [], "every approval request was valid for the real Pi bridge");
 });
 

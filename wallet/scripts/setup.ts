@@ -34,6 +34,7 @@ if (command === "status") {
         chainId: cfg.chainId,
         hasWallet: store.getMeta("walletId") !== undefined,
         publicAddress: store.getMeta("publicAddress") ?? null,
+        railgunAddress: store.getMeta("railgunAddress") ?? null,
         passphraseFile: process.env.WALLET_SIGNER_PASSPHRASE_FILE ?? null,
       },
       null,

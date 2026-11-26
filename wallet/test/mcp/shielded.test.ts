@@ -254,3 +254,81 @@ test("unlocked: private_balances and POI summary come from the signer; waku mode
     await waku.close();
   }
 });
+
+test("zk wallet: both addresses are reported, routes pick the right address kind, unshield to self", async () => {
+  const signerDir = join(temp, "signer-addresses");
+  const store = new Store(signerDir);
+  const keys = new Keystore(store, 0);
+  const signer = new Signer(
+    { dir: signerDir, chainId: 11155111, idleLockMs: 0, approvalTimeoutMs: 60_000 } as never,
+    store,
+    keys,
+    new PolicyEngine(store, keys),
+    new MockBackend(),
+  );
+  const { info } = await signer.createWallet("correct horse battery");
+  signer.lock();
+  const passFile = join(temp, "addresses-passphrase");
+  writeFileSync(passFile, "correct horse battery", { mode: 0o600 });
+  const now = new Date().toISOString();
+  const entry = (id: string, name: string, address: string) => ({
+    id, name, address, chain: "eip155:*", aliases: [], notes: "",
+    createdAt: now, updatedAt: now,
+  });
+  const contactFile = join(temp, "contacts-kinds.json");
+  writeFileSync(
+    contactFile,
+    JSON.stringify([
+      entry("alice", "Alice", "0x" + "11".repeat(20)),
+      entry("alice-private", "Alice Private", "0zk1" + "p".repeat(120)),
+    ]),
+  );
+
+  const client = await connect({
+    WALLET_SIGNER_ENABLED: "1",
+    WALLET_SIGNER_DIR: signerDir,
+    WALLET_SIGNER_DEMO: "1",
+    WALLET_SIGNER_PASSPHRASE_FILE: passFile,
+    CONTACTBOOK_FILE: contactFile,
+  });
+  try {
+    // Readable before the engine starts: the signer stored its 0zk at creation.
+    const before = await call(client, "wallet_address", {});
+    assert.equal(before.private0zk, info.railgunAddress, JSON.stringify(before));
+    assert.match(String(before.walletType), /zero-knowledge/);
+
+    const status = await call(client, "privacy_status", {});
+    const addresses = status.addresses as { private0zk: string; shieldedPublic0x: string };
+    assert.equal(addresses.private0zk, info.railgunAddress);
+    // The mock reloads a wallet in another process with a fixed 0x; the real backend keeps it.
+    assert.match(addresses.shieldedPublic0x, /^0x[0-9a-fA-F]{40}$/);
+
+    const contacts = await call(client, "list_contacts", {});
+    const kinds = Object.fromEntries(
+      (contacts.contacts as Array<{ name: string; addressKind: string }>).map((c) => [c.name, c.addressKind]),
+    );
+    assert.deepEqual(kinds, { Alice: "public 0x", "Alice Private": "private 0zk" });
+
+    // "send privately to Alice": Alice is 0x-only, so ask and offer Alice Private.
+    const ask = await call(client, "private_transfer", { token: "USDC", amount: "1", recipient: "Alice" });
+    assert.equal(ask.status, "needs_clarification", JSON.stringify(ask));
+    assert.match(String(ask.message), /only a public 0x/);
+    assert.deepEqual(ask.options, [`Alice Private (${"0zk1" + "p".repeat(120)})`]);
+
+    const resolved = await call(client, "resolve_recipient", { input: "Alice", kind: "private" });
+    assert.equal(resolved.needsClarification, true);
+
+    // A 0zk handed to unshield is the wrong route.
+    const wrong = await call(client, "unshield", { token: "USDC", amount: "1", recipient: "0zk1" + "p".repeat(120) });
+    assert.equal(wrong.status, "denied");
+    assert.match(String(wrong.message), /private_transfer/);
+
+    // unshield to "self" pays the wallet's own public 0x (the fake bridge declines).
+    const self = await call(client, "unshield", { token: "USDC", amount: "1", recipient: "self" });
+    assert.equal(self.status, "declined", JSON.stringify(self));
+    const shown = bridge.seen.at(-1)!;
+    assert.equal(String(shown.recipient).toLowerCase(), addresses.shieldedPublic0x.toLowerCase());
+  } finally {
+    await client.close();
+  }
+});

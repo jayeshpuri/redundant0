@@ -180,6 +180,59 @@ test("editing an address updates the saved contact", async () => {
   assert.equal(rows[0]!.address, CAROL);
 });
 
+test("contactbook manage adds a contact and reopens the picker", async () => {
+  writeDb([]);
+  const commands = createHarness();
+  let pickerCalls = 0;
+  const { ctx, getEditor } = makeCtx({
+    inputs: ["Zed", ALICE, "", "", ""],
+    confirms: [true],
+    select: (title, items) => {
+      if (title.includes("Choose a recipient")) {
+        pickerCalls += 1;
+        return pickerCalls === 1
+          ? "⚙ Manage contacts…"
+          : items.find((item) => item.includes("Zed"));
+      }
+      if (title === "Manage contacts") return "＋ Add new contact";
+      return undefined;
+    },
+  });
+
+  await commands.get("contactbook")!.handler("", ctx);
+
+  const rows = readDb();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.name, "Zed");
+  assert.match(getEditor(), /^contact:/, "the new contact is selected after adding");
+});
+
+test("contactbook manage edits a contact and reopens the picker", async () => {
+  writeDb([contact()]);
+  const commands = createHarness();
+  let pickerCalls = 0;
+  const { ctx } = makeCtx({
+    inputs: ["Alicia"],
+    confirms: [true],
+    select: (title, items) => {
+      if (title.includes("Choose a recipient")) {
+        pickerCalls += 1;
+        return pickerCalls === 1
+          ? "⚙ Manage contacts…"
+          : items.find((item) => item.includes("Alicia"));
+      }
+      if (title === "Manage contacts") return "✎ Edit a contact";
+      if (title.includes("Edit which contact")) return items[0];
+      if (title.includes("Choose field")) return "Name";
+      return undefined;
+    },
+  });
+
+  await commands.get("contactbook")!.handler("", ctx);
+
+  assert.equal(readDb()[0]!.name, "Alicia");
+});
+
 test("malformed records are ignored with a warning", async () => {
   writeDb([contact(), { id: "broken" }]);
   const commands = createHarness();

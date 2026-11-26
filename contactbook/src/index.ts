@@ -1,6 +1,6 @@
 /**
  * Pi contact book extension.
- * Commands: /contactbook, /contact-add, /contact-edit
+ * Commands: /contactbook (pick or Manage → add/edit), /contact-add, /contact-edit
  * Local JSON persistence, no wallet connectivity or on-chain verification.
  * Every saved contact is trusted equally; there is no per-contact
  * verification tier to manage.
@@ -117,18 +117,157 @@ async function saveContacts(contacts: Contact[]): Promise<void> {
     throw error;
   }
 }
+const MANAGE_CONTACTS = "⚙ Manage contacts…";
+
 /** Simple native list selection: /contactbook does NOT open an overlay. */
-async function chooseContact(ctx: any, title: string): Promise<Contact | undefined> {
-  const contacts = (await loadContacts()).sort((a, b) =>
-    a.name.localeCompare(b.name));
-  if (contacts.length === 0 || !ctx.hasUI) return undefined;
-  noteContactWarning(ctx);
-  const options = contacts.map((c, i) => ({
-    label: `${String(i + 1).padStart(2, "0")} | ${displayContact(c)} | ${c.id.slice(0, 8)}`,
-    contact: c,
-  }));
-  const selected = await ctx.ui.select(title, options.map((option) => option.label));
-  return options.find((option) => option.label === selected)?.contact;
+async function chooseContact(
+  ctx: any,
+  title: string,
+  options: { manage?: boolean } = {},
+): Promise<Contact | undefined> {
+  while (true) {
+    const contacts = (await loadContacts()).sort((a, b) =>
+      a.name.localeCompare(b.name));
+    if (!ctx.hasUI) return undefined;
+    noteContactWarning(ctx);
+    const labels = contacts.map(
+      (c, i) => `${String(i + 1).padStart(2, "0")} | ${displayContact(c)} | ${c.id.slice(0, 8)}`,
+    );
+    if (options.manage) labels.push(MANAGE_CONTACTS);
+    if (labels.length === 0) return undefined;
+    const selected = await ctx.ui.select(title, labels);
+    if (!selected) return undefined;
+    if (options.manage && selected === MANAGE_CONTACTS) {
+      const action = await ctx.ui.select("Manage contacts", [
+        "＋ Add new contact",
+        "✎ Edit a contact",
+      ]);
+      if (action === "＋ Add new contact") await addContactFlow(ctx);
+      else if (action === "✎ Edit a contact") await editContactFlow(ctx);
+      else return undefined;
+      // Reopen the picker so a newly added contact can be selected.
+      continue;
+    }
+    const index = labels.indexOf(selected);
+    return index >= 0 && index < contacts.length ? contacts[index] : undefined;
+  }
+}
+
+/** Shared by /contact-add and the picker's Manage menu. */
+async function addContactFlow(ctx: any): Promise<Contact | undefined> {
+  if (!ctx.hasUI) return undefined;
+  try {
+    const name = validateLabel((await ctx.ui.input("Contact name", "e.g. Alice")) ?? "");
+    if (!name) return undefined;
+    const address = (await ctx.ui.input("0x address, 0zk private address, or .eth name", "0x… / 0zk1… / alice.eth"))?.trim();
+    if (address === undefined) return undefined;
+    if (!isValidAddress(address)) {
+      ctx.ui.notify("Invalid recipient: expected 0x, 0zk1…, or a .eth name", "error");
+      return undefined;
+    }
+    const chainInput = await ctx.ui.input("Chain ID (CAIP-2, * = any EVM chain)", "eip155:*");
+    if (chainInput === undefined) return undefined;
+    const chain = chainInput.trim() || "eip155:*";
+    if (!/^eip155:(?:\d+|\*)$/.test(chain)) {
+      ctx.ui.notify("Expected an EVM CAIP-2 chain, such as eip155:1 or eip155:*", "error");
+      return undefined;
+    }
+    const aliasesInput = await ctx.ui.input("Aliases (comma-separated, optional)", "");
+    if (aliasesInput === undefined) return undefined;
+    const notesInput = await ctx.ui.input("Notes (optional)", "");
+    if (notesInput === undefined) return undefined;
+    const notes = sanitizeText(notesInput.trim(), 300);
+
+    const existing = (await loadContacts()).find(c =>
+      c.chain === chain && normalizeAddress(c.address) === normalizeAddress(address)
+    );
+    noteContactWarning(ctx);
+    if (existing) {
+      ctx.ui.notify(`Already saved as ${existing.name} on ${chain}`, "warning");
+      return undefined;
+    }
+    // This is a human-readable check, NOT proof of wallet ownership.
+    const confirmed = await ctx.ui.confirm(
+      "Review new recipient",
+      `Name: ${name}\nChain: ${chain}\nFull address/name:\n${address}\n\nSave this entry?`
+    );
+    if (!confirmed) return undefined;
+    const now = new Date().toISOString();
+    const contact: Contact = {
+      id: randomUUID(), name, address, chain,
+      aliases: parseAliases(aliasesInput), notes,
+      createdAt: now, updatedAt: now,
+    };
+    await exclusive(async () => {
+      const all = await loadContacts();
+      if (all.some(c => c.chain === chain && normalizeAddress(c.address) === normalizeAddress(address))) {
+        throw new Error("Address was already added");
+      }
+      all.push(contact);
+      await saveContacts(all);
+    });
+    ctx.ui.notify(`Added ${name}`, "info");
+    return contact;
+  } catch (error) {
+    ctx.ui.notify(`Contact add failed: ${String(error)}`, "error");
+    return undefined;
+  }
+}
+
+/** Shared by /contact-edit and the picker's Manage menu. */
+async function editContactFlow(ctx: any): Promise<boolean> {
+  if (!ctx.hasUI) return false;
+  try {
+    const selected = await chooseContact(ctx, "Edit which contact?", { manage: false });
+    if (!selected) return false;
+    const field = await ctx.ui.select("Choose field to edit", [
+      "Name", "Aliases", "Notes", "Address", "Chain"
+    ]);
+    if (!field) return false;
+    const initial = field === "Name" ? selected.name :
+      field === "Aliases" ? selected.aliases.join(", ") :
+        field === "Notes" ? selected.notes :
+          field === "Address" ? selected.address : selected.chain;
+    const value = await ctx.ui.input(`New ${field.toLowerCase()} (current: ${initial})`, initial);
+    if (value === undefined) return false;
+    const edited = value.trim();
+    if (field === "Name" && !validateLabel(edited)) {
+      ctx.ui.notify("Invalid contact name", "error"); return false;
+    }
+    if (field === "Address" && !isValidAddress(edited)) {
+      ctx.ui.notify("Invalid address or ENS name", "error"); return false;
+    }
+    if (field === "Chain" && !/^eip155:(?:\d+|\*)$/.test(edited)) {
+      ctx.ui.notify("Invalid CAIP-2 chain", "error"); return false;
+    }
+    if ((field === "Address" || field === "Chain") && edited !== initial) {
+      const ok = await ctx.ui.confirm("Sensitive change",
+        `Changing ${field.toLowerCase()}:\nOld: ${initial}\nNew: ${edited}\nContinue?`);
+      if (!ok) return false;
+    }
+    await exclusive(async () => {
+      const contacts = await loadContacts();
+      const c = contacts.find(x => x.id === selected.id);
+      if (!c) throw new Error("Contact no longer exists");
+      if (c.updatedAt !== selected.updatedAt) throw new Error("Contact changed; reopen editor");
+      if (field === "Name") c.name = edited;
+      else if (field === "Aliases") c.aliases = parseAliases(edited);
+      else if (field === "Notes") c.notes = sanitizeText(edited, 300);
+      else if (field === "Address") c.address = edited;
+      else if (field === "Chain") c.chain = edited;
+      if (contacts.some(x => x.id !== c.id && x.chain === c.chain &&
+        normalizeAddress(x.address) === normalizeAddress(c.address))) {
+        throw new Error("Another contact already has that address on this chain");
+      }
+      c.updatedAt = new Date().toISOString();
+      await saveContacts(contacts);
+    });
+    ctx.ui.notify("Contact updated", "info");
+    return true;
+  } catch (error) {
+    ctx.ui.notify(`Contact edit failed: ${String(error)}`, "error");
+    return false;
+  }
 }
 
 /**
@@ -431,11 +570,10 @@ export default function (pi: ExtensionAPI) {
     handler: async (_args, ctx) => {
       if (!ctx.hasUI) return;
       try {
-        const c = await chooseContact(ctx, "Choose a recipient (↑/↓, Enter, Esc)");
-        if (!c) {
-          if (!(await loadContacts()).length) ctx.ui.notify("No contacts. Run /contact-add", "info");
-          return;
-        }
+        const c = await chooseContact(ctx, "Choose a recipient (↑/↓, Enter, Esc)", {
+          manage: true,
+        });
+        if (!c) return;
         // Deliberately never place a raw recipient address into model-bound text.
         // The reference is a selector, NOT authorization to execute a payment.
         const ref = `contact:${c.id}`;
@@ -449,119 +587,16 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand("contact-add", {
-    description: "Add a 0x, 0zk, or ENS recipient to the contact book",
+    description: "Add a 0x, 0zk, or ENS recipient (also in /contactbook → Manage)",
     handler: async (_args, ctx) => {
-      if (!ctx.hasUI) return;
-      try {
-        const name = validateLabel((await ctx.ui.input("Contact name", "e.g. Alice")) ?? "");
-        if (!name) return;
-        const address = (await ctx.ui.input("0x address, 0zk private address, or .eth name", "0x… / 0zk1… / alice.eth"))?.trim();
-        if (address === undefined) return;
-        if (!isValidAddress(address)) {
-          ctx.ui.notify("Invalid recipient: expected 0x, 0zk1…, or a .eth name", "error");
-          return;
-        }
-        const chainInput = await ctx.ui.input("Chain ID (CAIP-2, * = any EVM chain)", "eip155:*");
-        if (chainInput === undefined) return;
-        const chain = chainInput.trim() || "eip155:*";
-        if (!/^eip155:(?:\d+|\*)$/.test(chain)) {
-          ctx.ui.notify("Expected an EVM CAIP-2 chain, such as eip155:1 or eip155:*", "error");
-          return;
-        }
-        const aliasesInput = await ctx.ui.input("Aliases (comma-separated, optional)", "");
-        if (aliasesInput === undefined) return;
-        const notesInput = await ctx.ui.input("Notes (optional)", "");
-        if (notesInput === undefined) return;
-        const notes = sanitizeText(notesInput.trim(), 300);
-
-        const existing = (await loadContacts()).find(c =>
-          c.chain === chain && normalizeAddress(c.address) === normalizeAddress(address)
-        );
-        noteContactWarning(ctx);
-        if (existing) {
-          ctx.ui.notify(`Already saved as ${existing.name} on ${chain}`, "warning");
-          return;
-        }
-        // This is a human-readable check, NOT proof of wallet ownership.
-        const confirmed = await ctx.ui.confirm(
-          "Review new recipient",
-          `Name: ${name}\nChain: ${chain}\nFull address/name:\n${address}\n\nSave this entry?`
-        );
-        if (!confirmed) return;
-        const now = new Date().toISOString();
-        const contact: Contact = {
-          id: randomUUID(), name, address, chain,
-          aliases: parseAliases(aliasesInput), notes,
-          createdAt: now, updatedAt: now,
-        };
-        await exclusive(async () => {
-          const all = await loadContacts();
-          if (all.some(c => c.chain === chain && normalizeAddress(c.address) === normalizeAddress(address))) {
-            throw new Error("Address was already added");
-          }
-          all.push(contact);
-          await saveContacts(all);
-        });
-        ctx.ui.notify(`Added ${name}`, "info");
-      } catch (error) {
-        ctx.ui.notify(`Contact add failed: ${String(error)}`, "error");
-      }
+      await addContactFlow(ctx);
     },
   });
 
   pi.registerCommand("contact-edit", {
-    description: "Edit a saved contact's name, aliases, notes, address, or chain",
+    description: "Edit a saved contact (also in /contactbook → Manage)",
     handler: async (_args, ctx) => {
-      if (!ctx.hasUI) return;
-      try {
-        const selected = await chooseContact(ctx, "Edit which contact?");
-        if (!selected) return;
-        const field = await ctx.ui.select("Choose field to edit", [
-          "Name", "Aliases", "Notes", "Address", "Chain"
-        ]);
-        if (!field) return;
-        const initial = field === "Name" ? selected.name :
-          field === "Aliases" ? selected.aliases.join(", ") :
-            field === "Notes" ? selected.notes :
-              field === "Address" ? selected.address : selected.chain;
-        const value = await ctx.ui.input(`New ${field.toLowerCase()} (current: ${initial})`, initial);
-        if (value === undefined) return;
-        const edited = value.trim();
-        if (field === "Name" && !validateLabel(edited)) {
-          ctx.ui.notify("Invalid contact name", "error"); return;
-        }
-        if (field === "Address" && !isValidAddress(edited)) {
-          ctx.ui.notify("Invalid address or ENS name", "error"); return;
-        }
-        if (field === "Chain" && !/^eip155:(?:\d+|\*)$/.test(edited)) {
-          ctx.ui.notify("Invalid CAIP-2 chain", "error"); return;
-        }
-        if ((field === "Address" || field === "Chain") && edited !== initial) {
-          const ok = await ctx.ui.confirm("Sensitive change",
-            `Changing ${field.toLowerCase()}:\nOld: ${initial}\nNew: ${edited}\nContinue?`);
-          if (!ok) return;
-        }
-        await exclusive(async () => {
-          const contacts = await loadContacts();
-          const c = contacts.find(x => x.id === selected.id);
-          if (!c) throw new Error("Contact no longer exists");
-          if (c.updatedAt !== selected.updatedAt) throw new Error("Contact changed; reopen editor");
-          if (field === "Name") c.name = edited;
-          else if (field === "Aliases") c.aliases = parseAliases(edited);
-          else if (field === "Notes") c.notes = sanitizeText(edited, 300);
-          else if (field === "Address") c.address = edited;
-          else if (field === "Chain") c.chain = edited;
-          if (contacts.some(x => x.id !== c.id && x.chain === c.chain &&
-            normalizeAddress(x.address) === normalizeAddress(c.address))) {
-            throw new Error("Another contact already has that address on this chain");
-          }
-          c.updatedAt = new Date().toISOString();
-          await saveContacts(contacts);
-        });
-        ctx.ui.notify("Contact updated", "info");
-      } catch (error) {
-        ctx.ui.notify(`Contact edit failed: ${String(error)}`, "error");
-      }
+      await editContactFlow(ctx);
     },
   });
 }

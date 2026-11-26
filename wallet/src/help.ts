@@ -106,9 +106,9 @@ export const TOPICS: Topic[] = [
     intro: "Commands for things only you should do: contacts, policy, sandbox grants.",
     rows: [
       ["/help [topic|command]", "This guide (alias: /wallet-help)"],
-      ["/contactbook", "Pick a saved recipient"],
-      ["/contact-add", "Save a 0x, 0zk or ENS recipient"],
-      ["/contact-edit", "Edit a saved contact"],
+      ["/contactbook", "Pick a saved recipient, or Manage contacts to add/edit"],
+      ["/contact-add", "Alias: add a 0x, 0zk or ENS recipient"],
+      ["/contact-edit", "Alias: edit a saved contact"],
       ["/contact-verify", "Check a contact's full address and mark it confirmed"],
       ["/policy [show|sign]", "Show or re-sign the public wallet policy (~/.pi/wallet/policy.json)"],
       ["/sandbox", "Sandbox status"],

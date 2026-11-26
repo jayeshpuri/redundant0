@@ -41,9 +41,9 @@ def mcp_entry(p: dict[str, Path]) -> dict:
             "EVM_CHAIN_ID": str(chain_id()),
             "WALLET_APPROVAL_MODE": "auto",
             "WALLET_NOTIFICATIONS": "0",
-            # Shielded tools: on in our-wallet mode, where they run on the devnet
-            # backend (simulated pool on local Anvil, no Tor needed, no privacy
-            # claim). Off with WALLET=anvil. `make demo-private` is the real flow.
+            # Shielded tools: on in our-wallet mode, on the real Railgun engine
+            # (Sepolia fork, real ZK proofs, fake local POI node). Tor only with
+            # `make demo-private`. Off with WALLET=anvil.
             "WALLET_SIGNER_ENABLED": "1" if extra else "0",
             "WALLET_SIGNER_CHAIN_ID": str(chain_id()),
             "EGRESS_ENABLED": "1",
@@ -125,13 +125,13 @@ def probe(p: dict[str, Path], *, required: bool) -> bool:
     usdc = data.get("usdc") or {}
     if not status.get("connected"):
         if required:
-            raise DemoError("MCP server is not connected to the devnet RPC")
+            raise DemoError("MCP server is not connected to the demo fork RPC")
         warn("MCP server is not connected")
         return False
     if not (usdc.get("inPolicy") and usdc.get("enabled")):
         if required:
-            raise DemoError("MockUSDC is not enabled in the signed policy")
-        warn("MockUSDC is not enabled in the signed policy")
+            raise DemoError("USDC is not enabled in the signed policy")
+        warn("USDC is not enabled in the signed policy")
         return False
     log(
         f"MCP OK: {status.get('address')} connected to chain {status.get('chainId')}; "

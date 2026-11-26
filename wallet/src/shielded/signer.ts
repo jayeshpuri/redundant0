@@ -89,9 +89,9 @@ export class Signer {
     return { mnemonic, info }; // shown ONCE in the signer window, never logged, never sent to the MCP side
   }
 
-  async importWallet(passphrase: string, mnemonic: string): Promise<WalletInfo> {
+  async importWallet(passphrase: string, mnemonic: string, creationBlock?: number): Promise<WalletInfo> {
     this.keys.setup(passphrase);
-    const info = await this.backend.importWallet(this.keys.encryptionKeyHex(), mnemonic.trim().toLowerCase());
+    const info = await this.backend.importWallet(this.keys.encryptionKeyHex(), mnemonic.trim().toLowerCase(), creationBlock);
     this.afterWallet(info);
     return info;
   }

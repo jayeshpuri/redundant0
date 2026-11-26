@@ -45,10 +45,10 @@ Advanced flows are direct scripts, not Make targets:
 npm run wallet:mcp                  # merged MCP server (stdio)
 npm run test:wallet                 # both suites
 npm run typecheck:wallet
-bash wallet/scripts/chain.sh up     # Sepolia fork (:8555) + simulation (:8556)
+bash wallet/scripts/chain.sh up     # bare Sepolia fork (:8555) + simulation (:8556), for the fork test
 bash wallet/scripts/tor.sh up       # public Tor network, SOCKS on 9050
-bash wallet/scripts/demo-private.sh start
-bash wallet/scripts/demo-private.sh stop
+make demo-start TOR=1               # the demo fork + wallet with Tor, without opening Pi
+make demo-stop
 ```
 
 ## Shielded setup
@@ -141,9 +141,12 @@ MetaMask Delegation Framework permissions. See
 | `WALLET_SIGNER_TOR_MODE` | `system` | `system`, `external`, or `docker` (legacy) |
 | `WALLET_SIGNER_TOR_SOCKS` | `127.0.0.1:9050` | SOCKS5 endpoint |
 | `WALLET_SIGNER_TOR_BREAKGLASS` | unset | developer-only direct RPC; refused in release |
+| `TOR_BOOTSTRAP_TIMEOUT` | `300` | seconds `tor.sh up` waits for a confirmed Tor exit |
+| `TOR_BRIDGES_FILE` | unset | bridge lines for networks that block Tor; `tor.sh` then runs its own tor on `127.0.0.1:9150` |
 | `WALLET_SIGNER_RELEASE` | unset | `1` refuses the break-glass |
-| `WALLET_SHIELDED_BACKEND` | real | `mock` (tests), `devnet` (`make demo`: simulated pool on local Anvil, real token moves, no ZK proofs) |
-| `WALLET_SIGNER_DEVNET_ESCROW_KEY`, `WALLET_SIGNER_DEVNET_CONTRACTS` | set by `make demo` | devnet backend: pool account key (Anvil #5) and `{usdc, weth, router}` |
+| `WALLET_SHIELDED_BACKEND` | real | `railgun` (both demos), `mock` (tests), `devnet` (legacy offline simulation: simulated pool on a plain local Anvil, no ZK proofs) |
+| `WALLET_SIGNER_SWAP_ROUTER` | unset | demo only: private-swap router; accepted only when every chain RPC is Anvil (`make demo` sets its LocalSwap router) |
+| `WALLET_SIGNER_DEVNET_ESCROW_KEY`, `WALLET_SIGNER_DEVNET_CONTRACTS` | unset | legacy devnet backend: pool account key and `{usdc, weth, router}` |
 | `WALLET_APPROVAL_MODE` | `auto` | `auto` (Pi bridge, then tty) or `tty` |
 | `WALLET_SIGNER_DEMO` | unset | `1` allows the demo passphrase file and test auto-unlock |
 
@@ -187,7 +190,7 @@ Implemented but **disabled by default** (switch on for real wallets):
   propose/approve boundary is logical, not procedural; split it into its own
   process before holding real funds.
 - The passphrase file is demo-only (`WALLET_SIGNER_DEMO=1`), test funds only,
-  and deleted by `demo-private.sh stop`.
+  kept in `.demo` and archived by `make demo-reset`.
 - Same OS user can read the encrypted files and passphrase file; run the MCP
   server as a separate user/container for a stronger boundary.
 - The Railgun SDK takes the encryption key as a JS hex string, which cannot be
@@ -195,7 +198,7 @@ Implemented but **disabled by default** (switch on for real wallets):
 - Tor covers the chain RPC. Proving-artifact downloads and POI node requests
   use the SDK's own HTTP clients and do not go through Tor.
 - Chain 31337 has no Railgun deployment: the real backend checks for code at
-  the Railgun proxy and refuses. Use the Sepolia fork, or `WALLET_SHIELDED_BACKEND=mock`.
+  the Railgun proxy and refuses. Both demos therefore fork Sepolia.
 - The Waku broadcaster path has not been run against the live Waku network
   yet; it is off by default for that reason.
 - Node 22 prints `ExperimentalWarning: SQLite is an experimental feature` at
@@ -212,7 +215,7 @@ RAILGUN_FORK_TEST=1 npx tsx --test wallet/test/shielded/railgun-fork.test.ts
 
 ## For the local Sepolia fork (recommended for testing):
 ```bash
-bash wallet/scripts/demo-private.sh start   # Tor + fork + dev POI + funded wallet + Pi
+make demo           # fork + dev POI + funded wallet + Pi (make demo-private: + Tor)
 ```
 
 ## For Live Sepolia (11155111):

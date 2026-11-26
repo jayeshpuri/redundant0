@@ -151,17 +151,25 @@ edited `~/.pi/wallet/policy.json` after a permission prompt.
 
 ### Local wallet devnet
 
-For a disposable local setup that uses **this repo's own wallet**:
+For a disposable local setup that uses **this repo's own wallet**. Both demos
+run the same thing: a local Anvil fork of Sepolia with Railgun's real contracts
+and real ZK proofs. The only difference is Tor.
 
 ```bash
 make help                      # every command: make targets, wallet CLI, Pi commands, what to ask
-make demo                      # our wallet (default): new seed, encrypted keystore, simulated private wallet
+make demo                      # our wallet (default) on the Sepolia fork, real Railgun ZK, no Tor
 make demo WALLET_PHRASE=FILE   # first run: use your own recovery phrase (0600 file) instead
 make demo WALLET=anvil         # Anvil test account #0 signs; shielded tools off
-make demo-private              # real Railgun signer on a Sepolia fork over live Tor; fails closed if Tor is down
-make demo-stop                 # stop Anvil and the x402 demo seller
+make demo-private              # the same demo with the signer behind Tor; fails closed if Tor is down
+make demo-start [TOR=1]        # set the demo up without opening Pi
+make demo-stop                 # stop the fork, fake POI node, x402 seller and Tor
 make demo-reset                # stop and archive .demo; the next make demo starts a fresh wallet
 ```
+
+The fork needs internet. It reads Sepolia from a public RPC by default; set
+`SEPOLIA_UPSTREAM_RPC` to an archive RPC (Alchemy, Infura) for a much faster
+start. A fork that has gone stale (about a day on the public RPC) is replaced
+automatically, which starts the shielded wallet's data over on the new fork.
 
 Inside Pi, `/help` shows the same guide. To bring an existing wallet, run
 `npm run wallet -- import` (recovery phrase) or `npm run wallet -- import-key`
@@ -178,16 +186,18 @@ first run and reused afterwards:
   `.demo/wallet/password`). The seed phrase is in
   `.demo/wallet/RECOVERY-PHRASE.txt` (demo only).
 - **Private (shielded) wallet:** the same seed, so it uses the same 0x address.
-  It runs on the **devnet backend**: Railgun isn't deployed on the local chain,
-  so the privacy pool is simulated by a local pool account (Anvil #5).
-  - Shielding really moves your tokens or ETH into that account.
-  - Unshielding really pays the recipient on-chain.
-  - Private transfers and private swaps update a private ledger; swaps go
-    through the devnet pool.
-  - There are no ZK proofs and no privacy. For real proofs use the Sepolia
-    fork (`wallet/scripts/demo-private.sh`).
-- **Funds:** the address gets 100 test ETH and 10,000 test USDC from Anvil
-  account #0 on every start, if low.
+  It runs on the **real Railgun engine** against Railgun's Sepolia contracts on
+  the fork: shields, private sends, unshields and private swaps are real
+  Railgun transactions with real ZK proofs, made on your machine.
+  - Proof of Innocence uses a fake local node (`wallet/scripts/dev-poi.ts`)
+    that approves everything; the signer refuses it unless the chain is Anvil.
+  - Sends are self-signed by your public 0x (the Waku broadcaster is off), so
+    they are linkable to it. Real privacy needs `WALLET_SIGNER_BROADCAST=waku`
+    and real POI on a real network.
+  - The first start syncs Railgun's Sepolia history and is slow; later starts
+    reuse it while the fork stays up.
+- **Funds:** the address gets 100 test ETH and 10,000 test USDC (Sepolia's own
+  USDC, minted on the fork) on every start, if low.
 
 Try, in Pi: "send 20 USDC to Alice", "shield 100 USDC", "privately send 10 USDC
 to Alice Private", "unshield 5 USDC to Bob", "privately swap 20 USDC to WETH",
@@ -198,9 +208,10 @@ You never need to run `npm install` by hand: `make demo` (and
 `devnet.py start` on its own) runs `npm ci` whenever `node_modules` is missing
 or older than `package.json`/`package-lock.json`.
 
-Besides MockUSDC, the devnet deploys a Uniswap-V2-style pool (USDC/WETH), an
-ERC-4626 vault, MetaMask's Delegation Framework (EIP-7702) and a local x402
-seller, all signed into the demo policy. Try "swap 50 USDC to ETH", "deposit
+Besides Sepolia's USDC and WETH, the demo deploys a Uniswap-V2-style pool
+(USDC/WETH, also used for private swaps), an ERC-4626 vault, MetaMask's
+Delegation Framework (EIP-7702) and a local x402 seller onto the fork, all
+signed into the demo policy. Try "swap 50 USDC to ETH", "deposit
 100 USDC into the vault" or "buy the weather from the x402 demo"; see
 [`wallet/docs/agent-wallet.md`](./wallet/docs/agent-wallet.md).
 
@@ -210,16 +221,16 @@ The advanced devnet commands are available directly:
 `make demo` requires the approval modal for every payment
 (`autoApproveBelowWei: "0"`), and demo sessions expire two hours after they are
 created. With `WALLET=anvil` it sets `WALLET_SIGNER_ENABLED=0`, so shielded
-tools are unavailable. In both modes no privacy claim is made: the default
-mode's private wallet is a labelled simulation. `make demo-private` runs the
-real shielded Railgun demo; it starts the system Tor client (`brew install tor`
-or `apt install tor`) on `127.0.0.1:9050` and refuses to launch when Tor cannot
-be confirmed, so there is no direct-RPC fallback.
+tools are unavailable. `make demo` talks to the fork directly (the signer's
+developer break-glass, refused in release builds). `make demo-private` starts
+the system Tor client (`brew install tor` or `apt install tor`) on
+`127.0.0.1:9050` (or its own on 9150 with `TOR_BRIDGES_FILE`) and refuses to
+launch when Tor cannot be confirmed; there is no direct-RPC fallback.
 
 `make demo` deploys from Anvil account #0, writes the demo wallet to
 `.demo/wallet` (`.demo/signer` for the private wallet), creates a demo contact
-book (Alice, Bob, Carol, Dave and Alice Private, all confirmed and scoped to
-the local Anvil chain), enables USDC in the signed
+book (Alice, Bob, Carol, Dave and Alice Private, whose 0zk is a real Railgun
+address from Anvil's public test phrase; all confirmed), enables USDC in the signed
 policy, writes `.demo/accounts.json` with the public Anvil private keys, probes
 `wallet_status` plus `wallet_token_catalog`, and then starts Pi with the
 generated `.demo/env.sh`. That env points the Pi host, `/policy`, the contact

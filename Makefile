@@ -1,11 +1,22 @@
 PYTHON ?= python3
 PI ?= pi
 NPM ?= npm
-TEST_MODEL ?= hy4-flash-free
+# Pi model for the demos and `make test`. Empty = Pi's own default (whatever
+# provider you are logged in to; set it in Pi with /model). To pin one, pass
+# TEST_MODEL=provider/model, e.g. make test TEST_MODEL=opencode/hy4-flash-free.
+# Use provider/model: a bare name is ambiguous when several providers serve it.
+TEST_MODEL ?=
+MODEL_FLAG = $(if $(strip $(TEST_MODEL)),--model $(TEST_MODEL))
 PI_FLAGS ?=
+# Both demos run the same local fork of Sepolia with the real Railgun engine
+# (real ZK proofs, fake local POI node) and the demo's swap pool, vault, x402
+# seller and 7702 contracts on the fork. The only difference: demo-private
+# routes the signer through Tor and fails closed without it.
+# Needs internet (the fork reads Sepolia); SEPOLIA_UPSTREAM_RPC=<archive RPC>
+# makes it much faster than the default public RPC.
 # WALLET=ours (default): this repo's wallet (new seed, encrypted HD keystore,
-# shielded wallet on a simulated local pool, no ZK proofs and no privacy
-# claim). WALLET=anvil: Anvil test key #0 with the shielded tools off.
+# shielded Railgun wallet from the same seed). WALLET=anvil: Anvil test key #0
+# with the shielded tools off.
 WALLET ?= ours
 # WALLET_PHRASE=<0600 file>: on the first `make demo`, use this recovery phrase
 # for the demo wallet instead of generating one (test funds only).
@@ -24,11 +35,12 @@ setup: deps
 help:
 	@echo "make targets:"
 	@echo "  make setup                    install dependencies"
-	@echo "  make demo                     local chain + your own new wallet + Pi"
+	@echo "  make demo                     Sepolia fork + real Railgun ZK + your own new wallet + Pi (no Tor)"
 	@echo "  make demo WALLET_PHRASE=FILE  same, but import your recovery phrase (0600 file) on the first run"
 	@echo "  make demo WALLET=anvil        Anvil test key #0, shielded tools off"
-	@echo "  make demo-private             real Railgun signer over Tor"
-	@echo "  make demo-stop                stop the demo chain"
+	@echo "  make demo-private             the same demo with Tor (fails closed without Tor)"
+	@echo "  make demo-start [TOR=1]       set the demo up without opening Pi"
+	@echo "  make demo-stop                stop the fork, POI node, x402 seller and Tor"
 	@echo "  make demo-reset               stop and archive .demo (fresh wallet next time)"
 	@echo "  make help                     this list"
 	@echo ""
@@ -43,40 +55,41 @@ $(STAMP): package.json $(wildcard package-lock.json)
 	@if [ -f package-lock.json ]; then $(NPM) ci; else $(NPM) install; fi
 	@touch $(STAMP)
 
-demo-start: deps
-	DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" $(PYTHON) wallet/scripts/devnet/devnet.py start
-
-# Public demo: Anvil + contracts + our wallet (funded with test ETH/USDC) +
-# signed policy + contacts + project MCP config, then start Pi.
-demo: deps
-	DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" $(PYTHON) wallet/scripts/devnet/devnet.py start
+# with-node22.sh: Node 22.13+ (via nvm if needed) and Foundry on PATH, for the
+# setup and for Pi, so the wallet MCP server Pi spawns gets the right node too.
+WITH_NODE = bash "$(CURDIR)/wallet/scripts/with-node22.sh"
+DEMO_SETUP = DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" $(WITH_NODE) $(PYTHON) wallet/scripts/devnet/devnet.py start
+# Opens Pi on the demo env written by devnet.py.
+define START_PI
 	@set -a; . "$(CURDIR)/.demo/env.sh"; set +a; \
-		command -v $(PI) >/dev/null 2>&1 || { \
-			echo "error: '$(PI)' was not found on PATH."; \
-			echo "The devnet is set up; run: source $(CURDIR)/.demo/env.sh && $(PI) -e $(CURDIR)/index.ts"; \
-			exit 1; \
-		}; \
-		$(PI) $(PI_FLAGS) -e "$(CURDIR)/index.ts"
+		$(WITH_NODE) sh -c 'command -v "$$0" >/dev/null 2>&1 || { \
+			echo "error: $$0 was not found on PATH."; \
+			echo "The demo is set up; run: source $(CURDIR)/.demo/env.sh && $$0 -e $(CURDIR)/index.ts"; \
+			exit 1; }; exec "$$0" "$$@"' $(PI) $(PI_FLAGS) $(1) -e "$(CURDIR)/index.ts"
+endef
 
-# Private demo: shielded Railgun signer over a live Tor SOCKS proxy. Fails
-# closed when Tor is not reachable; there is no direct-RPC fallback. Mirrors
-# `make test` for PI/PI_FLAGS/TEST_MODEL and runs the same Pi model.
-demo-private:
-	PI="$(PI)" PI_FLAGS="$(PI_FLAGS)" TEST_MODEL="$(TEST_MODEL)" \
-		bash "$(CURDIR)/wallet/scripts/demo-private.sh" start
+TOR ?= 0
+demo-start: deps
+	DEMO_TOR=$(TOR) $(DEMO_SETUP)
+
+# Sepolia fork + real Railgun ZK + our wallet (funded with test ETH/USDC) +
+# signed policy + contacts + project MCP config, then start Pi. No Tor.
+demo: deps
+	DEMO_TOR=0 $(DEMO_SETUP)
+	$(call START_PI,)
+
+# The same demo with the signer behind Tor. Fails closed when Tor is not
+# reachable. Uses Pi's default model unless TEST_MODEL=provider/model is given.
+demo-private: deps
+	DEMO_TOR=1 $(DEMO_SETUP)
+	$(call START_PI,$(MODEL_FLAG))
 
 test: deps
-	DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" $(PYTHON) wallet/scripts/devnet/devnet.py start
-	@set -a; . "$(CURDIR)/.demo/env.sh"; set +a; \
-		command -v $(PI) >/dev/null 2>&1 || { \
-			echo "error: '$(PI)' was not found on PATH."; \
-			echo "The devnet is set up; run: source $(CURDIR)/.demo/env.sh && $(PI) -e $(CURDIR)/index.ts"; \
-			exit 1; \
-		}; \
-		$(PI) $(PI_FLAGS) --model $(TEST_MODEL) -e "$(CURDIR)/index.ts"
+	DEMO_TOR=$(TOR) $(DEMO_SETUP)
+	$(call START_PI,$(MODEL_FLAG))
 
 
-# Stop the Anvil process started by `make demo` or `make demo-private`.
+# Stop the fork, POI node, x402 seller and Tor started by `make demo` or `make demo-private`.
 demo-stop:
 	$(PYTHON) wallet/scripts/devnet/devnet.py stop
 

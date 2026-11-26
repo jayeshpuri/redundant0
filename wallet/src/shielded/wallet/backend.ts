@@ -105,7 +105,11 @@ export interface WalletBackend {
   start(): Promise<void>;
   /** Generates a new mnemonic ON THIS DEVICE. The mnemonic is returned once, to be shown in the signer window only. */
   createWallet(encKeyHex: string): Promise<WalletInfo & { mnemonic: string }>;
-  importWallet(encKeyHex: string, mnemonic: string): Promise<WalletInfo>;
+  /**
+   * creationBlock: the wallet cannot have notes before this block, so scanning
+   * may start there. Pass it only for a phrase generated after that block.
+   */
+  importWallet(encKeyHex: string, mnemonic: string, creationBlock?: number): Promise<WalletInfo>;
   loadWallet(encKeyHex: string, walletId: string): Promise<WalletInfo>;
   balances(walletId: string, encKeyHex: string): Promise<Balance[]>;
   exportMnemonic(walletId: string, encKeyHex: string): Promise<string>;

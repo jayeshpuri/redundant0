@@ -34,7 +34,38 @@ from .common import (
 )
 
 
-def default_policy(token_address: str) -> dict:
+ETH_PRICE_USD = "2000"
+
+
+def agent_section(contracts: dict | None, x402: dict | None, delegation: dict | None = None) -> dict:
+    """Agent-wallet controls: guard mode, signed venues, prices, outflow limit."""
+    section = {
+        "mode": "guard",
+        "allowlists": {
+            "addresses": [],
+            # The x402 demo seller's payee may receive USDC.
+            "tokenRecipients": [x402["pay_to"]] if x402 else [],
+        },
+        "outflow": {"windowHours": 24, "limitUsd": "1000"},
+        "prices": {"ETH": ETH_PRICE_USD, "WETH": ETH_PRICE_USD, TOKEN_SYMBOL: "1"},
+    }
+    if contracts:
+        section["venues"] = [
+            {"chainId": chain_id(), "kind": "uniswap_v2", "name": "LocalSwap", "address": contracts["router"]},
+            {"chainId": chain_id(), "kind": "erc4626", "name": "MockVault USDC", "address": contracts["vault"]},
+        ]
+    if delegation:
+        section["delegation"] = {
+            "chainId": chain_id(),
+            "delegationManager": delegation["delegationManager"],
+            "statelessDeleGator": delegation["statelessDeleGator"],
+            "enforcers": delegation["enforcers"],
+        }
+    return section
+
+
+def default_policy(token_address: str, contracts: dict | None = None, x402: dict | None = None, delegation: dict | None = None) -> dict:
+    weth = (contracts or {}).get("weth")
     # Short, explicit demo session windows. Round the start down to the hour so
     # repeated `make demo` runs within the same hour keep the signed policy
     # stable, and expire two hours later instead of the year 2100.
@@ -55,7 +86,21 @@ def default_policy(token_address: str) -> dict:
                 "maxPerTx": "100000000",
                 "maxDaily": "1000000000",
             }
-        ],
+        ]
+        + (
+            [
+                {
+                    "chainId": chain_id(),
+                    "address": weth,
+                    "symbol": "WETH",
+                    "decimals": 18,
+                    "maxPerTx": str(parse_ether("1")),
+                    "maxDaily": str(parse_ether("5")),
+                }
+            ]
+            if weth
+            else []
+        ),
         # Require the approval modal for every payment in the default demo.
         "autoApproveBelowWei": "0",
         "contacts": {"allowUnverified": False},
@@ -87,12 +132,13 @@ def default_policy(token_address: str) -> dict:
             "maskAddressesInToolOutput": False,
             "fetchAvatars": False,
         },
+        "agent": agent_section(contracts, x402, delegation),
     }
 
 
-def ensure_policy(p: dict[str, Path], token_address: str) -> tuple[dict, str]:
+def ensure_policy(p: dict[str, Path], token_address: str, contracts: dict | None = None, x402: dict | None = None, delegation: dict | None = None) -> tuple[dict, str]:
     key_hex = read_policy_key(p["policy_key"])
-    policy = default_policy(token_address)
+    policy = default_policy(token_address, contracts, x402, delegation)
     if p["policy"].exists():
         try:
             wrapper = json.loads(p["policy"].read_text(encoding="utf-8"))
@@ -130,9 +176,39 @@ def ensure_networks(p: dict[str, Path]) -> None:
     atomic_write(p["networks"], f"{json.dumps(networks, indent=2)}\n", 0o600)
 
 
+BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+
+def simulated_railgun_address(seed: str) -> str:
+    """Same algorithm as simulatedRailgunAddress() in wallet/src/shielded/wallet/devnet.ts."""
+    import hashlib
+
+    out = "0zk1"
+    block = hashlib.sha256(f"devnet-0zk:{seed}".encode()).digest()
+    while len(out) < 124:
+        for byte in block:
+            if len(out) >= 124:
+                break
+            out += BECH32[byte & 31]
+        block = hashlib.sha256(block).digest()
+    return out
+
+
 def ensure_contacts(p: dict[str, Path]) -> None:
     stamp = "2026-11-19T00:00:00.000Z"
     defaults = [
+        {
+            "id": "alice-private",
+            "name": "Alice Private",
+            "address": simulated_railgun_address("alice-private-demo"),
+            "chain": "eip155:*",
+            "aliases": ["alice private", "alice 0zk"],
+            "notes": "Simulated 0zk address for private transfers on the devnet",
+            "verification": "user_confirmed",
+            "verifiedAt": stamp,
+            "createdAt": stamp,
+            "updatedAt": stamp,
+        },
         {
             "id": "alice",
             "name": "Alice",
@@ -216,7 +292,7 @@ def ensure_accounts(p: dict[str, Path]) -> None:
     atomic_write(p["accounts"], f"{json.dumps(accounts, indent=2)}\n", 0o600)
 
 
-def ensure_env_file(p: dict[str, Path]) -> None:
+def ensure_env_file(p: dict[str, Path], x402_url: str | None = None) -> None:
     values = {
         "WALLET_DIR": str(p["wallet"]),
         "WALLET_POLICY_FILE": str(p["policy"]),
@@ -234,6 +310,13 @@ def ensure_env_file(p: dict[str, Path]) -> None:
         "EGRESS_ENABLED": "1",
         "EGRESS_LOG_FILE": str(p["base"] / "egress.jsonl"),
     }
+    if x402_url:
+        values["WALLET_X402_DEMO_URL"] = x402_url
+    from .ourwallet import wallet_env
+
+    extra = wallet_env(p)
+    values["WALLET_SIGNER_ENABLED"] = "1" if extra else "0"
+    values.update(extra)
     lines = ["# Generated by wallet/scripts/devnet/devnet.py", "set -a"]
     lines.extend(f"export {key}={shlex.quote(value)}" for key, value in values.items())
     lines.append("set +a")

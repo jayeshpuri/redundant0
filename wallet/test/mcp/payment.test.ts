@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, before, test } from "node:test";
 import { JsonRpcProvider, getAddress, parseEther } from "ethers";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -12,6 +12,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy } from "../../src/mcp/policy.ts";
+import { startFakeBridge, type FakeBridge } from "./helpers/devchain.ts";
 
 const CHAIN_ID = 11155111;
 const OWNER_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -78,11 +79,23 @@ async function stopAnvil(child: ChildProcess): Promise<void> {
   await new Promise<void>((resolve) => child.once("exit", () => resolve()));
 }
 
+// Never fall through to the default ~/.pi bridge: that is a live Pi session's popup.
+// This fake bridge denies every approval.
+const bridgeDir = mkdtempSync(join(tmpdir(), "wallet-bridge-"));
+let denyBridge: FakeBridge;
+before(async () => {
+  denyBridge = await startFakeBridge(bridgeDir);
+});
+after(async () => {
+  await denyBridge?.close();
+  rmSync(bridgeDir, { recursive: true, force: true });
+});
+
 async function connect(env: Record<string, string>): Promise<Client> {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [new URL("../../src/mcp/server.ts", import.meta.url).pathname],
-    env,
+    env: { WALLET_APPROVAL_BRIDGE: denyBridge.file, ...env },
     stderr: "pipe",
   });
   const client = new Client({ name: "wallet-anvil-test", version: "0.1.0" });

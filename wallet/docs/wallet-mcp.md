@@ -2,9 +2,11 @@
 
 A standalone **normal EVM wallet** exposed as an MCP stdio server.
 
-It is the only signing path in this repository. It does not use Railgun or the
-`signer/` directory. The model talks to it through MCP tools; the private key
-and the signed policy live only in this process.
+It is the public signing path. The shielded Railgun signer lives in
+`wallet/src/shielded/` and adds its own tools to the same MCP server when
+`WALLET_SIGNER_ENABLED=1` (see `wallet/README.md`). The model talks to both
+through MCP tools; the private key and the signed policy live only in this
+process.
 
 ## Threat model
 
@@ -448,7 +450,8 @@ the browser window.
   use a saved contact instead.
 - If the window, RPC, policy, or ledger is unavailable, the payment fails
   closed.
-- Normal EVM transfers are public on-chain. Railgun is out of scope.
+- Normal EVM transfers are public on-chain. Use the shielded tools
+  (`shield`, `private_transfer`, `unshield`) for Railgun privacy.
 
 ## Attack corpus
 

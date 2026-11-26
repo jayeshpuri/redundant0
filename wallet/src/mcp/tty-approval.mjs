@@ -5,8 +5,10 @@ function clean(value, max = 200) {
 }
 
 function valid(value) {
+  const agent = value?.kind === "agent_action";
   return value && typeof value === "object" &&
-    /^\d+(?:\.\d{1,18})?$/.test(value.amount) && Number(value.amount) > 0 &&
+    /^\d+(?:\.\d{1,18})?$/.test(value.amount) && (agent || Number(value.amount) > 0) &&
+    (!agent || (typeof value.actionTitle === "string" && Array.isArray(value.actionLines))) &&
     typeof value.tokenSymbol === "string" &&
     typeof value.address === "string" &&
     typeof value.chain === "string" &&
@@ -59,6 +61,10 @@ if (request) {
   if (fd !== undefined) {
     const write = (text) => writeSync(fd, text);
     write("\n=== Pi wallet approval (terminal) ===\n");
+    if (request.kind === "agent_action") {
+      write(`${clean(request.actionTitle, 80)}\n`);
+      for (const line of request.actionLines.slice(0, 30)) write(`  ${clean(line, 300)}\n`);
+    }
     write(`Amount:  ${clean(request.amount, 40)} ${clean(request.tokenSymbol, 16)}\n`);
     if (request.tokenAddress) write(`Contract: ${clean(request.tokenAddress, 44)}\n`);
     write(`To:      ${clean(request.contactName, 80)}${request.recipientSource ? ` (${clean(request.recipientSource, 40)})` : ""} <${clean(request.address, 44)}>\n`);

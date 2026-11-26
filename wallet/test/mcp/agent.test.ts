@@ -1,0 +1,259 @@
+/**
+ * Agent-wallet tools end to end: real Anvil, real MCP server, fake Pi
+ * approval bridge. Covers success, denial, malformed input and lifecycle for
+ * signatures, raw transactions, guard/beast policy, outflow, accounts and
+ * the request queue.
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { Interface, JsonRpcProvider, MaxUint256, Wallet, parseEther, verifyMessage, verifyTypedData } from "ethers";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+
+import { loadConfig } from "../../src/mcp/config.ts";
+import { initPolicy, savePolicy } from "../../src/mcp/policy.ts";
+import {
+  ANVIL_ADDR_0,
+  ANVIL_ADDR_1,
+  ANVIL_ADDR_2,
+  ANVIL_KEY_0,
+  call,
+  connect,
+  startAnvil,
+  startFakeBridge,
+  stopAnvil,
+  type FakeBridge,
+} from "./helpers/devchain.ts";
+
+const BOB = ANVIL_ADDR_1; // allowlisted
+const CAROL = ANVIL_ADDR_2; // not allowlisted
+const temp = mkdtempSync(join(tmpdir(), "agent-wallet-"));
+let anvil: Awaited<ReturnType<typeof startAnvil>>;
+let bridge: FakeBridge;
+let client: Client;
+let env: Record<string, string | undefined>;
+let provider: JsonRpcProvider;
+
+before(async () => {
+  anvil = await startAnvil(31337);
+  provider = new JsonRpcProvider(anvil.url, 31337);
+  bridge = await startFakeBridge(temp);
+  const walletDir = join(temp, "wallet");
+  env = {
+    ...process.env,
+    WALLET_DIR: walletDir,
+    WALLET_KEY_FILE: join(walletDir, "key"),
+    WALLET_NETWORKS_FILE: join(walletDir, "networks.json"),
+    WALLET_POLICY_FILE: join(walletDir, "policy.json"),
+    WALLET_POLICY_KEY_FILE: join(walletDir, "policy.key"),
+    WALLET_LEDGER_FILE: join(walletDir, "ledger.jsonl"),
+    WALLET_AUDIT_FILE: join(walletDir, "audit.jsonl"),
+    CONTACTBOOK_FILE: join(temp, "contacts.json"),
+    WALLET_APPROVAL_BRIDGE: bridge.file,
+    WALLET_APPROVAL_MODE: "auto",
+    WALLET_APPROVAL_TIMEOUT_MS: "10000",
+    WALLET_NOTIFICATIONS: "0",
+    WALLET_SIGNER_ENABLED: "0",
+    EVM_RPC_URL: anvil.url,
+    EVM_CHAIN_ID: "31337",
+    WALLET_KEYSTORE_SCRYPT_N: "1024",
+  };
+  const config = loadConfig(env as NodeJS.ProcessEnv);
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(walletDir, { recursive: true, mode: 0o700 });
+  writeFileSync(config.keyFile, `${ANVIL_KEY_0}\n`, { mode: 0o600 });
+  writeFileSync(config.networksFile, JSON.stringify({ networks: [{ name: "Local Anvil", chainId: 31337, rpcUrl: anvil.url, nativeSymbol: "ETH" }] }));
+  writeFileSync(env.CONTACTBOOK_FILE!, "[]");
+  const base = initPolicy(config, { force: true }).policy;
+  savePolicy(config, {
+    ...base,
+    disclosure: { ...base.disclosure, showHistoryToModel: true },
+    agent: {
+      mode: "guard",
+      allowlists: { addresses: [BOB], tokenRecipients: [] },
+      outflow: { windowHours: 24, limitUsd: "100" },
+      prices: { ETH: "2000" },
+    },
+  });
+  client = await connect(env);
+});
+
+after(async () => {
+  await client?.close().catch(() => undefined);
+  await bridge?.close();
+  if (anvil) await stopAnvil(anvil.child);
+  rmSync(temp, { recursive: true, force: true });
+});
+
+test("doctor reports a healthy wallet", async () => {
+  const result = await call(client, "wallet_doctor");
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+test("sign message: approve returns a valid signature, deny returns none", async () => {
+  bridge.decisions.push(true);
+  const signed = await call(client, "wallet_sign_message", { message: "hello agent", intent: "login to example.app" });
+  assert.equal(signed.state, "signed");
+  assert.equal(verifyMessage("hello agent", String(signed.signature)), ANVIL_ADDR_0);
+  const shown = bridge.seen.at(-1)!;
+  assert.equal(shown.kind, "agent_action");
+  assert.ok((shown.actionLines as string[]).some((line) => line.includes("hello agent")));
+
+  bridge.decisions.push(false);
+  const denied = await call(client, "wallet_sign_message", { message: "second" });
+  assert.equal(denied.state, "declined");
+  assert.equal(denied.signature, undefined);
+});
+
+test("sign typed data: wrong chain is refused without a window; a permit is flagged then signed", async () => {
+  const domain = { name: "Mock", version: "1", chainId: 1, verifyingContract: "0x" + "11".repeat(20) };
+  const types = { Permit: [
+    { name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" },
+    { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" },
+  ] };
+  const message = { owner: ANVIL_ADDR_0, spender: CAROL, value: MaxUint256.toString(), nonce: "0", deadline: "9999999999" };
+  const before = bridge.seen.length;
+  const wrong = await call(client, "wallet_sign_typed_data", { typedData: JSON.stringify({ domain, types, primaryType: "Permit", message }) });
+  assert.equal(wrong.state, "denied");
+  assert.ok((wrong.reasons as string[]).some((r) => r.includes("typed_data_chain_mismatch")));
+  assert.equal(bridge.seen.length, before);
+
+  const local = { ...domain, chainId: 31337 };
+  bridge.decisions.push(true);
+  const ok = await call(client, "wallet_sign_typed_data", { typedData: JSON.stringify({ domain: local, types, primaryType: "Permit", message }) });
+  assert.equal(ok.state, "signed", JSON.stringify(ok));
+  assert.ok((ok.warnings as string[]).includes("unlimited_permit"));
+  assert.ok((ok.warnings as string[]).some((w) => w.startsWith("permit_spender_not_allowlisted")));
+  assert.equal(verifyTypedData(local, types, message, String(ok.signature)), ANVIL_ADDR_0);
+});
+
+test("testnet lock: typed data without a chainId and switching to mainnet are refused", async () => {
+  const before = bridge.seen.length;
+  const noChain = await call(client, "wallet_sign_typed_data", { typedData: JSON.stringify({ domain: { name: "X" }, types: { Mail: [{ name: "a", type: "string" }] }, primaryType: "Mail", message: { a: "hi" } }) });
+  assert.equal(noChain.state, "denied");
+  assert.match(String(noChain.error), /chainId/);
+  const mainnet = await call(client, "wallet_switch_network", { chainId: 1 });
+  assert.deepEqual(mainnet.reasons, ["testnet_only"]);
+  assert.equal(bridge.seen.length, before);
+});
+
+test("malformed: bad typed data JSON and non-hex calldata are refused", async () => {
+  const bad = await call(client, "wallet_sign_typed_data", { typedData: "{not json" });
+  assert.equal(bad.state, "denied");
+  const hex = await call(client, "wallet_send_transaction", { to: BOB, data: "0xzz", value: "0" });
+  assert.equal(hex.state, "denied");
+});
+
+test("send transaction to an allowlisted address: simulated, approved, confirmed, outflow recorded", async () => {
+  const startBalance = await provider.getBalance(BOB);
+  bridge.decisions.push(true);
+  const sent = await call(client, "wallet_send_transaction", { to: BOB, value: "0.01", intent: "pay Bob back" });
+  assert.equal(sent.state, "confirmed", JSON.stringify(sent));
+  assert.equal((sent.txHashes as string[]).length, 1);
+  assert.equal((await provider.getBalance(BOB)) - startBalance, parseEther("0.01"));
+  const shown = bridge.seen.at(-1)!;
+  assert.ok((shown.actionLines as string[]).some((line) => line.includes("Outflow: $20.00")));
+
+  const mode = await call(client, "wallet_trading_mode");
+  assert.equal(mode.mode, "guard");
+  assert.equal((mode.outflow as { usedUsd: number }).usedUsd, 20);
+
+  const status = await call(client, "wallet_request_status", { pollingId: sent.pollingId });
+  assert.equal(status.state, "confirmed");
+  const tx = await call(client, "wallet_tx", { hash: (sent.txHashes as string[])[0] });
+  assert.equal(tx.status, "confirmed");
+});
+
+test("guard: a non-allowlisted address and an over-limit outflow are refused before any window", async () => {
+  const before = bridge.seen.length;
+  const carol = await call(client, "wallet_send_transaction", { to: CAROL, value: "0.001" });
+  assert.equal(carol.state, "denied");
+  assert.ok((carol.reasons as string[]).some((r) => r.startsWith("address_not_allowlisted")));
+
+  const big = await call(client, "wallet_send_transaction", { to: BOB, value: "0.05" }); // $100 + $20 used > $100
+  assert.equal(big.state, "denied");
+  assert.ok((big.reasons as string[]).some((r) => r.startsWith("outflow_limit")));
+  assert.equal(bridge.seen.length, before);
+});
+
+test("threat: calldata to an address without code is refused as malicious", async () => {
+  const data = new Interface(["function approve(address,uint256)"]).encodeFunctionData("approve", [CAROL, MaxUint256]);
+  const result = await call(client, "wallet_send_transaction", { to: BOB, data, value: "0" });
+  assert.equal(result.state, "denied");
+  assert.ok((result.reasons as string[]).some((r) => r.includes("calldata_to_address_without_code")));
+});
+
+test("decode flags unlimited approvals", async () => {
+  const data = new Interface(["function approve(address,uint256)"]).encodeFunctionData("approve", [CAROL, MaxUint256]);
+  const decoded = await call(client, "wallet_decode", { payload: data });
+  assert.equal(decoded.name, "ERC20.approve");
+  assert.deepEqual(decoded.risks, ["token_approval", "unlimited_approval"]);
+});
+
+test("beast mode needs approval; then out-of-allowlist sends become warnings; guard applies immediately", async () => {
+  bridge.decisions.push(false);
+  const refused = await call(client, "wallet_set_trading_mode", { mode: "beast" });
+  assert.equal(refused.state, "declined");
+
+  bridge.decisions.push(true);
+  const beast = await call(client, "wallet_set_trading_mode", { mode: "beast" });
+  assert.equal(beast.state, "applied", JSON.stringify(beast));
+  assert.equal((await call(client, "wallet_trading_mode")).mode, "beast");
+
+  bridge.decisions.push(true);
+  const carol = await call(client, "wallet_send_transaction", { to: CAROL, value: "0.001" });
+  assert.equal(carol.state, "confirmed", JSON.stringify(carol));
+  assert.ok((carol.warnings as string[]).some((w) => w.startsWith("beast_mode:address_not_allowlisted")));
+
+  const windows = bridge.seen.length;
+  const guard = await call(client, "wallet_set_trading_mode", { mode: "guard" });
+  assert.equal(guard.state, "applied");
+  assert.equal(bridge.seen.length, windows); // no window for the safer mode
+});
+
+test("request queue lists persisted agent requests", async () => {
+  const listed = await call(client, "wallet_requests", { limit: 50 });
+  const kinds = (listed.requests as Array<{ kind: string }>).map((r) => r.kind);
+  assert.ok(kinds.includes("sign_message"));
+  assert.ok(kinds.includes("send_transaction"));
+  assert.ok(kinds.includes("mode_change"));
+  const missing = await call(client, "wallet_request_status", { pollingId: "f".repeat(24) });
+  assert.equal(missing.__isError, true);
+});
+
+test("history shows this wallet's requests with tx hashes", async () => {
+  const history = await call(client, "wallet_tx_history", { blocks: 100 });
+  assert.ok((history.requests as unknown[]).length >= 2);
+});
+
+test("accounts: create needs WALLET_PASSWORD_FILE; with it, create + select switch the signer", async () => {
+  bridge.decisions.push(true);
+  const noPassword = await call(client, "wallet_account_create", { label: "trading" });
+  assert.equal(noPassword.state, "failed");
+  assert.match(String(noPassword.error), /WALLET_PASSWORD_FILE/);
+
+  const passwordFile = join(temp, "keystore-password");
+  writeFileSync(passwordFile, "correct horse battery staple", { mode: 0o600 });
+  const second = await connect({ ...env, WALLET_PASSWORD_FILE: passwordFile, WALLET_REQUESTS_FILE: join(temp, "requests-2.jsonl") });
+  try {
+    bridge.decisions.push(true);
+    const created = await call(second, "wallet_account_create", { label: "trading" });
+    assert.equal(created.state, "applied", JSON.stringify(created));
+    const address = (created.result as { address: string }).address;
+    assert.notEqual(address, ANVIL_ADDR_0);
+    const list = await call(second, "wallet_accounts");
+    assert.equal((list.accounts as unknown[]).length, 2);
+
+    bridge.decisions.push(true);
+    const selected = await call(second, "wallet_account_select", { address });
+    assert.equal(selected.state, "applied", JSON.stringify(selected));
+    assert.equal((await call(second, "wallet_address")).address, address);
+
+    const unknown = await call(second, "wallet_account_select", { address: Wallet.createRandom().address });
+    assert.equal(unknown.state, "denied");
+  } finally {
+    await second.close();
+  }
+});

@@ -1,15 +1,27 @@
 import { randomBytes } from "node:crypto";
 import type { SignerConfig } from "./config.ts";
-import { approvalHash, isAddress, type DraftInput, type ResolvedDraft } from "./intent.ts";
+import { approvalHash, isAddress, recipientKindError, type DraftInput, type ResolvedDraft } from "./intent.ts";
 import type { Keystore } from "./keystore.ts";
 import { DEFAULT_POLICY, type Policy, type PolicyEngine } from "./policy.ts";
 import type { Store } from "./store.ts";
-import { findToken, formatAmount, parseAmount } from "./tokens.ts";
+import { assertTestnetChain } from "../testnet.ts";
+import { findToken, formatAmount, parseAmount, policySymbolFor, swapRouterFor } from "./tokens.ts";
 import type { Balance, WalletBackend, WalletInfo } from "./wallet/backend.ts";
 
+/**
+ * Lifecycle: pending_approval -> generating_proof -> sending -> submitted ->
+ * confirmed. `submitted` means broadcast but no receipt yet (it stays there if
+ * the receipt wait times out). A reverted receipt ends in `failed`.
+ * `sent` only appears in records written by older versions.
+ */
 export type DraftStatus =
-  | "pending_approval" | "approved" | "sending" | "sent"
+  | "pending_approval" | "approved" | "generating_proof" | "sending" | "submitted" | "confirmed" | "sent"
   | "denied" | "declined" | "expired" | "failed" | "needs_clarification";
+
+/** Broadcast happened (the payment may still be awaiting its receipt). */
+export function isBroadcast(status: DraftStatus | string): boolean {
+  return status === "submitted" || status === "confirmed" || status === "sent";
+}
 
 /** What the MCP server (and so the model) gets back. Never keys, never the approval token. */
 export interface DraftReply {
@@ -19,9 +31,22 @@ export interface DraftReply {
   rules?: string[];
   options?: string[];   // for needs_clarification
   txHash?: string;
+  /** 0..1 while the ZK proof is generated. */
+  proofProgress?: number;
+  via?: "broadcaster" | "public_wallet";
+  blockNumber?: number;
 }
 
-interface DraftRecord { draft: ResolvedDraft; hash: string; status: DraftStatus; rules: string[]; txHash?: string }
+interface DraftRecord {
+  draft: ResolvedDraft;
+  hash: string;
+  status: DraftStatus;
+  rules: string[];
+  txHash?: string;
+  proofProgress?: number;
+  via?: "broadcaster" | "public_wallet";
+  blockNumber?: number;
+}
 
 export class Signer {
   private wallet: WalletInfo | null = null;
@@ -42,6 +67,7 @@ export class Signer {
     policy: PolicyEngine,
     backend: WalletBackend,
   ) {
+    assertTestnetChain(cfg.chainId, "shielded signer");
     this.cfg = cfg;
     this.store = store;
     this.keys = keys;
@@ -73,6 +99,12 @@ export class Signer {
   async unlock(passphrase: string) {
     this.keys.unlock(passphrase);
     this.wallet = await this.backend.loadWallet(this.keys.encryptionKeyHex(), this.store.getMeta("walletId")!);
+    this.store.setMeta("publicAddress", this.wallet.publicAddress);
+  }
+
+  /** Public 0x of the shielded wallet (not secret); readable while locked. */
+  publicAddress(): string | undefined {
+    return this.store.getMeta("publicAddress");
   }
 
   lock() { this.keys.lock(); }
@@ -96,6 +128,7 @@ export class Signer {
 
   private afterWallet(info: WalletInfo) {
     this.store.setMeta("walletId", info.walletId);
+    this.store.setMeta("publicAddress", info.publicAddress);
     this.wallet = info;
     if (!this.store.getPolicyRow()) this.policy.save(DEFAULT_POLICY);
   }
@@ -119,13 +152,33 @@ export class Signer {
     try { amountBase = parseAmount(input.amount, token.decimals); }
     catch (e) { return this.reject(id, input, ["bad_amount"], (e as Error).message); }
 
+    // private_swap always reshields to this wallet; shield defaults to it.
     const recipientRef =
-      input.action === "shield" && (!input.recipient.trim() || input.recipient.trim().toLowerCase() === "self")
+      input.action === "private_swap" ||
+      (input.action === "shield" && (!input.recipient.trim() || input.recipient.trim().toLowerCase() === "self"))
         ? this.wallet!.railgunAddress
         : input.recipient;
+    let swapTerms: ResolvedDraft["swap"];
+    if (input.action === "private_swap") {
+      if (token.native) return this.reject(id, input, ["unsupported_token"], "Swap from WETH: inside Railgun, ETH is held as WETH.");
+      const out = findToken(this.cfg.chainId, input.tokenOut ?? "");
+      if (!out || out.native) return this.reject(id, input, ["unknown_token"], `Token to receive "${input.tokenOut ?? ""}" is not in the pinned token list (use WETH, not ETH).`);
+      if (out.address.toLowerCase() === token.address.toLowerCase()) return this.reject(id, input, ["bad_swap"], "Input and output token are the same.");
+      const router = swapRouterFor(this.cfg.chainId);
+      if (!router) return this.reject(id, input, ["no_swap_router"], `No swap router is pinned for chain ${this.cfg.chainId}.`);
+      const slippageBps = Math.round(input.slippageBps ?? 50);
+      if (!(slippageBps >= 0 && slippageBps <= 500)) return this.reject(id, input, ["bad_slippage"], "Slippage must be between 0 and 5% (0-500 bps).");
+      swapTerms = {
+        router: router.address, routerName: router.name,
+        tokenOutAddress: out.address, tokenOutSymbol: out.symbol, tokenOutDecimals: out.decimals,
+        path: [], expectedOutBase: "0", minOutBase: "0", slippageBps,
+      };
+    }
     const r = await this.resolveRecipient(recipientRef);
     if ("clarify" in r) return { status: "needs_clarification", message: r.clarify, options: r.options };
     if ("error" in r) return this.reject(id, input, ["bad_recipient"], r.error);
+    const kindError = recipientKindError(input.action, r.address, cleanDisplay(input.recipientLabel, 80) ?? r.label);
+    if (kindError) return this.reject(id, input, ["wrong_recipient_kind"], kindError);
 
     const now = Date.now();
     const selfShield =
@@ -139,10 +192,13 @@ export class Signer {
     const draft: ResolvedDraft = {
       id, action: input.action, chainId: this.cfg.chainId,
       tokenSymbol: token.symbol, tokenAddress: token.address, decimals: token.decimals,
+      ...(token.native ? { native: true } : {}),
+      policySymbol: policySymbolFor(token),
       amountBase: amountBase.toString(),
       recipientAddress: r.address, recipientLabel: displayLabel ?? r.label,
       recipientDisplaySource: displaySource, recipientSource: r.source,
       maxFeeBase: "0", maxFeeWei: "0", gasLimit: "0", maxFeePerGas: "0", maxPriorityFeePerGas: "0",
+      ...(swapTerms ? { swap: swapTerms } : {}),
       createdAt: now, expiresAt: now + this.cfg.approvalTimeoutMs,
     };
 
@@ -154,6 +210,13 @@ export class Signer {
       draft.gasLimit = est.gas.toString();
       draft.maxFeePerGas = est.maxFeePerGas.toString();
       draft.maxPriorityFeePerGas = est.maxPriorityFeePerGas.toString();
+      if (draft.swap) {
+        // The backend's on-chain quote becomes part of what the user approves.
+        if (!est.swap || est.swap.minOutBase <= 0n) throw new Error("no swap quote from the router");
+        draft.swap.path = est.swap.path;
+        draft.swap.expectedOutBase = est.swap.expectedOutBase.toString();
+        draft.swap.minOutBase = est.swap.minOutBase.toString();
+      }
     } catch (e) {
       return this.reject(id, input, ["estimate_failed"], `Could not prepare: ${(e as Error).message}`);
     }
@@ -161,17 +224,14 @@ export class Signer {
     // 3. Policy.
     const pol = this.policy.evaluate(draft);
     if (pol.decision === "deny") return this.reject(id, input, pol.rules, "Blocked by your limits.", draft);
-    if (
-      pol.decision === "allow" &&
-      this.backend.broadcastMode === "public_wallet" &&
-      draft.action === "private_transfer"
-    ) {
+    if (this.backend.broadcastMode === "public_wallet" && (draft.action === "private_transfer" || draft.action === "private_swap")) {
+      // Self-signing puts your 0x on the Railgun transaction: always ask, and say why.
       pol.decision = "require_approval";
       pol.rules = [...pol.rules, "self_sign_links_public_address"];
     }
 
     // 4. Reserve the amount now, so parallel drafts cannot slip past the daily cap.
-    this.store.reserve(id, draft.tokenSymbol, amountBase);
+    this.store.reserve(id, policySymbolFor(token), amountBase);
     const rec: DraftRecord = { draft, hash: approvalHash(draft), status: "pending_approval", rules: pol.rules };
     this.save(rec);
     this.audit(rec, "proposed");
@@ -188,7 +248,26 @@ export class Signer {
     const rec = this.load(id);
     if (!rec) return { status: "failed", message: "unknown draft" };
     this.expireIfDue(rec);
-    return { id, status: rec.status, rules: rec.rules, txHash: rec.txHash, message: rec.status };
+    return {
+      id,
+      status: rec.status,
+      rules: rec.rules,
+      txHash: rec.txHash,
+      proofProgress: rec.proofProgress,
+      via: rec.via,
+      blockNumber: rec.blockNumber,
+      message: statusMessage(rec),
+    };
+  }
+
+  /** Like status(), but re-checks the receipt of a `submitted` draft. */
+  async refreshStatus(id: string): Promise<DraftReply> {
+    const rec = this.load(id);
+    if (rec?.status === "submitted" && rec.txHash) {
+      const receipt = await this.backend.waitForReceipt(rec.txHash, this.cfg.confirmations, 2_000).catch(() => undefined);
+      if (receipt && receipt.status !== "timeout") await this.applyReceipt(rec, receipt);
+    }
+    return this.status(id);
   }
 
   // ---------- approval path (called ONLY from the signer window) ----------
@@ -207,8 +286,20 @@ export class Signer {
       id, hash: rec.hash, status: rec.status, rules: rec.rules,
       action: d.action,
       chainId: d.chainId,
-      title: titleFor(d.action),
+      title: titleFor(d.action, Boolean(d.native)),
       amount: fmt(d.amountBase),
+      ...(d.swap
+        ? {
+            swap: {
+              router: `${d.swap.routerName} ${d.swap.router}`,
+              receive: d.swap.tokenOutSymbol,
+              expectedOut: `${formatAmount(BigInt(d.swap.expectedOutBase), d.swap.tokenOutDecimals)} ${d.swap.tokenOutSymbol}`,
+              minOut: `${formatAmount(BigInt(d.swap.minOutBase), d.swap.tokenOutDecimals)} ${d.swap.tokenOutSymbol}`,
+              slippage: `${d.swap.slippageBps / 100}%`,
+              note: "Railgun's 0.25% unshield and shield fees apply; the output is reshielded to your 0zk.",
+            },
+          }
+        : {}),
       amountBase: d.amountBase,
       tokenSymbol: d.tokenSymbol,
       decimals: d.decimals,
@@ -217,15 +308,18 @@ export class Signer {
       maxFeeWei: d.maxFeeWei,
       maxGas: `${formatAmount(BigInt(d.maxFeeWei), 18)} ETH`,
       simulation:
-        d.action === "shield"
-          ? "not simulated; exact allowance and amount are bound by the approval hash"
-          : "simulated locally",
+        d.action === "shield" && !d.native
+          ? "simulated after the exact approval on an Anvil RPC; on other RPCs only the approval is simulated"
+          : "simulated locally before sending",
+      native: Boolean(d.native),
+      broadcastMode: this.backend.broadcastMode,
+      linksPublicAddress: this.backend.broadcastMode === "public_wallet" || d.action === "shield",
       recipientLabel: d.recipientLabel,
       recipientDisplaySource: d.recipientDisplaySource,
       recipientSource: d.recipientSource,
       recipientAddress: d.recipientAddress, // FULL address, never shortened (address poisoning)
       recipientWarning: recipientWarning(d.recipientDisplaySource),
-      becomesPublic: disclosure(d),
+      becomesPublic: disclosure(d, this.backend.broadcastMode),
       expiresAt: d.expiresAt,
     };
   }
@@ -239,37 +333,79 @@ export class Signer {
     return this.execute(rec, "user clicked approve");
   }
 
-  decline(id: string): DraftReply {
+  /**
+   * Decline a pending draft. `why` distinguishes a user's "Deny" from an
+   * approval window that never appeared (bridge error, timeout), so the agent
+   * can tell the user what actually happened instead of "you declined".
+   */
+  decline(id: string, why?: { reason: string; details?: string }): DraftReply {
     const rec = this.load(id);
     if (!rec || rec.status !== "pending_approval") return { id, status: "failed", message: "not pending" };
     rec.status = "declined";
+    const userDenied = !why || why.reason === "denied";
+    if (!userDenied) rec.rules = [...rec.rules, `approval_${why.reason}${why.details ? `:${why.details.slice(0, 160)}` : ""}`];
     this.store.settle(id, "released");
     this.save(rec);
-    this.audit(rec, "declined");
-    return { id, status: "declined", message: "The user declined." };
+    this.audit(rec, "declined", userDenied ? {} : { authorised: `no approval window result: ${why.reason}` });
+    return { id, status: "declined", rules: rec.rules, message: userDenied ? "The user declined." : `Not approved: the approval window failed (${why.reason}).` };
   }
 
   // ---------- execution ----------
 
   private async execute(rec: DraftRecord, authorisedBy: string): Promise<DraftReply> {
     const d = rec.draft;
-    rec.status = "sending";
+    rec.status = "generating_proof";
+    rec.proofProgress = 0;
     this.save(rec);
     this.audit(rec, "authorised", { authorised: `${authorisedBy}; hash ${rec.hash}` });
     try {
-      const tx = await this.backend.proveAndPopulate(d, this.wallet!, this.keys.encryptionKeyHex());
+      let lastSaved = 0;
+      const onProgress = (fraction: number) => {
+        rec.proofProgress = Math.round(fraction * 100) / 100;
+        // Persist in 10% steps so draft_status can show progress without hammering SQLite.
+        if (rec.proofProgress - lastSaved >= 0.1 || rec.proofProgress === 1) {
+          lastSaved = rec.proofProgress;
+          this.save(rec);
+        }
+      };
+      const tx = await this.backend.proveAndPopulate(d, this.wallet!, this.keys.encryptionKeyHex(), onProgress);
+      rec.status = "sending";
+      this.save(rec);
 
-      // Hash check: what was built must do exactly what was approved.
+      // What was built must do exactly what was approved. The real backend
+      // decodes `effect` from the calldata it is about to send (effect.ts).
       const e = tx.effect;
+      const native = Boolean(d.native);
+      const expectedValue = native && d.action === "shield" ? BigInt(d.amountBase) : 0n;
       const mismatch: string[] = [];
       if (e.action !== d.action) mismatch.push("action");
       if (e.chainId !== d.chainId) mismatch.push("chainId");
       if (e.tokenAddress.toLowerCase() !== d.tokenAddress.toLowerCase()) mismatch.push("token");
       if (e.amountBase !== BigInt(d.amountBase)) mismatch.push("amount");
       if (e.recipientAddress.toLowerCase() !== d.recipientAddress.toLowerCase()) mismatch.push("recipient");
+      if (e.native !== native) mismatch.push("native");
+      if (e.nativeValueWei !== expectedValue) mismatch.push("native_value");
       if (e.feeBase > BigInt(d.maxFeeBase)) mismatch.push("fee_above_cap");
       if (e.gasWei > BigInt(d.maxFeeWei)) mismatch.push("gas_above_cap");
-      if (e.contractsTouched.some((c) => c !== "railgun" && c !== d.tokenAddress.toLowerCase())) mismatch.push("unexpected_contract");
+      const allowedContracts = new Set(["railgun", d.tokenAddress.toLowerCase(), ...(d.swap ? [d.swap.router.toLowerCase()] : [])]);
+      if (e.contractsTouched.some((c) => !allowedContracts.has(c))) mismatch.push("unexpected_contract");
+      if (d.swap) {
+        const s = e.swap;
+        const path = d.swap.path.map((p) => p.toLowerCase());
+        if (!s) mismatch.push("swap_missing");
+        else {
+          if (s.router !== d.swap.router.toLowerCase()) mismatch.push("swap_router");
+          if (s.path.join() !== path.join()) mismatch.push("swap_path");
+          if (s.minOut < BigInt(d.swap.minOutBase)) mismatch.push("swap_min_out");
+          if (s.approveSpender !== d.swap.router.toLowerCase()) mismatch.push("swap_approve_spender");
+          if (s.approveAmount !== s.amountIn) mismatch.push("swap_approve_amount");
+          if (s.amountIn > BigInt(d.amountBase)) mismatch.push("swap_amount_in");
+          if (!s.reshieldTokens.includes(d.swap.tokenOutAddress.toLowerCase())) mismatch.push("swap_reshield");
+        }
+      } else if (e.swap) {
+        mismatch.push("unexpected_swap");
+      }
+      if (!e.verified.target) mismatch.push("target_not_railgun");
       if (mismatch.length) return this.fail(rec, `built_tx_mismatch:${mismatch.join(",")}`);
 
       for (const pre of tx.pre ?? []) {
@@ -278,6 +414,7 @@ export class Signer {
       }
       const sim = await this.backend.simulate(tx);
       if (!sim.ok) return this.fail(rec, `simulation_failed:${sim.reason ?? "revert"}`);
+      if (sim.reason) rec.rules = [...rec.rules, `simulation_note:${sim.reason}`];
 
       // Re-check policy right before sending (kill switch may have been flipped meanwhile).
       // Our own reservation is already in the ledger, so exclude it by checking only the hard stops.
@@ -286,27 +423,72 @@ export class Signer {
 
       const sent = await this.backend.broadcast(tx, this.wallet!, this.keys.encryptionKeyHex());
       // The transaction is already on the wire. From here, persistence failures
-      // are audit-only: never report a sent payment as failed.
-      rec.status = "sent";
+      // are audit-only: never report a sent payment as failed. The reservation
+      // stays until the receipt says confirmed (spent) or reverted (released).
+      rec.status = "submitted";
       rec.txHash = sent.txHash;
+      rec.via = sent.via;
       try {
-        this.store.settle(d.id, "spent");
         this.save(rec);
         this.audit(rec, "signed_and_sent", {
-          signed: `${titleFor(d.action)} ${formatAmount(e.amountBase, d.decimals)} ${d.tokenSymbol} to ${e.recipientAddress}, fee ${formatAmount(e.feeBase, d.decimals)}, gas ${formatAmount(e.gasWei, 18)} ETH, tx ${sent.txHash} via ${sent.via}`,
+          signed: `${titleFor(d.action, native)} ${formatAmount(e.amountBase, d.decimals)} ${d.tokenSymbol} to ${e.recipientAddress}, fee ${formatAmount(e.feeBase, d.decimals)}, gas ${formatAmount(e.gasWei, 18)} ETH, tx ${sent.txHash} via ${sent.via}`,
           disclosed: disclosure(d, sent.via).join(" | "),
         });
       } catch (error) {
-        console.error(
-          `[signer] post-send persistence failed for ${d.id}: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
+        console.error(`[signer] post-send persistence failed for ${d.id}: ${errorText(error)}`);
       }
-      return { id: d.id, status: "sent", txHash: sent.txHash, message: "Sent." };
+
+      let receipt;
+      try {
+        receipt = await this.backend.waitForReceipt(sent.txHash, this.cfg.confirmations, this.cfg.receiptTimeoutMs);
+      } catch (error) {
+        console.error(`[signer] receipt wait failed for ${sent.txHash}: ${errorText(error)}`);
+        receipt = { status: "timeout" as const };
+      }
+      if (receipt.status !== "timeout") await this.applyReceipt(rec, receipt);
+      return this.status(d.id);
     } catch (err) {
       return this.fail(rec, `error:${(err as Error).message}`);
     }
+  }
+
+  private async applyReceipt(
+    rec: DraftRecord,
+    receipt: { status: "confirmed" | "reverted"; blockNumber: number },
+  ) {
+    const d = rec.draft;
+    rec.blockNumber = receipt.blockNumber;
+    if (receipt.status === "reverted") {
+      rec.status = "failed";
+      rec.rules = [...rec.rules, "reverted_onchain"];
+      this.store.settle(d.id, "released");
+      this.save(rec);
+      this.audit(rec, "reverted", { signed: `tx ${rec.txHash} reverted in block ${receipt.blockNumber}` });
+      return;
+    }
+    rec.status = "confirmed";
+    this.store.settle(d.id, "spent");
+    this.save(rec);
+    this.audit(rec, "confirmed", { signed: `tx ${rec.txHash} confirmed in block ${receipt.blockNumber}` });
+    try {
+      // Spent POIs (POI networks): makes change and the recipient's note spendable.
+      await this.backend.afterSend(this.wallet?.walletId ?? "", rec.txHash ?? "");
+    } catch (error) {
+      rec.rules = [...rec.rules, `poi_followup_failed:${errorText(error)}`];
+      this.save(rec);
+    }
+  }
+
+  // ---------- maintenance (signer window / CLI only) ----------
+
+  async poiSummary() {
+    if (!this.wallet) throw new Error("wallet locked");
+    return this.backend.poiSummary(this.wallet.walletId);
+  }
+
+  async rescan() {
+    if (!this.wallet) throw new Error("wallet locked");
+    await this.backend.rescan(this.wallet.walletId);
   }
 
   // ---------- helpers ----------
@@ -401,8 +583,36 @@ function cleanDisplay(value: string | undefined, max: number): string | undefine
   return text || undefined;
 }
 
-function titleFor(a: ResolvedDraft["action"]) {
-  return a === "private_transfer" ? "Private transfer" : a === "unshield" ? "Unshield (public payment)" : "Shield into Railgun";
+function titleFor(a: ResolvedDraft["action"], native = false) {
+  if (a === "private_transfer") return "Private transfer";
+  if (a === "private_swap") return "Private swap (inside Railgun)";
+  if (a === "unshield") return native ? "Unshield as native ETH (public payment)" : "Unshield (public payment)";
+  return native ? "Shield ETH into Railgun" : "Shield into Railgun";
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function statusMessage(rec: DraftRecord): string {
+  switch (rec.status) {
+    case "generating_proof":
+      return `Generating the zero-knowledge proof (${Math.round((rec.proofProgress ?? 0) * 100)}%).`;
+    case "submitted":
+      return "Broadcast; waiting for the receipt.";
+    case "confirmed":
+      return `Confirmed in block ${rec.blockNumber ?? "?"}.`;
+    case "sent":
+      return "Sent.";
+    case "declined": {
+      const windowError = rec.rules.find((rule) => rule.startsWith("approval_"));
+      return windowError
+        ? `Not approved: the approval window failed (${windowError}). Nothing was sent; check that Pi is open and retry.`
+        : "The user declined.";
+    }
+    default:
+      return rec.status;
+  }
 }
 
 /** What leaves the device and who sees it, per action. Shown before approval, logged after. */
@@ -411,6 +621,9 @@ export function disclosure(d: ResolvedDraft, via: "broadcaster" | "public_wallet
   if (d.action === "shield") out.push("Public chain: your 0x address, token and amount");
   if (d.action === "unshield") out.push("Public chain: recipient address, token and amount");
   if (d.action === "private_transfer") out.push("Public chain: only that a Railgun transaction happened and its fee");
+  if (d.action === "private_swap") {
+    out.push(`Public chain: a Railgun RelayAdapt swap on ${d.swap?.routerName ?? "the router"} (tokens and amounts are visible, not whose notes)`);
+  }
   out.push(via === "broadcaster" ? "Broadcaster: the proved transaction, fee token and timing" : "Public chain: your 0x address paid the gas");
   out.push("RPC (via Tor): reads only, not your IP");
   return out;

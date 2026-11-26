@@ -72,7 +72,7 @@ enforces it for codemode scripts.
 | `WALLET_SIGNER_DIR` | Keystore, SQLite, and proof artifacts. |
 | `WALLET_SIGNER_PASSPHRASE_FILE` | 0600 passphrase file for auto-unlock. |
 | `WALLET_SIGNER_CHAIN_ID` | Pinned shielded chain (default Sepolia). |
-| `WALLET_SIGNER_RPC_URLS` | Verifying RPC (default local Helios). |
+| `WALLET_SIGNER_RPC_URLS` | Chain RPC, reached through Tor unless break-glass. |
 | `WALLET_SIGNER_SIM_RPC` | Simulation fork RPC. |
 | `WALLET_SIGNER_POI_NODES` | POI node URLs. |
 | `WALLET_SIGNER_TOR_MODE` | `docker`, `system`, or `external`. |

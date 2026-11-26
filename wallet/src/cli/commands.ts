@@ -1,7 +1,8 @@
-import { readFileSync, statSync } from "node:fs";
 
 import type { Balance } from "../shielded/wallet/backend.ts";
 import { checkTransport } from "../shielded/tor.ts";
+import { renderCommand, renderHelp } from "../help.ts";
+import { accountsCommand, importKeyCommand, importPhraseCommand, importPublicPhrase } from "./accounts.ts";
 import { approveDraft } from "./approve.ts";
 import {
   CliError,
@@ -23,11 +24,22 @@ export async function runCommand(
   args: string[],
   globals: Globals,
 ): Promise<number> {
+  // `pi-wallet <command> --help` works for every command.
+  if (command !== "help" && (args.includes("--help") || args.includes("-h"))) {
+    const text = renderCommand(command);
+    if (!text) throw new CliError(EXIT.usage, `Unknown command "${command}". Run pi-wallet help.`);
+    print(text, false);
+    return EXIT.ok;
+  }
   switch (command) {
     case "init":
-      return init(globals);
+      return init(args, globals);
     case "import":
-      return importWallet(args, globals);
+      return importPhraseCommand(args, globals, (phrase) => importShielded(phrase, globals));
+    case "import-key":
+      return importKeyCommand(args, globals);
+    case "accounts":
+      return accountsCommand(args, globals);
     case "status":
       return status(globals);
     case "whoami":
@@ -42,6 +54,8 @@ export async function runCommand(
       return submit("private_transfer", args, globals);
     case "unshield":
       return submit("unshield", args, globals);
+    case "swap":
+      return submit("private_swap", args, globals);
     case "drafts":
       return drafts(args, globals);
     case "policy":
@@ -52,14 +66,22 @@ export async function runCommand(
       return inspect(args, globals);
     case "tor":
       return torStatus(globals);
+    case "poi":
+      return poiStatus(globals);
+    case "rescan":
+      return rescan(globals);
+    case "artifacts":
+      return artifacts(args, globals);
     case "restore-guide":
       return restoreGuide(globals);
     case "export":
       return exportSecret(args, globals);
     case "mcp":
       return mcp(globals);
+    case "agent":
+      return agentTool(args, globals);
     case "help":
-      return help();
+      return help(args[0]);
     default:
       throw new CliError(EXIT.usage, `Unknown command "${command}". Run pi-wallet help.`);
   }
@@ -74,11 +96,13 @@ async function withRuntime<T>(
   try {
     return await fn(runtime);
   } finally {
+    // Close LevelDB / Waku before releasing the lock so the next command starts clean.
+    await runtime.backend.stop().catch(() => undefined);
     runtime.release();
   }
 }
 
-async function init(globals: Globals): Promise<number> {
+async function init(args: string[], globals: Globals): Promise<number> {
   requireTty();
   if (globals.json) {
     throw new CliError(EXIT.usage, "init cannot use --json; the recovery phrase is TTY-only.");
@@ -92,13 +116,27 @@ async function init(globals: Globals): Promise<number> {
       if (again !== pass) throw new CliError(EXIT.usage, "Passphrases do not match.");
     }
     const { mnemonic, info } = await runtime.signer.createWallet(pass);
+    // Same phrase for the public account, so one recovery phrase restores both.
+    let publicAccount: unknown = "skipped (--shielded-only)";
+    let note: string | undefined;
+    if (!args.includes("--shielded-only")) {
+      try {
+        const imported = await importPublicPhrase(mnemonic, { label: "main" });
+        publicAccount = imported.address;
+        note = imported.notes.join(" ");
+      } catch (error) {
+        publicAccount = `not created: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
     print(
       {
         ok: true,
         publicAddress: info.publicAddress,
         railgunAddress: info.railgunAddress,
+        publicAccount,
         mnemonic,
         warning: "Write the recovery phrase down; it is shown once.",
+        ...(note ? { note } : {}),
       },
       globals.json,
     );
@@ -106,23 +144,17 @@ async function init(globals: Globals): Promise<number> {
   });
 }
 
-async function importWallet(args: string[], globals: Globals): Promise<number> {
-  const file = option(args, "--file");
-  if (!file) throw new CliError(EXIT.usage, "import needs --file <0600 file>.");
-  if (process.platform !== "win32") {
-    const mode = statSync(file).mode & 0o777;
-    if ((mode & 0o077) !== 0) {
-      throw new CliError(EXIT.usage, `${file} is group/world-readable (${mode.toString(8)}); chmod 600 it.`);
-    }
-  }
-  const mnemonic = readFileSync(file, "utf8").trim();
+/** Shielded half of `pi-wallet import`; the phrase is already validated. */
+async function importShielded(phrase: string, globals: Globals): Promise<Record<string, unknown>> {
   return withRuntime(globals, "import", async (runtime) => {
-    requireTty();
     const demo = process.env.WALLET_SIGNER_DEMO === "1";
-    const pass = (demo ? process.env.WALLET_SIGNER_PASSPHRASE : undefined) ?? (await askSecret("Passphrase: "));
-    const info = await runtime.signer.importWallet(pass, mnemonic);
-    print({ ok: true, ...info }, globals.json);
-    return EXIT.ok;
+    const demoPass = demo ? process.env.WALLET_SIGNER_PASSPHRASE : undefined;
+    const pass = demoPass ?? (await askSecret("New shielded signer passphrase (10+ characters): "));
+    if (!demoPass && (await askSecret("Again: ")) !== pass) {
+      throw new CliError(EXIT.usage, "Passphrases do not match.");
+    }
+    const info = await runtime.signer.importWallet(pass, phrase);
+    return { publicAddress: info.publicAddress, railgunAddress: info.railgunAddress };
   });
 }
 
@@ -194,13 +226,17 @@ function renderBalances(balances: Balance[]): string {
 }
 
 async function submit(
-  action: "shield" | "private_transfer" | "unshield",
+  action: "shield" | "private_transfer" | "unshield" | "private_swap",
   args: string[],
   globals: Globals,
 ): Promise<number> {
-  const token = option(args, "--token");
+  const swap = action === "private_swap";
+  const token = option(args, swap ? "--from" : "--token");
   const amount = option(args, "--amount");
-  const recipient = option(args, "--to") ?? (action === "shield" ? "self" : undefined);
+  const tokenOut = swap ? option(args, "--to") : undefined;
+  const slippage = option(args, "--slippage");
+  const recipient = swap ? "self" : option(args, "--to") ?? (action === "shield" ? "self" : undefined);
+  if (swap && (!token || !tokenOut || !amount)) throw new CliError(EXIT.usage, "Provide --from SYM --to SYM --amount N [--slippage PCT].");
   if (!token || !amount) throw new CliError(EXIT.usage, "Provide --token SYM --amount N.");
   if (!recipient) throw new CliError(EXIT.usage, "Provide --to <0x|0zk|ens>.");
 
@@ -213,6 +249,7 @@ async function submit(
       amount,
       recipient,
       chainId: runtime.cfg.chainId,
+      ...(swap ? { tokenOut, slippageBps: Math.round(Number(slippage ?? "0.5") * 100) } : {}),
     });
     if (reply.status === "pending_approval") {
       if (globals.json) {
@@ -237,6 +274,8 @@ async function submit(
 function resultCode(status: string): number {
   switch (status) {
     case "sent":
+    case "submitted":
+    case "confirmed":
       return EXIT.ok;
     case "denied":
       return EXIT.denied;
@@ -424,6 +463,61 @@ async function mcp(globals: Globals): Promise<number> {
   return EXIT.ok;
 }
 
+/**
+ * `pi-wallet agent [tool] [key=value ...]`: run any agent-wallet MCP tool
+ * (MetaMask `mm` parity: balance, sign, send, swap, earn, x402, delegation...)
+ * from the terminal. It drives the same MCP server the agent uses, with
+ * approvals on this terminal (WALLET_APPROVAL_MODE=tty). Values are JSON when
+ * they parse (numbers, booleans, objects), otherwise strings.
+ */
+async function agentTool(args: string[], globals: Globals): Promise<number> {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const server = new URL("../mcp/server.ts", import.meta.url).pathname;
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [server],
+    env: { ...(process.env as Record<string, string>), WALLET_APPROVAL_MODE: "tty", WALLET_SIGNER_ENABLED: process.env.WALLET_SIGNER_ENABLED ?? "0" },
+    stderr: globals.debug ? "inherit" : "ignore",
+  });
+  const client = new Client({ name: "pi-wallet-cli", version: "0.1.0" });
+  await client.connect(transport);
+  try {
+    const [tool, ...pairs] = args;
+    if (!tool || tool === "list") {
+      const { tools } = await client.listTools();
+      const agentTools = tools.filter((t) => t.name.startsWith("wallet_") || ["prepare_payment", "resolve_recipient", "list_contacts"].includes(t.name));
+      print(
+        globals.json
+          ? agentTools.map((t) => ({ name: t.name, args: Object.keys((t.inputSchema as { properties?: object }).properties ?? {}) }))
+          : agentTools.map((t) => `${t.name.padEnd(30)} ${Object.keys((t.inputSchema as { properties?: object }).properties ?? {}).join(" ")}`).join("\n"),
+        globals.json,
+      );
+      return EXIT.ok;
+    }
+    const input: Record<string, unknown> = {};
+    for (const pair of pairs) {
+      const at = pair.indexOf("=");
+      if (at <= 0) throw new CliError(EXIT.usage, `Expected key=value, got "${pair}".`);
+      const key = pair.slice(0, at);
+      const raw = pair.slice(at + 1);
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        // Keep numeric-looking amounts as strings: tools take decimal strings.
+        input[key] = typeof parsed === "number" && /amount|value|maxAmount/i.test(key) ? raw : parsed;
+      } catch {
+        input[key] = raw;
+      }
+    }
+    const response = (await client.callTool({ name: tool, arguments: input })) as { content?: Array<{ text?: string }>; isError?: boolean };
+    const text = response.content?.[0]?.text ?? "{}";
+    print(globals.json ? JSON.parse(text) : text, globals.json);
+    return response.isError ? EXIT.error : EXIT.ok;
+  } finally {
+    await client.close().catch(() => undefined);
+  }
+}
+
 async function readLockInfo(dir: string): Promise<unknown> {
   try {
     const { readFileSync } = await import("node:fs");
@@ -432,6 +526,52 @@ async function readLockInfo(dir: string): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+async function poiStatus(globals: Globals): Promise<number> {
+  return withRuntime(globals, "poi", async (runtime) => {
+    await requireTransport(runtime);
+    await unlock(runtime.signer, runtime.keys);
+    const summary = await runtime.signer.poiSummary();
+    print(
+      {
+        broadcastMode: runtime.cfg.broadcastMode,
+        ...summary,
+        ...(runtime.cfg.broadcastMode === "public_wallet"
+          ? { warning: "Broadcaster not active: private sends are self-signed and linked to your public 0x." }
+          : {}),
+      },
+      globals.json,
+    );
+    return EXIT.ok;
+  });
+}
+
+async function rescan(globals: Globals): Promise<number> {
+  return withRuntime(globals, "rescan", async (runtime) => {
+    await requireTransport(runtime);
+    await unlock(runtime.signer, runtime.keys);
+    print({ ok: true, action: "rescan", status: "started (full UTXO merkletree rescan; this is slow)" }, globals.json);
+    await runtime.signer.rescan();
+    print({ ok: true, action: "rescan", status: "done" }, globals.json);
+    return EXIT.ok;
+  });
+}
+
+async function artifacts(args: string[], globals: Globals): Promise<number> {
+  const sub = args[0] ?? "fetch";
+  if (sub !== "fetch") throw new CliError(EXIT.usage, "Usage: pi-wallet artifacts fetch [--variants 1x2,2x2]");
+  const cfg = configFor(globals);
+  const { prefetchArtifacts, COMMON_ARTIFACT_VARIANTS } = await import("../shielded/wallet/railgun.ts");
+  const variants = (option(args, "--variants") ?? COMMON_ARTIFACT_VARIANTS.join(","))
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const done = await prefetchArtifacts(cfg.dir, variants, (variant) => {
+    if (!globals.json) print(`downloading circuit artifacts ${variant} ...`, false);
+  });
+  print({ ok: true, action: "artifacts", variants: done, dir: `${cfg.dir}/artifacts` }, globals.json);
+  return EXIT.ok;
 }
 
 async function wrap(args: string[], globals: Globals): Promise<number> {
@@ -459,26 +599,8 @@ async function wrap(args: string[], globals: Globals): Promise<number> {
   });
 }
 
-function help(): number {
-  print(
-    `pi-wallet — local human wallet door
-
-Usage: pi-wallet [--dir PATH] [--chain ID] [--json] [--debug] <command> [args]
-
-  init | import --file <0600> | status | whoami | balance | wrap --amount N
-  shield --token SYM --amount N [--to self|0zk]
-  send --to <0x|0zk|ens> --token SYM --amount N
-  unshield --to <0x|ens> --token SYM --amount N
-  drafts [list|show <id>|approve <id>|decline <id>]
-  policy [show|set --token SYM --per-tx N --daily N --auto N|kill on|off]
-  audit [tail] [--limit N]
-  inspect [<id>|--last]
-  tor status
-  restore-guide
-  export mnemonic
-  mcp
-  shell`,
-    false,
-  );
-  return EXIT.ok;
+function help(topic?: string): number {
+  const { text, known } = renderHelp(topic);
+  print(text, false);
+  return known ? EXIT.ok : EXIT.usage;
 }

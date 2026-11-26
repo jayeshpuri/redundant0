@@ -45,17 +45,13 @@ export async function openRuntime(
     let transport: TransportStatus | undefined;
     if (process.env.WALLET_SHIELDED_BACKEND === "mock") {
       backend = new MockBackend();
+    } else if (process.env.WALLET_SHIELDED_BACKEND === "devnet") {
+      const { createDevnetBackend } = await import("../shielded/wallet/factory.ts");
+      backend = await createDevnetBackend(cfg);
     } else {
       transport = await assertTransport(cfg, { probeExit: false });
-      const { RailgunBackend } = await import("../shielded/wallet/railgun.ts");
-      backend = new RailgunBackend({
-        dir: cfg.dir,
-        chainId: cfg.chainId,
-        rpcUrls: cfg.rpcUrls,
-        simRpc: cfg.simRpc,
-        poiNodes: cfg.poiNodes,
-        debug: cfg.railgunDebug,
-      });
+      const { createRailgunBackend } = await import("../shielded/wallet/factory.ts");
+      backend = await createRailgunBackend(cfg);
     }
     await backend.start();
     const signer = new Signer(cfg, store, keys, policy, backend);

@@ -54,8 +54,34 @@ def state_dir() -> Path:
     return Path(os.environ.get("DEMO_DIR", str(DEFAULT_STATE_DIR))).resolve()
 
 
+DEFAULT_PORT = 8545
+
+
+def port_is_explicit() -> bool:
+    return bool(os.environ.get("DEMO_PORT"))
+
+
 def port() -> int:
-    return int(os.environ.get("DEMO_PORT", "8545"))
+    """DEMO_PORT if set, else the port this devnet last used, else 8545.
+
+    Remembering the last port keeps `make demo` stable after it had to move
+    off 8545 (for example while the Sepolia fork from chain.sh holds it).
+    """
+    explicit = os.environ.get("DEMO_PORT")
+    if explicit:
+        return int(explicit)
+    try:
+        saved = json.loads((state_dir() / "state.json").read_text(encoding="utf-8")).get("port")
+        if isinstance(saved, int) and 0 < saved < 65536:
+            return saved
+    except (OSError, ValueError, AttributeError):
+        pass
+    return DEFAULT_PORT
+
+
+def use_port(value: int) -> None:
+    """Pin the port for the rest of this process (all helpers read port())."""
+    os.environ["DEMO_PORT"] = str(value)
 
 
 def chain_id() -> int:
@@ -195,7 +221,22 @@ def run(
     return result
 
 
+def ensure_foundry_on_path() -> None:
+    """Non-login shells (IDE tasks, cron, `make` from a GUI) often lack
+    ~/.foundry/bin. Use Foundry's standard install location when needed."""
+    if shutil.which("anvil"):
+        return
+    for candidate in (
+        Path(os.environ.get("FOUNDRY_DIR", "")) / "bin" if os.environ.get("FOUNDRY_DIR") else None,
+        Path.home() / ".foundry" / "bin",
+    ):
+        if candidate and (candidate / "anvil").exists():
+            os.environ["PATH"] = f"{candidate}{os.pathsep}{os.environ.get('PATH', '')}"
+            return
+
+
 def require_tools() -> None:
+    ensure_foundry_on_path()
     missing = [name for name in ("anvil", "forge", "cast", "node") if not shutil.which(name)]
     if missing:
         raise DemoError(
@@ -206,11 +247,52 @@ def require_tools() -> None:
     node = run(["node", "--version"]).stdout.strip()
     match = re.match(r"v(\d+)", node)
     if not match or int(match.group(1)) < 22:
-        raise DemoError(f"Node 22+ is required; found {node}")
-    if not (ROOT / "node_modules" / "@modelcontextprotocol" / "sdk").exists():
-        raise DemoError("node_modules is missing; run npm install in pi-integration")
+        raise DemoError(f"Node 22.13+ is required; found {node}. Run `nvm use` (the repo has .nvmrc) or install Node 22.")
+    ensure_node_deps()
     if not (ROOT / "wallet" / "src" / "mcp" / "server.ts").exists():
         raise DemoError("wallet/src/mcp/server.ts is missing")
+
+
+INSTALL_STAMP = ROOT / "node_modules" / ".install-stamp"
+
+
+def node_deps_stale() -> bool:
+    """True when node_modules is missing or older than package.json/lockfile."""
+    if not (ROOT / "node_modules" / "@modelcontextprotocol" / "sdk").exists():
+        return True
+    if not INSTALL_STAMP.exists():
+        return True
+    stamp = INSTALL_STAMP.stat().st_mtime
+    for name in ("package.json", "package-lock.json"):
+        source = ROOT / name
+        if source.exists() and source.stat().st_mtime > stamp:
+            return True
+    return False
+
+
+def ensure_node_deps() -> None:
+    """Install Node dependencies when missing or stale (same rule as `make deps`)."""
+    if not node_deps_stale():
+        return
+    npm = shutil.which("npm")
+    if not npm:
+        raise DemoError("npm was not found on PATH; install Node 22.13+ (it ships npm)")
+    lockfile = ROOT / "package-lock.json"
+    args = [npm, "ci"] if lockfile.exists() else [npm, "install"]
+    log(f"Installing Node dependencies ({' '.join(args[1:])}) in {ROOT} ...")
+    try:
+        # Stream output so a slow first install is visibly progressing.
+        result = subprocess.run(args, cwd=str(ROOT), timeout=1800, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise DemoError("npm install timed out after 30 minutes") from error
+    if result.returncode != 0:
+        raise DemoError(
+            f"`npm {args[1]}` failed with exit code {result.returncode} in {ROOT}; "
+            "fix the error above and re-run `make demo`"
+        )
+    if not (ROOT / "node_modules" / "@modelcontextprotocol" / "sdk").exists():
+        raise DemoError(f"npm finished but @modelcontextprotocol/sdk is still missing in {ROOT}/node_modules")
+    INSTALL_STAMP.touch()
 
 
 def read_state(p: dict[str, Path]) -> dict | None:

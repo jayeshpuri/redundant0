@@ -1,4 +1,4 @@
-import type { DraftReply, Signer } from "../shielded/signer.ts";
+import { isBroadcast, type DraftReply, type Signer } from "../shielded/signer.ts";
 import { CliError, EXIT, confirm, print, requireTty, type Globals } from "./io.ts";
 
 type Described = NonNullable<ReturnType<Signer["describe"]>>;
@@ -24,7 +24,7 @@ export async function approveDraft(
   const ok = await confirm("Proceed?", false);
   if (!ok) return signer.decline(id);
   const result = await signer.approve(id, draft.hash);
-  if (result.status === "sent") return result;
+  if (isBroadcast(result.status)) return result;
   if (result.status === "failed") {
     throw new CliError(EXIT.sendFailed, result.message);
   }
@@ -39,6 +39,13 @@ function renderApproval(draft: Described): string {
     `  recipient     ${draft.recipientLabel}${
       draft.recipientDisplaySource ? ` (${draft.recipientDisplaySource})` : ""
     }  (${draft.recipientAddress})`,
+    ...(draft.swap
+      ? [
+          `  router        ${draft.swap.router}`,
+          `  receive       at least ${draft.swap.minOut} (expected ${draft.swap.expectedOut}, slippage ${draft.swap.slippage})`,
+          `  note          ${draft.swap.note}`,
+        ]
+      : []),
     `  network       chain ${draft.chainId}`,
     ...(draft.maxFeeBase !== "0" ? [`  token fee     at most ${draft.maxFee}`] : []),
     `  gas           at most ${draft.maxGas}`,

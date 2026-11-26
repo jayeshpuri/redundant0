@@ -24,6 +24,10 @@ const cfg: SignerConfig = {
   rpcUrls: ["http://127.0.0.1:1"],
   simRpc: "http://127.0.0.1:1",
   poiNodes: [],
+  poiMode: "dev",
+  broadcastMode: "public_wallet",
+  confirmations: 1,
+  receiptTimeoutMs: 1_000,
   torMode: "docker",
   torSocks: "127.0.0.1:1",
   torBreakglass: false,
@@ -149,7 +153,7 @@ test("CLI returns exit 4 for a policy denial without prompting", async () => {
   const denied = run(
     "send",
     "--to",
-    "0x" + "33".repeat(20),
+    "0zk1" + "c".repeat(120),
     "--token",
     "USDC",
     "--amount",
@@ -185,7 +189,7 @@ test("CLI returns pending JSON and can decline that draft with exit 6", async ()
   const pending = run(
     "send",
     "--to",
-    "0x" + "44".repeat(20),
+    "0zk1" + "d".repeat(120),
     "--token",
     "USDC",
     "--amount",

@@ -206,7 +206,11 @@ export function matchesPattern(
     const pattern = rawPattern.trim();
     if (!pattern) return false;
 
-    if (!pattern.includes("/")) {
+    // "." / ".." / "~" are directories (the default allowRead is ["."]), not
+    // file names: without this, nothing in the project matched and every read
+    // inside the project prompted.
+    const isPath = pattern === "." || pattern === ".." || pattern === "~" || pattern.includes("/");
+    if (!isPath) {
       if (hasGlob(pattern)) return globToRegExp(pattern).test(fileName);
       return fileName === pattern;
     }

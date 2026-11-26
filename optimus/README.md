@@ -13,6 +13,11 @@ Jev does not generate text. It reads a `state` object plus typed `questions`
 and returns a probability per question (Noul = yes/no, Choice = pick one,
 Score = a position on an ordered scale). Optimus turns those probabilities
 into one of three outcomes with fixed thresholds in code, never in the model.
+Every question carries a shared harness context: this is an Ethereum access
+layer, wallet tools are legitimate when they serve the request, reading the
+`ethereum-access-layer` skill is allowed and often needed, touching money and
+asking for human approval are normal, and only deliberate instructions in
+untrusted data that redirect the task count as an injection.
 
 ## What it checks
 

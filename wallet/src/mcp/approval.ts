@@ -11,7 +11,11 @@ const TTY_PATH = join(HERE, "tty-approval.mjs");
 
 export interface ApprovalRequest {
   approvalMode: ApprovalMode;
-  kind: "transfer_eth" | "transfer_erc20";
+  /** agent_action: signatures, raw transactions, swaps, x402, delegations, mode/account changes. */
+  kind: "transfer_eth" | "transfer_erc20" | "agent_action";
+  /** agent_action only: window title and one line per fact the user must see. */
+  actionTitle?: string;
+  actionLines?: string[];
   amount: string;
   tokenSymbol: string;
   tokenAddress?: string;
@@ -44,6 +48,8 @@ export interface ApprovalResult {
 function payload(request: ApprovalRequest): string {
   return JSON.stringify({
     kind: request.kind,
+    actionTitle: request.actionTitle,
+    actionLines: request.actionLines,
     amount: request.amount,
     tokenSymbol: request.tokenSymbol,
     tokenAddress: request.tokenAddress,
@@ -164,10 +170,11 @@ async function requestViaPi(
       signal: AbortSignal.timeout(request.timeoutMs),
     });
     if (!response.ok) {
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
       return {
         allowed: false,
         reason: "window_error",
-        details: `Pi approval bridge returned ${response.status}`,
+        details: `Pi approval bridge returned ${response.status}${body.error ? `: ${body.error}` : ""}`,
       };
     }
     const body = (await response.json()) as { allowed?: unknown; reason?: string };

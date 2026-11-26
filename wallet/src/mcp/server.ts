@@ -2,10 +2,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-import { tokensForChain } from "./catalogs.ts";
+import { isTestnetChain, tokensForChain } from "./catalogs.ts";
 import { loadContacts, resolveRecipient } from "./contacts.ts";
 import { redactRpcUrl } from "./networks.ts";
-import { registerShieldedTools } from "./shielded-tools.ts";
+import { registerShieldedTools, stopShielded } from "./shielded-tools.ts";
+import { registerAgentTools } from "./agent/tools.ts";
 import { acquireWalletLock } from "../cli/lock.ts";
 import { loadConfig as loadShieldedConfig } from "../shielded/config.ts";
 import type { NormalWallet } from "./wallet.ts";
@@ -304,6 +305,12 @@ server.registerTool(
     if (chainId === undefined && name === undefined) {
       return reply({ status: "failed", message: "Provide chainId or name." }, true);
     }
+    if (chainId !== undefined && !isTestnetChain(chainId)) {
+      return reply(
+        { status: "denied", reasons: ["testnet_only"], message: `Chain ${chainId} is not a test network; this wallet is locked to testnets.` },
+        true,
+      );
+    }
 
     const loaded = refreshPolicy();
     if (!loaded) {
@@ -439,8 +446,8 @@ const prepareSchema = {
     .boolean()
     .optional()
     .describe(
-      "Wait for approval and broadcast, returning a terminal draft status. " +
-      "Keep the call open through approval and broadcast; otherwise poll draft_status."
+      "Default true: the call stays open until the user approves or declines in Pi and the payment is broadcast, " +
+      "then returns the terminal draft status. Set false only to get the draft id immediately and poll draft_status."
     ),
 };
 
@@ -449,7 +456,7 @@ server.registerTool(
   {
     description:
       "Prepare a public EVM payment (native ETH or ERC-20), evaluate policy limits, and initiate an asynchronous payment draft requiring user confirmation (or auto-approving inside a live session). " +
-      "Set waitForFinal to keep the call open through approval and broadcast; otherwise poll draft_status.\n\n" +
+      "By default the call waits for the user's decision and returns the final status (`sent`, `declined`, `failed`, `expired`); report it directly and never ask the user whether they approved.\n\n" +
       "WHEN TO USE:\n" +
       "- Trigger whenever the user wants to make a public payment, send funds, tip someone, or pay an invoice (e.g., 'pay Alice 5 USDC', 'send 0.05 ETH to 0x123...', 'transfer 10 DAI').\n" +
       "- For private/shielded transfers, use `private_transfer` instead.\n\n" +
@@ -457,11 +464,11 @@ server.registerTool(
       "1. Verify Privacy Intent: Confirm the user wants a standard public payment. If they asked for privacy or zero-knowledge, route to `shield` or `private_transfer`.\n" +
       "2. Recipient Resolution: If the recipient is a name or alias, call `resolve_recipient` first to verify the unambiguous address and verification tier.\n" +
       "3. Chain & Limit Check: Check `wallet_status` to ensure active chain matches target chain and amount satisfies per-transaction and daily limits.\n" +
-      "4. Initiate Draft: Call `prepare_payment`. Do NOT assume the transaction is finished upon calling this tool unless `waitForFinal: true` is set.\n" +
+      "4. Initiate Draft: Call `prepare_payment`. It waits for the user's decision by default (unless `waitForFinal: false`).\n" +
       "5. Mandatory Polling & Handling:\n" +
-      "   - If `waitForFinal: true` is enabled, the call stays open through approval and broadcast, returning the terminal draft status directly.\n" +
+      "   - The call stays open through approval and broadcast and returns the terminal draft status directly: tell the user it is done (with the tx hash) or declined in the same reply.\n" +
       "   - If `needs_clarification`: Stop, present the options to the user, and ask for clarification.\n" +
-      "   - If `pending_approval`: Payment approvals are automatically queued so the agent does not need to repeat requests unless specified. Inform the user that an approval prompt was opened in their terminal/UI, and IMMEDIATELY poll `draft_status` with the returned `id` until a terminal state (`sent`, `declined`, `failed`, `expired`) is reached.\n" +
+      "   - If still `pending_approval` (only with `waitForFinal: false` or a very slow decision): poll `draft_status` with the returned `id` until a terminal state (`sent`, `declined`, `failed`, `expired`); do not ask the user whether they approved.\n" +
       "   - If `sent`: Report the broadcast transaction hash to the user.\n" +
       "   - If `denied`: Clearly explain the policy denial reasons.",
     inputSchema: prepareSchema,
@@ -491,6 +498,7 @@ server.registerTool(
 );
 
 registerShieldedTools(server);
+registerAgentTools(server);
 
 server.registerTool(
   "resolve_recipient",
@@ -690,4 +698,14 @@ console.error(
     : `[pi-wallet-mcp] policy unavailable: ${runtime.policyError}`,
 );
 
-await server.connect(new StdioServerTransport());
+const transport = new StdioServerTransport();
+// Stop the Railgun engine cleanly (LevelDB, Waku) when the host disconnects.
+let closing = false;
+const shutdown = () => {
+  if (closing) return;
+  closing = true;
+  void stopShielded().finally(() => process.exit(0));
+};
+transport.onclose = shutdown;
+process.stdin.once("end", shutdown);
+await server.connect(transport);

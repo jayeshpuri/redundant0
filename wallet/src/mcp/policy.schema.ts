@@ -37,6 +37,72 @@ const DisclosureSchema = z
   })
   .strict();
 
+const Decimal = z.string().regex(/^\d+(?:\.\d+)?$/, "expected a non-negative decimal string");
+
+/**
+ * Agent-wallet controls (MetaMask Agent Wallet parity). Optional so policies
+ * signed before it existed still verify; absent means guard mode with no
+ * allowlist, no prices, and a 0 USD outflow budget (see agent/policy-agent.ts).
+ */
+export const AgentPolicySchema = z
+  .object({
+    /** guard: allowlists + rolling outflow are enforced. beast: they become warnings. */
+    mode: z.enum(["guard", "beast"]),
+    allowlists: z
+      .object({
+        /** Contracts/EOAs the agent may call or pay. Verified contacts are always allowed. */
+        addresses: z.array(Address),
+        /** Extra ERC-20 recipients (e.g. an exchange deposit address). */
+        tokenRecipients: z.array(Address),
+      })
+      .strict(),
+    outflow: z
+      .object({
+        windowHours: z.number().int().min(1).max(168),
+        limitUsd: Decimal,
+      })
+      .strict(),
+    /** Local, signed price table: USD per whole token, keyed by symbol. No external API. */
+    prices: z.record(z.string().min(1).max(16), Decimal),
+    /** Addresses that are always refused (local threat list). */
+    // Optional, never defaulted: the MAC covers the parsed body, so defaults would break external signers.
+    denylist: z.array(Address).optional(),
+    /**
+     * Swap routers and yield vaults the agent may use, signed by the human so
+     * the model can never substitute its own router. uniswap_v2: Router02
+     * interface (the local devnet AMM or a real V2 router). erc4626: a vault.
+     */
+    venues: z
+      .array(
+        z
+          .object({
+            chainId: z.number().int().positive(),
+            kind: z.enum(["uniswap_v2", "erc4626"]),
+            name: z.string().min(1).max(40),
+            address: Address,
+          })
+          .strict(),
+      )
+      .optional(),
+    /**
+     * MetaMask Delegation Framework deployment (DelegationManager,
+     * EIP7702StatelessDeleGator, caveat enforcers) the wallet may upgrade to
+     * and sign delegations for. Signed so the model cannot swap in its own.
+     */
+    delegation: z
+      .object({
+        chainId: z.number().int().positive(),
+        delegationManager: Address,
+        statelessDeleGator: Address,
+        enforcers: z.record(z.string().min(1).max(64), Address),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export type AgentPolicy = z.infer<typeof AgentPolicySchema>;
+
 export const PolicySchema = z
   .object({
     version: z.literal(1),
@@ -49,6 +115,7 @@ export const PolicySchema = z
     contacts: z.object({ allowUnverified: z.boolean() }).strict(),
     sessions: z.array(SessionSchema),
     disclosure: DisclosureSchema,
+    agent: AgentPolicySchema.optional(),
   })
   .strict()
   .superRefine((policy, ctx) => {

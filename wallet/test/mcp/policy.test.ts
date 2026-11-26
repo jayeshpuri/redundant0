@@ -140,12 +140,15 @@ test("initPolicy excludes mainnet chains by default", () => {
       networks: [{ name: "Ethereum", chainId: 1, rpcUrl: "https://mainnet.example" }],
     }),
   );
-  assert.throws(
-    () => initPolicy(cfg, { force: true }),
-    (error: unknown) =>
-      error instanceof PolicyError && error.code === "policy_testnet_required",
-  );
-  rmSync(cfg.networksFile, { force: true });
+  // Testnet-only lock: a mainnet-only networks file is refused before any policy is made.
+  try {
+    assert.throws(
+      () => initPolicy(cfg, { force: true }),
+      (error: unknown) => (error as { code?: string }).code === "networks_no_testnet",
+    );
+  } finally {
+    rmSync(cfg.networksFile, { force: true });
+  }
 });
 
 test("a tampered policy fails the MAC check", () => {
@@ -407,4 +410,15 @@ test("ERC-20 uses the stricter of global and token caps", () => {
   );
   assert.equal(decision.action, "deny");
   assert.ok(decision.reasons.includes("per_tx_cap"));
+});
+
+
+test("testnet lock: a signed policy that allows mainnet fails closed", () => {
+  const cfg = config();
+  const loaded = initPolicy(cfg, { force: true });
+  savePolicy(cfg, { ...loaded.policy, chains: [...loaded.policy.chains, 1] });
+  assert.throws(
+    () => loadPolicy(cfg),
+    (error: unknown) => error instanceof PolicyError && error.code === "policy_mainnet_chain",
+  );
 });

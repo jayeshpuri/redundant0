@@ -22,6 +22,9 @@ from .common import (
 
 
 def mcp_entry(p: dict[str, Path]) -> dict:
+    from .ourwallet import wallet_env
+
+    extra = wallet_env(p)
     return {
         "command": "node",
         "args": [str(ROOT / "wallet" / "src" / "mcp" / "server.ts")],
@@ -38,12 +41,14 @@ def mcp_entry(p: dict[str, Path]) -> dict:
             "EVM_CHAIN_ID": str(chain_id()),
             "WALLET_APPROVAL_MODE": "auto",
             "WALLET_NOTIFICATIONS": "0",
-            # Public demo: shielded tools stay off. `make demo-private` uses the
-            # separate private flow, which enables the signer with live Tor.
-            "WALLET_SIGNER_ENABLED": "0",
+            # Shielded tools: on in our-wallet mode, where they run on the devnet
+            # backend (simulated pool on local Anvil, no Tor needed, no privacy
+            # claim). Off with WALLET=anvil. `make demo-private` is the real flow.
+            "WALLET_SIGNER_ENABLED": "1" if extra else "0",
             "WALLET_SIGNER_CHAIN_ID": str(chain_id()),
             "EGRESS_ENABLED": "1",
             "EGRESS_LOG_FILE": str(p["base"] / "egress.jsonl"),
+            **extra,
         },
     }
 

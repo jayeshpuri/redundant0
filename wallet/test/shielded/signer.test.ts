@@ -9,8 +9,10 @@ import type { SignerConfig } from "../../src/shielded/config.ts";
 
 const CHAIN = 11155111;
 const PASS = "correct horse battery";
-const ALICE = "0x1111111111111111111111111111111111111111";
-const ATTACKER = "0xBAD0000000000000000000000000000000000BAD";
+// Private transfers need 0zk recipients (the real backend and the signer both refuse 0x).
+const ALICE = "0zk1" + "a".repeat(120);
+const ATTACKER = "0zk1" + "x".repeat(120);
+const ALICE_PUBLIC = "0x1111111111111111111111111111111111111111";
 
 let store: Store, keys: Keystore, backend: MockBackend, signer: Signer;
 
@@ -23,6 +25,10 @@ beforeEach(async () => {
     rpcUrls: ["http://127.0.0.1:8545"],
     simRpc: "http://127.0.0.1:8546",
     poiNodes: [],
+    poiMode: "dev",
+    broadcastMode: "public_wallet",
+    confirmations: 1,
+    receiptTimeoutMs: 1_000,
     torMode: "docker",
     torSocks: "127.0.0.1:9050",
     torBreakglass: false,
@@ -46,7 +52,7 @@ test("legitimate: transfer to an address waits for approval, then sends", async 
   assert.equal(d.recipientAddress, ALICE);          // full address shown
   assert.equal(d.amount, "20 USDC");                // decimals from the pinned list
   const done = await signer.approve(r.id!, d.hash);
-  assert.equal(done.status, "sent");
+  assert.equal(done.status, "confirmed");
   assert.equal(backend.broadcasts.length, 1);
 });
 
@@ -110,8 +116,8 @@ test("contact names are not wallet inputs", async () => {
   assert.match(r.message, /0x address|ENS name/);
 });
 
-test("ENS names resolve through the backend", async () => {
-  const r = await send({ recipient: "alice.eth" });
+test("ENS names resolve through the backend (unshield to a public address)", async () => {
+  const r = await signer.submit({ action: "unshield", token: "USDC", amount: "20", recipient: "alice.eth", chainId: CHAIN });
   assert.equal(r.status, "pending_approval");
   const d = signer.describe(r.id!)!;
   assert.equal(d.recipientAddress, "0x" + "22".repeat(20));
@@ -165,7 +171,8 @@ test("audit log has proposed / authorised / signed / disclosed for a send", asyn
   assert.ok(rows.some((x) => x.event === "authorised" && x.authorised.includes("user clicked approve")));
   const sent = rows.find((x) => x.event === "signed_and_sent")!;
   assert.match(sent.signed, /20 USDC/);
-  assert.match(sent.disclosed, /Broadcaster/);
+  // Default mode self-signs: the disclosure must say the 0x paid gas.
+  assert.match(sent.disclosed, /your 0x address paid the gas/);
 });
 
 test("shield resolves 'self' to the wallet's own 0zk and waits for approval", async () => {
@@ -181,7 +188,7 @@ test("shield resolves 'self' to the wallet's own 0zk and waits for approval", as
   const d = signer.describe(r.id!)!;
   assert.equal(d.recipientAddress, own);
   assert.ok(d.rules.includes("public_onchain_data"));
-  assert.equal((await signer.approve(r.id!, d.hash)).status, "sent");
+  assert.equal((await signer.approve(r.id!, d.hash)).status, "confirmed");
 });
 
 
@@ -227,7 +234,190 @@ test("recipient warning reflects the display provenance", async () => {
   const contactWarning = signer.describe(contact.id!)!.recipientWarning;
   assert.match(contactWarning ?? "", /Name from the MCP contact book/);
 
-  const ens = await send({ recipient: "alice.eth" });
+  const ens = await signer.submit({ action: "unshield", token: "USDC", amount: "20", recipient: "alice.eth", chainId: CHAIN });
   const ensWarning = signer.describe(ens.id!)!.recipientWarning;
   assert.match(ensWarning ?? "", /ENS name resolved/);
+});
+
+// ---------- lifecycle: proof progress, receipts, POI follow-up ----------
+
+test("lifecycle: proof progress is reported, receipt confirms, POI follow-up runs", async () => {
+  const r = await send();
+  const done = await signer.approve(r.id!, signer.describe(r.id!)!.hash);
+  assert.equal(done.status, "confirmed");
+  assert.equal(done.proofProgress, 1);
+  assert.equal(done.blockNumber, 1);
+  assert.deepEqual(backend.progress, [0.25, 0.5, 1]);
+  assert.equal(backend.afterSends.length, 1);
+  assert.equal(backend.afterSends[0], done.txHash);
+  assert.ok(store.auditFor(r.id!).some((x) => x.event === "confirmed"));
+});
+
+test("lifecycle: a reverted receipt fails the draft and releases the daily-cap reservation", async () => {
+  backend.receiptResult = { status: "reverted", blockNumber: 9 };
+  const r = await send({ amount: "100" });
+  const out = await signer.approve(r.id!, signer.describe(r.id!)!.hash);
+  assert.equal(out.status, "failed");
+  assert.ok(out.rules!.includes("reverted_onchain"));
+  assert.equal(backend.afterSends.length, 0);
+  // 300 daily cap: the reverted 100 no longer counts.
+  for (let i = 0; i < 3; i++) assert.equal((await send({ amount: "100" })).status, "pending_approval");
+});
+
+test("lifecycle: a receipt timeout leaves the draft submitted (reserved), refresh confirms it later", async () => {
+  backend.receiptResult = { status: "timeout" };
+  const r = await send();
+  const out = await signer.approve(r.id!, signer.describe(r.id!)!.hash);
+  assert.equal(out.status, "submitted");
+  assert.ok(out.txHash);
+  backend.receiptResult = { status: "confirmed", blockNumber: 42 };
+  const refreshed = await signer.refreshStatus(r.id!);
+  assert.equal(refreshed.status, "confirmed");
+  assert.equal(refreshed.blockNumber, 42);
+});
+
+test("lifecycle: a POI follow-up error does not turn a confirmed send into a failure", async () => {
+  backend.afterSend = async () => { throw new Error("poi node down"); };
+  const r = await send();
+  const out = await signer.approve(r.id!, signer.describe(r.id!)!.hash);
+  assert.equal(out.status, "confirmed");
+  assert.ok(out.rules!.some((rule) => rule.startsWith("poi_followup_failed")));
+});
+
+test("self-signing a private transfer always asks, even inside the auto-approve limit", async () => {
+  signer.setPolicy({ ...DEFAULT_POLICY, autoApproveMax: { USDC: "1000", WETH: "0" }, allowUnverifiedRecipients: true });
+  const r = await send({ amount: "1" });
+  assert.equal(r.status, "pending_approval");
+  assert.ok(r.rules!.includes("self_sign_links_public_address"));
+  const d = signer.describe(r.id!)!;
+  assert.equal(d.broadcastMode, "public_wallet");
+  assert.equal(d.linksPublicAddress, true);
+});
+
+// ---------- recipient kinds (same rules for real and mock backends) ----------
+
+test("malformed: a private transfer to a public 0x address is refused before any estimate", async () => {
+  const r = await send({ recipient: ALICE_PUBLIC });
+  assert.equal(r.status, "denied");
+  assert.ok(r.rules!.includes("wrong_recipient_kind"));
+  assert.match(r.message, /needs a Railgun 0zk/);
+});
+
+test("malformed: an unshield to a 0zk address is refused", async () => {
+  const r = await signer.submit({ action: "unshield", token: "USDC", amount: "1", recipient: ALICE, chainId: CHAIN });
+  assert.equal(r.status, "denied");
+  assert.match(r.message, /Use a private transfer instead/);
+});
+
+// ---------- native ETH ----------
+
+test("native ETH: shield counts against the WETH limits and binds the native flag in the hash", async () => {
+  const eth = await signer.submit({ action: "shield", token: "ETH", amount: "0.05", recipient: "self", chainId: CHAIN });
+  const weth = await signer.submit({ action: "shield", token: "WETH", amount: "0.05", recipient: "self", chainId: CHAIN });
+  assert.equal(eth.status, "pending_approval");
+  const de = signer.describe(eth.id!)!;
+  const dw = signer.describe(weth.id!)!;
+  assert.equal(de.native, true);
+  assert.equal(de.title, "Shield ETH into Railgun");
+  assert.notEqual(de.hash, dw.hash);
+  // WETH per-send cap is 0.1, shared by ETH.
+  const over = await signer.submit({ action: "shield", token: "ETH", amount: "0.2", recipient: "self", chainId: CHAIN });
+  assert.equal(over.status, "denied");
+  assert.ok(over.rules!.includes("per_tx_cap"));
+  assert.equal((await signer.approve(eth.id!, de.hash)).status, "confirmed");
+});
+
+test("native ETH: a built tx that sends a different native value is refused", async () => {
+  const r = await signer.submit({ action: "shield", token: "ETH", amount: "0.05", recipient: "self", chainId: CHAIN });
+  backend.tamper = { nativeValueWei: 10n ** 18n };
+  const out = await signer.approve(r.id!, signer.describe(r.id!)!.hash);
+  assert.equal(out.status, "failed");
+  assert.match(out.message, /native_value/);
+  assert.equal(backend.broadcasts.length, 0);
+});
+
+test("tampering: a built tx whose target is not Railgun is refused", async () => {
+  const r = await send();
+  backend.tamper = { verified: { target: false, token: false, amount: false, recipient: false }, contractsTouched: [ATTACKER] };
+  const out = await signer.approve(r.id!, signer.describe(r.id!)!.hash);
+  assert.equal(out.status, "failed");
+  assert.match(out.message, /unexpected_contract/);
+  assert.equal(backend.broadcasts.length, 0);
+});
+
+// ---------- broadcaster mode (disabled by default; mocked here) ----------
+
+test("broadcaster mode: fee in the sent token, disclosure names the broadcaster", async () => {
+  const bstore = new Store(":memory:");
+  const bkeys = new Keystore(bstore, 0);
+  const bbackend = new MockBackend({ broadcastMode: "broadcaster" });
+  const cfg = { ...(signer as unknown as { cfg: object }).cfg } as never;
+  const bsigner = new Signer(cfg, bstore, bkeys, new PolicyEngine(bstore, bkeys), bbackend);
+  await bsigner.createWallet(PASS);
+  const r = await bsigner.submit({ action: "private_transfer", token: "USDC", amount: "20", recipient: ALICE, chainId: CHAIN });
+  const d = bsigner.describe(r.id!)!;
+  assert.equal(d.broadcastMode, "broadcaster");
+  assert.equal(d.linksPublicAddress, false);
+  assert.equal(d.maxFee, "0.24 USDC"); // 1% fee + 20% cap headroom
+  const out = await bsigner.approve(r.id!, d.hash);
+  assert.equal(out.status, "confirmed");
+  assert.equal(out.via, "broadcaster");
+  const sent = bstore.auditFor(r.id!).find((x) => x.event === "signed_and_sent")!;
+  assert.match(sent.disclosed, /Broadcaster/);
+});
+
+// ---------- private swap (mock backend) ----------
+
+const swap = (over: Partial<{ token: string; tokenOut: string; amount: string; slippageBps: number }> = {}) =>
+  signer.submit({ action: "private_swap", token: "USDC", tokenOut: "WETH", amount: "10", recipient: "ignored", chainId: CHAIN, slippageBps: 100, ...over });
+
+test("private swap: quoted, bound to router/min-out, self-sign rule, then confirmed", async () => {
+  const r = await swap();
+  assert.equal(r.status, "pending_approval", JSON.stringify(r));
+  assert.ok(r.rules!.includes("self_sign_links_public_address"));
+  const d = signer.describe(r.id!)!;
+  assert.equal(d.title, "Private swap (inside Railgun)");
+  assert.equal(d.recipientAddress, signer.walletInfo()!.railgunAddress); // always reshields to self
+  assert.match(d.swap!.router, /Uniswap V2 0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3/);
+  assert.equal(d.swap!.slippage, "1%");
+  assert.equal((await signer.approve(r.id!, d.hash)).status, "confirmed");
+});
+
+test("private swap: a lower min-out or a different router after approval is refused", async () => {
+  const a = await swap();
+  backend.tamper = { swap: { router: "0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3".toLowerCase(), path: [], amountIn: 1n, minOut: 0n, recipient: "x", approveSpender: "0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3".toLowerCase(), approveAmount: 1n, reshieldTokens: [] } };
+  const out = await signer.approve(a.id!, signer.describe(a.id!)!.hash);
+  assert.equal(out.status, "failed");
+  assert.match(out.message, /swap_min_out/);
+  assert.match(out.message, /swap_reshield/);
+
+  backend.tamper = { contractsTouched: ["railgun", "0xbad0000000000000000000000000000000000bad"] };
+  const b = await swap();
+  const out2 = await signer.approve(b.id!, signer.describe(b.id!)!.hash);
+  assert.equal(out2.status, "failed");
+  assert.match(out2.message, /unexpected_contract/);
+  assert.equal(backend.broadcasts.length, 0);
+});
+
+test("private swap: malformed inputs are refused before any estimate", async () => {
+  assert.match((await swap({ tokenOut: "DOGE" })).message, /not in the pinned token list/);
+  assert.match((await swap({ tokenOut: "USDC" })).message, /same/);
+  assert.match((await swap({ slippageBps: 900 })).message, /Slippage/);
+  assert.match((await swap({ token: "ETH" })).message, /WETH/);
+});
+
+test("private swap: a different swap terms hash than the approved screen fails", async () => {
+  const a = await swap({ slippageBps: 50 });
+  const b = await swap({ slippageBps: 300 });
+  assert.notEqual(signer.describe(a.id!)!.hash, signer.describe(b.id!)!.hash);
+});
+
+test("an approval window that fails is reported as a window error, not as the user declining", async () => {
+  const r = await send();
+  const out = signer.decline(r.id!, { reason: "window_error", details: "Pi approval bridge returned 400: invalid approval request" });
+  assert.equal(out.status, "declined");
+  assert.ok(out.rules!.some((rule) => rule.startsWith("approval_window_error")));
+  assert.match(signer.status(r.id!).message, /approval window failed/);
+  const user = await send();
+  assert.equal(signer.decline(user.id!).message, "The user declined.");
 });

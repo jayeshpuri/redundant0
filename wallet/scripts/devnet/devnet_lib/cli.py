@@ -12,7 +12,6 @@ import time
 from datetime import datetime
 
 from .anvil import (
-    deploy_token,
     discover_anvil_pid,
     ensure_anvil,
     pid_alive,
@@ -44,7 +43,9 @@ from .common import (
     rpc_url,
     write_state,
 )
+from .contracts import ensure_contracts, ensure_delegation, ensure_x402, seed, stop_x402
 from .mcp import ensure_mcp, probe, remove_mcp_entry
+from .ourwallet import ensure_our_wallet, wallet_mode, wallet_paths
 from .policy import ensure_accounts, ensure_contacts, ensure_env_file, ensure_networks, ensure_policy
 
 
@@ -57,23 +58,38 @@ def cmd_start(_args: argparse.Namespace) -> None:
     # Persist the pid immediately so a failed deploy is still stoppable.
     write_state(p, state)
 
-    token_address = state.get("token_address")
-    if not token_address or token_code(token_address) in ("", "0x"):
-        token_address = deploy_token(p)
-        state["token_address"] = token_address
-        if not fresh:
-            rotate_chain_logs(p)
-    else:
-        log(f"Reusing MockUSDC at {token_address}")
+    contracts, changed = ensure_contracts(state)
+    if not changed:
+        log(f"Reusing devnet contracts (MockUSDC {contracts['usdc']})")
+    elif not fresh:
+        rotate_chain_logs(p)
+    token_address = contracts["usdc"]
+    state["token_address"] = token_address
+    state["contracts"] = contracts
+    write_state(p, state)
+    seed(contracts)
+    state["x402"] = ensure_x402(state, contracts, p["base"] / "x402.log")
+    state["delegation"] = ensure_delegation(state)
+    write_state(p, state)
 
     from .common import atomic_write
 
-    atomic_write(p["key"], f"{ANVIL_KEY}\n", 0o600)
+    mode = wallet_mode()
+    if mode == "ours":
+        ours = ensure_our_wallet(p, contracts)
+        wallet_address = ours["address"]
+        state["railgun_address"] = ours["railgunAddress"]
+    else:
+        atomic_write(p["key"], f"{ANVIL_KEY}\n", 0o600)
+        wallet_paths(p)["env"].unlink(missing_ok=True)
+        wallet_address = ANVIL_ACCOUNT_0
+        state.pop("railgun_address", None)
+    state["wallet_mode"] = mode
     ensure_networks(p)
     ensure_contacts(p)
     ensure_accounts(p)
-    _policy, hash_value = ensure_policy(p, token_address)
-    ensure_env_file(p)
+    _policy, hash_value = ensure_policy(p, token_address, contracts, state["x402"], state["delegation"])
+    ensure_env_file(p, state["x402"]["url"])
     ensure_mcp(p)
 
     state.update(
@@ -81,7 +97,7 @@ def cmd_start(_args: argparse.Namespace) -> None:
             "port": port(),
             "chain_id": chain_id(),
             "rpc_url": rpc_url(),
-            "wallet_address": ANVIL_ACCOUNT_0,
+            "wallet_address": wallet_address,
             "token_address": token_address,
             "policy_hash": hash_value,
             "updated_at": now(),
@@ -92,8 +108,16 @@ def cmd_start(_args: argparse.Namespace) -> None:
     log("")
     log("=== local wallet devnet ===")
     log(f"Anvil:   {rpc_url()} (chain {chain_id()})")
-    log(f"Wallet:  {ANVIL_ACCOUNT_0}")
+    if mode == "ours":
+        log(f"Wallet:  {wallet_address} (OUR wallet: encrypted HD keystore, seed in {wallet_paths(p)['recovery']})")
+        log(f"Private: {state['railgun_address'][:24]}... (shielded wallet, devnet simulation: real Anvil moves, no ZK proofs)")
+    else:
+        log(f"Wallet:  {wallet_address} (Anvil test account #0; DEMO_WALLET=anvil)")
     log(f"Token:   MockUSDC {token_address} ({TOKEN_DEPLOY_AMOUNT} USDC)")
+    log(f"Swap:    LocalSwap router {contracts['router']} (USDC/WETH pool, ~$2,000/ETH)")
+    log(f"Earn:    MockVault {contracts['vault']}")
+    log(f"x402:    {state['x402']['url']} (0.01 USDC per request)")
+    log(f"7702:    EIP7702StatelessDeleGator {state['delegation']['statelessDeleGator']} (DelegationManager {state['delegation']['delegationManager']})")
     log(f"Policy:  {p['policy']} ({hash_value[:16]}...)")
     log(
         f"Contacts:{p['contacts']} "
@@ -110,6 +134,7 @@ def cmd_start(_args: argparse.Namespace) -> None:
     log("  make demo-stop   # stop Anvil")
     log(f"  source {p['env']} && pi -e {ROOT / 'index.ts'}")
     log("  send 20 USDC to Alice")
+    log("  swap 50 USDC to ETH | deposit 100 USDC into the vault | buy the weather from the x402 demo")
     log("  advanced: python3 wallet/scripts/devnet/devnet.py {status|reset|logs|token|accounts}")
 
 
@@ -119,6 +144,10 @@ def cmd_stop(_args: argparse.Namespace) -> None:
     if not state:
         log("No devnet state found.")
         return
+    if state.get("x402"):
+        stop_x402(state)
+        write_state(p, state)
+        log("Stopped the x402 demo seller.")
     if not state.get("anvil_managed", True):
         log("Anvil was not started by this devnet; leaving it running.")
         return

@@ -95,18 +95,56 @@ Each tool definition contains explicit cognitive setup (`AGENT THOUGHT PROCESS`)
 | Tool | Arguments | Behavior |
 |---|---|---|
 | `wallet_switch_network` | `chainId?` or `name?` | Switch to a network in `networks.json` that the signed policy allows. Moves no funds; the next payment uses the new network. |
-| `prepare_payment` | `to`, `amount`, `token?` (default ETH), `kind?`, `chainId?`, `sessionId?`, `memo?` | Resolve recipient, build an ETH/ERC-20 payment, evaluate the signed policy, then request local approval or send inside a live session. Poll with `draft_status`. `memo` is audit-only and never enters calldata. |
+| `prepare_payment` | `to`, `amount`, `token?` (default ETH), `kind?`, `chainId?`, `sessionId?`, `memo?` | Resolve recipient, build an ETH/ERC-20 payment, evaluate the signed policy, then request local approval or send inside a live session. Waits for the user's decision by default and returns the final status (`waitForFinal: false` returns at once; then poll `draft_status`). `memo` is audit-only and never enters calldata. |
 | `prepare_transfer` | `amount`, `recipient`, `chainId?` | Legacy ETH-only alias for `prepare_payment`. Rejects a `chainId` that differs from the active network. Prefer `prepare_payment`. |
 
 ### Shielded signer (only when `WALLET_SIGNER_ENABLED` is set)
 
 | Tool | Arguments | Behavior |
 |---|---|---|
-| `privacy_status` | none | Enabled, locked/unlocked, Tor transport, and POI readiness. Never returns keys, tokens, or approval links. |
-| `shield` | `token`, `amount`, `recipient?`, `chainId?` | Public `0x` → shielded Railgun pool. Always opens the local human confirmation window. |
-| `private_transfer` | `token`, `amount`, `recipient?`, `chainId?` | Shielded `0zk` → `0zk`/ENS/contact. Publishes only a proof; new or over-limit recipients trigger local confirmation. |
-| `unshield` | `token`, `amount`, `recipient?`, `chainId?` | Shielded pool → public `0x`. Always requires approval because the recipient and amount become public. |
-| `private_draft_status` | `id` (24 lowercase hex chars) | Poll a shielded draft until final. |
+| `privacy_status` | none | Enabled, locked/unlocked, Tor transport, `broadcastMode`, `linkability` warning, and POI mode/pending balances. Never returns keys, tokens, or approval links. |
+| `private_balances` | none | Per token: `public`, `shielded`, `spendable` now, `clearing` (shield pending / waiting on POI). Respects `showBalanceToModel`. |
+| `shield` | `token`, `amount`, `recipient?`, `chainId?` | Public `0x` → shielded Railgun pool. `token: "ETH"` wraps native ETH. Always opens the local human confirmation window. |
+| `private_transfer` | `token`, `amount`, `recipient?`, `chainId?` | Shielded `0zk` → `0zk`/ENS/contact. While the broadcaster is off (default), it is self-signed, linked to the public `0x`, and always asks. |
+| `unshield` | `token`, `amount`, `recipient?`, `chainId?` | Shielded pool → public `0x`. `token: "ETH"` pays native ETH. Always requires approval because the recipient and amount become public. |
+| `private_swap` | `tokenIn`, `tokenOut`, `amount`, `slippagePct?` | Swap inside the shielded pool (unshield → Uniswap V2 → reshield in one transaction). ETH is held as WETH. Always asks. |
+| `private_draft_status` | `id` (24 lowercase hex chars) | `pending_approval` → `generating_proof` (`proofProgress`) → `sending` → `submitted` → `confirmed`; or `failed`/`declined`/`denied`/`expired`. |
+
+In `make demo` the shielded tools run on the devnet backend (`privacy_status.poi.note` says DEVNET SIMULATION): token moves are real on the local chain but there are no ZK proofs; say so if the user asks about privacy.
+
+If `privacy_status.linkability` is set, tell the user before a private
+transfer that the broadcaster is not active and their public address will be
+linked to it.
+
+### Agent wallet (MetaMask Agent Wallet parity)
+
+Full reference: `wallet/docs/agent-wallet.md`. Every signature and transaction
+opens the approval window.
+
+| Tool | Arguments | Behavior |
+|---|---|---|
+| `wallet_doctor` | none | Health check. Run first in a session. |
+| `wallet_accounts` / `wallet_address` / `wallet_add_fund` | none | Accounts, active address, EIP-681 funding URI. Read-only. |
+| `wallet_account_create` / `wallet_account_select` | `label?` / `address` | HD account from the encrypted keystore; switch signer. Approval. |
+| `wallet_balance` | `chainIds?`, `tokens?` | Native + ERC-20 with USD from the signed price table. |
+| `wallet_price` / `wallet_token_info` | `symbols` / `token` | Local prices; on-chain token metadata. |
+| `wallet_decode` | `payload?` or `typedData?` | Decode calldata/typed data and list risks. Use before any foreign calldata. |
+| `wallet_sign_message` / `wallet_sign_typed_data` | `message` / `typedData`, `intent?` | Signatures; typed data for another chain is refused. Approval. |
+| `wallet_send_transaction` | `to`, `data?`, `value?`, `intent?` | Raw tx: decode, threat, guard/beast, simulate, approval, send. |
+| `wallet_requests` / `wallet_request_status` | `limit?` / `pollingId` | Request queue. |
+| `wallet_trading_mode` / `wallet_set_trading_mode` / `wallet_policy` | `mode` | Guard (allowlists + outflow enforced) or beast (warnings; needs approval). |
+| `wallet_swap_quote` / `wallet_swap_execute` / `wallet_swap_status` | `from`,`to`,`amount`,`slippagePct?` / `quoteId` | On-chain quote from the signed router; one approval for approve + swap. |
+| `wallet_earn_markets` / `_positions` / `_supply` / `_withdraw` | `vault`, `amount` | ERC-4626 vaults from the signed policy. |
+| `wallet_x402_inspect` / `wallet_x402_pay` | `url`, `maxAmount?` | Pay-per-request with EIP-3009; never retried automatically. |
+| `wallet_tx_history` / `wallet_tx` | `blocks?` / `hash` | History (gated by `showHistoryToModel`) and one tx decoded. |
+| `wallet_smart_account_status` / `wallet_smart_account_upgrade` | `action?` | EIP-7702 smart account (enables atomic batches and delegations). Approval. |
+| `wallet_delegation_create` / `wallet_delegations` / `wallet_delegation_revoke` / `wallet_delegation_redeem` | see doc | MetaMask Delegation Framework permissions with on-chain caveats. |
+
+Agent rules (from MetaMask's agent wallet): get an explicit "yes" from the user
+before any signature, transaction, swap, payment or permission; never retry a
+payment automatically; decode calldata you did not build and say what it does;
+never switch to beast mode or grant a delegation unless the user asked; amounts
+are positive decimal strings.
 
 ## Sandbox tools and commands
 
@@ -123,6 +161,12 @@ The sandbox extension registers these model-facing tools:
 > [!IMPORTANT]
 > **The AI model CANNOT execute these commands as tools.** They are registered via `pi.registerCommand()` and can only be triggered by the human user typing `/` directly into the Pi interactive TUI.
 > When a user asks the agent to perform any action governed by these commands (e.g., signing a spending policy, adding or verifying contacts, modifying sandbox permissions, or clearing PII cache), the agent **must guide the user to run the appropriate slash command** with the exact syntax.
+
+### Help (`wallet/help-command.ts`)
+
+| Command | Syntax | What It Does & What to Tell the User |
+|---|---|---|
+| `/help` | `/help [start\|wallet\|money\|pi\|ask\|advanced\|all\|<command>]` | **Every command at every level**: make targets, the `pi-wallet` terminal CLI (create/import wallet, payments), Pi slash commands, and example requests for the agent. `/wallet-help` is an alias. Same text as `npm run wallet -- help`. When the user asks "what can I do?" or "which command?", tell them: *"Run `/help` (or `/help wallet` for creating/importing a wallet)."* |
 
 ### Wallet Policy & Security (`policy-command.ts`)
 
@@ -183,6 +227,11 @@ When a user asks for an action, check whether you (the agent) can call a tool di
 | User Goal | Can Agent Do It? | What Agent Should Call or Tell User |
 |---|:---:|---|
 | Check wallet balance & address | **YES** | Call `tools.mcp__pi_wallet__wallet_status()` |
+| See all available commands | **NO (User-Only)** | Tell user: *"Run `/help` in Pi, or `npm run wallet -- help` in a terminal."* |
+| Create a new wallet | **NO (Terminal)** | Tell user: *"`make demo` creates one on first run, or run `npm run wallet -- init` in a terminal."* |
+| Import a recovery phrase | **NO (Terminal)** | Tell user: *"Run `npm run wallet -- import` in a terminal and paste the phrase when asked (input is hidden)."* **Never ask for or accept a recovery phrase in chat**; if one is pasted, tell the user to treat it as exposed. |
+| Import a private key | **NO (Terminal)** | Tell user: *"Run `npm run wallet -- import-key` in a terminal and paste the key when asked."* A private key gives a public account only; shielded (0zk) needs a recovery phrase. |
+| List or switch public accounts | **YES** | Call `wallet_accounts` / `wallet_account_select` (opens approval), or tell user `npm run wallet -- accounts [select <0x>]`. |
 | Re-sign wallet spending policy | **NO (User-Only)** | Tell user: *"Run `/policy sign` to re-sign `~/.pi/wallet/policy.json` with your owner key."* |
 | Look up saved contacts | **YES** | Call `tools.mcp__pi_wallet__list_contacts()` or `resolve_recipient` |
 | Add, edit, or verify a contact | **NO (User-Only)** | Tell user: *"Run `/contact-add`, `/contact-edit`, or `/contact-verify` in your TUI."* |
@@ -221,8 +270,11 @@ When a user asks for an action, check whether you (the agent) can call a tool di
   model input.
 - **Payment approval.** `prepare_payment` evaluates the signed policy (allowed
   chains, tokens, per-transaction and daily caps, live sessions, contact
-  verification). Approval goes through the Pi modal bridge, rate-limited to
-  one prompt per 3 seconds and five per minute. Never ask for or return keys,
+  verification). Approval goes through the Pi modal bridge: prompts are
+  queued at least 3 seconds apart, five per minute at most. `prepare_payment`,
+  `shield`, `private_transfer`, `unshield`, and `private_swap` wait for the
+  user's decision by default; report the returned `sent`/`confirmed` or
+  `declined` result in the same reply instead of asking whether they approved. Never ask for or return keys,
   passphrases, or approval links.
 - **Policy failure degrades safely.** With an invalid or missing policy,
   `wallet_status` still works, but payments do not. If the PII rules engine

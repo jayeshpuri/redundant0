@@ -1,0 +1,199 @@
+# Agent wallet: MetaMask Agent Wallet parity
+
+This wallet has the functions of MetaMask's **Agent Wallet** (the `mm` CLI and
+its agent skill), self-hosted and testable on a local chain.
+
+The rules are the same as for payments:
+
+- The model can propose, but only a human approves.
+- Every signature and every transaction opens the approval window.
+
+## What maps to what
+
+| MetaMask `mm` | Our MCP tool | Notes |
+|---|---|---|
+| `doctor` | `wallet_doctor` | Account, RPC/chain, policy MAC, mode, approval bridge, keystore, shielded signer. |
+| `wallet list / create / select` | `wallet_accounts`, `wallet_account_create`, `wallet_account_select` | HD accounts in an encrypted keystore. See [Accounts](#accounts). |
+| `wallet address / add-fund` | `wallet_address`, `wallet_add_fund` | `add-fund` returns an EIP-681 URI (turn it into a QR code). |
+| `wallet balance` | `wallet_balance` | Native and ERC-20 balances, on several configured chains, in USD from the signed price table. |
+| `wallet sign-message` | `wallet_sign_message` | EIP-191. Shows the full message. Does not count toward the outflow limit. |
+| `wallet sign-typed-data` | `wallet_sign_typed_data` | EIP-712. Permits, Permit2, EIP-3009 and delegations are decoded and flagged. Typed data for another chain is refused. |
+| `wallet send-transaction` | `wallet_send_transaction` | Decode, threat check, guard/beast policy, simulation with balance changes, approval, send, receipt. |
+| `wallet requests list / watch` | `wallet_requests`, `wallet_request_status` | Persisted queue with a `pollingId`. Approvals left pending by a restart expire; they are never resumed. |
+| `wallet trading-mode get / set` | `wallet_trading_mode`, `wallet_set_trading_mode` | Guard applies at once. Beast needs approval. |
+| `wallet policy get / template` | `wallet_policy` | Read-only for the agent. People edit the policy and sign it with `/policy sign`. |
+| `transfer` | `prepare_payment` | Unchanged payment flow. |
+| `swap quote / execute / status` | `wallet_swap_quote`, `wallet_swap_execute`, `wallet_swap_status` | Uses the Uniswap-V2-style router signed into the policy. See [Local swaps](#how-a-swap-works-locally). |
+| `earn markets / positions / supply / withdraw` | `wallet_earn_*` | ERC-4626 vaults signed into the policy. |
+| `decode` | `wallet_decode` | Calldata and typed data, with risks listed. |
+| `price spot` | `wallet_price` | Signed local price table. No external API. |
+| `token assets` | `wallet_token_info` | On-chain name, symbol, decimals and code, plus catalog and policy membership. |
+| `tx history`, `tx --hash` | `wallet_tx_history`, `wallet_tx` | Wallet requests plus on-chain ERC-20 transfers. Gated by `showHistoryToModel`. |
+| x402 skill `inspect / pay` | `wallet_x402_inspect`, `wallet_x402_pay` | EIP-3009 `exact` scheme. Never retried automatically. |
+| Smart Accounts Kit (delegations, ERC-7715 permissions) | `wallet_smart_account_status/upgrade`, `wallet_delegation_create/redeem/revoke`, `wallet_delegations` | EIP-7702 plus MetaMask's Delegation Framework, deployed from `@metamask/delegation-abis`. |
+| ERC-7821 batching | automatic | With a smart account, approve + action is sent as one atomic transaction. |
+
+**Not supported, because they need MetaMask's hosted services:**
+
+- Hyperliquid perps and Polymarket;
+- MetaMask's swap, bridge, price and trending APIs;
+- Blockaid scanning (local heuristics stand in for it);
+- mobile and email 2FA (the approval window stands in for it);
+- Smart Transactions / MEV protection;
+- Transaction Protection;
+- `mm plugins`;
+- cross-chain bridging.
+
+From the terminal, every tool works through the CLI:
+
+```bash
+pi-wallet agent list
+pi-wallet agent wallet_balance
+pi-wallet agent wallet_swap_quote from=USDC to=ETH amount=50
+```
+
+In the CLI, approvals prompt on the same terminal.
+
+## Guard and Beast
+
+The signed policy can carry an `agent` section. A policy without one keeps
+working and behaves as guard mode with a $0 outflow budget.
+
+```json
+"agent": {
+  "mode": "guard",
+  "allowlists": { "addresses": ["0x…"], "tokenRecipients": ["0x…"] },
+  "outflow": { "windowHours": 24, "limitUsd": "1000" },
+  "prices": { "ETH": "2000", "WETH": "2000", "USDC": "1" },
+  "denylist": [],
+  "venues": [
+    { "chainId": 31337, "kind": "uniswap_v2", "name": "LocalSwap", "address": "0x…" },
+    { "chainId": 31337, "kind": "erc4626", "name": "MockVault USDC", "address": "0x…" }
+  ],
+  "delegation": { "chainId": 31337, "delegationManager": "0x…", "statelessDeleGator": "0x…", "enforcers": { "…": "0x…" } }
+}
+```
+
+| Finding | Guard | Beast |
+|---|---|---|
+| Malicious (threat check), denylisted address | refused | refused |
+| Network, address or token recipient not allowlisted | refused | warning in the window |
+| Rolling USD outflow above `limitUsd` (transfers, swaps, deposits, x402; every hop counts) | refused | warning |
+| Unpriced outflow | refused | warning |
+| Flagged (unlimited approval, permit, unknown function, batch, delegation change) | approval window shows why | same |
+
+The allowlist rules:
+
+- Verified contacts, policy tokens, signed venues and the signed
+  DelegationManager are always allowlisted.
+- To go beyond guard, the user edits the policy (`/policy sign`) or switches to
+  beast, which itself needs an approval.
+
+**Threat checks are local heuristics.**
+
+Refused as malicious:
+
+- calldata sent to an address without code;
+- unlimited approvals, or `setApprovalForAll`, to an EOA;
+- denylisted targets;
+- typed data for another chain.
+
+Flagged:
+
+- unlimited approvals;
+- permits;
+- approval spenders that are not allowlisted;
+- unknown functions;
+- value sent to unknown functions;
+- batches;
+- delegation changes.
+
+## How a swap works locally
+
+`make demo` deploys `wallet/contracts/src/LocalSwap.sol`, a small AMM with the
+Uniswap V2 Router02 interface (constant product, 0.3% fee). It seeds a
+USDC/WETH pool with 200,000 USDC and 100 ETH, which is about $2,000 per ETH.
+The router's address is signed into the policy as a `uniswap_v2` venue.
+
+"Swap 50 USDC to ETH" then works like this:
+
+1. **Quote.** `wallet_swap_quote` calls `router.getAmountsOut(50e6, [USDC, WETH])` on-chain.
+   - It computes `minOut = out × (1 − slippage)` and the price impact against a tiny probe trade.
+   - It returns a `quoteId` that is valid for 60 seconds.
+2. **Re-quote.** `wallet_swap_execute` re-quotes and refuses if the output has dropped below `minOut`.
+3. **Build.** It builds an exact-amount `approve(router, 50e6)` plus `swapExactTokensForETH(50e6, minOut, path, you, deadline)`.
+4. **Check and approve.** Both calls go through decode, threat check, policy (the outflow counts $50) and simulation, then **one** approval window.
+5. **Send.** With a smart account, both calls go out as one atomic transaction. Otherwise they are sent one after the other.
+6. **Report.** The amount received is reported in the request.
+
+No external API is involved; the price comes only from the pool. Because only
+the Router02 interface is used, pointing the venue at a real Uniswap V2 router
+on a fork or testnet works unchanged.
+
+## x402
+
+`make demo` also runs `wallet/scripts/devnet/x402-server.mjs`, a local
+seller plus facilitator. `GET /weather` costs 0.01 USDC, and the URL is in
+`WALLET_X402_DEMO_URL`.
+
+`wallet_x402_pay` works like this:
+
+1. It reads the 402 response and picks an `exact` requirement on the active chain whose asset is a policy token.
+2. It checks `maxAmount`, the token's per-transaction cap, guard/beast and the outflow limit.
+3. It asks once, then signs an EIP-3009 `TransferWithAuthorization` (MockUSDC implements EIP-3009 and EIP-2612).
+4. It retries the request once with `X-PAYMENT`.
+5. The facilitator settles on-chain and returns `X-PAYMENT-RESPONSE`.
+
+Only https URLs are allowed, plus http on localhost. A failed payment is
+reported, never retried.
+
+## Smart account and delegations
+
+`wallet_smart_account_upgrade` sends one self-sponsored EIP-7702 transaction
+that points your EOA at MetaMask's `EIP7702StatelessDeleGator`. Your address
+and key stay the same.
+
+Because ethers stays at 6.13.1 (the Railgun SDK and the Tor gateway share that
+copy), type-4 transactions are encoded in `agent/eip7702.ts`. The signed raw
+transaction is decoded and compared with what you approved before it is sent.
+
+Once upgraded:
+
+- **Batching.** Multi-call actions (approve + swap, approve + deposit) go out as one atomic `execute(batchMode, calls)` self-call.
+- **Delegations.** `wallet_delegation_create` signs a delegation (EIP-712, domain `DelegationManager`) with caveats enforced on-chain. The permission types follow ERC-7715:
+  - `native-token-allowance`, `native-token-periodic`;
+  - `erc20-token-allowance`, `erc20-token-periodic`;
+  - optional `allowedTargets`, `allowedMethods`, expiry (`TimestampEnforcer`) and `maxCalls` (`LimitedCallsEnforcer`).
+
+  In guard mode the delegate must be allowlisted and the grant must fit the outflow limit.
+- **Redeeming.** `wallet_delegation_redeem` lets this wallet act as the delegate: it calls `redeemDelegations`, and the delegator's caveats revert anything over the cap. The delegate pays the gas, which is the "gasless for the delegator" relayer pattern.
+- **Revoking.** `wallet_delegation_revoke` calls `disableDelegation`.
+
+## Accounts
+
+| Store | What it holds |
+|---|---|
+| `key` (0600) | The original account, shown as "imported". |
+| `keystore.json` | An encrypted HD mnemonic (ethers JSON keystore), created by the first `wallet_account_create`. Accounts use `m/44'/60'/0'/0/i`. Its password comes from `WALLET_PASSWORD_FILE` (0600), never from a tool argument. |
+| `wallets.json` | The account list and which account is selected. No secrets. |
+
+## Files
+
+`WALLET_DIR` holds the following:
+
+| File | What it is |
+|---|---|
+| `requests.jsonl` | The request queue (no signatures). |
+| `outflow.jsonl` | The rolling USD outflow. |
+| `delegations.jsonl` | Delegations this wallet signed. |
+| `wallets.json`, `keystore.json` | Accounts. |
+
+## Tests
+
+| Test | Covers |
+|---|---|
+| `wallet/test/mcp/agent-unit.test.ts` | Decoder, policy rules, request store, EIP-7702 encoding, caveat layouts, x402 helpers. |
+| `wallet/test/mcp/agent.test.ts` | Signatures, raw transactions, guard/beast, outflow, accounts and requests, on Anvil with a fake approval bridge. |
+| `wallet/test/mcp/defi.test.ts` | Swap, earn and x402 against the real devnet contracts and seller. |
+| `wallet/test/mcp/smart-account.test.ts` | 7702 upgrade, atomic batch, delegation create/redeem/over-cap/revoke, with two wallets. |
+| `wallet/contracts/test/Devnet.t.sol` (`forge test`) | AMM math, slippage, EIP-3009 single use, vault yield. |

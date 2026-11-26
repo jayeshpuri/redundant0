@@ -212,3 +212,16 @@ test("deny-glob scan warns when its budget trips", () => {
   assert.match(warnings[0]!, /budget/);
   assert.ok(files.every((file) => file.endsWith(".env")));
 });
+
+test("the default allowRead '.' covers the whole project, including dot-folders", () => {
+  const cwd = process.cwd();
+  for (const rel of ["README.md", "wallet/README.md", ".pi/skills/pi-integration-tools/SKILL.md"]) {
+    assert.equal(matchesPattern(`${cwd}/${rel}`, ["."], cwd), true, rel);
+    assert.deepEqual(decideRead(`${cwd}/${rel}`, { allowRead: ["."], allowWrite: [], denyRead: [], baseCwd: cwd }), { action: "allow" }, rel);
+  }
+  // Outside the project still prompts, and secrets stay denied.
+  assert.equal(decideRead("/etc/hostname", { allowRead: ["."], allowWrite: [], denyRead: [], baseCwd: cwd }).action, "prompt");
+  assert.equal(decideRead(`${cwd}/.env`, { allowRead: ["."], allowWrite: [], denyRead: [], baseCwd: cwd }).action, "deny");
+  // A bare file name is still a file-name pattern.
+  assert.equal(matchesPattern("/a/b/notes.txt", ["notes.txt"]), true);
+});

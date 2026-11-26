@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, before, test } from "node:test";
 import { JsonRpcProvider, getAddress, parseEther } from "ethers";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -12,6 +12,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy } from "../../src/mcp/policy.ts";
+import { startFakeBridge, type FakeBridge } from "./helpers/devchain.ts";
 
 const CHAIN_A = 11155111;
 const CHAIN_B = 31337;
@@ -79,11 +80,23 @@ async function stopAnvil(child: ChildProcess): Promise<void> {
   await new Promise<void>((resolve) => child.once("exit", () => resolve()));
 }
 
+// Never fall through to the default ~/.pi bridge: that is a live Pi session's popup.
+// This fake bridge denies every approval.
+const bridgeDir = mkdtempSync(join(tmpdir(), "wallet-bridge-"));
+let denyBridge: FakeBridge;
+before(async () => {
+  denyBridge = await startFakeBridge(bridgeDir);
+});
+after(async () => {
+  await denyBridge?.close();
+  rmSync(bridgeDir, { recursive: true, force: true });
+});
+
 async function connect(env: Record<string, string>): Promise<Client> {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [new URL("../../src/mcp/server.ts", import.meta.url).pathname],
-    env,
+    env: { WALLET_APPROVAL_BRIDGE: denyBridge.file, ...env },
     stderr: "pipe",
   });
   const client = new Client({ name: "wallet-networks-test", version: "0.1.0" });
@@ -210,7 +223,8 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
     assert.equal(listed.activeChainId, CHAIN_A);
     let networks = listed.networks as Array<Record<string, unknown>>;
     assert.equal(networks.find((network) => network.chainId === CHAIN_B), undefined);
-    assert.equal(networks.find((network) => network.chainId === 1)?.policyAllowed, false);
+    // Testnet-only lock: the mainnet entry in networks.json is never loaded.
+    assert.equal(networks.find((network) => network.chainId === 1), undefined);
 
     const mismatch = await call(client, "prepare_payment", {
       to: RECIPIENT,
@@ -270,9 +284,9 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
 
     const denied = await call(client, "wallet_switch_network", { chainId: 1 });
     assert.equal(denied.status, "denied");
-    assert.deepEqual(denied.reasons, ["chain_not_allowed"]);
+    assert.deepEqual(denied.reasons, ["testnet_only"]);
 
-    const unknown = await call(client, "wallet_switch_network", { chainId: 999999 });
+    const unknown = await call(client, "wallet_switch_network", { chainId: 84532 }); // a testnet, but not configured
     assert.equal(unknown.status, "failed");
     assert.deepEqual(unknown.reasons, ["network_not_found"]);
 

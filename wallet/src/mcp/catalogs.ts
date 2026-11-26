@@ -116,21 +116,8 @@ export const COMMON_TOKENS: CatalogToken[] = [
   { chainId: 56, address: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", symbol: "USDC", decimals: 18 },
 ];
 
-const TESTNET_CHAIN_IDS = new Set([
-  11155111, // Sepolia
-  31337, // Anvil
-  1337, // local dev
-  17000, // Holesky
-  84532, // Base Sepolia
-  421614, // Arbitrum Sepolia
-  11155420, // Optimism Sepolia
-  80002, // Polygon Amoy
-  97, // BSC Testnet
-]);
-
-export function isTestnetChain(chainId: number): boolean {
-  return TESTNET_CHAIN_IDS.has(chainId);
-}
+// The testnet list lives in ../testnet.ts (shared with the shielded signer).
+export { isTestnetChain, assertTestnetChain, TestnetOnlyError } from "../testnet.ts";
 
 export function tokensForChain(chainId: number): CatalogToken[] {
   return COMMON_TOKENS.filter((token) => token.chainId === chainId);

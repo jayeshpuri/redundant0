@@ -87,6 +87,9 @@ mint_fork_usdc() { # address amount(base units)
 }
 
 start() {
+  # Export egress settings before tor.sh so its exit check is logged too.
+  export EGRESS_ENABLED=1
+  export EGRESS_LOG_FILE="$DEMO/egress.jsonl"
   bash "$ROOT/wallet/scripts/tor.sh" up
   local stamp="$ROOT/.demo/fork-started-at"
   local before=""
@@ -105,6 +108,9 @@ start() {
   export WALLET_SIGNER_PASSPHRASE_FILE="$PASSFILE"
   export WALLET_SIGNER_CHAIN_ID=11155111
   export WALLET_SIGNER_RPC_URLS="http://127.0.0.1:${SIGNER_CHAIN_PORT:-8555}"
+  # The public wallet tools in this demo talk to the same Sepolia fork as the
+  # shielded signer, not the public devnet on :8545.
+  export EVM_RPC_URL="$WALLET_SIGNER_RPC_URLS"
   # Simulate on the chain fork itself: the sim fork is copied from the chain
   # fork at startup and does not see later funding or shields.
   export WALLET_SIGNER_SIM_RPC=""
@@ -118,8 +124,6 @@ start() {
   export WALLET_APPROVAL_MODE="${WALLET_APPROVAL_MODE:-auto}"
   export WALLET_SIGNER_DEMO=1
   export WALLET_SHIELDED_BACKEND="${WALLET_SHIELDED_BACKEND:-railgun}"
-  export EGRESS_ENABLED=1
-  export EGRESS_LOG_FILE="$DEMO/egress.jsonl"
   export ROOT
   export DEV_POI_PORT=8547
 
@@ -158,6 +162,7 @@ export WALLET_SIGNER_TOR_MODE="$WALLET_SIGNER_TOR_MODE"
 export WALLET_SHIELDED_BACKEND="$WALLET_SHIELDED_BACKEND"
 export WALLET_APPROVAL_MODE="$WALLET_APPROVAL_MODE"
 export WALLET_SIGNER_DEMO=1
+export EVM_RPC_URL="$EVM_RPC_URL"
 export EVM_CHAIN_ID="$WALLET_SIGNER_CHAIN_ID"
 export EGRESS_ENABLED="$EGRESS_ENABLED"
 export EGRESS_LOG_FILE="$EGRESS_LOG_FILE"
@@ -190,6 +195,7 @@ env.update({
     "WALLET_SHIELDED_BACKEND": os.environ["WALLET_SHIELDED_BACKEND"],
     "WALLET_APPROVAL_MODE": os.environ["WALLET_APPROVAL_MODE"],
     "WALLET_SIGNER_DEMO": "1",
+    "EVM_RPC_URL": os.environ["EVM_RPC_URL"],
     "EVM_CHAIN_ID": os.environ["WALLET_SIGNER_CHAIN_ID"],
     "EGRESS_ENABLED": "1",
     "EGRESS_LOG_FILE": os.environ["EGRESS_LOG_FILE"],

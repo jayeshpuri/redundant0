@@ -7,6 +7,11 @@ PI_FLAGS ?=
 # shielded wallet on a simulated local pool, no ZK proofs and no privacy
 # claim). WALLET=anvil: Anvil test key #0 with the shielded tools off.
 WALLET ?= ours
+# SHIELDED=devnet (default): the private demo's shielded tool flow on a
+# simulated local pool (real token moves, no ZK proofs, no Tor). SHIELDED=mock:
+# MockBackend, no chain at all. SHIELDED=off: no shielded tools. With
+# WALLET=anvil use mock or off; devnet needs our wallet for the signer.
+SHIELDED ?= devnet
 # WALLET_PHRASE=<0600 file>: on the first `make demo`, use this recovery phrase
 # for the demo wallet instead of generating one (test funds only).
 WALLET_PHRASE ?=
@@ -25,6 +30,8 @@ help:
 	@echo "make targets:"
 	@echo "  make setup                    install dependencies"
 	@echo "  make demo                     local chain + your own new wallet + Pi"
+	@echo "  make demo SHIELDED=mock       same, zk tools on the in-process mock (no chain)"
+	@echo "  make demo SHIELDED=off        same, zk/shielded tools disabled"
 	@echo "  make demo WALLET_PHRASE=FILE  same, but import your recovery phrase (0600 file) on the first run"
 	@echo "  make demo WALLET=anvil        Anvil test key #0, shielded tools off"
 	@echo "  make demo-private             real Railgun signer over Tor"
@@ -44,12 +51,12 @@ $(STAMP): package.json $(wildcard package-lock.json)
 	@touch $(STAMP)
 
 demo-start: deps
-	DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" $(PYTHON) wallet/scripts/devnet/devnet.py start
+	DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" DEMO_SHIELDED=$(SHIELDED) $(PYTHON) wallet/scripts/devnet/devnet.py start
 
 # Public demo: Anvil + contracts + our wallet (funded with test ETH/USDC) +
 # signed policy + contacts + project MCP config, then start Pi.
 demo: deps
-	DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" $(PYTHON) wallet/scripts/devnet/devnet.py start
+	DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" DEMO_SHIELDED=$(SHIELDED) $(PYTHON) wallet/scripts/devnet/devnet.py start
 	@set -a; . "$(CURDIR)/.demo/env.sh"; set +a; \
 		command -v $(PI) >/dev/null 2>&1 || { \
 			echo "error: '$(PI)' was not found on PATH."; \
@@ -66,7 +73,7 @@ demo-private:
 		bash "$(CURDIR)/wallet/scripts/demo-private.sh" start
 
 test: deps
-	DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" $(PYTHON) wallet/scripts/devnet/devnet.py start
+	DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" DEMO_SHIELDED=$(SHIELDED) $(PYTHON) wallet/scripts/devnet/devnet.py start
 	@set -a; . "$(CURDIR)/.demo/env.sh"; set +a; \
 		command -v $(PI) >/dev/null 2>&1 || { \
 			echo "error: '$(PI)' was not found on PATH."; \

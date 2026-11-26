@@ -39,6 +39,20 @@ def wallet_mode() -> str:
     return mode
 
 
+def shielded_mode() -> str:
+    """devnet (default): simulated pool on Anvil; mock: in-process backend; off."""
+    default = "devnet" if wallet_mode() == "ours" else "off"
+    mode = os.environ.get("DEMO_SHIELDED", default).strip().lower()
+    if mode not in ("devnet", "mock", "off"):
+        raise DemoError(f"DEMO_SHIELDED must be 'devnet', 'mock', or 'off', not {mode!r}")
+    if mode == "devnet" and wallet_mode() != "ours":
+        raise DemoError(
+            "DEMO_SHIELDED=devnet needs WALLET=ours: it creates the demo signer wallet. "
+            "Use SHIELDED=mock or SHIELDED=off with WALLET=anvil."
+        )
+    return mode
+
+
 def wallet_paths(p: dict[str, Path]) -> dict[str, Path]:
     return {
         "password": p["wallet"] / "password",
@@ -55,15 +69,40 @@ def _secret_file(path: Path) -> None:
 
 
 def wallet_env(p: dict[str, Path]) -> dict[str, str]:
-    """Extra env for the MCP server, env.sh and the probe (empty in anvil mode)."""
+    """Extra env for the MCP server, env.sh and the probe."""
+    mode = shielded_mode()
+    if mode == "off":
+        return {}
     path = wallet_paths(p)["env"]
-    if not path.exists():
-        return {}
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
+    value: dict[str, str] = {}
+    if path.exists():
+        try:
+            parsed = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                value = parsed
+        except (OSError, json.JSONDecodeError):
+            value = {}
+    if mode == "devnet":
+        return value
+    if value:
+        # Reuse the wallet and keystore created for our wallet; only swap the
+        # backend to the in-process mock (no chain, no proofs).
+        value["WALLET_SHIELDED_BACKEND"] = "mock"
+        return value
+    # Anvil mode has no signer wallet. Expose the mock backend so the zk tool
+    # surface exists; actions stay locked until a wallet is created.
+    signer = p["base"] / "signer-mock"
+    passphrase = p["base"] / "signer-mock.passphrase"
+    if not passphrase.exists():
+        atomic_write(passphrase, f"{secrets.token_hex(16)}\n", 0o600)
+    return {
+        "WALLET_SHIELDED_BACKEND": "mock",
+        "WALLET_SIGNER_DIR": str(signer),
+        "WALLET_SIGNER_PASSPHRASE_FILE": str(passphrase),
+        "WALLET_SIGNER_DEMO": "1",
+        "WALLET_SIGNER_CHAIN_ID": str(chain_id()),
+        "WALLET_SIGNER_RPC_URLS": rpc_url(),
+    }
 
 
 def _balance(address: str, token: str | None = None) -> int:

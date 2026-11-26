@@ -158,6 +158,8 @@ make help                      # every command: make targets, wallet CLI, Pi com
 make demo                      # our wallet (default): new seed, encrypted keystore, simulated private wallet
 make demo WALLET_PHRASE=FILE   # first run: use your own recovery phrase (0600 file) instead
 make demo WALLET=anvil         # Anvil test account #0 signs; shielded tools off
+make demo SHIELDED=mock        # zk tools on the in-process mock (no chain)
+make demo SHIELDED=off         # zk/shielded tools disabled
 make demo-private              # real Railgun signer on a Sepolia fork over live Tor; fails closed if Tor is down
 make demo-stop                 # stop Anvil and the x402 demo seller
 make demo-reset                # stop and archive .demo; the next make demo starts a fresh wallet
@@ -207,14 +209,21 @@ seller, all signed into the demo policy. Try "swap 50 USDC to ETH", "deposit
 The advanced devnet commands are available directly:
 `python3 wallet/scripts/devnet/devnet.py {status|reset|logs|token|accounts}`.
 
+`make demo` and `make test` take `SHIELDED=devnet|mock|off` (default `devnet`
+with `WALLET=ours`, `off` with `WALLET=anvil`):
+
+- `devnet` — the private demo's shielded tool flow on a simulated local pool
+  (real token moves on Anvil, no ZK proofs, no Tor).
+- `mock` — the in-process `MockBackend`; no chain at all, useful for UI tests.
+- `off` — no shielded tools.
+
 `make demo` requires the approval modal for every payment
 (`autoApproveBelowWei: "0"`), and demo sessions expire two hours after they are
-created. With `WALLET=anvil` it sets `WALLET_SIGNER_ENABLED=0`, so shielded
-tools are unavailable. In both modes no privacy claim is made: the default
-mode's private wallet is a labelled simulation. `make demo-private` runs the
-real shielded Railgun demo; it starts the system Tor client (`brew install tor`
-or `apt install tor`) on `127.0.0.1:9050` and refuses to launch when Tor cannot
-be confirmed, so there is no direct-RPC fallback.
+created. No privacy claim is made: the default private wallet is a labelled
+simulation. `make demo-private` runs the real shielded Railgun demo; it starts
+the system Tor client (`brew install tor` or `apt install tor`) on
+`127.0.0.1:9050` and refuses to launch when Tor cannot be confirmed, so there is
+no direct-RPC fallback.
 
 `make demo` deploys from Anvil account #0, writes the demo wallet to
 `.demo/wallet` (`.demo/signer` for the private wallet), creates a demo contact

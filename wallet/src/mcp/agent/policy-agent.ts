@@ -45,7 +45,7 @@ export interface AgentCheckInput {
   tokens: string[];
   outflows: OutflowItem[];
   /** Addresses of verified contacts (always allowed). */
-  verifiedContacts: string[];
+  savedContacts: string[];
 }
 
 export interface AgentCheckResult {
@@ -127,7 +127,7 @@ export function checkAgentPolicy(
   const allowed = new Set(
     [
       ...agent.allowlists.addresses,
-      ...input.verifiedContacts,
+      ...input.savedContacts,
       ...policy.tokens.filter((t) => t.chainId === input.chainId).map((t) => t.address),
       // Signed venues (swap routers, vaults) are allowlisted by definition.
       ...(agent.venues ?? []).filter((v) => v.chainId === input.chainId).map((v) => v.address),
@@ -140,7 +140,7 @@ export function checkAgentPolicy(
   for (const token of input.tokens) {
     if (!allowed.has(lower(token))) findings.push(`token_not_in_policy:${token}`);
   }
-  const recipients = new Set([...agent.allowlists.tokenRecipients, ...agent.allowlists.addresses, ...input.verifiedContacts].map(lower));
+  const recipients = new Set([...agent.allowlists.tokenRecipients, ...agent.allowlists.addresses, ...input.savedContacts].map(lower));
   for (const recipient of input.tokenRecipients) {
     if (!recipients.has(lower(recipient))) findings.push(`token_recipient_not_allowlisted:${recipient}`);
   }

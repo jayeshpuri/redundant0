@@ -185,7 +185,6 @@ export function initPolicy(
       })),
     ),
     autoApproveBelowWei: "0",
-    contacts: { allowUnverified: false },
     sessions: [],
     disclosure: {
       showBalanceToModel: true,

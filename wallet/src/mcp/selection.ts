@@ -72,7 +72,6 @@ export function evaluationContext(
   return {
     chainId: prepared.chainId,
     feeWei: prepared.feeWei,
-    recipientConfirmed: resolution.verification === "user_confirmed",
     spentTodayWei: runtime.ledger.spentToday(
       Date.now(),
       prepared.tokenSymbol,

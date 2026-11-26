@@ -13,7 +13,7 @@ import { Contract, Signature, TypedDataEncoder, formatUnits, getAddress, hexlify
 import { z } from "zod";
 
 import { auditBase, maybeMask, runtime, safeAudit } from "../state.ts";
-import { askHuman, errorText, findToken, outflow, ready, reply, requests, verifiedContactAddresses } from "./context.ts";
+import { askHuman, errorText, findToken, outflow, ready, reply, requests, savedContactAddresses } from "./context.ts";
 import { checkAgentPolicy } from "./policy-agent.ts";
 
 /** x402 network names (v1) and CAIP-2 ids. */
@@ -185,7 +185,7 @@ export function registerX402Tools(server: McpServer): void {
       if (policyToken && amount > BigInt(policyToken.maxPerTx)) reasons.push(`token_per_tx_cap:${human}`);
       const check = checkAgentPolicy(policy.policy, {
         chainId: wallet.chainId, targets: [], tokenRecipients: [payTo], tokens: [token.address],
-        outflows: [{ symbol: token.symbol, amount, decimals: token.decimals }], verifiedContacts: verifiedContactAddresses(),
+        outflows: [{ symbol: token.symbol, amount, decimals: token.decimals }], savedContacts: savedContactAddresses(),
       }, outflow);
       reasons.push(...check.deny);
       const summary = `Pay ${human} ${token.symbol} for ${target.origin}${target.pathname}`;

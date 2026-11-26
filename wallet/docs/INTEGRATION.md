@@ -43,7 +43,7 @@ side disabled and public tools keep working.
 | `private_draft_status` | `id` | current draft status |
 
 `recipient` must be a raw 0x/0zk address or an ENS name; `self` is accepted for shield.
-Contact aliases are handled by the contact book, not the wallet. Raw addresses are unverified and force confirmation.
+Contact aliases are handled by the contact book, not the wallet. A raw address always forces confirmation.
 
 ## Setup
 

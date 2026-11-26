@@ -122,8 +122,6 @@ test("list_contacts returns every saved contact sorted by name", async () => {
         chain: "eip155:31337",
         aliases: [],
         notes: "private note that must not be returned",
-        verification: "unverified",
-        verifiedAt: null,
         createdAt: "2026-11-01T00:00:00.000Z",
         updatedAt: "2026-11-01T00:00:00.000Z",
       },
@@ -134,8 +132,6 @@ test("list_contacts returns every saved contact sorted by name", async () => {
         chain: "eip155:*",
         aliases: ["ali"],
         notes: "",
-        verification: "user_confirmed",
-        verifiedAt: "2026-11-02T00:00:00.000Z",
         createdAt: "2026-11-01T00:00:00.000Z",
         updatedAt: "2026-11-02T00:00:00.000Z",
       },
@@ -173,11 +169,9 @@ test("list_contacts returns every saved contact sorted by name", async () => {
       ["Alice", "Bob"],
     );
     assert.equal(body.contacts[0].address, alice);
-    assert.equal(body.contacts[0].verification, "user_confirmed");
     assert.equal(body.contacts[0].chain, "eip155:*");
     assert.deepEqual(body.contacts[0].aliases, ["ali"]);
     assert.equal(body.contacts[0].notes, undefined);
-    assert.equal(body.contacts[1].verification, "unverified");
   } finally {
     await client.close();
   }

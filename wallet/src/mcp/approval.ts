@@ -24,7 +24,6 @@ export interface ApprovalRequest {
   recipient: string;
   contactName: string;
   recipientSource?: string;
-  verification: "unverified" | "user_confirmed";
   chainId: number;
   networkName: string;
   /** Native gas cap for shielded actions; token broadcaster fee goes in tokenFee. */
@@ -61,7 +60,6 @@ function payload(request: ApprovalRequest): string {
     address: request.recipient,
     chain: `eip155:${request.chainId}`,
     networkName: request.networkName,
-    verification: request.verification,
     feeEth: request.feeEth,
     feeSymbol: request.feeSymbol,
     tokenFee: request.tokenFee,

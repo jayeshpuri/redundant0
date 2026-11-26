@@ -56,11 +56,11 @@ test("legitimate: transfer to an address waits for approval, then sends", async 
   assert.equal(backend.broadcasts.length, 1);
 });
 
-test("a high auto-approve limit still asks for an unverified address", async () => {
+test("a high auto-approve limit still asks, since the shielded wallet has no address book", async () => {
   signer.setPolicy({ ...DEFAULT_POLICY, autoApproveMax: { USDC: "25", WETH: "0" } });
   const r = await send();
   assert.equal(r.status, "pending_approval");
-  assert.ok(r.rules!.includes("unverified_recipient"));
+  assert.ok(r.rules!.includes("recipient_requires_review"));
 });
 
 test("tampering: SDK/RPC builds a different recipient after approval -> nothing is sent", async () => {
@@ -102,11 +102,11 @@ test("policy: reservations stop parallel drafts slipping past the daily cap", as
   assert.ok(r.rules!.includes("daily_cap"));
 });
 
-test("injection: raw address from the model is unverified and always needs approval with a warning", async () => {
+test("injection: raw address from the model always needs approval with a warning", async () => {
   signer.setPolicy({ ...DEFAULT_POLICY, autoApproveMax: { USDC: "1000", WETH: "0" } }); // even with a high auto limit
   const r = await send({ recipient: ATTACKER });
   assert.equal(r.status, "pending_approval");
-  assert.ok(r.rules!.includes("unverified_recipient"));
+  assert.ok(r.rules!.includes("recipient_requires_review"));
   assert.ok(signer.describe(r.id!)!.recipientWarning);
 });
 
@@ -213,7 +213,6 @@ test("contact provenance is display-only and never changes the approval hash", a
   const b = signer.describe(plain.id!)!;
   assert.equal(a.recipientLabel, "Alice");
   assert.equal(a.recipientDisplaySource, "contact book, MCP");
-  assert.equal(a.recipientSource, "unverified");
   assert.equal(a.hash, b.hash);
 });
 
@@ -285,7 +284,7 @@ test("lifecycle: a POI follow-up error does not turn a confirmed send into a fai
 });
 
 test("self-signing a private transfer always asks, even inside the auto-approve limit", async () => {
-  signer.setPolicy({ ...DEFAULT_POLICY, autoApproveMax: { USDC: "1000", WETH: "0" }, allowUnverifiedRecipients: true });
+  signer.setPolicy({ ...DEFAULT_POLICY, autoApproveMax: { USDC: "1000", WETH: "0" } });
   const r = await send({ amount: "1" });
   assert.equal(r.status, "pending_approval");
   assert.ok(r.rules!.includes("self_sign_links_public_address"));

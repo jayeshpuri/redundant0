@@ -177,8 +177,6 @@ test("a saved 0zk contact resolves before the signer sees it", async () => {
         chain: "eip155:11155111",
         aliases: [],
         notes: "",
-        verification: "user_confirmed",
-        verifiedAt: now,
         createdAt: now,
         updatedAt: now,
       },

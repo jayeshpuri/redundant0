@@ -73,7 +73,6 @@ function transferRequest(overrides: Record<string, unknown> = {}) {
     requestedAt: Date.now(),
     recipient: "0x" + "ab".repeat(20),
     contactName: "Alice",
-    verification: "user_confirmed",
     chainId: 11155111,
     networkName: "Local Anvil",
     feeEth: "0.01",
@@ -111,11 +110,10 @@ test("Pi approval bridge prompts for a shield to a full-length 0zk address", asy
         recipient: zk,
         contactName: "your shielded address",
         recipientSource: "wallet",
-        verification: "unverified",
         chainId: 31337,
         networkName: "Railgun chain 31337",
         payloadHash: "ab".repeat(32),
-        policyReasons: ["above_auto_approve", "unverified_recipient", "public_onchain_data"],
+        policyReasons: ["above_auto_approve", "recipient_requires_review", "public_onchain_data"],
         warnings: [
           "Private swap on 0x" + "12".repeat(20) + ": receive at least 123456.123456789012345678 WETH " +
             "(expected 124000.123456789012345678 WETH, slippage 0.5%), reshielded to your 0zk.",
@@ -141,10 +139,10 @@ test("bridge validation accepts the shielded requests the wallet sends (0zk reci
   const zk = "0zk1" + "q".repeat(123); // real Railgun addresses are ~127 chars
   const base = {
     approvalMode: "auto", kind: "transfer_erc20", amount: "100", tokenSymbol: "USDC", requestedAt: Date.now(),
-    recipient: zk, contactName: "your shielded address", recipientSource: "wallet", verification: "user_confirmed",
+    recipient: zk, contactName: "your shielded address", recipientSource: "wallet",
     chainId: 31337, networkName: "Railgun chain 31337", feeEth: "0.00036", feeSymbol: "ETH",
     simulation: "simulated after the exact approval on an Anvil RPC; on other RPCs only the approval is simulated",
-    payloadHash: "a".repeat(64), policyReasons: ["above_auto_approve", "unverified_recipient", "public_onchain_data"],
+    payloadHash: "a".repeat(64), policyReasons: ["above_auto_approve", "recipient_requires_review", "public_onchain_data"],
     warnings: [], timeoutMs: 120_000,
   };
   assert.equal(validApprovalRequest(base), true, "shield to own 0zk");

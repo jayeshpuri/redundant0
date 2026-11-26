@@ -50,7 +50,7 @@ export const AgentPolicySchema = z
     mode: z.enum(["guard", "beast"]),
     allowlists: z
       .object({
-        /** Contracts/EOAs the agent may call or pay. Verified contacts are always allowed. */
+        /** Contracts/EOAs the agent may call or pay. Saved contacts are always allowed. */
         addresses: z.array(Address),
         /** Extra ERC-20 recipients (e.g. an exchange deposit address). */
         tokenRecipients: z.array(Address),
@@ -112,7 +112,6 @@ export const PolicySchema = z
     feeCapWei: Wei,
     tokens: z.array(TokenSchema),
     autoApproveBelowWei: Wei,
-    contacts: z.object({ allowUnverified: z.boolean() }).strict(),
     sessions: z.array(SessionSchema),
     disclosure: DisclosureSchema,
     agent: AgentPolicySchema.optional(),
@@ -154,7 +153,6 @@ export interface PaymentProposal {
 export interface EvaluationContext {
   chainId: number;
   feeWei: bigint;
-  recipientConfirmed: boolean;
   spentTodayWei: bigint;
   reservedWei: bigint;
   sessionSpentWei: bigint;
@@ -245,11 +243,6 @@ export function evaluatePolicy(
     }
   } else {
     ask.push("human_approval_required");
-  }
-
-  if (!ctx.recipientConfirmed) {
-    if (!policy.contacts.allowUnverified) deny.push("unverified_recipient_blocked");
-    else ask.push("unverified_recipient");
   }
 
   if (deny.length > 0) return { action: "deny", reasons: deny };

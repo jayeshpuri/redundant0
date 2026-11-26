@@ -77,7 +77,6 @@ export default function policyCommand(pi: ExtensionAPI): void {
             `Per-tx: ${parsed.data.perTxCapWei} wei`,
             `Daily: ${parsed.data.dailyCapWei} wei`,
             `Fee cap: ${parsed.data.feeCapWei} wei`,
-            `Allow unverified: ${String(parsed.data.contacts.allowUnverified)}`,
             `Fetch avatars: ${String(parsed.data.disclosure.fetchAvatars ?? false)}`,
             `Sessions: ${parsed.data.sessions.length}`,
             "",

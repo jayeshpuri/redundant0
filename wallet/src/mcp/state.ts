@@ -90,7 +90,6 @@ export function policySummary(): Record<string, unknown> {
     dailyCapWei: policy.dailyCapWei,
     feeCapWei: policy.feeCapWei,
     autoApproveBelowWei: policy.autoApproveBelowWei,
-    allowUnverified: policy.contacts.allowUnverified,
     disclosure: policy.disclosure,
     tokens: policy.tokens.map((token) => ({
       chainId: token.chainId,

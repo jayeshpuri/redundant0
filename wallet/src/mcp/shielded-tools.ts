@@ -222,7 +222,6 @@ async function approveDraft(runtime: ShieldedRuntime, id: string): Promise<void>
     recipient: d.recipientAddress,
     contactName: d.recipientLabel,
     recipientSource: d.recipientDisplaySource,
-    verification: d.recipientWarning ? "unverified" : "user_confirmed",
     chainId: d.chainId,
     networkName: `Railgun chain ${d.chainId}`,
     feeEth: gasAmount,

@@ -33,7 +33,7 @@ function policy(agent: Policy["agent"]): Policy {
   return {
     version: 1, chains: [31337], perTxCapWei: "1", dailyCapWei: "1", feeCapWei: "1",
     tokens: [{ chainId: 31337, address: TOKEN, symbol: "USDC", decimals: 6, maxPerTx: "1", maxDaily: "1" }],
-    autoApproveBelowWei: "0", contacts: { allowUnverified: false }, sessions: [],
+    autoApproveBelowWei: "0", sessions: [],
     disclosure: { showBalanceToModel: true, showHistoryToModel: true, maskAddressesInToolOutput: false },
     agent,
   };
@@ -70,7 +70,7 @@ test("threat: calldata to an EOA and unlimited approval to an EOA are malicious"
 test("agent policy: guard denies, beast warns, unpriced and denylisted handled", () => {
   const ledger = new OutflowLedger(join(temp, "outflow.jsonl"));
   const agent = { mode: "guard" as const, allowlists: { addresses: [BOB], tokenRecipients: [] }, outflow: { windowHours: 24, limitUsd: "100" }, prices: { ETH: "2000" }, denylist: [CAROL] };
-  const input = { chainId: 31337, targets: [CAROL], tokenRecipients: [], tokens: [], outflows: [{ symbol: "ETH", amount: parseEther("0.1"), decimals: 18 }], verifiedContacts: [] };
+  const input = { chainId: 31337, targets: [CAROL], tokenRecipients: [], tokens: [], outflows: [{ symbol: "ETH", amount: parseEther("0.1"), decimals: 18 }], savedContacts: [] };
   const guard = checkAgentPolicy(policy(agent), input, ledger);
   assert.ok(guard.deny.some((d) => d.startsWith("denylisted_address")));
   assert.ok(guard.deny.some((d) => d.startsWith("address_not_allowlisted")));

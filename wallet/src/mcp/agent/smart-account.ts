@@ -21,7 +21,7 @@ import { z } from "zod";
 
 import { auditBase, maybeMask, runtime, safeAudit } from "../state.ts";
 import { setCodeApprovalHash } from "../wallet.ts";
-import { askHuman, errorText, executeCalls, findToken, priceOf, ready, reply, requests, verifiedContactAddresses } from "./context.ts";
+import { askHuman, errorText, executeCalls, findToken, priceOf, ready, reply, requests, savedContactAddresses } from "./context.ts";
 import { decodeCalldata } from "./decode.ts";
 import {
   DELEGATION_MANAGER,
@@ -215,7 +215,7 @@ export function registerSmartAccountTools(server: McpServer): void {
 
       // Guard mode: the delegate must be allowlisted and the grant must fit the outflow budget.
       const findings: string[] = [];
-      const known = new Set([...agent.allowlists.addresses, ...verifiedContactAddresses()].map((a) => a.toLowerCase()));
+      const known = new Set([...agent.allowlists.addresses, ...savedContactAddresses()].map((a) => a.toLowerCase()));
       if (!known.has(delegate.toLowerCase())) findings.push(`delegate_not_allowlisted:${delegate}`);
       const price = priceOf(symbol);
       const usd = price === undefined ? undefined : Number(formatUnits(amount, decimals)) * price;

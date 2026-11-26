@@ -21,7 +21,6 @@ export interface Draft {
   amount: string;
   recipient: string;
   contactName: string;
-  verification: "unverified" | "user_confirmed";
   approvedBy: ApprovalChannel;
   sessionId?: string;
   memo?: string;
@@ -31,7 +30,7 @@ export interface Draft {
   decision?: PolicyDecision;
   reasons: string[];
   warnings: string[];
-  candidates: Array<{ id: string; name: string; address: string; verification: string }>;
+  candidates: Array<{ id: string; name: string; address: string }>;
   txHash?: string;
   disclosure: {
     model: Record<string, unknown>;
@@ -65,7 +64,6 @@ export function serializeDraft(draft: Draft): Record<string, unknown> {
     amount: draft.amount,
     recipient: maybeMask(draft.recipient),
     contactName: draft.contactName,
-    verification: draft.verification,
     sessionId: draft.sessionId,
     memo: draft.memo,
     payloadHash: draft.prepared?.payloadHash,
@@ -90,7 +88,6 @@ export function newDraft(input: {
   amount: string;
   recipient: string;
   contactName: string;
-  verification: "unverified" | "user_confirmed";
   sessionId?: string;
   memo?: string;
 }): Draft {
@@ -108,7 +105,6 @@ export function newDraft(input: {
     amount: input.amount,
     recipient: input.recipient,
     contactName: input.contactName,
-    verification: input.verification,
     approvedBy: "none",
     sessionId: input.sessionId,
     memo: input.memo,

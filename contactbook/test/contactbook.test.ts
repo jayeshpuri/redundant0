@@ -100,8 +100,6 @@ function contact(overrides: Record<string, unknown> = {}) {
     chain: "eip155:*",
     aliases: [],
     notes: "",
-    verification: "user_confirmed",
-    verifiedAt: "2026-11-02T00:00:00.000Z",
     createdAt: "2026-11-01T00:00:00.000Z",
     updatedAt: "2026-11-02T00:00:00.000Z",
     ...overrides,
@@ -115,7 +113,6 @@ test("contact book registers its commands", () => {
     "contactbook",
     "contact-add",
     "contact-edit",
-    "contact-verify",
   ]) {
     assert.ok(commands.has(name), `missing command: ${name}`);
   }
@@ -134,7 +131,6 @@ test("add defaults to eip155:* and persists with 0600", async () => {
   const rows = readDb();
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.chain, "eip155:*");
-  assert.equal(rows[0]!.verification, "unverified");
   assert.equal(statSync(dbPath).mode & 0o777, 0o600);
   assert.ok(notes.some((note) => note.message.includes("Added Alice")));
 });
@@ -158,7 +154,7 @@ test("duplicate address on the same chain is rejected", async () => {
   assert.ok(second.notes.some((note) => note.message.includes("Already saved")));
 });
 
-test("editing an address resets verification to unverified", async () => {
+test("editing an address updates the saved contact", async () => {
   writeDb([contact()]);
   const commands = createHarness();
   const { ctx } = makeCtx({
@@ -182,8 +178,6 @@ test("editing an address resets verification to unverified", async () => {
   const rows = readDb();
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.address, CAROL);
-  assert.equal(rows[0]!.verification, "unverified");
-  assert.equal(rows[0]!.verifiedAt, null);
 });
 
 test("malformed records are ignored with a warning", async () => {

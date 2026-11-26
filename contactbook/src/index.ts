@@ -1,7 +1,9 @@
 /**
  * Pi contact book extension.
- * Commands: /contactbook, /contact-add, /contact-edit, /contact-verify
+ * Commands: /contactbook, /contact-add, /contact-edit
  * Local JSON persistence, no wallet connectivity or on-chain verification.
+ * Every saved contact is trusted equally; there is no per-contact
+ * verification tier to manage.
  *
  * Run: pi -e ./contactbook-alerts.ts
  */
@@ -22,7 +24,6 @@ const EVM_RE = /^0x[0-9a-fA-F]{40}$/;
 const ENS_RE = /^(?:[a-z0-9-]+\.)+eth$/i;
 const RAILGUN_RE = /^0zk1[02-9ac-hj-np-z]{100,}$/;
 
-type Verification = "unverified" | "user_confirmed";
 interface Contact {
   id: string;
   name: string;
@@ -30,8 +31,6 @@ interface Contact {
   chain: string;
   aliases: string[];
   notes: string;
-  verification: Verification;
-  verifiedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -63,10 +62,9 @@ function sanitizeText(value: string, max = 300): string {
   return value.replace(/[\x00-\x08\x0b-\x1f\x7f\x1b]/g, " ").slice(0, max);
 }
 function displayContact(c: Contact): string {
-  const status = c.verification === "user_confirmed" ? "✓ confirmed" : "? unverified";
   const name = sanitizeText(c.name, 80);
   const address = shortAddress(sanitizeText(c.address, 100));
-  return `${name} · ${address} · ${status}`;
+  return `${name} · ${address}`;
 }
 
 // Serialize operations so two command handlers cannot lose one another's writes.
@@ -92,8 +90,7 @@ async function loadContacts(): Promise<Contact[]> {
       typeof c.id === "string" && typeof c.name === "string" &&
       typeof c.address === "string" && isValidAddress(c.address) &&
       typeof c.chain === "string" && Array.isArray(c.aliases) &&
-      typeof c.notes === "string" &&
-      (c.verification === "unverified" || c.verification === "user_confirmed")
+      typeof c.notes === "string"
     );
     const dropped = parsed.length - valid.length;
     if (dropped > 0) {
@@ -247,7 +244,6 @@ export async function requestPermission(
 
             let amount = "";
             let recipient = "";
-            let verification = "";
             let ref = "";
 
             const descMatch = (request.description || "").match(/^([\d.]+\s+[A-Za-z0-9]+)\s+to\s+(.+)$/i);
@@ -280,11 +276,6 @@ export async function requestPermission(
                 } else {
                   recipient = val;
                 }
-                continue;
-              }
-
-              if (/^Verification$/i.test(rawKey)) {
-                verification = val;
                 continue;
               }
 
@@ -335,24 +326,17 @@ export async function requestPermission(
             lines.push(row());
 
             if (isHero) {
-              let verBadge = "";
-              if (verification) {
-                verBadge = verification === "user_confirmed"
-                  ? "  \x1b[1;32m[✔ Verified]\x1b[0m"
-                  : "  \x1b[1;33m[⚠ Unverified]\x1b[0m";
-              }
-
               // Clean colored labels: Gold for Amount, Cyan for To
               const amountLabel = "\x1b[1;33mAmount :\x1b[0m";
               const toLabel = "\x1b[1;36m    To :\x1b[0m";
 
               const l1Visible = `Amount :  ${amount}`;
-              const l2Visible = `    To :  ${recipient}${verBadge}`;
+              const l2Visible = `    To :  ${recipient}`;
               const maxHeroW = Math.max(visibleWidth(l1Visible), visibleWidth(l2Visible));
               const heroLeft = Math.max(2, Math.floor((innerW - maxHeroW) / 2));
 
               lines.push(row(" ".repeat(heroLeft) + amountLabel + "  \x1b[1;97m" + amount + reset));
-              lines.push(row(" ".repeat(heroLeft) + toLabel + "  \x1b[1;97m" + recipient + reset + verBadge));
+              lines.push(row(" ".repeat(heroLeft) + toLabel + "  \x1b[1;97m" + recipient + reset));
               lines.push(row());
             }
 
@@ -431,18 +415,6 @@ export async function requestPermission(
     ctx.ui.notify(`Permission prompt failed: ${String(error)}`, "error");
     return false;
   }
-}
-
-function fullDetails(c: Contact): string {
-  return [
-    `Contact: ${sanitizeText(c.name, 80)}`,
-    `Recipient: ${sanitizeText(c.address, 100)}`,
-    `Chain: ${sanitizeText(c.chain, 40)}`,
-    `Aliases: ${c.aliases.map(a => sanitizeText(a, 80)).join(", ") || "(none)"}`,
-    `Notes: ${sanitizeText(c.notes, 300) || "(none)"}`,
-    `Status: ${c.verification === "user_confirmed" ? "User-confirmed (NOT ownership verified)" : "Unverified"}`,
-    `Confirmed at: ${c.verifiedAt ?? "never"}`,
-  ].join("\n");
 }
 
 export default function (pi: ExtensionAPI) {
@@ -524,7 +496,6 @@ export default function (pi: ExtensionAPI) {
         const contact: Contact = {
           id: randomUUID(), name, address, chain,
           aliases: parseAliases(aliasesInput), notes,
-          verification: "unverified", verifiedAt: null,
           createdAt: now, updatedAt: now,
         };
         await exclusive(async () => {
@@ -535,7 +506,7 @@ export default function (pi: ExtensionAPI) {
           all.push(contact);
           await saveContacts(all);
         });
-        ctx.ui.notify(`Added ${name} as unverified. Use /contact-verify to review.`, "info");
+        ctx.ui.notify(`Added ${name}`, "info");
       } catch (error) {
         ctx.ui.notify(`Contact add failed: ${String(error)}`, "error");
       }
@@ -571,7 +542,7 @@ export default function (pi: ExtensionAPI) {
         }
         if ((field === "Address" || field === "Chain") && edited !== initial) {
           const ok = await ctx.ui.confirm("Sensitive change",
-            `Changing ${field.toLowerCase()} resets confirmation status.\nOld: ${initial}\nNew: ${edited}\nContinue?`);
+            `Changing ${field.toLowerCase()}:\nOld: ${initial}\nNew: ${edited}\nContinue?`);
           if (!ok) return;
         }
         await exclusive(async () => {
@@ -588,53 +559,12 @@ export default function (pi: ExtensionAPI) {
             normalizeAddress(x.address) === normalizeAddress(c.address))) {
             throw new Error("Another contact already has that address on this chain");
           }
-          if ((field === "Address" || field === "Chain") && edited !== initial) {
-            c.verification = "unverified";
-            c.verifiedAt = null;
-          }
           c.updatedAt = new Date().toISOString();
           await saveContacts(contacts);
         });
         ctx.ui.notify("Contact updated", "info");
       } catch (error) {
         ctx.ui.notify(`Contact edit failed: ${String(error)}`, "error");
-      }
-    },
-  });
-
-  pi.registerCommand("contact-verify", {
-    description: "Inspect full recipient details and record manual confirmation",
-    handler: async (_args, ctx) => {
-      if (!ctx.hasUI) return;
-      try {
-        const selected = await chooseContact(ctx, "Inspect which contact?");
-        if (!selected) return;
-        const choice = await ctx.ui.select(fullDetails(selected) + "\n\nChoose an action", [
-          "Close (inspect only)",
-          "Mark user-confirmed (checked against an independent trusted source)",
-          "Reset to unverified",
-        ]);
-        if (!choice || choice.startsWith("Close")) return;
-        if (choice.startsWith("Mark")) {
-          const ok = await ctx.ui.confirm(
-            "Confirm full recipient",
-            `I independently verified the following destination with the intended recipient:\n\n${selected.address}\nChain: ${selected.chain}\n\nThis records YOUR confirmation, not cryptographic proof of ownership.`
-          );
-          if (!ok) return;
-        }
-        await exclusive(async () => {
-          const all = await loadContacts();
-          const c = all.find(x => x.id === selected.id);
-          if (!c) throw new Error("Contact no longer exists");
-          if (c.updatedAt !== selected.updatedAt) throw new Error("Contact changed; verify again");
-          c.verification = choice.startsWith("Mark") ? "user_confirmed" : "unverified";
-          c.verifiedAt = choice.startsWith("Mark") ? new Date().toISOString() : null;
-          c.updatedAt = new Date().toISOString();
-          await saveContacts(all);
-        });
-        ctx.ui.notify(choice.startsWith("Mark") ? "Manual confirmation recorded" : "Confirmation reset", "info");
-      } catch (error) {
-        ctx.ui.notify(`Contact verification failed: ${String(error)}`, "error");
       }
     },
   });

@@ -49,9 +49,8 @@ export interface ResolvedDraft {
   swap?: SwapTerms;
   amountBase: string;           // bigint as string
   recipientAddress: string;
-  recipientLabel: string;       // ENS name, or "unverified address"
+  recipientLabel: string;       // ENS name, or a generic address label
   recipientDisplaySource?: string; // "contact book, MCP", "ENS"; display only
-  recipientSource: "unverified"; // the wallet owns no address book
   maxFeeBase: string;           // the most the user agrees to pay in the sent token
   maxFeeWei: string;            // the most the user agrees to pay for native gas
   gasLimit: string;

@@ -1,8 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAddress, getAddress } from "ethers";
 
-export type Verification = "unverified" | "user_confirmed";
-
 export interface Contact {
   id: string;
   name: string;
@@ -10,8 +8,6 @@ export interface Contact {
   chain: string;
   aliases: string[];
   notes: string;
-  verification: Verification;
-  verifiedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -29,8 +25,7 @@ export interface RecipientResolution {
   source: ResolutionSource;
   address?: string;
   contactName: string;
-  verification: Verification;
-  candidates: Array<{ id: string; name: string; address: string; verification: Verification }>;
+  candidates: Array<{ id: string; name: string; address: string }>;
   warnings: string[];
   /** Force the confirmation window even inside an auto-approve session. */
   requiresWindow: boolean;
@@ -181,8 +176,7 @@ export async function resolveRecipient(
       input: value,
       source: "raw_address",
       address: value,
-      contactName: "Unverified recipient",
-      verification: "unverified",
+      contactName: "Unknown recipient",
       candidates: [],
       warnings: [],
       requiresWindow: true,
@@ -220,7 +214,6 @@ async function fromContact(
     source,
     address: safeChecksum(address),
     contactName: contact.name,
-    verification: contact.verification,
     candidates: [],
     warnings: ensResolved ? [...warnings, "ens_resolved_contact"] : warnings,
     // The user confirmed the name, but the signed address is resolved fresh.
@@ -245,8 +238,7 @@ function rawResolution(
     input,
     source,
     address,
-    contactName: "Unverified recipient",
-    verification: "unverified",
+    contactName: "Unknown recipient",
     candidates: [],
     warnings: allWarnings,
     // A new address, or one that almost matches a saved contact, always gets a
@@ -261,12 +253,10 @@ function ambiguous(input: string, contacts: Contact[]): RecipientResolution {
     input,
     source: "contact_name",
     contactName: "Ambiguous recipient",
-    verification: "unverified",
     candidates: contacts.map((contact) => ({
       id: contact.id,
       name: contact.name,
       address: contact.address,
-      verification: contact.verification,
     })),
     warnings: ["ambiguous_recipient"],
     requiresWindow: true,
@@ -279,7 +269,6 @@ function notFound(input: string, warnings: string[]): RecipientResolution {
     input,
     source: "none",
     contactName: "Unknown recipient",
-    verification: "unverified",
     candidates: [],
     warnings,
     requiresWindow: true,
@@ -375,8 +364,6 @@ function isContact(value: unknown): value is Contact {
     Array.isArray(contact.aliases) &&
     contact.aliases.every((alias) => typeof alias === "string") &&
     typeof contact.notes === "string" &&
-    (contact.verification === "user_confirmed" || contact.verification === "unverified") &&
-    (contact.verifiedAt === null || typeof contact.verifiedAt === "string") &&
     typeof contact.createdAt === "string" &&
     typeof contact.updatedAt === "string"
   );

@@ -194,7 +194,6 @@ function valid(value: unknown): value is ApprovalRequest {
     optionalText(v.simulation, 300) &&
     typeof v.chainId === "number" &&
     Number.isSafeInteger(v.chainId) &&
-    (v.verification === "unverified" || v.verification === "user_confirmed") &&
     optionalText(v.recipientSource, 40) &&
     list(v.policyReasons) &&
     list(v.warnings)
@@ -240,7 +239,6 @@ function detailsFor(request: ApprovalRequest): string {
       request.recipientSource ? ` (${request.recipientSource})` : ""
     } <${request.recipient}>`,
     `Network: ${request.networkName} (eip155:${request.chainId})`,
-    `Verification: ${request.verification === "user_confirmed" ? "user-confirmed" : "unverified"}`,
     `Gas, at most: ${request.feeEth} ${request.feeSymbol}`,
     request.tokenFee ? `Token fee, at most: ${request.tokenFee}` : "",
     request.simulation ? `Simulation: ${request.simulation}` : "",

@@ -128,8 +128,6 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
         chain: `eip155:${CHAIN_A}`,
         aliases: [],
         notes: "",
-        verification: "user_confirmed",
-        verifiedAt: "2026-11-02T00:00:00.000Z",
         createdAt: "2026-11-01T00:00:00.000Z",
         updatedAt: "2026-11-02T00:00:00.000Z",
       },
@@ -140,8 +138,6 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
         chain: `eip155:${CHAIN_B}`,
         aliases: [],
         notes: "",
-        verification: "user_confirmed",
-        verifiedAt: "2026-11-02T00:00:00.000Z",
         createdAt: "2026-11-01T00:00:00.000Z",
         updatedAt: "2026-11-02T00:00:00.000Z",
       },
@@ -261,7 +257,6 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
 
     const resolved = await call(client, "resolve_recipient", { input: "Alice" });
     assert.equal(resolved.source, "contact_name");
-    assert.equal(resolved.verification, "user_confirmed");
     assert.equal(resolved.address, RECIPIENT);
 
     const wrongSession = await call(client, "prepare_payment", {

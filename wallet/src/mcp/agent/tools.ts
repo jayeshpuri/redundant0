@@ -39,7 +39,7 @@ import {
   ready,
   reply,
   requests,
-  verifiedContactAddresses,
+  savedContactAddresses,
 } from "./context.ts";
 import { decodeCalldata, decodeTypedData, primaryTypeOf, type TypedDataPayload } from "./decode.ts";
 import { agentPolicy, DEFAULT_AGENT_POLICY } from "./policy-agent.ts";
@@ -403,7 +403,7 @@ export function registerAgentTools(server: McpServer): void {
       }
       const decoded = decodeTypedData(payload);
       const agent = agentPolicy(policy.policy);
-      const allow = new Set([...agent.allowlists.addresses, ...verifiedContactAddresses()].map((a) => a.toLowerCase()));
+      const allow = new Set([...agent.allowlists.addresses, ...savedContactAddresses()].map((a) => a.toLowerCase()));
       const deny = new Set((agent.denylist ?? []).map((a) => a.toLowerCase()));
       const threat = assessTypedData(decoded, wallet.chainId, (a) => allow.has(a.toLowerCase()), (a) => deny.has(a.toLowerCase()));
       const base = { kind: "sign_typed_data" as RequestKind, chainId: wallet.chainId, account: wallet.address, intent, summary: decoded.summary };

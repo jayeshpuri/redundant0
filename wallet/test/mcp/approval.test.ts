@@ -53,7 +53,6 @@ test("approval goes to Pi's bridge and returns the modal decision", async () => 
       requestedAt: Date.now(),
       recipient: "0x" + "ab".repeat(20),
       contactName: "Alice",
-      verification: "user_confirmed",
       chainId: 11155111,
       networkName: "Local Anvil",
       feeEth: "0.01",

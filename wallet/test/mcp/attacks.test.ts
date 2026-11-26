@@ -75,8 +75,6 @@ function contact(overrides: Partial<Contact> = {}): Contact {
     chain: CHAIN,
     aliases: [],
     notes: "",
-    verification: "user_confirmed",
-    verifiedAt: "2026-11-02T00:00:00.000Z",
     createdAt: "2026-11-01T00:00:00.000Z",
     updatedAt: "2026-11-02T00:00:00.000Z",
     ...overrides,
@@ -92,7 +90,6 @@ function policy(overrides: Partial<Policy> = {}): Policy {
     feeCapWei: parseEther("0.01").toString(),
     tokens: [],
     autoApproveBelowWei: parseEther("0.1").toString(),
-    contacts: { allowUnverified: false },
     sessions: [
       {
         id: "s1",
@@ -119,7 +116,6 @@ function context(overrides: Record<string, unknown> = {}) {
   return {
     chainId: 11155111,
     feeWei: parseEther("0.001"),
-    recipientConfirmed: true,
     spentTodayWei: 0n,
     reservedWei: 0n,
     sessionSpentWei: 0n,

@@ -145,7 +145,6 @@ export async function handlePreparePayment(args: {
     amount: args.amount,
     recipient: resolution.address ?? args.to,
     contactName: resolution.contactName,
-    verification: resolution.verification,
     sessionId: args.sessionId,
     memo: args.memo,
   });
@@ -276,7 +275,6 @@ export async function handlePreparePayment(args: {
     resolution: {
       source: resolution.source,
       address: resolution.address,
-      verification: resolution.verification,
       warnings: resolution.warnings,
     },
     elapsedMs: Date.now() - started,
@@ -319,7 +317,6 @@ async function runApproval(
     requestedAt: draft.createdAt,
     recipient: draft.recipient,
     contactName: draft.contactName,
-    verification: draft.verification,
     chainId: prepared.chainId,
     networkName: draft.networkName,
     feeEth: formatEther(prepared.feeWei),

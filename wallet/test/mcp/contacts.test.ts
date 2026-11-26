@@ -21,8 +21,6 @@ function contact(overrides: Partial<Contact> = {}): Contact {
     chain: CHAIN,
     aliases: ["ali"],
     notes: "",
-    verification: "user_confirmed",
-    verifiedAt: "2026-11-02T00:00:00.000Z",
     createdAt: "2026-11-01T00:00:00.000Z",
     updatedAt: "2026-11-02T00:00:00.000Z",
     ...overrides,
@@ -33,13 +31,12 @@ test("resolves an exact contact name", async () => {
   const result = await resolveRecipient("Alice", { contacts: [contact()], chainId: 11155111 });
   assert.equal(result.source, "contact_name");
   assert.equal(result.address, ALICE);
-  assert.equal(result.verification, "user_confirmed");
   assert.equal(result.requiresWindow, false);
   assert.equal(result.needsClarification, false);
 });
 
 test("resolves an alias and a contact selector", async () => {
-  const contacts = [contact(), contact({ id: "c2", name: "Bob", address: BOB, aliases: ["bobby"], verification: "unverified" })];
+  const contacts = [contact(), contact({ id: "c2", name: "Bob", address: BOB, aliases: ["bobby"] })];
   const alias = await resolveRecipient("bobby", { contacts, chainId: 11155111 });
   assert.equal(alias.address, BOB);
   assert.equal(alias.source, "contact_alias");
@@ -67,7 +64,6 @@ test("saved ENS contacts are resolved before payment", async () => {
     resolveEns: async () => ALICE,
   });
   assert.equal(resolved.address, ALICE);
-  assert.equal(resolved.verification, "user_confirmed");
   assert.equal(resolved.source, "contact_name");
   assert.equal(resolved.requiresWindow, true);
   assert.ok(resolved.warnings.includes("ens_resolved_contact"));
@@ -87,7 +83,6 @@ test("saved ENS contacts are resolved before payment", async () => {
   });
   assert.equal(direct.source, "ens");
   assert.equal(direct.address, ALICE);
-  assert.equal(direct.verification, "user_confirmed");
   assert.equal(direct.requiresWindow, true);
   assert.ok(direct.warnings.includes("ens_resolved_contact"));
 });
@@ -98,7 +93,6 @@ test("a contact on another chain is not treated as confirmed here", async () => 
     chainId: 11155111,
   });
   assert.equal(otherChain.needsClarification, true);
-  assert.equal(otherChain.verification, "unverified");
 
   const selector = await resolveRecipient("contact:c1", {
     contacts: [contact({ chain: "eip155:1" })],
@@ -111,7 +105,6 @@ test("a contact on another chain is not treated as confirmed here", async () => 
 test("a raw address outside the contact book always requires a window", async () => {
   const result = await resolveRecipient(UNKNOWN, { contacts: [contact()], chainId: 11155111 });
   assert.equal(result.source, "raw_address");
-  assert.equal(result.verification, "unverified");
   assert.equal(result.requiresWindow, true);
   assert.equal(result.needsClarification, false);
 });
@@ -140,7 +133,6 @@ test("confusable contact names carry a warning", async () => {
     contacts: [contact({ name: cyrillicAlice })],
     chainId: 11155111,
   });
-  assert.equal(result.verification, "user_confirmed");
   assert.ok(result.warnings.includes("confusable_name"));
   assert.equal(hasConfusableCharacters(cyrillicAlice), true);
   assert.equal(hasConfusableCharacters("Alice"), false);
@@ -181,11 +173,10 @@ test("an unresolved ENS name and an unknown name need clarification", async () =
   assert.equal(unknown.source, "none");
 });
 
-test("0zk recipients pass through as unverified and require a window", async () => {
+test("0zk recipients not in the contact book still require a window", async () => {
   const address = "0zk1" + "q".repeat(120);
   const result = await resolveRecipient(address, { contacts: [], chainId: 11155111 });
   assert.equal(result.address, address);
-  assert.equal(result.verification, "unverified");
   assert.equal(result.requiresWindow, true);
   assert.equal(result.needsClarification, false);
 });

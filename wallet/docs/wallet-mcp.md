@@ -42,7 +42,7 @@ demo; `docs/residual-risk.md` states what a compromised host can do.
 | Party | Sees |
 | --- | --- |
 | Model | draft id, status, token, amount, masked address (if enabled), policy reasons, fee estimate, payload hash, candidates |
-| Confirmation window | full address, contact name and verification state, amount, fee, hash prefix, memo, warnings |
+| Confirmation window | full address, contact name, amount, fee, hash prefix, memo, warnings |
 | RPC | `from`, `to`, `value`, `data`, gas fields |
 | Chain | the public transfer: sender, recipient, amount, token |
 | Audit/ledger | proposal summary, policy hash, decision reasons, tx hash; **no key, no seed, no full memo** |
@@ -139,7 +139,7 @@ Advanced commands:
 
 `make demo` writes a disposable wallet to `.demo/`, deploys MockUSDC, adds it
 to the signed policy with 100 USDC/tx and 1000 USDC/day caps, creates the demo
-contact book (Alice and Bob confirmed, Carol unverified, Dave mainnet-only),
+contact book (Alice, Bob, Carol, and Dave, all scoped to the local Anvil chain),
 runs the MCP probe, and starts Pi with the generated `.demo/env.sh`. It sets
 `WALLET_SIGNER_ENABLED=0`, requires the approval modal for every payment
 (`autoApproveBelowWei: "0"`), and gives sessions a two-hour expiry. The Pi
@@ -263,7 +263,6 @@ on-chain `symbol()` / `decimals()` at build time.
     }
   ],
   "autoApproveBelowWei": "0",
-  "contacts": { "allowUnverified": false },
   "sessions": [],
   "disclosure": {
     "showBalanceToModel": true,
@@ -343,14 +342,15 @@ Statuses: `needs_clarification`, `pending_approval`, `sent`, `denied`,
 ```
 
 Resolution order: contact selector → exact name → alias → ENS → raw `0x`.
-Returns candidates, verification state, warnings, and whether the window is
-required. It never authorizes a payment.
+Returns candidates, warnings, and whether the window is required. It never
+authorizes a payment.
 
 ### `list_contacts`
 
 No arguments. Returns every saved contact sorted by name with `id`, `name`,
-`address`, `chain`, `verification`, `verifiedAt`, and `aliases`. Addresses are
-masked when `disclosure.maskAddressesInToolOutput` is true; free-form notes are
+`address`, `chain`, and `aliases`. Saving a contact is itself the
+confirmation — there is no separate verification tier. Addresses are masked
+when `disclosure.maskAddressesInToolOutput` is true; free-form notes are
 never returned. Read-only and never authorizes a payment.
 
 ### `wallet_networks`
@@ -444,8 +444,8 @@ the browser window.
 - The signed transaction is checked against the approved `to`, `value`, `data`,
   and `chainId` before broadcast. Any drift aborts.
 - A declined, expired, failed, or sent draft cannot be re-approved.
-- New, unverified, ambiguous, or lookalike recipients force the window even
-  inside a session.
+- A new, ambiguous, or lookalike recipient forces the window even inside a
+  session.
 - ENS resolves through the active network's RPC. If an L2 does not expose ENS,
   use a saved contact instead.
 - If the window, RPC, policy, or ledger is unavailable, the payment fails

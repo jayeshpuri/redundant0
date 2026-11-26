@@ -69,7 +69,6 @@ function policy(overrides: Partial<Policy> = {}): Policy {
       },
     ],
     autoApproveBelowWei: parseEther("0.1").toString(),
-    contacts: { allowUnverified: false },
     sessions: [session()],
     disclosure: {
       showBalanceToModel: true,
@@ -85,7 +84,6 @@ function ctx(overrides: Partial<EvaluationContext> = {}): EvaluationContext {
   return {
     chainId: 11155111,
     feeWei: parseEther("0.001"),
-    recipientConfirmed: true,
     spentTodayWei: 0n,
     reservedWei: 0n,
     sessionSpentWei: 0n,
@@ -233,7 +231,7 @@ test("outside a session every signature requires a human window", () => {
   assert.ok(decision.reasons.includes("human_approval_required"));
 });
 
-test("denies chain, token, amount, caps, fee, session, and unverified recipient", () => {
+test("denies chain, token, amount, caps, fee, and session", () => {
   const cases: Array<[Parameters<typeof evaluatePolicy>[0], Partial<EvaluationContext>, string]> = [
     [
       { kind: "transfer_eth", token: "ETH", amountWei: 1n, recipient: ADDRESS, sessionId: "s1" },
@@ -269,11 +267,6 @@ test("denies chain, token, amount, caps, fee, session, and unverified recipient"
       { kind: "transfer_eth", token: "ETH", amountWei: 1n, recipient: ADDRESS, sessionId: "missing" },
       {},
       "session_invalid",
-    ],
-    [
-      { kind: "transfer_eth", token: "ETH", amountWei: 1n, recipient: ADDRESS, sessionId: "s1" },
-      { recipientConfirmed: false },
-      "unverified_recipient_blocked",
     ],
   ];
 
@@ -384,16 +377,6 @@ test("a zero auto-approve threshold forces a window for every payment", () => {
   );
   assert.equal(decision.action, "clarify");
   assert.ok(decision.reasons.includes("above_auto_approve"));
-});
-
-test("unverified recipients can be allowed only with an explicit policy flag", () => {
-  const decision = evaluatePolicy(
-    { kind: "transfer_eth", token: "ETH", amountWei: parseEther("0.05"), recipient: ADDRESS, sessionId: "s1" },
-    policy({ contacts: { allowUnverified: true } }),
-    ctx({ recipientConfirmed: false }),
-  );
-  assert.equal(decision.action, "clarify");
-  assert.ok(decision.reasons.includes("unverified_recipient"));
 });
 
 test("ERC-20 uses the stricter of global and token caps", () => {

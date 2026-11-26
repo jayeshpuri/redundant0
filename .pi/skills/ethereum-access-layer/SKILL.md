@@ -20,10 +20,10 @@ The harness bundles six integrated subsystems loaded via `index.ts`:
 
 1. **PII Guard (`pii/`)**: Sanitizes prompt inputs, tool arguments, and tool results using deterministic regex/Luhn/checksum rules. Replaces private data (names, crypto addresses, IBAN, cards, SSN, emails) with placeholders (e.g. `[PERSON_1]`). Restores them *only* into trusted wallet MCP tool calls and read-only Slack tool calls inside `codemode`; blocks generic unvetted payment tools and Slack write tools.
 2. **Execution Sandbox (`cybertron/`)**: Replaces the default `bash` tool with `@carderne/sandbox-runtime`. Restricts filesystem reads/writes to project boundaries, forbids access to secret paths (`.ssh`, `.env`, keys), blocks untrusted network calls, and surfaces dynamic access request tools.
-3. **Contact Book & Modal Permissions (`contactbook/`)**: Maintains user contacts, manages verification states (`user_confirmed` vs `unverified`), provides UI pickers, and displays audible modal confirmation dialogs for permission requests.
+3. **Contact Book & Modal Permissions (`contactbook/`)**: Maintains user contacts (every saved contact is trusted equally — there is no verified/unverified tier), provides UI pickers, and displays audible modal confirmation dialogs for permission requests.
 4. **Wallet Approval Bridge (`wallet/approval-bridge.ts`)**: Runs an in-process, authenticated local HTTP bridge between the decoupled MCP server process and Pi's interactive terminal UI so payments trigger TUI modal confirmations.
 5. **Native Notifications (`jazz/`)**: Delivers OS-level desktop alerts via `node-notifier` for approvals and transaction results.
-6. **Wallet Engine (`wallet/`)**: Houses both a public EVM wallet MCP server (balances, tokens, network switching, policy verification, contact listing, payment drafting) and a shielded Railgun signer using zero-knowledge proofs over Tor.
+6. **Wallet Engine (`wallet/`)**: Houses both a public EVM wallet MCP server (balances, tokens, network switching, policy, contact listing, payment drafting) and a shielded Railgun signer using zero-knowledge proofs over Tor.
 
 ## Route a task to the right tool
 
@@ -84,8 +84,8 @@ Each tool definition contains explicit cognitive setup (`AGENT THOUGHT PROCESS`)
 | `wallet_status` | none | Address, active chain, balance, signed policy caps, live sessions, 24h spend. Works even when the policy is missing or invalid; payments do not. |
 | `wallet_networks` | none | Configured chains, active chain, and whether the signed policy allows each. |
 | `wallet_token_catalog` | `chainId?` | Common tokens (WETH, USDC, USDT, DAI, WBTC, LINK, WBNB) with address, decimals, policy membership, and per-token caps. |
-| `resolve_recipient` | `input` | Resolve a name, alias, ENS name, or raw address against the contact book. Returns candidates plus verification state; never authorizes a payment. |
-| `list_contacts` | none | Every saved contact with chain scope and verification state. Addresses may be masked by policy; free-form notes are omitted. |
+| `resolve_recipient` | `input` | Resolve a name, alias, ENS name, or raw address against the contact book. Returns candidates; never authorizes a payment. |
+| `list_contacts` | none | Every saved contact with chain scope. Addresses may be masked by policy; free-form notes are omitted. |
 | `draft_status` | `id` | Poll a public payment draft until it is final. |
 | `transfer_status` | `id` | Backward-compatible alias for `draft_status`. |
 | `wallet_disclosure` | `limit?` (1–20) | What the model saw, what the RPC saw, and what went onchain for recent drafts. Honors policy disclosure flags. |
@@ -179,10 +179,9 @@ The sandbox extension registers these model-facing tools:
 
 | Command | Syntax | What It Does & What to Tell the User |
 |---|---|---|
-| `/contactbook` | `/contactbook` | **Interactive recipient selector**: Opens an interactive TUI picker (`↑`/`↓`, `Enter`, `Esc`) listing saved contacts with their chain and verification state. Inserts a model-safe opaque reference token (`contact:<uuid>`) into the editor prompt. Tell the user: *"Use `/contactbook` to select a recipient without exposing raw addresses in the chat prompt."* |
-| `/contact-add` | `/contact-add` | **Add a new contact**: Step-by-step interactive prompts for Contact Name, Address (`0x...`, `0zk1...`, or `.eth`), CAIP-2 Chain (`eip155:1` or `eip155:*`), optional Aliases, and optional Notes. Saves to `~/.pi/contactbook/contacts.json` with strict `0600` permissions. New contacts default to `unverified`. |
-| `/contact-edit` | `/contact-edit` | **Edit existing contact**: Opens picker, then prompts to choose which field to modify (`Name`, `Aliases`, `Notes`, `Address`, or `Chain`). Changing `Address` or `Chain` asks for explicit confirmation and automatically resets verification status to `unverified`. |
-| `/contact-verify` | `/contact-verify` | **Review & verify contact**: Displays full contact details (creation date, verification timestamp, notes) and lets the human choose to mark the contact as `user_confirmed` (recording that the human verified the destination out-of-band) or reset to `unverified`. Tell the user: *"Run `/contact-verify` to confirm a recipient's address before authorizing high-value transfers."* |
+| `/contactbook` | `/contactbook` | **Interactive recipient selector**: Opens an interactive TUI picker (`↑`/`↓`, `Enter`, `Esc`) listing saved contacts with their chain. Inserts a model-safe opaque reference token (`contact:<uuid>`) into the editor prompt. Tell the user: *"Use `/contactbook` to select a recipient without exposing raw addresses in the chat prompt."* |
+| `/contact-add` | `/contact-add` | **Add a new contact**: Step-by-step interactive prompts for Contact Name, Address (`0x...`, `0zk1...`, or `.eth`), CAIP-2 Chain (`eip155:1` or `eip155:*`), optional Aliases, and optional Notes. Saves to `~/.pi/contactbook/contacts.json` with strict `0600` permissions. Saving a contact is itself the confirmation — there is no separate verified/unverified tier. |
+| `/contact-edit` | `/contact-edit` | **Edit existing contact**: Opens picker, then prompts to choose which field to modify (`Name`, `Aliases`, `Notes`, `Address`, or `Chain`). Changing `Address` or `Chain` asks for explicit confirmation. |
 
 ### Sandbox & Access Control (`cybertron/src/commands.ts`)
 
@@ -234,7 +233,7 @@ When a user asks for an action, check whether you (the agent) can call a tool di
 | List or switch public accounts | **YES** | Call `wallet_accounts` / `wallet_account_select` (opens approval), or tell user `npm run wallet -- accounts [select <0x>]`. |
 | Re-sign wallet spending policy | **NO (User-Only)** | Tell user: *"Run `/policy sign` to re-sign `~/.pi/wallet/policy.json` with your owner key."* |
 | Look up saved contacts | **YES** | Call `tools.mcp__pi_wallet__list_contacts()` or `resolve_recipient` |
-| Add, edit, or verify a contact | **NO (User-Only)** | Tell user: *"Run `/contact-add`, `/contact-edit`, or `/contact-verify` in your TUI."* |
+| Add or edit a contact | **NO (User-Only)** | Tell user: *"Run `/contact-add` or `/contact-edit` in your TUI."* |
 | Select recipient into prompt | **NO (User-Only)** | Tell user: *"Use `/contactbook` to select a recipient and insert their safe reference token."* |
 | Check sandbox status | **YES** | Call `sandbox_status` (or tell user to run `/sandbox`) |
 | Request sandbox file/network grant | **YES** | Call `sandbox_request_access({ kind, target, reason })` |
@@ -269,8 +268,8 @@ When a user asks for an action, check whether you (the agent) can call a tool di
   filter strips them from every LLM request. Do not treat their contents as
   model input.
 - **Payment approval.** `prepare_payment` evaluates the signed policy (allowed
-  chains, tokens, per-transaction and daily caps, live sessions, contact
-  verification). Approval goes through the Pi modal bridge: prompts are
+  chains, tokens, per-transaction and daily caps, live sessions). Approval
+  goes through the Pi modal bridge: prompts are
   queued at least 3 seconds apart, five per minute at most. `prepare_payment`,
   `shield`, `private_transfer`, `unshield`, and `private_swap` wait for the
   user's decision by default; report the returned `sent`/`confirmed` or

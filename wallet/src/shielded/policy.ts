@@ -12,7 +12,6 @@ export interface Policy {
   autoApproveMax: Record<string, string>; // at or below this, no popup. Default "0" = always ask.
   maxSendsPerHour: number;
   maxFeeBps: number;                      // fee cap as basis points of the amount (100 = 1%)
-  allowUnverifiedRecipients: boolean;     // raw addresses not in the address book
 }
 
 export const DEFAULT_POLICY: Policy = {
@@ -24,7 +23,6 @@ export const DEFAULT_POLICY: Policy = {
   autoApproveMax: { USDC: "0", WETH: "0" },
   maxSendsPerHour: 5,
   maxFeeBps: 300,
-  allowUnverifiedRecipients: true,
 };
 
 export type Decision = "allow" | "require_approval" | "deny";
@@ -74,11 +72,12 @@ export class PolicyEngine {
     if (dayCommitted + amt > units(p.dailyMax[bucket])) deny.push("daily_cap");
     if (this.store.countSends(now - 3600_000) >= p.maxSendsPerHour) deny.push("rate_limit");
     if (BigInt(d.maxFeeBase) * 10_000n > amt * BigInt(p.maxFeeBps)) deny.push("fee_cap");
-    if (d.recipientSource === "unverified" && !p.allowUnverifiedRecipients) deny.push("unverified_recipient_blocked");
 
     if (amt > units(p.autoApproveMax[bucket])) ask.push("above_auto_approve");
-    if (d.recipientSource === "unverified") ask.push("unverified_recipient");
-    if (d.action !== "private_transfer") ask.push("public_onchain_data"); // shield/unshield reveal data: always ask
+    // The shielded wallet keeps no address book of its own, so every send is to an
+    // address nobody here has seen before — always ask, regardless of amount or
+    // auto-approve threshold. Shield/unshield also reveal on-chain data either way.
+    ask.push(d.action === "private_transfer" ? "recipient_requires_review" : "public_onchain_data");
 
     if (deny.length) return { decision: "deny", rules: deny };
     if (ask.length) return { decision: "require_approval", rules: ask };

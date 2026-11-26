@@ -47,10 +47,11 @@ export function ready(): { wallet: NormalWallet; policy: NonNullable<ReturnType<
   return { wallet, policy };
 }
 
-export function verifiedContactAddresses(): string[] {
+/** Every saved contact's address. */
+export function savedContactAddresses(): string[] {
   try {
     return loadContacts(runtime.config.contactbookFile)
-      .filter((contact) => contact.verification === "user_confirmed" && /^0x[0-9a-fA-F]{40}$/.test(contact.address))
+      .filter((contact) => /^0x[0-9a-fA-F]{40}$/.test(contact.address))
       .map((contact) => contact.address);
   } catch {
     return [];
@@ -114,7 +115,6 @@ export async function askHuman(question: HumanQuestion): Promise<ApprovalResult>
     requestedAt: Date.now(),
     recipient: question.counterparty.slice(0, 120),
     contactName: question.counterpartyLabel.slice(0, 120),
-    verification: "unverified",
     chainId: question.chainId,
     networkName: question.networkName.slice(0, 80),
     feeEth: question.feeEth ?? "0",
@@ -177,7 +177,7 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
   const provider = wallet.readProvider();
   const chainId = wallet.chainId;
   const agent = agentPolicy(policy.policy);
-  const verified = verifiedContactAddresses();
+  const verified = savedContactAddresses();
   const allow = new Set(
     [
       ...agent.allowlists.addresses,
@@ -223,7 +223,7 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
     tokenRecipients: [...tokenRecipients],
     tokens: [...tokens],
     outflows: options.outflows,
-    verifiedContacts: verified,
+    savedContacts: verified,
   }, outflow);
 
   const malicious = threats.flatMap((threat) => (threat.level === "malicious" ? threat.reasons : []));

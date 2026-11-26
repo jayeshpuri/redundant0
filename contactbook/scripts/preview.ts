@@ -12,7 +12,6 @@ async function main() {
     details: [
       "Recipient: Alice (contact book) <0x1111111111111111111111111111111111111111>",
       "Network: Local Anvil (eip155:31337)",
-      "Verification: user_confirmed",
       "Gas, at most: 0.0001 ETH",
       "Approval code: 0xa1b2c3d4e5f67890123456789abcdef0",
       "Memo (stays local): Standalone UI preview test",

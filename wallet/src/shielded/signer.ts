@@ -196,7 +196,7 @@ export class Signer {
       policySymbol: policySymbolFor(token),
       amountBase: amountBase.toString(),
       recipientAddress: r.address, recipientLabel: displayLabel ?? r.label,
-      recipientDisplaySource: displaySource, recipientSource: r.source,
+      recipientDisplaySource: displaySource,
       maxFeeBase: "0", maxFeeWei: "0", gasLimit: "0", maxFeePerGas: "0", maxPriorityFeePerGas: "0",
       ...(swapTerms ? { swap: swapTerms } : {}),
       createdAt: now, expiresAt: now + this.cfg.approvalTimeoutMs,
@@ -316,7 +316,6 @@ export class Signer {
       linksPublicAddress: this.backend.broadcastMode === "public_wallet" || d.action === "shield",
       recipientLabel: d.recipientLabel,
       recipientDisplaySource: d.recipientDisplaySource,
-      recipientSource: d.recipientSource,
       recipientAddress: d.recipientAddress, // FULL address, never shortened (address poisoning)
       recipientWarning: recipientWarning(d.recipientDisplaySource),
       becomesPublic: disclosure(d, this.backend.broadcastMode),
@@ -494,13 +493,13 @@ export class Signer {
   // ---------- helpers ----------
 
   private async resolveRecipient(ref: string): Promise<
-    | { address: string; label: string; source: "unverified"; displaySource?: string }
+    | { address: string; label: string; displaySource?: string }
     | { clarify: string; options: string[] }
     | { error: string }
   > {
     const value = ref.trim();
     if (isAddress(value)) {
-      return { address: value, label: "unverified address", source: "unverified" };
+      return { address: value, label: "address" };
     }
     if (/^(?:[a-z0-9-]+\.)+eth$/i.test(value)) {
       let resolved: string | null = null;
@@ -512,7 +511,7 @@ export class Signer {
       if (!resolved || !isAddress(resolved)) {
         return { error: `ENS name "${value}" could not be resolved.` };
       }
-      return { address: resolved, label: value, source: "unverified", displaySource: "ENS" };
+      return { address: resolved, label: value, displaySource: "ENS" };
     }
     return {
       error:

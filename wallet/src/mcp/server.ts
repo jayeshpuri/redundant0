@@ -462,7 +462,7 @@ server.registerTool(
       "- For private/shielded transfers, use `private_transfer` instead.\n\n" +
       "AGENT THOUGHT PROCESS:\n" +
       "1. Verify Privacy Intent: Confirm the user wants a standard public payment. If they asked for privacy or zero-knowledge, route to `shield` or `private_transfer`.\n" +
-      "2. Recipient Resolution: If the recipient is a name or alias, call `resolve_recipient` first to verify the unambiguous address and verification tier.\n" +
+      "2. Recipient Resolution: If the recipient is a name or alias, call `resolve_recipient` first to resolve the unambiguous address.\n" +
       "3. Chain & Limit Check: Check `wallet_status` to ensure active chain matches target chain and amount satisfies per-transaction and daily limits.\n" +
       "4. Initiate Draft: Call `prepare_payment`. It waits for the user's decision by default (unless `waitForFinal: false`).\n" +
       "5. Mandatory Polling & Handling:\n" +
@@ -504,12 +504,12 @@ server.registerTool(
   "resolve_recipient",
   {
     description:
-      "Resolve a recipient name, alias, ENS handle, or raw address against the local contact book and on-chain ENS resolver. Returns candidate addresses, verification status, and security warnings.\n\n" +
+      "Resolve a recipient name, alias, ENS handle, or raw address against the local contact book and on-chain ENS resolver. Returns candidate addresses and security warnings.\n\n" +
       "WHEN TO USE:\n" +
       "- Trigger whenever a recipient is referred to informally, by name, by nickname, or by ENS domain (e.g., 'send to Alice', 'who is Bob?', 'check vitalik.eth') BEFORE creating a payment draft.\n\n" +
       "AGENT THOUGHT PROCESS:\n" +
       "1. Pre-Payment Verification: Always resolve informal recipient identifiers through this tool before calling `prepare_payment` or `private_transfer`.\n" +
-      "2. Review Resolution: Check `address`, `source` (contact book, ENS), and `verification` (`user_confirmed` vs `unverified`).\n" +
+      "2. Review Resolution: Check `address` and `source` (contact book, ENS).\n" +
       "3. Handle Ambiguity: If `needsClarification` is true or multiple candidates are returned, ask the user to clarify which address/contact they intend to use. Never guess an address.\n" +
       "4. Safety Boundaries: This tool is strictly read-only and never authorizes or moves funds.",
     inputSchema: {
@@ -548,13 +548,12 @@ server.registerTool(
   "list_contacts",
   {
     description:
-      "List all saved contacts from the local contact book, including names, masked/unmasked addresses, chain scopes, verification tiers, and aliases.\n\n" +
+      "List all saved contacts from the local contact book, including names, masked/unmasked addresses, chain scopes, and aliases.\n\n" +
       "WHEN TO USE:\n" +
       "- Trigger whenever the user asks who is in their address book, requests a list of saved contacts, or asks who they can send funds to (e.g., 'list my contacts', 'who can I pay?').\n\n" +
       "AGENT THOUGHT PROCESS:\n" +
       "1. Discovery: Call this to retrieve known contacts, their aliases, and their supported chains (e.g., `eip155:11155111`).\n" +
-      "2. Verification Awareness: Note each contact's `verification` status (`user_confirmed` vs `unverified`). Unverified contacts may prompt warnings during payment approval.\n" +
-      "3. Safety: This tool is read-only. Personal free-form notes are never returned for privacy protection.",
+      "2. Safety: This tool is read-only. Personal free-form notes are never returned for privacy protection.",
   },
   async () => {
     let contacts;
@@ -571,8 +570,6 @@ server.registerTool(
         name: contact.name,
         address: maybeMask(contact.address),
         chain: contact.chain,
-        verification: contact.verification,
-        verifiedAt: contact.verifiedAt,
         aliases: contact.aliases,
         updatedAt: contact.updatedAt,
       })),

@@ -16,9 +16,11 @@ import { approvalBridgeFile } from "./src/bridge.ts";
 import type { ApprovalRequest } from "./src/mcp/approval.ts";
 
 const MAX_BODY = 32_768;
-/** Minimum time between two prompts being shown, so one keypress cannot answer both. */
+/**
+ * Minimum time between two prompts being shown, so one keypress cannot answer both.
+ * Requests are queued behind it, never refused: there is no per-minute cap.
+ */
 const MIN_PROMPT_GAP_MS = 3_000;
-const MAX_PROMPTS_PER_MINUTE = 5;
 
 export default function walletApprovalBridge(pi: ExtensionAPI): void {
   let server: Server | undefined;
@@ -26,7 +28,6 @@ export default function walletApprovalBridge(pi: ExtensionAPI): void {
   let uiContext: unknown;
   let queue: Promise<unknown> = Promise.resolve();
   let lastPromptAt = 0;
-  let promptTimes: number[] = [];
 
   const close = () => {
     server?.closeAllConnections?.();
@@ -39,12 +40,6 @@ export default function walletApprovalBridge(pi: ExtensionAPI): void {
   };
 
   const ask = (request: ApprovalRequest): Promise<boolean> => {
-    const now = Date.now();
-    promptTimes = promptTimes.filter((at) => now - at < 60_000);
-    if (promptTimes.length >= MAX_PROMPTS_PER_MINUTE) {
-      return Promise.reject(new Error("approval rate limit"));
-    }
-    promptTimes.push(now);
     // Back-to-back requests (e.g. "send 20 USDC to Alice" then "shield 100 USDC")
     // wait out the gap instead of being rejected, so a quick click on the first
     // prompt cannot silently decline the second one.
@@ -152,7 +147,7 @@ async function handle(
     send(200, { allowed, reason: allowed ? "approved" : "denied" });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    send(message === "approval rate limit" ? 429 : 500, { error: message });
+    send(500, { error: message });
   }
 }
 

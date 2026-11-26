@@ -172,22 +172,18 @@ test("Pi approval bridge queues a back-to-back prompt instead of rejecting it", 
   });
 });
 
-test("Pi approval bridge still refuses a sixth prompt within a minute", async () => {
+test("Pi approval bridge has no per-minute cap: six back-to-back prompts are all shown", async () => {
   await withBridge(async ({ post, prompts }) => {
-    const requests = Array.from({ length: 6 }, (_, i) =>
-      post(transferRequest({ payloadHash: "0x" + String(i).repeat(64) })),
+    // e.g. "pay everyone in my contacts": every request is queued 3 s apart and
+    // shown in turn; none is refused, however many arrive within a minute.
+    const started = Date.now();
+    const statuses = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        post(transferRequest({ payloadHash: "0x" + String(i).repeat(64) })).then((response) => response.status),
+      ),
     );
-    // Prompts still queued when the bridge shuts down fail their fetch; that is expected.
-    for (const request of requests) request.catch(() => undefined);
-    // The sixth is refused at once; the first five are queued 3 s apart, so
-    // only wait for the refusal and the first prompt.
-    const sixth = await requests[5];
-    assert.equal(sixth.status, 429);
-    assert.equal((await requests[0]).status, 200);
-    // Let the queued five finish (3 s apart) before the bridge shuts down, so no
-    // request is still in flight after the test ends.
-    const settled = await Promise.allSettled(requests.slice(0, 5).map((request) => request.then((response) => response.status)));
-    assert.deepEqual(settled.map((result) => (result.status === "fulfilled" ? result.value : "error")), [200, 200, 200, 200, 200]);
-    assert.equal(prompts(), 5);
+    assert.deepEqual(statuses, [200, 200, 200, 200, 200, 200]);
+    assert.equal(prompts(), 6);
+    assert.ok(Date.now() - started >= 5 * 2_900, "the six prompts still stay at least 3 s apart");
   });
 });

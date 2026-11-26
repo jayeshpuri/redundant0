@@ -1,4 +1,10 @@
-"""Shared devnet constants, filesystem helpers, policy signing, and process IO."""
+"""Shared devnet constants, filesystem helpers, policy signing, and process IO.
+
+`make demo` and `make demo-private` run the same local Anvil fork of Sepolia:
+Railgun's real contracts, real ZK proofs, a fake local POI node, and this
+demo's swap pool, vault, x402 seller and 7702 contracts deployed on the fork.
+The only difference is Tor (DEMO_TOR=1, set by `make demo-private`).
+"""
 
 from __future__ import annotations
 
@@ -31,7 +37,14 @@ ANVIL_ACCOUNT_3 = "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
 ANVIL_ACCOUNT_4 = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65"
 DECIMALS = 6
 TOKEN_SYMBOL = "USDC"
-TOKEN_DEPLOY_AMOUNT = "1000000"
+
+# Sepolia tokens Railgun and the wallet catalogs already pin (wallet/src/shielded/tokens.ts,
+# wallet/src/mcp/catalogs.ts). Test USDC is minted on the fork through Circle's masterMinter.
+SEPOLIA_CHAIN_ID = 11155111
+SEPOLIA_USDC = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"
+SEPOLIA_WETH = "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14"
+DEFAULT_UPSTREAM = "https://ethereum-sepolia-rpc.publicnode.com"
+DEV_POI_PORT = int(os.environ.get("DEMO_POI_PORT", "8547"))
 
 
 class DemoError(RuntimeError):
@@ -85,7 +98,30 @@ def use_port(value: int) -> None:
 
 
 def chain_id() -> int:
-    return int(os.environ.get("DEMO_CHAIN_ID", "31337"))
+    return SEPOLIA_CHAIN_ID
+
+
+def upstream_rpc() -> str:
+    """RPC the fork reads Sepolia from. An archive-capable one (Alchemy, Infura)
+    is much faster and does not go stale after a day like publicnode."""
+    return os.environ.get("SEPOLIA_UPSTREAM_RPC", "").strip() or DEFAULT_UPSTREAM
+
+
+def tor_enabled() -> bool:
+    """`make demo-private` sets DEMO_TOR=1; that is the only difference from `make demo`."""
+    return os.environ.get("DEMO_TOR", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def tor_socks() -> str:
+    """Same default as wallet/scripts/tor.sh: 9150 with bridges, else 9050."""
+    explicit = os.environ.get("WALLET_SIGNER_TOR_SOCKS", "").strip()
+    if explicit:
+        return explicit
+    return "127.0.0.1:9150" if os.environ.get("TOR_BRIDGES_FILE") else "127.0.0.1:9050"
+
+
+def dev_poi_url() -> str:
+    return f"http://127.0.0.1:{DEV_POI_PORT}"
 
 
 def rpc_url() -> str:
@@ -110,7 +146,8 @@ def paths() -> dict[str, Path]:
         "anvil_log": base / "anvil.log",
         "mcp": base / "mcp.json",
         "env": base / "env.sh",
-        "solidity": base / "MockUSDC.sol",
+        "poi_log": base / "poi.log",
+        "tor": base / "tor",
     }
 
 

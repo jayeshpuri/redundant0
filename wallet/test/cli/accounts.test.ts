@@ -194,4 +194,41 @@ test("help: overview, topics, commands, --help on every command, unknown input",
   for (const name of Object.keys(COMMANDS)) assert.equal(renderHelp(name).known, true, name);
   assert.equal(renderHelp("/pi").known, true);
   assert.match(renderHelp("all").text, /Ask the agent/);
+  assert.match(renderHelp("settings").text, /WALLET_SIGNER_BROADCAST/);
+});
+
+test("help lists every CLI command, every Pi slash command, and every make target", () => {
+  const root = new URL("../../../", import.meta.url).pathname;
+  const all = renderHelp("all").text;
+
+  // CLI: every `case "x":` in runCommand's dispatch has a detail page and appears in a topic.
+  const commands = readFileSync(join(root, "wallet/src/cli/commands.ts"), "utf8");
+  const dispatch = commands.slice(commands.indexOf("switch (command)"), commands.indexOf("default:"));
+  const cliNames = [...dispatch.matchAll(/case "([a-z-]+)":/g)].map((match) => match[1]!);
+  assert.ok(cliNames.length > 20, "dispatch parse");
+  for (const name of cliNames) {
+    assert.ok(COMMANDS[name], `COMMANDS is missing "${name}"`);
+    if (name !== "help") assert.match(all, new RegExp(`(^|\\s|\\|)${name}(\\s|$)`, "m"), `no topic row for "${name}"`);
+  }
+
+  // Pi: every registerCommand("x") in the plugin's feature sources is listed under the pi topic.
+  const pi = renderHelp("pi").text;
+  const sources = ["policy-command.ts", "wallet/help-command.ts"];
+  for (const dir of ["contactbook/src", "cybertron/src", "notifications/src", "optimus/src", "pii/src", "audit"]) {
+    for (const file of readdirSync(join(root, dir))) if (file.endsWith(".ts")) sources.push(join(dir, file));
+  }
+  const slash = new Set<string>();
+  for (const file of sources) {
+    for (const match of readFileSync(join(root, file), "utf8").matchAll(/registerCommand\(\s*"([a-z-]+)"/g)) slash.add(match[1]!);
+  }
+  assert.ok(slash.size > 10, "slash parse");
+  for (const name of slash) assert.match(pi, new RegExp(`/${name}\\b`), `/help is missing /${name}`);
+
+  // make: every public target in the Makefile is listed under the start topic.
+  const start = renderHelp("start").text;
+  const makefile = readFileSync(join(root, "Makefile"), "utf8");
+  for (const [, target] of makefile.matchAll(/^([a-z][a-z-]*):/gm)) {
+    if (target === "deps" || target === "test") continue; // internal / covered by `npm test`
+    assert.match(start, new RegExp(`make ${target}\\b`), `help is missing make ${target}`);
+  }
 });

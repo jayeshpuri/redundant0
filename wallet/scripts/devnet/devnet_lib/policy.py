@@ -165,7 +165,7 @@ def ensure_networks(p: dict[str, Path]) -> None:
         "activeChainId": chain_id(),
         "networks": [
             {
-                "name": "Local Anvil",
+                "name": "Sepolia (local fork)",
                 "chainId": chain_id(),
                 "rpcUrl": rpc_url(),
                 "nativeSymbol": "ETH",
@@ -175,22 +175,15 @@ def ensure_networks(p: dict[str, Path]) -> None:
     atomic_write(p["networks"], f"{json.dumps(networks, indent=2)}\n", 0o600)
 
 
-BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
-
-
-def simulated_railgun_address(seed: str) -> str:
-    """Same algorithm as simulatedRailgunAddress() in wallet/src/shielded/wallet/devnet.ts."""
-    import hashlib
-
-    out = "0zk1"
-    block = hashlib.sha256(f"devnet-0zk:{seed}".encode()).digest()
-    while len(out) < 124:
-        for byte in block:
-            if len(out) >= 124:
-                break
-            out += BECH32[byte & 31]
-        block = hashlib.sha256(block).digest()
-    return out
+# Alice's private (0zk) address: Railgun wallet index 1 of Anvil's public test
+# phrase ("test test test test test test test test test test test junk"),
+# derived with @railgun-community/engine (deriveNodes + encodeAddress). A real
+# Railgun address, so private sends to Alice produce real proofs on the fork.
+# Anyone can import that phrase; it is for test funds only.
+ALICE_0ZK = (
+    "0zk1qy3v85v8p20nhh0ngjfzvtu6rn3gqyelkf637dr24vedl9c5n0xerrv7j6fe3z53lazl"
+    "yh76vzhsd95mvzdeggp7jza7k4xvklx20sgxpp3dct6lww27572l9cd"
+)
 
 
 def ensure_contacts(p: dict[str, Path]) -> None:
@@ -199,10 +192,10 @@ def ensure_contacts(p: dict[str, Path]) -> None:
         {
             "id": "alice-private",
             "name": "Alice Private",
-            "address": simulated_railgun_address("alice-private-demo"),
+            "address": ALICE_0ZK,
             "chain": "eip155:*",
             "aliases": ["alice private", "alice 0zk"],
-            "notes": "Simulated 0zk address for private transfers on the devnet",
+            "notes": "Real Railgun 0zk address (public test phrase) for private transfers on the demo fork",
             "createdAt": stamp,
             "updatedAt": stamp,
         },

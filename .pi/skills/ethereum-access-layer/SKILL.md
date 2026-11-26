@@ -18,7 +18,7 @@ tool name or signature does not match, check the source map in
 
 The harness bundles six integrated subsystems loaded via `index.ts`:
 
-1. **PII Guard (`pii/`)**: Sanitizes prompt inputs, tool arguments, and tool results using deterministic regex/Luhn/checksum rules. Replaces private data (names, crypto addresses, IBAN, cards, SSN, emails) with placeholders (e.g. `[PERSON_1]`). Restores them *only* into trusted wallet MCP tool calls and read-only Slack tool calls inside `codemode`; blocks generic unvetted payment tools and Slack write tools.
+1. **PII Guard (`pii/`)**: Sanitizes prompt inputs, tool arguments, and tool results using deterministic regex rules. Replaces wallet addresses (`0x`, `0zk`, ENS), emails, phone numbers, and IPv4 addresses with placeholders (e.g. `[PERSON_1]`). Restores them *only* into trusted wallet MCP tool calls and read-only Slack tool calls inside `codemode`; blocks generic unvetted payment tools and Slack write tools.
 2. **Execution Sandbox (`cybertron/`)**: Replaces the default `bash` tool with `@carderne/sandbox-runtime`. Restricts filesystem reads/writes to project boundaries, forbids access to secret paths (`.ssh`, `.env`, keys), blocks untrusted network calls, and surfaces dynamic access request tools.
 3. **Contact Book & Modal Permissions (`contactbook/`)**: Maintains user contacts (every saved contact is trusted equally — there is no verified/unverified tier), provides UI pickers, and displays audible modal confirmation dialogs for permission requests.
 4. **Wallet Approval Bridge (`wallet/approval-bridge.ts`)**: Runs an in-process, authenticated local HTTP bridge between the decoupled MCP server process and Pi's interactive terminal UI so payments trigger TUI modal confirmations.

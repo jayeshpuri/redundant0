@@ -218,7 +218,7 @@ function descriptionFor(request: ApprovalRequest): string {
   return `${request.amount} ${request.tokenSymbol} to ${request.contactName}`;
 }
 
-function detailsFor(request: ApprovalRequest): string {
+export function detailsFor(request: ApprovalRequest): string {
   if (request.kind === "agent_action") {
     return [
       ...(request.actionLines ?? []).map((line) => printable(line, 300)),

@@ -76,6 +76,41 @@ test("built-in credential paths and key files are denied even when allowlisted",
   }
 });
 
+test("the active wallet directory and its bare key are hard-denied", () => {
+  const previous = process.env.WALLET_DIR;
+  const dir = join(temp, "custom-wallet");
+  process.env.WALLET_DIR = dir;
+  try {
+    for (const secret of [
+      join(dir, "key"),
+      join(dir, "policy.key"),
+      join(dir, "ledger.jsonl"),
+    ]) {
+      assert.equal(isBuiltinDeniedPath(secret), true, secret);
+      assert.equal(
+        decideRead(secret, { allowRead: [dir], allowWrite: [], denyRead: [] }).action,
+        "deny",
+        secret,
+      );
+    }
+  } finally {
+    if (previous === undefined) delete process.env.WALLET_DIR;
+    else process.env.WALLET_DIR = previous;
+  }
+});
+
+test("a project-local .demo wallet is denied even without env", () => {
+  assert.equal(
+    isBuiltinDeniedPath(join(process.cwd(), ".demo", "wallet", "key")),
+    true,
+  );
+  assert.equal(
+    isBuiltinDeniedPath(join(temp, "notes", "key")),
+    false,
+    "only wallet directories are hard-denied",
+  );
+});
+
 test("paths outside the allowlist prompt rather than silently allow", () => {
   const decision = decideRead("/srv/other/file", {
     allowRead: ["/a"],

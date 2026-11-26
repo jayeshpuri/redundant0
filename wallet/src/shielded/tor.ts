@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { FetchRequest } from "ethers";
 
 import type { SignerConfig, TorMode } from "./config.ts";
+import { recordWalletEgress } from "../mcp/egress.ts";
 
 const run = promisify(execFile);
 
@@ -54,8 +55,45 @@ export function socksHandshake(
 /**
  * Definitive public-Tor check. curl resolves the host through the proxy, so the
  * DNS lookup and the request both leave from a Tor exit.
+ *
+ * The check endpoint occasionally resets connections, so retry a few times
+ * before refusing the transport.
  */
 async function checkTorExit(
+  endpoint: string,
+  timeoutMs = 20_000,
+): Promise<{ tor: boolean; detail: string }> {
+  const attempts = Math.max(
+    1,
+    Number(process.env.WALLET_SIGNER_TOR_EXIT_ATTEMPTS ?? 3) || 3,
+  );
+  let detail = "Tor exit was not checked";
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const result = await checkTorExitOnce(endpoint, timeoutMs);
+    if (result.tor) {
+      recordWalletEgress({
+        ts: new Date().toISOString(),
+        dest: "check.torproject.org",
+        purpose: "tor:exit",
+        status: "tor",
+        detail: result.detail,
+      });
+      return result;
+    }
+    detail = result.detail;
+    if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  recordWalletEgress({
+    ts: new Date().toISOString(),
+    dest: "check.torproject.org",
+    purpose: "tor:exit",
+    status: "blocked",
+    detail: detail.replace(/\s+/g, " ").slice(0, 120),
+  });
+  return { tor: false, detail };
+}
+
+async function checkTorExitOnce(
   endpoint: string,
   timeoutMs = 20_000,
 ): Promise<{ tor: boolean; detail: string }> {
@@ -83,6 +121,24 @@ async function checkTorExit(
 }
 
 export async function checkTransport(
+  cfg: SignerConfig,
+  options: { probeExit?: boolean } = {},
+): Promise<TransportStatus> {
+  const status = await evaluateTransport(cfg, options);
+  // The cheap per-draft probe runs often; log only full checks.
+  if (options.probeExit !== false) {
+    recordWalletEgress({
+      ts: new Date().toISOString(),
+      dest: "tor-proxy",
+      purpose: "tor:transport",
+      status: status.proxy === "bypassed" ? "bypassed" : status.ready ? "ready" : "blocked",
+      detail: `${status.mode} ${status.endpoint} ${status.proxy}/${status.exit}`.slice(0, 120),
+    });
+  }
+  return status;
+}
+
+async function evaluateTransport(
   cfg: SignerConfig,
   options: { probeExit?: boolean } = {},
 ): Promise<TransportStatus> {

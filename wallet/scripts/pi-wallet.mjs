@@ -3,7 +3,10 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
-const child = spawn(process.execPath, ["--import", "tsx", cli, ...process.argv.slice(2)], {
+// Resolve tsx from this package, not the caller's cwd, so a linked or global
+// `pi-wallet` works from any directory.
+const tsx = import.meta.resolve("tsx");
+const child = spawn(process.execPath, ["--import", tsx, cli, ...process.argv.slice(2)], {
   stdio: "inherit",
   env: process.env,
 });

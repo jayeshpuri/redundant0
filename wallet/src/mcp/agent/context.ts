@@ -14,6 +14,7 @@ import { tokensForChain } from "../catalogs.ts";
 import { loadContacts } from "../contacts.ts";
 import { auditBase, maybeMask, refreshPolicy, runtime, safeAudit } from "../state.ts";
 import type { NormalWallet, PreparedPayment } from "../wallet.ts";
+import { paymentIntentHash } from "../wallet.ts";
 import { AccountStore } from "./accounts.ts";
 import { decodeCalldata, type DecodedCall } from "./decode.ts";
 import { batchCalldata } from "./delegation.ts";
@@ -333,9 +334,14 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
     try {
       let tx = prepared[index]!;
       if (call.dependsOnPrevious) {
-        // Same target/value/calldata as approved; only gas is re-estimated, capped by the approved limit.
+        // Same target/value/calldata/chain as approved; only gas is re-estimated,
+        // capped by the approved limit. Compare the intent hash, not the full
+        // approval hash, because the fee data moves between the two prepares.
         const fresh = await wallet.prepareCall({ to: call.to, data: call.data, value: call.value });
-        if (fresh.payloadHash !== tx.payloadHash) throw new Error("dependent call changed after approval");
+        const sameIntent =
+          paymentIntentHash(fresh.transactionTo, fresh.transactionValue, fresh.data, fresh.chainId) ===
+          paymentIntentHash(tx.transactionTo, tx.transactionValue, tx.data, tx.chainId);
+        if (!sameIntent) throw new Error("dependent call changed after approval");
         if (fresh.gasLimit <= tx.gasLimit) tx = fresh;
       }
       const hash = await wallet.sendApproved(tx);

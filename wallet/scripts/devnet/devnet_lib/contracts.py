@@ -1,4 +1,9 @@
-"""Devnet contracts (wallet/contracts), pool/vault seeding and the x402 demo seller."""
+"""Demo contracts on the Sepolia fork, pool/vault seeding and the x402 demo seller.
+
+Tokens are Sepolia's own USDC (Circle) and WETH, the ones Railgun and the wallet
+catalogs pin, so public and private balances are the same tokens. The swap pool
+(LocalSwap), the vault and the 7702 contracts are deployed onto the fork.
+"""
 
 from __future__ import annotations
 
@@ -14,12 +19,12 @@ from pathlib import Path
 from .common import (
     ANVIL_KEY,
     ROOT,
-    TOKEN_DEPLOY_AMOUNT,
+    SEPOLIA_USDC,
+    SEPOLIA_WETH,
     DemoError,
     log,
     rpc_url,
     run,
-    warn,
 )
 
 CONTRACTS_ROOT = ROOT / "wallet" / "contracts"
@@ -78,22 +83,31 @@ def forge_create(contract: str, *constructor_args: str) -> str:
     return address
 
 
+def mint_usdc(to: str, amount: int) -> None:
+    """Mint test USDC on the fork only: act as Circle USDC's masterMinter, make
+    it a minter, and mint. Circle USDC has no storage slot anvil can deal into."""
+    master = call(SEPOLIA_USDC, "masterMinter()(address)")
+    if not master:
+        raise DemoError(f"cannot read USDC masterMinter on {rpc_url()}; is this the Sepolia fork?")
+    rpc = ["--rpc-url", rpc_url()]
+    run(["cast", "rpc", "anvil_setBalance", master, "0xDE0B6B3A7640000", *rpc], timeout=15)
+    run(["cast", "rpc", "anvil_impersonateAccount", master, *rpc], timeout=15)
+    try:
+        run(["cast", "send", SEPOLIA_USDC, "configureMinter(address,uint256)", master, str(10**30), "--from", master, "--unlocked", *rpc], timeout=60)
+        run(["cast", "send", SEPOLIA_USDC, "mint(address,uint256)", to, str(amount), "--from", master, "--unlocked", *rpc], timeout=60)
+    finally:
+        run(["cast", "rpc", "anvil_stopImpersonatingAccount", master, *rpc], timeout=15, check=False)
+
+
 def ensure_contracts(state: dict) -> tuple[dict, bool]:
-    """Deploy (or reuse) every devnet contract. Returns (addresses, changed)."""
+    """Pin Sepolia USDC/WETH and deploy (or reuse) the demo's own contracts on the fork."""
     contracts = dict(state.get("contracts") or {})
     changed = False
-    # MockUSDC stays the first deployment on a fresh chain, so it keeps the
-    # deterministic address 0x5FbDB2315678afecb367f032d93F642f64180aa3.
-    usdc = contracts.get("usdc") or state.get("token_address")
-    if not code_at(usdc) or not call(usdc, "version()(string)"):
-        if usdc and code_at(usdc):
-            warn(f"MockUSDC at {usdc} predates EIP-3009/permit support; deploying the current version")
-        usdc = forge_create("src/MockUSDC.sol:MockUSDC", TOKEN_DEPLOY_AMOUNT)
-        changed = True
-        contracts = {}
-    contracts["usdc"] = usdc
-    if not code_at(contracts.get("weth")):
-        contracts["weth"] = forge_create("src/WETH9.sol:WETH9")
+    for name, address in (("USDC", SEPOLIA_USDC), ("WETH", SEPOLIA_WETH)):
+        if not code_at(address):
+            raise DemoError(f"Sepolia {name} {address} has no code on {rpc_url()}; the demo needs a Sepolia fork")
+    if contracts.get("usdc") != SEPOLIA_USDC or contracts.get("weth") != SEPOLIA_WETH:
+        contracts = {"usdc": SEPOLIA_USDC, "weth": SEPOLIA_WETH}
         changed = True
     if not code_at(contracts.get("factory")):
         contracts["factory"] = forge_create("src/LocalSwap.sol:LocalSwapFactory")
@@ -103,7 +117,7 @@ def ensure_contracts(state: dict) -> tuple[dict, bool]:
         contracts["router"] = forge_create("src/LocalSwap.sol:LocalSwapRouter", contracts["factory"], contracts["weth"])
         changed = True
     if not code_at(contracts.get("vault")):
-        contracts["vault"] = forge_create("src/MockVault.sol:MockVault", usdc, "Mock Vault USDC", "mvUSDC")
+        contracts["vault"] = forge_create("src/MockVault.sol:MockVault", contracts["usdc"], "Mock Vault USDC", "mvUSDC")
         changed = True
     return contracts, changed
 
@@ -114,7 +128,7 @@ def seed(contracts: dict) -> None:
     has_pool = pair and int(pair, 16) != 0 and int(call(contracts["weth"], "balanceOf(address)(uint256)", pair).split()[0] or "0") > 0
     if not has_pool:
         log("Seeding the USDC/WETH pool (200,000 USDC + 100 ETH from account #9)...")
-        send(LP_KEY, contracts["usdc"], "mint(address,uint256)", LP_ADDRESS, str(POOL_USDC + VAULT_SEED + VAULT_YIELD))
+        mint_usdc(LP_ADDRESS, POOL_USDC + VAULT_SEED + VAULT_YIELD)
         send(LP_KEY, contracts["weth"], "deposit()", value=str(POOL_ETH))
         send(LP_KEY, contracts["usdc"], "approve(address,uint256)", contracts["router"], str(POOL_USDC))
         send(LP_KEY, contracts["weth"], "approve(address,uint256)", contracts["router"], str(POOL_ETH))
@@ -126,7 +140,7 @@ def seed(contracts: dict) -> None:
     shares = call(contracts["vault"], "totalSupply()(uint256)").split()
     if not shares or shares[0] == "0":
         log("Seeding the vault (10,000 USDC + 100 USDC yield)...")
-        send(LP_KEY, contracts["usdc"], "mint(address,uint256)", LP_ADDRESS, str(VAULT_SEED + VAULT_YIELD))
+        mint_usdc(LP_ADDRESS, VAULT_SEED + VAULT_YIELD)
         send(LP_KEY, contracts["usdc"], "approve(address,uint256)", contracts["vault"], str(VAULT_SEED + VAULT_YIELD))
         send(LP_KEY, contracts["vault"], "deposit(uint256,address)", str(VAULT_SEED), LP_ADDRESS)
         send(LP_KEY, contracts["vault"], "addYield(uint256)", str(VAULT_YIELD))
@@ -207,7 +221,7 @@ def ensure_x402(state: dict, contracts: dict, log_file: Path) -> dict:
         "X402_FACILITATOR_KEY": FACILITATOR_KEY,
         "X402_PORT": str(port),
         "X402_PRICE": str(X402_PRICE),
-        "X402_NETWORK": "anvil",
+        "X402_NETWORK": "sepolia",
     }
     handle = log_file.open("a", encoding="utf-8")
     process = subprocess.Popen(

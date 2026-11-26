@@ -43,8 +43,14 @@ if (command === "status") {
   process.exit(0);
 }
 
+if (command === "create" || command === "import") {
+  if (process.env.WALLET_SHIELDED_BACKEND !== "mock" && process.env.WALLET_SHIELDED_BACKEND !== "devnet") {
+    console.error("[signer] starting the Railgun engine; quick-sync over Tor can take several minutes...");
+  }
+}
 const backend = await makeBackend();
 await backend.start();
+if (command === "create" || command === "import") console.error("[signer] engine ready.");
 const signer = new Signer(cfg, store, keys, policy, backend);
 
 try {
@@ -70,8 +76,18 @@ try {
   } else {
     throw new Error(`unknown command "${command}" (create|import|status)`);
   }
+} catch (err) {
+  console.error(err instanceof Error ? err.message : err);
+  process.exitCode = 1;
 } finally {
   signer.lock();
+  // The Railgun engine keeps polling the RPC, so the process never exits on
+  // its own: stop it (bounded, in case shutdown hangs) and exit explicitly.
+  await Promise.race([
+    backend.stop().catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, 5_000).unref()),
+  ]);
+  process.exit(process.exitCode ?? 0);
 }
 
 async function makeBackend(): Promise<WalletBackend> {

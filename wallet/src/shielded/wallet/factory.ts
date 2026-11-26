@@ -13,6 +13,7 @@ export async function createRailgunBackend(cfg: SignerConfig): Promise<WalletBac
     poiMode: cfg.poiMode,
     broadcastMode: cfg.broadcastMode,
     debug: cfg.railgunDebug,
+    swapRouter: cfg.swapRouter || undefined,
   });
 }
 

@@ -105,8 +105,8 @@ export function normalizeAmount(
   return numeric;
 }
 
-/** The value the user approves: recipient, amount, calldata, and chain. */
-export function paymentPayloadHash(
+/** Recipient, amount, calldata, and chain only. Gas may be re-estimated later. */
+export function paymentIntentHash(
   to: string,
   value: bigint,
   data: string,
@@ -116,6 +116,37 @@ export function paymentPayloadHash(
     solidityPacked(
       ["address", "uint256", "bytes", "uint256"],
       [getAddress(to), value, data, BigInt(chainId)],
+    ),
+  );
+}
+
+/**
+ * The value the user approves: recipient, amount, calldata, chain, gas limit,
+ * and fee caps. Nonce is left out here because it is assigned at send time (two
+ * concurrent drafts must get distinct pending nonces); it is bound by
+ * `signedFieldsMismatch` instead.
+ */
+export function paymentPayloadHash(
+  to: string,
+  value: bigint,
+  data: string,
+  chainId: number,
+  gasLimit: bigint,
+  maxFeePerGas: bigint,
+  maxPriorityFeePerGas?: bigint,
+): string {
+  return keccak256(
+    solidityPacked(
+      ["address", "uint256", "bytes", "uint256", "uint256", "uint256", "uint256"],
+      [
+        getAddress(to),
+        value,
+        data,
+        BigInt(chainId),
+        gasLimit,
+        maxFeePerGas,
+        maxPriorityFeePerGas ?? 0n,
+      ],
     ),
   );
 }
@@ -334,7 +365,15 @@ export class NormalWallet {
       feeWei,
       amount: formatEther(call.value),
       chainId: this.active.chainId,
-      payloadHash: paymentPayloadHash(to, call.value, data, this.active.chainId),
+      payloadHash: paymentPayloadHash(
+        to,
+        call.value,
+        data,
+        this.active.chainId,
+        gasLimit,
+        maxFeePerGas,
+        feeData.maxPriorityFeePerGas ?? undefined,
+      ),
     };
   }
 
@@ -500,7 +539,15 @@ export class NormalWallet {
       feeWei,
       amount,
       chainId: this.active.chainId,
-      payloadHash: paymentPayloadHash(to, value, data, this.active.chainId),
+      payloadHash: paymentPayloadHash(
+        to,
+        value,
+        data,
+        this.active.chainId,
+        gasLimit,
+        maxFeePerGas,
+        feeData.maxPriorityFeePerGas ?? undefined,
+      ),
     };
   }
 
@@ -540,6 +587,9 @@ export class NormalWallet {
       prepared.value,
       prepared.data,
       prepared.chainId,
+      prepared.gasLimit,
+      prepared.maxFeePerGas,
+      prepared.maxPriorityFeePerGas,
     );
     if (currentHash !== prepared.payloadHash) throw new SignedFieldMismatchError("payloadHash");
 
@@ -554,7 +604,7 @@ export class NormalWallet {
       const signed = await wallet.signTransaction(unsigned);
       const parsed = Transaction.from(signed);
 
-      const mismatch = signedFieldsMismatch(prepared, parsed);
+      const mismatch = signedFieldsMismatch(prepared, parsed, nonce);
       if (mismatch) throw new SignedFieldMismatchError(mismatch);
 
       const response = await this.traceRpc("rpc:broadcast", () =>
@@ -651,11 +701,26 @@ export function signedFieldsMismatch(
     value?: bigint | null;
     data?: string | null;
     chainId?: bigint | null;
+    nonce?: bigint | number | null;
+    gasLimit?: bigint | null;
+    maxFeePerGas?: bigint | null;
+    maxPriorityFeePerGas?: bigint | null;
   },
+  nonce: bigint | number,
 ): string | undefined {
   if (normalizeAddress(signed.to ?? "") !== normalizeAddress(prepared.transactionTo)) return "to";
   if ((signed.value ?? 0n) !== prepared.transactionValue) return "value";
   if (normalizeData(signed.data) !== normalizeData(prepared.data)) return "data";
   if (signed.chainId !== BigInt(prepared.chainId)) return "chainId";
+  if (signed.nonce === undefined || signed.nonce === null) return "nonce";
+  if (BigInt(signed.nonce) !== BigInt(nonce)) return "nonce";
+  if ((signed.gasLimit ?? 0n) !== prepared.gasLimit) return "gasLimit";
+  if ((signed.maxFeePerGas ?? 0n) !== prepared.maxFeePerGas) return "maxFeePerGas";
+  if (
+    prepared.maxPriorityFeePerGas !== undefined &&
+    (signed.maxPriorityFeePerGas ?? 0n) !== prepared.maxPriorityFeePerGas
+  ) {
+    return "maxPriorityFeePerGas";
+  }
   return undefined;
 }

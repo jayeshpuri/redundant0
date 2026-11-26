@@ -44,6 +44,7 @@ export interface SignerConfig {
   torBreakglass: boolean;   // developer-only direct-RPC escape; refused in release builds
   release: boolean;
   railgunDebug: boolean;
+  swapRouter?: string;      // demo only: private-swap router on a local Anvil fork ("" = pinned router)
 }
 
 export const REAL_POI_NODE = "https://ppoi.fdi.network";
@@ -85,5 +86,6 @@ export function loadConfig(env = process.env): SignerConfig {
     torBreakglass: env.WALLET_SIGNER_TOR_BREAKGLASS === "1",
     release: env.WALLET_SIGNER_RELEASE === "1",
     railgunDebug: env.WALLET_SIGNER_RAILGUN_DEBUG === "1",
+    swapRouter: env.WALLET_SIGNER_SWAP_ROUTER ?? "",
   };
 }

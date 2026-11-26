@@ -37,7 +37,7 @@ npm run test:cybertron      # run Cybertron sandbox tests
 npm run test:optimus        # run Optimus guard tests (fetch mocked, no API key needed)
 npm run test:pii            # run PII guard tests (rules mode, no model needed)
 npm run test:notifications  # run notification tests
-make demo                   # start the local Anvil wallet demo and Pi
+make demo                   # Sepolia fork + real Railgun ZK wallet demo and Pi (demo-private: + Tor)
 make demo-stop              # stop its Anvil process
 ```
 

@@ -19,6 +19,8 @@ import {
   HDNodeWallet,
   Mnemonic,
   JsonRpcProvider,
+  getAddress,
+  isAddress,
   keccak256,
   type ContractTransaction,
 } from "ethers";
@@ -52,7 +54,7 @@ import { WalletBalanceBucket } from "@railgun-community/engine";
 
 import type { BroadcastMode, PoiMode } from "../config.ts";
 import type { ResolvedDraft } from "../intent.ts";
-import { formatAmount, listShieldedPools, listTokens } from "../tokens.ts";
+import { formatAmount, listShieldedPools, listTokens, registerSwapRouter } from "../tokens.ts";
 import { Interface } from "ethers";
 import type {
   Balance,
@@ -109,6 +111,8 @@ export interface RailgunBackendOptions {
   poiMode: PoiMode;
   broadcastMode: BroadcastMode;
   debug: boolean;
+  /** Demo only: private-swap router on a local Anvil fork (refused on any other RPC). */
+  swapRouter?: string;
 }
 
 export class RailgunBackend implements WalletBackend {
@@ -145,6 +149,7 @@ export class RailgunBackend implements WalletBackend {
     const artifactStore = makeArtifactStore(join(this.opts.dir, "artifacts"));
     const poiNodeURLs = this.opts.poiMode === "off" ? [] : this.opts.poiNodes;
     await this.refuseFakePOIOnRealChain(poiNodeURLs);
+    await this.pinDemoSwapRouter();
     if (this.opts.poiMode === "real") {
       // REAL POI: DISABLED BY DEFAULT (WALLET_SIGNER_POI=real). Talks to public
       // POI nodes; use it only with real wallets on a real network.
@@ -191,11 +196,13 @@ export class RailgunBackend implements WalletBackend {
     const mnemonic = Mnemonic.fromEntropy(crypto.getRandomValues(new Uint8Array(16))).phrase; // 12 words, on device
     // A brand-new wallet has no history, so the SDK can skip scanning blocks before now.
     const block = await this.provider().getBlockNumber();
-    return { ...(await this.importWallet(encKeyHex, mnemonic, { [this.network]: block })), mnemonic };
+    return { ...(await this.importWallet(encKeyHex, mnemonic, block)), mnemonic };
   }
 
-  async importWallet(encKeyHex: string, mnemonic: string, creationBlockNumbers?: Record<string, number>): Promise<WalletInfo> {
-    // Imported wallets may have old notes, so they get no creation block (full scan).
+  async importWallet(encKeyHex: string, mnemonic: string, creationBlock?: number): Promise<WalletInfo> {
+    // Imported wallets may have old notes, so they get no creation block (full scan)
+    // unless the caller knows the phrase was generated after that block.
+    const creationBlockNumbers = creationBlock === undefined ? undefined : { [this.network]: creationBlock };
     const info = await createRailgunWallet(encKeyHex, mnemonic, creationBlockNumbers);
     const pub = HDNodeWallet.fromPhrase(mnemonic, undefined, "m/44'/60'/0'/0/0");
     // We keep only the address. The public key is re-derived at signing time from the
@@ -715,10 +722,40 @@ export class RailgunBackend implements WalletBackend {
       throw new Error(
         `No Railgun contracts at ${this.contracts.proxy} on chain ${this.opts.chainId} (${this.network}). ` +
           (this.opts.chainId === 31337
-            ? "The `make demo` Anvil chain has no Railgun deployment; use the Sepolia fork from wallet/scripts/demo-private.sh, or WALLET_SHIELDED_BACKEND=mock."
+            ? "A plain local Anvil chain (31337) has no Railgun deployment; `make demo` forks Sepolia instead (or use WALLET_SHIELDED_BACKEND=mock)."
             : "Check WALLET_SIGNER_RPC_URLS points at the right network."),
       );
     }
+  }
+
+  private async isAnvil(url: string): Promise<{ anvil: boolean; client: string }> {
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "web3_clientVersion", params: [] }), signal: AbortSignal.timeout(5000) });
+      const client = String(((await r.json()) as { result?: unknown }).result ?? "");
+      return { anvil: client.toLowerCase().startsWith("anvil"), client };
+    } catch {
+      return { anvil: false, client: "" };
+    }
+  }
+
+  /**
+   * `make demo` swaps on its own LocalSwap pool. Swap routers are a pinned
+   * security setting, so an override is accepted only when every chain RPC is
+   * a local Anvil node (the same rule as the fake POI node).
+   */
+  private async pinDemoSwapRouter() {
+    const address = this.opts.swapRouter?.trim();
+    if (!address) return;
+    if (!isAddress(address)) throw new Error(`WALLET_SIGNER_SWAP_ROUTER is not an address: ${address}`);
+    for (const u of this.opts.rpcUrls) {
+      const { anvil, client } = await this.isAnvil(u);
+      if (!anvil) {
+        throw new Error(`Refusing WALLET_SIGNER_SWAP_ROUTER: chain RPC ${u} is not Anvil ("${client || "no answer"}"). It is for the local demo fork only.`);
+      }
+    }
+    registerSwapRouter(this.opts.chainId, { name: "LocalSwap (demo)", address: getAddress(address) });
+    console.warn(`[signer] DEV: private swaps use the demo router ${address} (local Anvil fork only).`);
   }
 
   /** scripts/dev-poi.ts approves everything. It is allowed only when every chain RPC is an Anvil node. */

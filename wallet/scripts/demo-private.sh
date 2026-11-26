@@ -110,11 +110,12 @@ start() {
   bash "$ROOT/wallet/scripts/chain.sh" fresh
   mark "chain ready"
   stop_processes
-  # A new fork has none of the old notes: start a fresh demo wallet.
+  # A new fork has none of the old notes, but the wallet keys are still valid.
+  # Keep the wallet: archiving it forces a fresh Railgun quick-sync over Tor on
+  # every fork restart (several silent minutes) and deletes the passphrase. The
+  # next scan simply finds no notes on the new fork; shield again if needed.
   if [ -f "$stamp" ] && [ "$(cat "$stamp")" != "$before" ] && [ -d "$DEMO/signer" ]; then
-    mv "$DEMO/signer" "$DEMO/signer.old-fork.$(date +%Y%m%d-%H%M%S)"
-    rm -f "$PASSFILE"
-    echo "[demo-private] new fork: archived the previous demo wallet"
+    echo "[demo-private] new fork: reusing the shielded wallet; old notes are gone, shield again if needed"
   fi
 
   export WALLET_SIGNER_ENABLED=1

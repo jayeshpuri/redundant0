@@ -43,8 +43,14 @@ if (command === "status") {
   process.exit(0);
 }
 
+if (command === "create" || command === "import") {
+  if (process.env.WALLET_SHIELDED_BACKEND !== "mock" && process.env.WALLET_SHIELDED_BACKEND !== "devnet") {
+    console.error("[signer] starting the Railgun engine; quick-sync over Tor can take several minutes...");
+  }
+}
 const backend = await makeBackend();
 await backend.start();
+if (command === "create" || command === "import") console.error("[signer] engine ready.");
 const signer = new Signer(cfg, store, keys, policy, backend);
 
 try {

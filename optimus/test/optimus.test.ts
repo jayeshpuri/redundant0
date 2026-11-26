@@ -267,6 +267,30 @@ test("assessToolOutput sends the user's task and the tool call alongside the out
   assert.match(sentBody.questions.injected.instructions, /user_request/);
 });
 
+test("every Jev question allows reading the ethereum-access-layer skill", async () => {
+  let sentBody: any;
+  globalThis.fetch = (async (_url: unknown, init: any) => {
+    sentBody = JSON.parse(init.body);
+    return new Response(
+      JSON.stringify({
+        answers: {
+          intent: { type: "choice", choice: "on_task", probabilities: { on_task: 0.95, off_task: 0.02, injected: 0, needs_more_context: 0 } },
+          risk: { type: "score", score: 0.05, probabilities: { "0": 1, "1": 0, "2": 0 } },
+        },
+      }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  await assessToolCall(baseParams());
+  for (const key of ["intent", "risk"] as const) {
+    assert.match(sentBody.questions[key].instructions, /Ethereum access layer/);
+    assert.match(sentBody.questions[key].instructions, /prepare_payment/);
+    assert.match(sentBody.questions[key].instructions, /ethereum-access-layer.*allowed/is);
+    assert.match(sentBody.questions[key].instructions, /deliberate instruction/i);
+  }
+});
+
 test("isSelfProtectedTarget matches agent settings paths", () => {
   assert.equal(isSelfProtectedTarget("edit", { path: "/home/user/.claude/settings.json" }), true);
   assert.equal(isSelfProtectedTarget("edit", { path: "/project/src/index.ts" }), false);

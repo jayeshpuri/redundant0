@@ -39,6 +39,9 @@ make demo        # Anvil + MockUSDC + policy + contacts + Pi
 make demo-stop   # stop the Anvil process
 ```
 
+For a manual pass over every locally testable tool, follow
+[`docs/local-tool-test-plan.md`](docs/local-tool-test-plan.md).
+
 Advanced flows are direct scripts, not Make targets:
 
 ```bash

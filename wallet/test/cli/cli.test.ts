@@ -114,6 +114,25 @@ test("CLI lock, tor failure, and unknown commands use stable exit codes", async 
   assert.equal(unknown.status, 2, unknown.stderr);
 });
 
+test("top-level --help/-h and shell --help print help without opening the wallet", () => {
+  const overview = run("help");
+  assert.equal(overview.status, 0, overview.stderr);
+  for (const flag of ["--help", "-h"]) {
+    const result = run(flag);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, overview.stdout);
+  }
+  const bare = run();
+  assert.equal(bare.status, 0, bare.stderr);
+  assert.equal(bare.stdout, overview.stdout);
+
+  // Tor is unreachable in this env, so opening the shell would fail with exit 1.
+  const shell = run("shell", "--help");
+  assert.equal(shell.status, 0, shell.stderr);
+  assert.match(shell.stdout, /pi-wallet shell/);
+  assert.doesNotMatch(shell.stdout + shell.stderr, /Tor is not ready/);
+});
+
 
 test("the MCP server holds the wallet lock against the CLI", async () => {
   const server = spawn(

@@ -57,7 +57,16 @@ export function parseArgs(argv: string[]): {
     else if (arg === "--json") globals.json = true;
     else if (arg === "--debug") globals.debug = true;
   }
-  return { globals, command: rest[0] ?? "help", args: rest.slice(1) };
+  const first = rest[0];
+  // `pi-wallet --help` / `-h` is top-level help; `shell --help` must not open
+  // the shell (which unlocks keys and needs Tor) just to print usage.
+  if (first === undefined || first === "--help" || first === "-h") {
+    return { globals, command: "help", args: rest.slice(1) };
+  }
+  if (first === "shell" && (rest.includes("--help") || rest.includes("-h"))) {
+    return { globals, command: "help", args: ["shell"] };
+  }
+  return { globals, command: first, args: rest.slice(1) };
 }
 
 export function print(value: unknown, json: boolean): void {

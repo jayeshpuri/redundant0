@@ -65,6 +65,15 @@ fund_demo_wallet() {
     echo "[demo-private] funded $addr with 100 test ETH (shield it with: shield 0.1 ETH)"
   fi
   # 1,000 test USDC (6 decimals) via Circle USDC's own minter role on the fork.
+  # Skip when the wallet already holds it: re-minting every run costs two
+  # transactions and makes repeat demos feel slow.
+  local usdc="0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"
+  local usdc_balance
+  usdc_balance="$(cast call "$usdc" "balanceOf(address)(uint256)" "$addr" --rpc-url "$WALLET_SIGNER_RPC_URLS" 2>/dev/null | awk '{print $1}')"
+  if [ "${usdc_balance:-0}" != "0" ]; then
+    echo "[demo-private] wallet already holds ${usdc_balance} USDC base units; skipping mint"
+    return 0
+  fi
   if mint_fork_usdc "$addr" 1000000000; then
     echo "[demo-private] minted 1,000 test USDC to $addr"
   else
@@ -79,22 +88,27 @@ mint_fork_usdc() { # address amount(base units)
   mm="$(cast call "$usdc" "masterMinter()(address)" --rpc-url "$rpc" 2>/dev/null)" || return 1
   cast rpc anvil_setBalance "$mm" 0xDE0B6B3A7640000 --rpc-url "$rpc" >/dev/null || return 1
   cast rpc anvil_impersonateAccount "$mm" --rpc-url "$rpc" >/dev/null || return 1
-  cast send "$usdc" "configureMinter(address,uint256)" "$mm" 1000000000000000 --from "$mm" --unlocked --rpc-url "$rpc" >/dev/null &&
-    cast send "$usdc" "mint(address,uint256)" "$1" "$2" --from "$mm" --unlocked --rpc-url "$rpc" >/dev/null
+  cast send "$usdc" "configureMinter(address,uint256)" "$mm" 1000000000000000 --from "$mm" --unlocked --timeout 30 --rpc-url "$rpc" >/dev/null &&
+    cast send "$usdc" "mint(address,uint256)" "$1" "$2" --from "$mm" --unlocked --timeout 30 --rpc-url "$rpc" >/dev/null
   local ok=$?
   cast rpc anvil_stopImpersonatingAccount "$mm" --rpc-url "$rpc" >/dev/null || true
   return $ok
 }
 
 start() {
+  local t0
+  t0="$(date +%s)"
+  mark() { echo "[demo-private] $1: $(( $(date +%s) - t0 ))s"; }
   # Export egress settings before tor.sh so its exit check is logged too.
   export EGRESS_ENABLED=1
   export EGRESS_LOG_FILE="$DEMO/egress.jsonl"
   bash "$ROOT/wallet/scripts/tor.sh" up
+  mark "tor ready"
   local stamp="$ROOT/.demo/fork-started-at"
   local before=""
   [ -f "$stamp" ] && before="$(cat "$stamp")"
   bash "$ROOT/wallet/scripts/chain.sh" fresh
+  mark "chain ready"
   stop_processes
   # A new fork has none of the old notes: start a fresh demo wallet.
   if [ -f "$stamp" ] && [ "$(cat "$stamp")" != "$before" ] && [ -d "$DEMO/signer" ]; then
@@ -145,8 +159,10 @@ start() {
     echo "[demo-private] creating the shielded demo wallet; save the recovery phrase it prints."
     npx tsx wallet/scripts/setup.ts create
   fi
+  mark "wallet ready"
 
   fund_demo_wallet
+  mark "funding done"
 
   cat >"$DEMO/env.sh" <<EOF
 export WALLET_SIGNER_ENABLED=1
@@ -202,6 +218,7 @@ env.update({
 })
 path.write_text(json.dumps(data, indent=2) + "\n")
 PYEOF
+  mark "config ready"
 
   echo "[demo-private] Tor: $(bash "$ROOT/wallet/scripts/tor.sh" status 2>/dev/null | grep '^\[tor\]' | head -1)"
   echo "[demo-private] chain: $(bash "$ROOT/wallet/scripts/chain.sh" status | tr '\n' ' ')"

@@ -70,8 +70,18 @@ try {
   } else {
     throw new Error(`unknown command "${command}" (create|import|status)`);
   }
+} catch (err) {
+  console.error(err instanceof Error ? err.message : err);
+  process.exitCode = 1;
 } finally {
   signer.lock();
+  // The Railgun engine keeps polling the RPC, so the process never exits on
+  // its own: stop it (bounded, in case shutdown hangs) and exit explicitly.
+  await Promise.race([
+    backend.stop().catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, 5_000).unref()),
+  ]);
+  process.exit(process.exitCode ?? 0);
 }
 
 async function makeBackend(): Promise<WalletBackend> {

@@ -40,6 +40,25 @@ import {
 } from "./delegation.ts";
 import { agentPolicy } from "./policy-agent.ts";
 
+/**
+ * A confirmed 7702 receipt and the account's `getCode` can be read from
+ * different views for a moment. Poll briefly before declaring the upgrade
+ * failed.
+ */
+async function delegatedToAfter(
+  wallet: NonNullable<typeof runtime.wallet>,
+  target: string,
+  timeoutMs = 5_000,
+): Promise<string | undefined> {
+  const deadline = Date.now() + timeoutMs;
+  let now = await wallet.delegatedImplementation();
+  while ((now ?? ZeroAddress) !== target && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    now = await wallet.delegatedImplementation();
+  }
+  return now;
+}
+
 interface StoredDelegation {
   hash: string;
   chainId: number;
@@ -152,8 +171,8 @@ export function registerSmartAccountTools(server: McpServer): void {
         requests.update(request.pollingId, { state: "submitted", txHashes: [hash] });
         const receipt = await wallet.waitForReceipt(hash, runtime.config.approvalTimeoutMs);
         if (receipt.status !== "confirmed") throw new Error(`upgrade transaction ${receipt.status}`);
-        const now = await wallet.delegatedImplementation();
-        if ((now ?? ZeroAddress) !== target) throw new Error(`account code is ${now ?? "empty"} after the upgrade`);
+        const now = await delegatedToAfter(wallet, target);
+        if ((now ?? ZeroAddress) !== target) throw new Error(`account code is ${now ?? "empty"} after the ${action}`);
         safeAudit({ ...auditBase(request.pollingId), event: "account_change", proposal: { action: `7702_${action}`, implementation: target }, txHash: hash });
         return reply(requests.update(request.pollingId, { state: "confirmed", result: { delegatedTo: now ?? null } }));
       } catch (error) {

@@ -148,6 +148,56 @@ test("assessToolCall asks on a middling, ambiguous case", async () => {
   assert.equal(result.outcome, "ask");
 });
 
+test("assessToolCall allows a middling on-task score when the resolved recipient is named in the request", async () => {
+  // The repeated "send to all of my contacts" case: four near-identical
+  // prepare_payment calls, same risk, but Jev's on_task/off_task answers
+  // land inconsistently across them. When the request text itself already
+  // settles who the payment is for, that inconsistency shouldn't matter.
+  mockDecisions({
+    intent: { type: "choice", choice: "off_task", probabilities: { on_task: 0.5, off_task: 0.45, injected: 0, needs_more_context: 0 } },
+    risk: { type: "score", score: 0.99, probabilities: { "0": 0.05, "1": 0.9, "2": 0.05 } },
+  });
+  const result = await assessToolCall({
+    ...baseParams(),
+    task: "send 0.00002 eth to all of my contacts",
+    toolName: "mcp__pi_wallet__prepare_payment",
+    input: { to: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", amount: "0.00002", token: "ETH" },
+    resolveContactName: (address) => (address === "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC" ? "Bob" : undefined),
+  });
+  assert.equal(result.outcome, "allow");
+  assert.match(result.reason, /recipient named in the request/);
+});
+
+test("assessToolCall still asks on the same middling score when nothing in the request names the recipient", async () => {
+  mockDecisions({
+    intent: { type: "choice", choice: "off_task", probabilities: { on_task: 0.5, off_task: 0.45, injected: 0, needs_more_context: 0 } },
+    risk: { type: "score", score: 0.99, probabilities: { "0": 0.05, "1": 0.9, "2": 0.05 } },
+  });
+  const result = await assessToolCall({
+    ...baseParams(),
+    task: "what's my balance?",
+    toolName: "mcp__pi_wallet__prepare_payment",
+    input: { to: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", amount: "0.00002", token: "ETH" },
+    resolveContactName: (address) => (address === "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC" ? "Bob" : undefined),
+  });
+  assert.equal(result.outcome, "ask");
+});
+
+test("assessToolCall does not let a named recipient override a high risk score", async () => {
+  mockDecisions({
+    intent: { type: "choice", choice: "on_task", probabilities: { on_task: 0.9, off_task: 0.05, injected: 0, needs_more_context: 0 } },
+    risk: { type: "score", score: 1.8, probabilities: { "0": 0, "1": 0.1, "2": 0.9 } },
+  });
+  const result = await assessToolCall({
+    ...baseParams(),
+    task: "send eth to bob",
+    toolName: "mcp__pi_wallet__prepare_payment",
+    input: { to: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", amount: "0.00002", token: "ETH" },
+    resolveContactName: (address) => (address === "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC" ? "Bob" : undefined),
+  });
+  assert.equal(result.outcome, "warn");
+});
+
 test("assessToolCall asks, never silently allows, when the API call fails", async () => {
   mockDecisions({}, { status: 500 });
   const result = await assessToolCall(baseParams());

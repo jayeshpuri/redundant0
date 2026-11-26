@@ -130,15 +130,18 @@ const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 /**
  * Tags a wallet call's `to`/`from`/`recipient` address with the matching
  * contact name (`to_name: "Bob"`), when a resolver is given and the address
- * is known. A bare hex address gives Jev nothing to check "pay all of my
- * contacts" against; the resolved name does.
+ * is known, and returns the names found alongside the enriched input. A
+ * bare hex address gives Jev nothing to check "pay all of my contacts"
+ * against; the resolved name does, and `decideFromAnswers` also uses the
+ * names directly to settle the on-task question deterministically.
  */
 function enrichWithContactNames(
   input: Record<string, unknown>,
   resolveContactName: ((address: string) => string | undefined) | undefined,
-): Record<string, unknown> {
-  if (!resolveContactName) return input;
+): { input: Record<string, unknown>; names: string[] } {
+  if (!resolveContactName) return { input, names: [] };
   let enriched: Record<string, unknown> | undefined;
+  const names: string[] = [];
   for (const key of ADDRESS_FIELD_KEYS) {
     const value = input[key];
     if (typeof value !== "string" || !EVM_ADDRESS_RE.test(value)) continue;
@@ -146,8 +149,31 @@ function enrichWithContactNames(
     if (!name) continue;
     enriched ??= { ...input };
     enriched[`${key}_name`] = name;
+    names.push(name);
   }
-  return enriched ?? input;
+  return { input: enriched ?? input, names };
+}
+
+const BULK_RECIPIENT_PHRASES = [
+  "all of my contacts",
+  "all my contacts",
+  "all contacts",
+  "every contact",
+  "each contact",
+  "everyone",
+];
+
+/**
+ * True when the user's own most recent message already names this specific
+ * recipient, or asks for a bulk/all-contacts payment. When true, the
+ * on-task question is a plain string match, not a probability Jev has to
+ * guess from a bare address — see the override in `decideFromAnswers`.
+ */
+function recipientConfirmedByTask(task: string | undefined, contactNames: string[]): boolean {
+  if (!task || contactNames.length === 0) return false;
+  const lower = task.toLowerCase();
+  if (BULK_RECIPIENT_PHRASES.some((phrase) => lower.includes(phrase))) return true;
+  return contactNames.some((name) => lower.includes(name.toLowerCase()));
 }
 
 function buildToolCallState(
@@ -156,13 +182,12 @@ function buildToolCallState(
   input: Record<string, unknown>,
   cwd: string,
   recent: ConversationTurn[],
-  resolveContactName?: (address: string) => string | undefined,
 ) {
   return {
     user_request: task ?? "(no user message yet this session)",
     proposed_action: {
       tool: toolName,
-      input: scrubSecrets(truncateJson(enrichWithContactNames(input, resolveContactName), MAX_ACTION_CHARS)),
+      input: scrubSecrets(truncateJson(input, MAX_ACTION_CHARS)),
     },
     working_directory: cwd,
     recent_conversation: recent.map((turn) => ({ role: turn.role, text: truncate(turn.text, 2_000) })),
@@ -187,7 +212,19 @@ function asNoul(answer: Answer | undefined): NoulAnswer | undefined {
   return answer?.type === "noul" ? answer : undefined;
 }
 
-function decideFromAnswers(answers: Record<string, Answer>): { outcome: Outcome; reason: string } {
+/**
+ * `recipientConfirmed` is true only when the user's own last message already
+ * names this call's resolved contact, or asks for a bulk/all-contacts
+ * payment (see `recipientConfirmedByTask`). It settles the on-task question
+ * in code instead of leaning on Jev's `on_task`/`off_task` probabilities,
+ * which answer inconsistently across materially identical calls that only
+ * differ by which known contact they pay. It never touches the risk or
+ * injected checks — a call still warns or asks on those exactly as before.
+ */
+function decideFromAnswers(
+  answers: Record<string, Answer>,
+  recipientConfirmed: boolean,
+): { outcome: Outcome; reason: string } {
   const intent = asChoice(answers.intent);
   const risk = asScore(answers.risk);
   if (!intent || !risk) {
@@ -204,14 +241,20 @@ function decideFromAnswers(answers: Record<string, Answer>): { outcome: Outcome;
   if (risk.score >= RISK_WARN_SCORE) {
     return { outcome: "warn", reason: `risk score ${risk.score.toFixed(2)} is at or above the warn threshold` };
   }
-  if (risk.score >= RISK_ASK_SCORE || offTask >= OFF_TASK_THRESHOLD) {
-    return {
-      outcome: "ask",
-      reason: `risk score ${risk.score.toFixed(2)} or off-task probability ${offTask.toFixed(2)} needs review`,
-    };
+  if (risk.score >= RISK_ASK_SCORE) {
+    return { outcome: "ask", reason: `risk score ${risk.score.toFixed(2)} needs review` };
   }
   if (onTask >= ALLOW_ON_TASK || (risk.score < SAFE_ALLOW_SCORE && intent.choice === "on_task")) {
     return { outcome: "allow", reason: `on-task probability ${onTask.toFixed(2)}, risk ${risk.score.toFixed(2)}` };
+  }
+  if (recipientConfirmed) {
+    return {
+      outcome: "allow",
+      reason: `recipient named in the request, risk ${risk.score.toFixed(2)} (on-task ${onTask.toFixed(2)}, off-task ${offTask.toFixed(2)})`,
+    };
+  }
+  if (offTask >= OFF_TASK_THRESHOLD) {
+    return { outcome: "ask", reason: `off-task probability ${offTask.toFixed(2)} needs review` };
   }
   return { outcome: "ask", reason: "neither clearly on task nor clearly safe" };
 }
@@ -247,17 +290,16 @@ export async function assessToolCall(params: AssessToolCallParams): Promise<Asse
     return { outcome: "ask", reason: "proposed action is too large to auto-approve" };
   }
 
+  const { input: enrichedInput, names: contactNames } = enrichWithContactNames(
+    params.input,
+    params.resolveContactName,
+  );
+  const recipientConfirmed = recipientConfirmedByTask(params.task, contactNames);
+
   let lastAnswers: Record<string, Answer> | undefined;
   for (let round = 0; round <= MAX_CONTEXT_ROUNDS; round++) {
     const recent = round === 0 ? params.recent : params.fullConversation;
-    const state = buildToolCallState(
-      params.task,
-      params.toolName,
-      params.input,
-      params.cwd,
-      recent,
-      params.resolveContactName,
-    );
+    const state = buildToolCallState(params.task, params.toolName, enrichedInput, params.cwd, recent);
     let answers: Record<string, Answer>;
     try {
       answers = await askOptimus(state, toolCallQuestions(), params.apiKey, params.signal);
@@ -282,7 +324,7 @@ export async function assessToolCall(params: AssessToolCallParams): Promise<Asse
   if (params.tainted) {
     return { outcome: "ask", reason: "session is tainted by an earlier injection finding", answers: lastAnswers };
   }
-  const decision = decideFromAnswers(lastAnswers);
+  const decision = decideFromAnswers(lastAnswers, recipientConfirmed);
   return { ...decision, answers: lastAnswers };
 }
 

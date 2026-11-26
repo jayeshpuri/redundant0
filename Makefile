@@ -113,6 +113,14 @@ simple: deps
 				-d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' >/dev/null \
 				|| echo "warning: $$EVM_RPC_URL is not responding; wallet tools will fail (run make demo)."; \
 		fi
+	@set -a; . "$(CURDIR)/.demo/env.sh"; set +a; \
+		if command -v curl >/dev/null 2>&1 && curl -sf -m 1 -X POST "$$EVM_RPC_URL" \
+			-H 'content-type: application/json' \
+			-d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' >/dev/null; then \
+			node wallet/scripts/mcp/probe.mjs 2>/dev/null \
+			| node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{process.exit(JSON.parse(d).status?.policy?.available?0:1)}catch{process.exit(1)}})' \
+			|| echo "warning: the demo policy is invalid or stale; run 'make demo-start' to re-sign it."; \
+		fi
 	$(call START_PI,--model $(SIMPLE_MODEL))
 
 

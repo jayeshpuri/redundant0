@@ -163,6 +163,7 @@ make demo WALLET=anvil         # Anvil test account #0 signs; shielded tools off
 make demo SHIELDED=mock        # zk tools on the in-process mock (no chain)
 make demo SHIELDED=off         # zk/shielded tools disabled
 make demo-private              # the same demo with the signer behind Tor; fails closed if Tor is down
+make simple                    # reuse the last demo env, start Pi only (fast UI iteration)
 make demo-start [TOR=1]        # set the demo up without opening Pi
 make demo-stop                 # stop the fork, fake POI node, x402 seller and Tor
 make demo-reset                # stop and archive .demo; the next make demo starts a fresh wallet

@@ -31,7 +31,7 @@ WALLET_PHRASE ?=
 # clone (or a dependency bump) never needs a manual `npm install`.
 STAMP := node_modules/.install-stamp
 
-.PHONY: help setup deps demo-start demo demo-private test demo-stop demo-reset
+.PHONY: help setup deps demo-start demo demo-private test simple demo-stop demo-reset
 
 setup: deps
 
@@ -46,6 +46,7 @@ help:
 	@echo "  make demo WALLET_PHRASE=FILE  same, but import your recovery phrase (0600 file) on the first run"
 	@echo "  make demo WALLET=anvil        Anvil test key #0, shielded tools off"
 	@echo "  make demo-private             the same demo with Tor (fails closed without Tor)"
+	@echo "  make simple                   reuse the last demo env and start Pi only (fast UI iteration)"
 	@echo "  make demo-start [TOR=1]       set the demo up without opening Pi"
 	@echo "  make demo-stop                stop the fork, POI node, x402 seller and Tor"
 	@echo "  make demo-reset               stop and archive .demo (fresh wallet next time)"
@@ -93,6 +94,21 @@ demo-private: deps
 
 test: deps
 	DEMO_TOR=$(TOR) $(DEMO_SETUP)
+	$(call START_PI,$(MODEL_FLAG))
+
+# Fast UI iteration: reuse the last demo env and start Pi only. No fork,
+# contracts, POI, Tor or wallet setup; run `make demo` once first.
+simple: deps
+	@test -f "$(CURDIR)/.demo/env.sh" || { \
+		echo "error: no demo env yet. Run 'make demo' once first."; \
+		exit 1; \
+	}
+	@set -a; . "$(CURDIR)/.demo/env.sh"; set +a; \
+		if command -v curl >/dev/null 2>&1 && [ -n "$$EVM_RPC_URL" ]; then \
+			curl -sf -m 1 -X POST "$$EVM_RPC_URL" -H 'content-type: application/json' \
+				-d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' >/dev/null \
+				|| echo "warning: $$EVM_RPC_URL is not responding; wallet tools will fail (run make demo)."; \
+		fi
 	$(call START_PI,$(MODEL_FLAG))
 
 

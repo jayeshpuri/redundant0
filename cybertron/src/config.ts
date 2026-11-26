@@ -65,9 +65,13 @@ export const DEFAULT_CONFIG: SandboxConfig = {
     allowBashNetwork: false,
   },
   filesystem: {
-    allowRead: ["."],
+    // Only the project's ethereum-access-layer skill is readable by default.
+    // Every other read prompts the user, including the rest of .pi/ and the
+    // project tree. Write paths also imply read access, so writes are narrowed
+    // to the same directory plus the writable temp directory.
+    allowRead: [".pi/skills/ethereum-access-layer"],
     denyRead: [],
-    allowWrite: [".", "/tmp"],
+    allowWrite: [".pi/skills/ethereum-access-layer", "/tmp"],
     denyWrite: [".env", ".env.*", "*.pem", "*.key"],
   },
 };

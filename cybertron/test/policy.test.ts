@@ -15,6 +15,7 @@ import {
   isBuiltinDeniedPath,
   matchesPattern,
 } from "../src/policy.ts";
+import { DEFAULT_CONFIG } from "../src/config.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "sandbox-policy-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
@@ -178,15 +179,26 @@ test("deny-glob scan warns when its budget trips", () => {
   assert.ok(files.every((file) => file.endsWith(".env")));
 });
 
-test("the default allowRead '.' covers the whole project, including dot-folders", () => {
+test("the default allow list opens only the ethereum-access-layer skill", () => {
   const cwd = process.cwd();
-  for (const rel of ["README.md", "wallet/README.md", ".pi/skills/pi-integration-tools/SKILL.md"]) {
-    assert.equal(matchesPattern(`${cwd}/${rel}`, ["."], cwd), true, rel);
-    assert.deepEqual(decideRead(`${cwd}/${rel}`, { allowRead: ["."], allowWrite: [], denyRead: [], baseCwd: cwd }), { action: "allow" }, rel);
+  const fs = DEFAULT_CONFIG.filesystem;
+  const decide = (file: string) =>
+    decideRead(file, { ...fs, baseCwd: cwd });
+
+  assert.deepEqual(decide(`${cwd}/.pi/skills/ethereum-access-layer/SKILL.md`), { action: "allow" });
+  assert.deepEqual(decide(`${cwd}/.pi/skills/ethereum-access-layer/references/source-map.md`), { action: "allow" });
+
+  // Everything else in the project prompts, including the rest of .pi/.
+  for (const rel of [
+    "README.md",
+    "wallet/README.md",
+    ".pi/mcp.json",
+    ".pi/skills/other/SKILL.md",
+  ]) {
+    assert.equal(decide(`${cwd}/${rel}`).action, "prompt", rel);
   }
-  // Outside the project still prompts, and secrets stay denied.
-  assert.equal(decideRead("/etc/hostname", { allowRead: ["."], allowWrite: [], denyRead: [], baseCwd: cwd }).action, "prompt");
-  assert.equal(decideRead(`${cwd}/.env`, { allowRead: ["."], allowWrite: [], denyRead: [], baseCwd: cwd }).action, "deny");
+  assert.equal(decide("/etc/hostname").action, "prompt");
+  assert.equal(decide(`${cwd}/.env`).action, "deny");
   // A bare file name is still a file-name pattern.
   assert.equal(matchesPattern("/a/b/notes.txt", ["notes.txt"]), true);
 });

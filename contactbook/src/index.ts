@@ -15,7 +15,6 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile, chmod } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import figlet from "figlet";
 
 
 const DB_PATH =
@@ -179,30 +178,35 @@ export async function requestPermission(
       (tui: any, _theme: any, keybindings: any, done: (value: boolean) => void) => {
         // Always start with Deny selected.
         let allowSelected = false;
+        // Follow the active Pi theme (the slot reserves _theme for that purpose).
+        const fg = (token: string, text: string) =>
+          typeof _theme?.fg === "function" ? _theme.fg(token, text) : text;
+        const bg = (token: string, text: string) =>
+          typeof _theme?.bg === "function" ? _theme.bg(token, text) : text;
+        const bold = (text: string) =>
+          typeof _theme?.bold === "function" ? _theme.bold(text) : text;
         return {
           render(width: number): string[] {
-            const red = "\x1b[1;31m";
-            const reset = "\x1b[0m";
-
-            const outerW = Math.max(44, Math.min(width - 2, 82));
-            const leftMargin = Math.max(0, Math.floor((width - outerW) / 2));
-            const innerW = outerW - 2;
+            const cardW = Math.max(44, Math.min(width - 4, 76));
+            const innerW = cardW - 2;
+            const leftMargin = Math.max(0, Math.floor((width - cardW) / 2));
+            const border = (text: string) => fg("borderAccent", text);
 
             function row(content = ""): string {
               const v = visibleWidth(content);
               const pad = Math.max(0, innerW - v);
               return truncateToWidth(
-                " ".repeat(leftMargin) + red + "│" + reset + content + " ".repeat(pad) + red + "│" + reset,
+                " ".repeat(leftMargin) + border("│") + content + " ".repeat(pad) + border("│"),
                 width,
               );
             }
 
-            function center(text: string, style = ""): string {
+            function center(text: string): string {
               const v = visibleWidth(text);
               const left = Math.max(0, Math.floor((innerW - v) / 2));
               const right = Math.max(0, innerW - v - left);
               return truncateToWidth(
-                " ".repeat(leftMargin) + red + "│" + reset + " ".repeat(left) + style + text + reset + " ".repeat(right) + red + "│" + reset,
+                " ".repeat(leftMargin) + border("│") + " ".repeat(left) + text + " ".repeat(right) + border("│"),
                 width,
               );
             }
@@ -316,78 +320,43 @@ export async function requestPermission(
             }
 
             const lines: string[] = [];
-            lines.push(" ".repeat(leftMargin) + red + "┌" + "─".repeat(innerW) + "┐" + reset);
-            lines.push(row());
-
-            // Much smaller Figlet font (Straight: 3 lines, 61 cols) with previous red background badge (\x1b[1;97;41m)
-            lines.push(center("\x1b[0m╔═══════════════════════════════════════╗\x1b[0m"));
-            lines.push(center("\x1b[0m║          PERMISSION REQUIRED          ║\x1b[0m"));
-            lines.push(center("\x1b[0m╚═══════════════════════════════════════╝\x1b[0m"));
-            lines.push(row());
+            const title = isHero ? "Approve payment" : "Permission required";
+            const titleText = ` ${bold(title)} `;
+            const fill = Math.max(0, innerW - visibleWidth(titleText));
+            lines.push(
+              " ".repeat(leftMargin) + border("╭") + titleText + border("─".repeat(fill)) + border("╮"),
+            );
 
             if (isHero) {
-              // Clean colored labels: Gold for Amount, Cyan for To
-              const amountLabel = "\x1b[1;33mAmount :\x1b[0m";
-              const toLabel = "\x1b[1;36m    To :\x1b[0m";
-
-              const l1Visible = `Amount :  ${amount}`;
-              const l2Visible = `    To :  ${recipient}`;
-              const maxHeroW = Math.max(visibleWidth(l1Visible), visibleWidth(l2Visible));
-              const heroLeft = Math.max(2, Math.floor((innerW - maxHeroW) / 2));
-
-              lines.push(row(" ".repeat(heroLeft) + amountLabel + "  \x1b[1;97m" + amount + reset));
-              lines.push(row(" ".repeat(heroLeft) + toLabel + "  \x1b[1;97m" + recipient + reset));
-              lines.push(row());
+              lines.push(row(" " + bold(amount) + fg("muted", "  →  ") + bold(recipient)));
             }
 
-            const tBorder = "\x1b[37m";
-            const keyStyle = "\x1b[1;33m";
-            const valStyle = "\x1b[37m";
-
-            if (tableRows.length > 0) {
-              const tableW = Math.max(36, Math.min(innerW - 4, 70));
-              const tableLeft = Math.max(1, Math.floor((innerW - tableW) / 2));
-              const maxKey = Math.min(18, Math.max(8, ...tableRows.map(r => visibleWidth(r.key))));
-              const col1Width = maxKey + 2;
-              const col2Width = Math.max(16, tableW - col1Width - 3);
-
-              lines.push(row(" ".repeat(tableLeft) + tBorder + "┌" + "─".repeat(col1Width) + "┬" + "─".repeat(col2Width) + "┐" + reset));
-
-              for (let i = 0; i < tableRows.length; i++) {
-                const r = tableRows[i];
-                const valChunks = wrapText(r.val, col2Width - 2);
-                for (let c = 0; c < valChunks.length; c++) {
-                  const k = c === 0 ? r.key : "";
-                  const kPadded = " " + k.padEnd(col1Width - 2) + " ";
-                  const vPadded = " " + valChunks[c].padEnd(col2Width - 2) + " ";
-                  lines.push(row(" ".repeat(tableLeft) + tBorder + "│" + reset + keyStyle + kPadded + reset + tBorder + "│" + reset + valStyle + vPadded + reset + tBorder + "│" + reset));
-                }
-                if (i < tableRows.length - 1) {
-                  lines.push(row(" ".repeat(tableLeft) + tBorder + "├" + "─".repeat(col1Width) + "┼" + "─".repeat(col2Width) + "┤" + reset));
-                }
+            // Human-readable rows only; tool reasons ("human_approval_required")
+            // and empty filler are noise in a confirmation dialog.
+            const visibleRows = tableRows.filter((r) => !/^Trigger$/i.test(r.key));
+            if (visibleRows.length > 0) {
+              lines.push(row(""));
+              const keyW = Math.min(16, Math.max(8, ...visibleRows.map((r) => visibleWidth(r.key))));
+              for (const r of visibleRows) {
+                const chunks = wrapText(r.val, Math.max(8, innerW - keyW - 4));
+                chunks.forEach((chunk, index) => {
+                  const key = index === 0 ? fg("muted", r.key.padEnd(keyW)) : " ".repeat(keyW);
+                  lines.push(row(` ${key}  ${fg("text", chunk)}`));
+                });
               }
-              lines.push(row(" ".repeat(tableLeft) + tBorder + "└" + "─".repeat(col1Width) + "┴" + "─".repeat(col2Width) + "┘" + reset));
-              lines.push(row());
             }
 
-            // Centered Accept and Deny buttons
-            const denyBtn = !allowSelected
-              ? "\x1b[1;97;41m  [ Deny ]  \x1b[0m"
-              : "\x1b[1;31m    Deny    \x1b[0m";
-            const acceptBtn = allowSelected
-              ? "\x1b[1;97;42m [ Accept ] \x1b[0m"
-              : "\x1b[1;32m   Accept   \x1b[0m";
-            const buttons = `${denyBtn}      ${acceptBtn}`;
-            lines.push(center(buttons));
-
-            lines.push(row());
-            const hint = "← → or Tab to choose · Enter confirm · Esc deny";
-            lines.push(center(hint, "\x1b[2;37m"));
-            if (ref) {
-              lines.push(center(`Ref: ${ref}`, "\x1b[2;37m"));
-            }
-            lines.push(row());
-            lines.push(" ".repeat(leftMargin) + red + "└" + "─".repeat(innerW) + "┘" + reset);
+            lines.push(row(""));
+            const pill = (label: string, selected: boolean, color: "error" | "success") =>
+              selected
+                ? bg("selectedBg", bold(` ▸ ${label} `))
+                : fg(color, `   ${label}   `);
+            lines.push(
+              center(`${pill("Deny", !allowSelected, "error")}     ${pill("Accept", allowSelected, "success")}`),
+            );
+            lines.push(center(fg("dim", "←/→ choose · Enter confirm · Esc deny")));
+            if (ref) lines.push(center(fg("dim", `Ref ${ref}`)));
+            lines.push(" ".repeat(leftMargin) + border("╰" + "─".repeat(innerW) + "╯"));
 
             return lines;
           },

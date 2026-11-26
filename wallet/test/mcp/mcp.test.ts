@@ -102,6 +102,17 @@ test("MCP server exposes wallet tools and fails closed without a key", async () 
     })) as { content?: Array<{ type: string; text?: string }> };
     const preparedText = prepared.content?.[0]?.text ?? "";
     assert.match(preparedText, /wallet not configured/);
+
+    // A shielded draft id (24 hex) sent to the public status tool names the right tool.
+    const unknown = (await client.callTool({
+      name: "draft_status",
+      arguments: { id: "a".repeat(24) },
+    })) as { content?: Array<{ type: string; text?: string }>; isError?: boolean };
+    const unknownReply = JSON.parse(unknown.content?.[0]?.text ?? "{}");
+    assert.equal(unknown.isError, true);
+    assert.equal(unknownReply.status, "failed");
+    assert.match(unknownReply.message, /Unknown public draft id/);
+    assert.match(unknownReply.message, /private_draft_status/);
   } finally {
     await client.close();
   }

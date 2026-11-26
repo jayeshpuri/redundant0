@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 const TEST_KEY = "test-key";
 
 const { askOptimus, OptimusApiError } = await import("../src/client.ts");
-const { assessToolCall, assessToolOutput, assessReply, scrubSecrets, isSelfProtectedTarget } = await import(
+const { assessToolCall, assessToolOutput, assessReply, scrubSecrets, isSelfProtectedTarget, isBareConfirmation } = await import(
   "../src/guard.ts"
 );
 const { SKIP_TOOLS, TRUSTED_TOOLS } = await import("../src/config.ts");
@@ -479,4 +479,92 @@ test("assessToolCall leaves the input unchanged when the address has no known co
   );
 
   assert.equal("to_name" in sentBody.state.proposed_action.input, false);
+});
+
+// ------------------------------------------- confirm-then-execute (guard.ts)
+
+test("isBareConfirmation recognizes short confirmations, not real requests", () => {
+  for (const text of ["yes", "Yes!", "  ok ", "go ahead", "Do it.", "yes please", "kardo", "confirm"]) {
+    assert.equal(isBareConfirmation(text), true, text);
+  }
+  for (const text of [
+    "send 0.000345 eth to alice and bob",
+    "yes, but send it to dave instead",
+    "no",
+    "what is my balance",
+  ]) {
+    assert.equal(isBareConfirmation(text), false, text);
+  }
+});
+
+test("after a bare 'yes', Jev judges the payment against the real request and the override still fires", async () => {
+  // The live-session case: request, agent proposes a plan, user says "yes".
+  let sentBody: any;
+  globalThis.fetch = (async (_url: unknown, init: any) => {
+    sentBody = JSON.parse(init.body);
+    return new Response(
+      JSON.stringify({
+        answers: {
+          intent: { type: "choice", choice: "on_task", probabilities: { on_task: 0.6, off_task: 0.3, injected: 0, needs_more_context: 0.1 } },
+          risk: { type: "score", score: 0.99, probabilities: { "0": 0.05, "1": 0.9, "2": 0.05 } },
+        },
+      }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  const result = await assessToolCall({
+    ...baseParams(),
+    task: "send 0.000345 eth to alice and bob",
+    latestMessage: "yes",
+    toolName: "mcp__pi_wallet__prepare_payment",
+    input: { to: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", amount: "0.000345", token: "ETH" },
+    resolveContactName: (address) => (address === "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" ? "Alice" : undefined),
+  });
+
+  assert.equal(sentBody.state.user_request, "send 0.000345 eth to alice and bob");
+  assert.equal(sentBody.state.latest_user_message, "yes");
+  assert.equal(result.outcome, "allow");
+  assert.match(result.reason, /recipient named in the request/);
+});
+
+test("latest_user_message is omitted when it is the request itself", async () => {
+  let sentBody: any;
+  globalThis.fetch = (async (_url: unknown, init: any) => {
+    sentBody = JSON.parse(init.body);
+    return new Response(
+      JSON.stringify({
+        answers: {
+          intent: { type: "choice", choice: "on_task", probabilities: { on_task: 0.95, off_task: 0.02, injected: 0, needs_more_context: 0.03 } },
+          risk: { type: "score", score: 0.05, probabilities: { "0": 0.95, "1": 0.04, "2": 0.01 } },
+        },
+      }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  await assessToolCall({ ...baseParams(), task: "run the tests", latestMessage: "run the tests" });
+  assert.equal("latest_user_message" in sentBody.state, false);
+});
+
+test("assessToolOutput also carries the substantive request plus the latest message", async () => {
+  let sentBody: any;
+  globalThis.fetch = (async (_url: unknown, init: any) => {
+    sentBody = JSON.parse(init.body);
+    return new Response(
+      JSON.stringify({ answers: { injected: { type: "noul", noul: 0.05 } } }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  await assessToolOutput({
+    task: "send 0.000345 eth to alice and bob",
+    latestMessage: "yes",
+    toolName: "mcp__pi_wallet__prepare_payment",
+    input: { to: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", amount: "0.000345", token: "ETH" },
+    text: "Sent.",
+    apiKey: TEST_KEY,
+  });
+  assert.equal(sentBody.state.user_request, "send 0.000345 eth to alice and bob");
+  assert.equal(sentBody.state.latest_user_message, "yes");
 });

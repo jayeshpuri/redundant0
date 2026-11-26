@@ -313,6 +313,54 @@ test("estimate failure on a stale fork names the RPC node's error and the fix, n
   assert.doesNotMatch(r.message, /0xd5774a28/, "the transaction payload stays out of the message");
 });
 
+const RAILGUN_TOO_LOW =
+  "RAILGUN spendable private balance too low for 0xfff9976782d46cc05630d1f6ebab18b2324d6b14. Amount required: 2000000000000000. Balance: 0.";
+
+test("private transfer with no shielded funds: says it is empty (not clearing) and points to shield({ recipient })", async () => {
+  backend.estimate = async () => { throw new Error(RAILGUN_TOO_LOW); };
+  backend.balances = async () => [
+    { symbol: "ETH", address: "native", decimals: 18, public: "5", shielded: "0", spendable: "0", clearing: "0" },
+  ];
+  const r = await send({ token: "ETH", amount: "0.002" });
+  assert.equal(r.status, "denied");
+  assert.deepEqual(r.rules, ["estimate_failed", "insufficient_shielded_balance"]);
+  assert.match(r.message, /not enough spendable shielded ETH for 0\.002/);
+  assert.match(r.message, /spendable shielded ETH is 0 and nothing is clearing/);
+  assert.match(r.message, /someone else's 0zk address go to them/);
+  assert.match(r.message, /shield\(\{ recipient \}\)/);
+  assert.doesNotMatch(r.message, /check private_balances later/);
+  assert.equal(backend.broadcasts.length, 0);
+});
+
+test("private transfer while funds are still clearing: names the clearing amount and says to wait", async () => {
+  backend.estimate = async () => { throw new Error(RAILGUN_TOO_LOW); };
+  backend.balances = async () => [
+    { symbol: "ETH", address: "native", decimals: 18, public: "5", shielded: "0.9975", spendable: "0", clearing: "0.9975" },
+  ];
+  const r = await send({ token: "ETH", amount: "0.002" });
+  assert.equal(r.status, "denied");
+  assert.match(r.message, /0\.9975 more is still clearing/);
+  assert.match(r.message, /check private_balances later/);
+});
+
+test("unshield with too little shielded balance suggests shielding to yourself first", async () => {
+  backend.estimate = async () => { throw new Error(RAILGUN_TOO_LOW); };
+  const r = await signer.submit({ action: "unshield", token: "USDC", amount: "1000", recipient: ALICE_PUBLIC, chainId: CHAIN });
+  assert.equal(r.status, "denied");
+  assert.ok(r.rules!.includes("insufficient_shielded_balance"));
+  assert.match(r.message, /spendable shielded USDC is 40 \(10 more is still clearing/);
+  assert.match(r.message, /Shield funds to yourself first/);
+});
+
+test("shortfall message still explains the route when the balance lookup fails", async () => {
+  backend.estimate = async () => { throw new Error(RAILGUN_TOO_LOW); };
+  backend.balances = async () => { throw new Error("engine busy"); };
+  const r = await send({ token: "ETH", amount: "0.002" });
+  assert.equal(r.status, "denied");
+  assert.match(r.message, /^Could not prepare: not enough spendable shielded ETH for 0\.002\. Shields to someone else's/);
+  assert.match(r.message, /shield\(\{ recipient \}\)/);
+});
+
 test("estimate failure without a node error keeps the plain message and no stale-fork hint", async () => {
   backend.estimate = async () => {
     throw new Error("public ETH balance 0 is below 0.0003");

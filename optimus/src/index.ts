@@ -47,7 +47,7 @@ import {
   TRUSTED_PATHS,
   normalizeToolName,
 } from "./config.ts";
-import { assessReply, assessToolCall, assessToolOutput, isSelfProtectedTarget } from "./guard.ts";
+import { assessReply, assessToolCall, assessToolOutput, isBareConfirmation, isSelfProtectedTarget } from "./guard.ts";
 import {
   clearTaint,
   createState,
@@ -81,10 +81,13 @@ export default function optimus(pi: ExtensionAPI): void {
 
   const state = createState();
   let lastUserMessage: string | undefined;
+  /** Last substantive request; a bare "yes" to the agent's plan does not replace it. */
+  let lastRequest: string | undefined;
 
   pi.on("session_start", async (_event, ctx) => {
     resetState(state);
     lastUserMessage = undefined;
+    lastRequest = undefined;
     // Check-only: never prompts here, so a new session doesn't open with a dialog.
     const configured = await ctx.modelRegistry.getApiKeyForProvider("openrouter").catch(() => undefined);
     if (configured) state.apiKey = configured;
@@ -101,6 +104,7 @@ export default function optimus(pi: ExtensionAPI): void {
     const text = typeof event.text === "string" ? event.text : "";
     if (!text) return;
     lastUserMessage = text;
+    if (!lastRequest || !isBareConfirmation(text)) lastRequest = text;
     pushTurn(state, { role: "user", text }, RECENT_MESSAGES);
   });
 
@@ -151,7 +155,8 @@ export default function optimus(pi: ExtensionAPI): void {
     ctx.ui.setStatus("optimus", `Optimus: checking ${event.toolName}…`);
     const apiKey = await resolveApiKey(ctx, state);
     const assessment = await assessToolCall({
-      task: lastUserMessage,
+      task: lastRequest,
+      latestMessage: lastUserMessage,
       toolName: event.toolName,
       input,
       cwd: ctx.cwd,
@@ -205,7 +210,8 @@ export default function optimus(pi: ExtensionAPI): void {
 
     const apiKey = await resolveApiKey(ctx, state);
     const result = await assessToolOutput({
-      task: lastUserMessage,
+      task: lastRequest,
+      latestMessage: lastUserMessage,
       toolName: event.toolName,
       input: event.input,
       text,

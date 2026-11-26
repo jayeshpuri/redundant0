@@ -229,6 +229,10 @@ export class Signer {
         draft.swap.minOutBase = est.swap.minOutBase.toString();
       }
     } catch (e) {
+      if (draft.action !== "shield" && isShieldedBalanceTooLow(e)) {
+        const message = await this.shieldedShortfallMessage(draft);
+        return this.reject(id, input, ["estimate_failed", "insufficient_shielded_balance"], message);
+      }
       return this.reject(id, input, ["estimate_failed"], estimateFailure(e));
     }
 
@@ -531,6 +535,39 @@ export class Signer {
     };
   }
 
+  /**
+   * A spend from the shielded pool failed for lack of funds. Say how much of the
+   * user's OWN shielded balance is spendable vs clearing, so the agent does not
+   * mistake "nothing there" for "still clearing", and name the route that pays a
+   * 0zk from public funds (agents assume a shield to someone else funds them).
+   */
+  private async shieldedShortfallMessage(d: ResolvedDraft): Promise<string> {
+    const need = formatAmount(BigInt(d.amountBase), d.decimals);
+    let have = "";
+    let clearing = false;
+    try {
+      const rows = await withTimeout(this.backend.balances(this.wallet!.walletId, this.keys.encryptionKeyHex()), 15_000);
+      const row = rows.find((b) => b.symbol.toUpperCase() === d.tokenSymbol.toUpperCase());
+      if (row) {
+        clearing = /[1-9]/.test(row.clearing);
+        have = ` Your own spendable shielded ${d.tokenSymbol} is ${row.spendable}` +
+          (clearing ? ` (${row.clearing} more is still clearing and is not spendable yet).` : " and nothing is clearing.");
+      }
+    } catch {
+      // Balance lookup is best effort; the guidance below still applies.
+    }
+    const route =
+      d.action === "private_transfer"
+        ? " To pay a 0zk recipient from public funds, use shield({ recipient }) instead (one step, from your 0x)."
+        : " Shield funds to yourself first (shield with no recipient), then wait until private_balances shows them as spendable.";
+    const wait = clearing ? " Clearing funds become spendable after POI; check private_balances later." : "";
+    return (
+      `Could not prepare: not enough spendable shielded ${d.tokenSymbol} for ${need}.${have}` +
+      " Shields to someone else's 0zk address go to them and never add to your shielded balance." +
+      route + wait
+    );
+  }
+
   private reject(id: string, input: DraftInput, rules: string[], message: string, draft?: ResolvedDraft): DraftReply {
     this.store.audit({ draft_id: id, event: "denied", proposed: JSON.stringify(input), authorised: "no", signed: "nothing", disclosed: "nothing" });
     if (draft) this.save({ draft, hash: approvalHash(draft), status: "denied", rules });
@@ -615,6 +652,19 @@ function estimateFailure(error: unknown): string {
   if (node && !message.includes(node)) text += ` (RPC node said: ${node})`;
   if (isStaleForkError(`${message} ${node ?? ""}`)) text += ` ${STALE_FORK_HINT}`;
   return text;
+}
+
+/** Railgun's "RAILGUN spendable private balance too low for <token>. Amount required: …" */
+function isShieldedBalanceTooLow(error: unknown): boolean {
+  return /spendable private balance too low/i.test(errorText(error));
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 function statusMessage(rec: DraftRecord): string {

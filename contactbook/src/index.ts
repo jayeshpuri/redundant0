@@ -187,7 +187,7 @@ export async function requestPermission(
           typeof _theme?.bold === "function" ? _theme.bold(text) : text;
         return {
           render(width: number): string[] {
-            const cardW = Math.max(44, Math.min(width - 4, 76));
+            const cardW = Math.max(56, Math.min(width - 2, 120));
             const innerW = cardW - 2;
             const leftMargin = Math.max(0, Math.floor((width - cardW) / 2));
             const border = (text: string) => fg("borderAccent", text);
@@ -326,24 +326,50 @@ export async function requestPermission(
             lines.push(
               " ".repeat(leftMargin) + border("╭") + titleText + border("─".repeat(fill)) + border("╮"),
             );
+            lines.push(row(""));
 
             if (isHero) {
-              lines.push(row(" " + bold(amount) + fg("muted", "  →  ") + bold(recipient)));
+              lines.push(row("  " + bold(amount) + fg("muted", "  →  ") + bold(recipient)));
+              lines.push(row(""));
             }
 
             // Human-readable rows only; tool reasons ("human_approval_required")
             // and empty filler are noise in a confirmation dialog.
             const visibleRows = tableRows.filter((r) => !/^Trigger$/i.test(r.key));
             if (visibleRows.length > 0) {
-              lines.push(row(""));
-              const keyW = Math.min(16, Math.max(8, ...visibleRows.map((r) => visibleWidth(r.key))));
-              for (const r of visibleRows) {
-                const chunks = wrapText(r.val, Math.max(8, innerW - keyW - 4));
-                chunks.forEach((chunk, index) => {
-                  const key = index === 0 ? fg("muted", r.key.padEnd(keyW)) : " ".repeat(keyW);
-                  lines.push(row(` ${key}  ${fg("text", chunk)}`));
-                });
+              const fit = (text: string, width: number) =>
+                text + " ".repeat(Math.max(0, width - visibleWidth(text)));
+              if (visibleRows.length > 1 && innerW >= 76) {
+                // Two columns so a wide dialog is not half empty.
+                const colW = Math.floor((innerW - 6) / 2);
+                const keyW = Math.min(16, Math.max(8, ...visibleRows.map((r) => visibleWidth(r.key))));
+                for (let index = 0; index < visibleRows.length; index += 2) {
+                  const cells = [visibleRows[index], visibleRows[index + 1]]
+                    .filter((row): row is { key: string; val: string } => row !== undefined)
+                    .map((row) => {
+                      const chunks = wrapText(row.val, Math.max(8, colW - keyW - 2));
+                      return chunks.map((chunk, chunkIndex) =>
+                        `${chunkIndex === 0 ? fg("muted", row.key.padEnd(keyW)) : " ".repeat(keyW)}  ${fg("text", chunk)}`,
+                      );
+                    });
+                  const height = Math.max(...cells.map((cell) => cell.length));
+                  for (let lineIndex = 0; lineIndex < height; lineIndex += 1) {
+                    const left = cells[0]?.[lineIndex] ?? "";
+                    const right = cells[1]?.[lineIndex] ?? "";
+                    lines.push(row(`  ${fit(left, colW)}  ${right}`));
+                  }
+                }
+              } else {
+                const keyW = Math.min(16, Math.max(8, ...visibleRows.map((r) => visibleWidth(r.key))));
+                for (const r of visibleRows) {
+                  const chunks = wrapText(r.val, Math.max(8, innerW - keyW - 6));
+                  chunks.forEach((chunk, chunkIndex) => {
+                    const key = chunkIndex === 0 ? fg("muted", r.key.padEnd(keyW)) : " ".repeat(keyW);
+                    lines.push(row(`  ${key}    ${fg("text", chunk)}`));
+                  });
+                }
               }
+              lines.push(row(""));
             }
 
             lines.push(row(""));
@@ -352,10 +378,11 @@ export async function requestPermission(
                 ? bg("selectedBg", bold(` ▸ ${label} `))
                 : fg(color, `   ${label}   `);
             lines.push(
-              center(`${pill("Deny", !allowSelected, "error")}     ${pill("Accept", allowSelected, "success")}`),
+              center(`${pill("Deny", !allowSelected, "error")}       ${pill("Accept", allowSelected, "success")}`),
             );
             lines.push(center(fg("dim", "←/→ choose · Enter confirm · Esc deny")));
             if (ref) lines.push(center(fg("dim", `Ref ${ref}`)));
+            lines.push(row(""));
             lines.push(" ".repeat(leftMargin) + border("╰" + "─".repeat(innerW) + "╯"));
 
             return lines;
@@ -376,7 +403,7 @@ export async function requestPermission(
       },
       {
         overlay: true,
-        overlayOptions: { anchor: "center", width: "65%", minWidth: 48, margin: 2 },
+        overlayOptions: { anchor: "center", width: "92%", minWidth: 60, margin: 2 },
       },
     );
     return answer === true;

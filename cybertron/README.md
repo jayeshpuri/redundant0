@@ -196,9 +196,9 @@ be removed by a project config.
     "deniedDomains": []
   },
   "filesystem": {
-    "allowRead": ["."],
+    "allowRead": [".pi/skills/ethereum-access-layer"],
     "denyRead": [],
-    "allowWrite": [".", "/tmp"],
+    "allowWrite": [".pi/skills/ethereum-access-layer", "/tmp"],
     "denyWrite": [".env", ".env.*", "*.pem", "*.key"]
   },
   "environment": {}
@@ -335,14 +335,16 @@ You should see `🔒 sandbox` in the status area. If the dependency prompt
 appears instead, `bubblewrap`/`socat` are missing or the Windows setup has not
 been run.
 
-**What the default policy allows.** `.` is in both `allowRead` and `allowWrite`,
-so every regular file inside the demo project — including `notes.txt` and
-`secret.txt` — stays readable. A file named `secret.txt` is not special.
-Only the built-in patterns are hard-denied: `.env`, `.env.*`, `*.pem`, `*.key`,
-`*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `.secret`,
-`credentials`, and the credential directories under your home. The runtime
-masks them (for example `.env` appears as `/dev/null`), so reading one returns
-no content. To block `secret.txt`, use the explicit `denyRead` entry in step 4.
+**What the default policy allows.** Only `.pi/skills/ethereum-access-layer` is
+in `allowRead` and `allowWrite`, so the skill and its source map are readable
+without asking. Every other path — including `notes.txt`, `secret.txt`, the
+rest of `.pi/`, and the rest of the project — prompts the human for a
+session-only grant. Since write paths imply read access, project writes prompt
+too. Only the built-in patterns are hard-denied and can never be granted:
+`.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`,
+`id_ed25519`, `id_ecdsa`, `.secret`, `credentials`, and the credential
+directories under your home. The runtime masks them (for example `.env`
+appears as `/dev/null`), so reading one returns no content.
 
 ### 1. Blocked network
 

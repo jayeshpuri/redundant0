@@ -225,7 +225,7 @@ def ensure_x402(state: dict, contracts: dict, log_file: Path) -> dict:
     }
     handle = log_file.open("a", encoding="utf-8")
     process = subprocess.Popen(
-        ["node", str(ROOT / "wallet" / "scripts" / "devnet" / "x402-server.mjs")],
+        ["node", str(ROOT / "apis" / "src" / "server.mjs")],
         cwd=str(ROOT), env=env, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True,
     )
     handle.close()
@@ -235,8 +235,9 @@ def ensure_x402(state: dict, contracts: dict, log_file: Path) -> dict:
             raise DemoError(f"x402 demo seller exited with code {process.returncode}; see {log_file}")
         if _healthy(port):
             url = f"http://127.0.0.1:{port}/weather"
-            log(f"x402 demo seller on {url} (0.01 USDC per request)")
-            return {"pid": process.pid, "port": port, "url": url, "usdc": contracts["usdc"], "rpc_url": rpc_url(), "pay_to": MERCHANT_ADDRESS}
+            blogs_url = f"http://127.0.0.1:{port}/blogs"
+            log(f"x402 paid APIs on http://127.0.0.1:{port} (/weather, /blogs; 0.01 USDC per request)")
+            return {"pid": process.pid, "port": port, "url": url, "blogs_url": blogs_url, "usdc": contracts["usdc"], "rpc_url": rpc_url(), "pay_to": MERCHANT_ADDRESS}
         time.sleep(0.2)
     process.kill()
     raise DemoError(f"x402 demo seller did not start; see {log_file}")

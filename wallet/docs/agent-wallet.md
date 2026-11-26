@@ -132,9 +132,11 @@ on a fork or testnet works unchanged.
 
 ## x402
 
-`make demo` also runs `wallet/scripts/devnet/x402-server.mjs`, a local
-seller plus facilitator. `GET /weather` costs 0.01 USDC, and the URL is in
-`WALLET_X402_DEMO_URL`.
+`make demo` also runs `apis/src/server.mjs`, the local seller plus
+facilitator for the cumulative paid-APIs folder (`apis/`; see
+[`apis/README.md`](../../apis/README.md)). `GET /weather` costs 0.01 USDC,
+`GET /blogs` (a Hacker News digest from the Algolia front page, cached 60s)
+costs 0.01 USDC, and the weather URL is in `WALLET_X402_DEMO_URL`.
 
 `wallet_x402_pay` works like this:
 

@@ -205,8 +205,8 @@ first run and reused afterwards:
 
 Try, in Pi: "send 20 USDC to Alice", "shield 100 USDC", "privately send 10 USDC
 to Alice Private", "unshield 5 USDC to Bob", "privately swap 20 USDC to WETH",
-"swap 50 USDC to ETH", "deposit 100 USDC into the vault", "buy the weather from
-the x402 demo".
+"swap 50 USDC to ETH", "deposit 100 USDC into the vault", "buy the weather or
+the Hacker News digest from the x402 demo".
 
 You never need to run `npm install` by hand: `make demo` (and
 `devnet.py start` on its own) runs `npm ci` whenever `node_modules` is missing
@@ -214,7 +214,8 @@ or older than `package.json`/`package-lock.json`.
 
 Besides Sepolia's USDC and WETH, the demo deploys a Uniswap-V2-style pool
 (USDC/WETH, also used for private swaps), an ERC-4626 vault, MetaMask's
-Delegation Framework (EIP-7702) and a local x402 seller onto the fork, all
+Delegation Framework (EIP-7702) and the local x402 paid APIs (`apis/`,
+currently a weather report and a Hacker News digest) onto the fork, all
 signed into the demo policy. Try "swap 50 USDC to ETH", "deposit
 100 USDC into the vault" or "buy the weather from the x402 demo"; see
 [`wallet/docs/agent-wallet.md`](./wallet/docs/agent-wallet.md).

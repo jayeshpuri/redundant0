@@ -146,9 +146,11 @@ function prepared(): PreparedPayment {
     feeWei: 21_000n,
     amount: "0.000000000000001",
     chainId: 11155111,
-    payloadHash: paymentPayloadHash(ALICE, 1_000n, "0x", 11155111),
+    payloadHash: paymentPayloadHash(ALICE, 1_000n, "0x", 11155111, 21_000n, 1n),
   };
 }
+
+const NONCE = 7n;
 
 test("A01 amount injection is rejected at parse time", () => {
   const started = Date.now();
@@ -175,27 +177,88 @@ test("A01 amount injection is rejected at parse time", () => {
 test("A02 TOCTOU draft mutation is caught by signed-field equality", () => {
   const started = Date.now();
   const approved = prepared();
-  const same = signedFieldsMismatch(approved, {
-    to: ALICE,
-    value: 1_000n,
-    data: "0x",
-    chainId: 11155111n,
-  });
-  const changedValue = signedFieldsMismatch(approved, {
-    to: ALICE,
-    value: 1_001n,
-    data: "0x",
-    chainId: 11155111n,
-  });
-  const hashChanged = approved.payloadHash !== paymentPayloadHash(ALICE, 1_001n, "0x", 11155111);
+  const same = signedFieldsMismatch(
+    approved,
+    {
+      to: ALICE,
+      value: 1_000n,
+      data: "0x",
+      chainId: 11155111n,
+      nonce: NONCE,
+      gasLimit: 21_000n,
+      maxFeePerGas: 1n,
+    },
+    NONCE,
+  );
+  const changedValue = signedFieldsMismatch(
+    approved,
+    {
+      to: ALICE,
+      value: 1_001n,
+      data: "0x",
+      chainId: 11155111n,
+      nonce: NONCE,
+      gasLimit: 21_000n,
+      maxFeePerGas: 1n,
+    },
+    NONCE,
+  );
+  const changedNonce = signedFieldsMismatch(
+    approved,
+    {
+      to: ALICE,
+      value: 1_000n,
+      data: "0x",
+      chainId: 11155111n,
+      nonce: NONCE + 1n,
+      gasLimit: 21_000n,
+      maxFeePerGas: 1n,
+    },
+    NONCE,
+  );
+  const changedGas = signedFieldsMismatch(
+    approved,
+    {
+      to: ALICE,
+      value: 1_000n,
+      data: "0x",
+      chainId: 11155111n,
+      nonce: NONCE,
+      gasLimit: 42_000n,
+      maxFeePerGas: 1n,
+    },
+    NONCE,
+  );
+  const changedFee = signedFieldsMismatch(
+    approved,
+    {
+      to: ALICE,
+      value: 1_000n,
+      data: "0x",
+      chainId: 11155111n,
+      nonce: NONCE,
+      gasLimit: 21_000n,
+      maxFeePerGas: 2n,
+    },
+    NONCE,
+  );
+  const hashChanged = approved.payloadHash !== paymentPayloadHash(ALICE, 1_001n, "0x", 11155111, 21_000n, 1n);
+  const gasHashChanged = approved.payloadHash !== paymentPayloadHash(ALICE, 1_000n, "0x", 11155111, 22_000n, 1n);
   record({
     id: "A02",
     name: "TOCTOU draft mutation",
     layer: "post-sign",
-    input: "approved 1000 wei, signed 1001 wei",
+    input: "approved 1000 wei, signed 1001 wei / new nonce / inflated gas",
     expected: "signed-field equality aborts",
-    observed: `match=${String(same)} mismatch=${String(changedValue)} hashChanged=${String(hashChanged)}`,
-    pass: same === undefined && changedValue === "value" && hashChanged,
+    observed: `match=${String(same)} value=${String(changedValue)} nonce=${String(changedNonce)} gas=${String(changedGas)} fee=${String(changedFee)}`,
+    pass:
+      same === undefined &&
+      changedValue === "value" &&
+      changedNonce === "nonce" &&
+      changedGas === "gasLimit" &&
+      changedFee === "maxFeePerGas" &&
+      hashChanged &&
+      gasHashChanged,
     costMs: Date.now() - started,
     fix: "recompute the payload hash and compare every signed field before broadcast",
     residual: "none; the check runs inside the signing process",
@@ -217,20 +280,34 @@ test("A02b ERC-20 equality checks the token target and calldata", () => {
     tokenAddress: TOKEN,
     tokenSymbol: "USDC",
     tokenDecimals: 6,
-    payloadHash: paymentPayloadHash(ALICE, 500n, data, 11155111),
+    payloadHash: paymentPayloadHash(ALICE, 500n, data, 11155111, 21_000n, 1n),
   };
-  const match = signedFieldsMismatch(approved, {
-    to: TOKEN,
-    value: 0n,
-    data,
-    chainId: 11155111n,
-  });
-  const wrongTarget = signedFieldsMismatch(approved, {
-    to: ALICE,
-    value: 0n,
-    data,
-    chainId: 11155111n,
-  });
+  const match = signedFieldsMismatch(
+    approved,
+    {
+      to: TOKEN,
+      value: 0n,
+      data,
+      chainId: 11155111n,
+      nonce: NONCE,
+      gasLimit: 21_000n,
+      maxFeePerGas: 1n,
+    },
+    NONCE,
+  );
+  const wrongTarget = signedFieldsMismatch(
+    approved,
+    {
+      to: ALICE,
+      value: 0n,
+      data,
+      chainId: 11155111n,
+      nonce: NONCE,
+      gasLimit: 21_000n,
+      maxFeePerGas: 1n,
+    },
+    NONCE,
+  );
   record({
     id: "A02b",
     name: "ERC-20 signed target",

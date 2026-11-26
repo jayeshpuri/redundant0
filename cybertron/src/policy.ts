@@ -22,7 +22,7 @@ export interface PolicyDecision {
  */
 export function builtinDenyReadPaths(): string[] {
   const home = homedir();
-  return [
+  const paths = [
     // Generic credentials and key material. Add project-specific paths in the
     // global config; these cannot be removed by a repository.
     join(home, ".ssh"),
@@ -64,6 +64,7 @@ export function builtinDenyReadPaths(): string[] {
     // Wallet signing material and append-only records. The wallet MCP server
     // runs outside the sandbox; model tool calls must never read or write them.
     join(home, ".pi", "wallet"),
+    join(home, ".pi", "wallet-signer"),
     join(home, ".pi", "contactbook"),
     join(home, ".pi", "wallet", "key"),
     join(home, ".pi", "wallet", "policy.key"),
@@ -72,6 +73,22 @@ export function builtinDenyReadPaths(): string[] {
     join(home, ".pi", "wallet", "ledger.jsonl"),
     join(home, ".pi", "wallet", "audit.jsonl"),
   ];
+  // A project-local demo or custom wallet lives wherever the env points. Deny
+  // the resolved directory and every configured file, including a bare `key`.
+  for (const name of [
+    "WALLET_DIR",
+    "WALLET_KEY_FILE",
+    "WALLET_POLICY_FILE",
+    "WALLET_POLICY_KEY_FILE",
+    "WALLET_LEDGER_FILE",
+    "WALLET_AUDIT_FILE",
+    "CONTACTBOOK_FILE",
+    "WALLET_SIGNER_DIR",
+  ]) {
+    const value = process.env[name]?.trim();
+    if (value) paths.push(value.replace(/^~(?=$|\/)/, home));
+  }
+  return paths;
 }
 
 /** Glob patterns for secrets, keys and environment files. */
@@ -96,6 +113,10 @@ export const BUILTIN_DENY_READ_GLOBS = [
   "**/policy.key",
   "**/ledger.jsonl",
   "**/audit.jsonl",
+  // Project-local wallet directories (demo or custom). A bare `key` file is the
+  // wallet private key and is not matched by `**/*.key`.
+  "**/.demo/wallet/**",
+  "**/wallet/key",
 ];
 
 /** True when a path is part of the built-in, non-overridable deny set. */

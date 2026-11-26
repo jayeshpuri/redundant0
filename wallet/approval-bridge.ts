@@ -183,13 +183,14 @@ function titleFor(request: ApprovalRequest): string {
   return request.kind === "transfer_eth" ? "Confirm ETH transfer" : "Confirm token transfer";
 }
 
-function detailsFor(request: ApprovalRequest): string {
+export function detailsFor(request: ApprovalRequest): string {
   return [
     `Recipient: ${request.contactName}${
       request.recipientSource ? ` (${request.recipientSource})` : ""
     } <${request.recipient}>`,
     `Network: ${request.networkName} (eip155:${request.chainId})`,
-    `Verification: ${request.verification === "user_confirmed" ? "user-confirmed" : "unverified"}`,
+    // Emit the canonical value the contact book compares against.
+    `Verification: ${request.verification}`,
     `Gas, at most: ${request.feeEth} ${request.feeSymbol}`,
     request.tokenFee ? `Token fee, at most: ${request.tokenFee}` : "",
     request.simulation ? `Simulation: ${request.simulation}` : "",

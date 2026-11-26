@@ -22,7 +22,14 @@ const EVM_RE = /^0x[0-9a-fA-F]{40}$/;
 const ENS_RE = /^(?:[a-z0-9-]+\.)+eth$/i;
 const RAILGUN_RE = /^0zk1[02-9ac-hj-np-z]{100,}$/;
 
-type Verification = "unverified" | "user_confirmed";
+export type Verification = "unverified" | "user_confirmed";
+
+/** Accept the canonical value plus the legacy `user-confirmed` spelling. */
+export function normalizeVerification(value: string): Verification {
+  return value.trim().toLowerCase().replace(/[-\s]+/g, "_") === "user_confirmed"
+    ? "user_confirmed"
+    : "unverified";
+}
 interface Contact {
   id: string;
   name: string;
@@ -284,7 +291,7 @@ export async function requestPermission(
               }
 
               if (/^Verification$/i.test(rawKey)) {
-                verification = val;
+                verification = normalizeVerification(val);
                 continue;
               }
 

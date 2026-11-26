@@ -4,7 +4,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import walletApprovalBridge from "../../approval-bridge.ts";
+import walletApprovalBridge, { detailsFor } from "../../approval-bridge.ts";
+
+test("approval details emit the canonical verification value", () => {
+  const details = detailsFor({
+    approvalMode: "auto",
+    kind: "transfer_eth",
+    amount: "1",
+    tokenSymbol: "ETH",
+    requestedAt: Date.now(),
+    recipient: "0x" + "ab".repeat(20),
+    contactName: "Alice",
+    verification: "user_confirmed",
+    chainId: 31337,
+    networkName: "Local Anvil",
+    feeEth: "0.001",
+    feeSymbol: "ETH",
+    payloadHash: "0x" + "11".repeat(32),
+    policyReasons: [],
+    warnings: [],
+    timeoutMs: 1000,
+  });
+  assert.match(details, /^Verification: user_confirmed$/m);
+});
 
 test("Pi approval bridge creates a token file and answers the modal prompt", async () => {
   const temp = mkdtempSync(join(tmpdir(), "pi-bridge-"));

@@ -14,7 +14,15 @@ const temp = mkdtempSync(join(tmpdir(), "contactbook-"));
 const dbPath = join(temp, "contacts.json");
 process.env.CONTACTBOOK_FILE = dbPath;
 
-const { default: contactbook, requestPermission } = await import("../src/index.ts");
+const { default: contactbook, normalizeVerification, requestPermission } = await import("../src/index.ts");
+
+test("verification parsing accepts canonical and legacy spellings", () => {
+  assert.equal(normalizeVerification("user_confirmed"), "user_confirmed");
+  assert.equal(normalizeVerification("user-confirmed"), "user_confirmed");
+  assert.equal(normalizeVerification("User Confirmed"), "user_confirmed");
+  assert.equal(normalizeVerification("unverified"), "unverified");
+  assert.equal(normalizeVerification("anything"), "unverified");
+});
 
 after(() => {
   delete process.env.CONTACTBOOK_FILE;

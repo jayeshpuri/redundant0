@@ -1,9 +1,14 @@
 import { createInterface } from "node:readline/promises";
 
+import { renderCommand } from "../help.ts";
 import { approveDraft } from "./approve.ts";
 import { isBroadcast } from "../shielded/signer.ts";
 import { CliError, EXIT, ask, confirm, option, print, type Globals } from "./io.ts";
 import { openRuntime, requireTransport, unlock, type CliRuntime } from "./runtime.ts";
+
+const SHELL_COMMANDS = [
+  "status", "whoami", "balance", "shield", "send", "unshield", "drafts", "policy", "audit", "inspect", "export", "restore-guide",
+];
 
 export async function startShell(globals: Globals): Promise<number> {
   const runtime = await openRuntime(globals, "shell");
@@ -16,9 +21,16 @@ export async function startShell(globals: Globals): Promise<number> {
         const line = (await rl.question("wallet> ")).trim();
         if (!line) continue;
         if (line === "exit" || line === "quit") break;
-        if (line === "help") {
+        if (line === "help" || line.startsWith("help ")) {
+          const name = line.slice(4).trim();
+          const detail = name ? renderCommand(name) : undefined;
           print(
-            "status | whoami | balance | shield | send | unshield | drafts | policy | audit | exit",
+            detail ??
+              [
+                ...(name ? [`No help for "${name}".`] : []),
+                `Shell commands: ${SHELL_COMMANDS.join(" | ")} | exit`,
+                "help <command> shows usage and examples (same as pi-wallet <command> --help).",
+              ].join("\n"),
             false,
           );
           continue;

@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -31,6 +31,7 @@ let bridge: FakeBridge;
 let client: Client;
 let provider: JsonRpcProvider;
 let address = "";
+let baseEnv: Record<string, string | undefined> = {};
 const addr: Record<string, string> = {};
 
 function forgeCreate(contract: string, ...args: string[]): string {
@@ -97,6 +98,7 @@ before(async () => {
   address = info.address;
   await (await deployer.sendTransaction({ to: address, value: parseEther("10") })).wait();
   await (await usdc.mint(address, 1_000n * 10n ** 6n)).wait();
+  baseEnv = env;
   client = await connect(env);
 });
 
@@ -171,4 +173,41 @@ test("denials and malformed input: declined window, over-balance unshield, wrong
   const wrongKind = await call(client, "private_transfer", { token: "USDC", amount: "1", recipient: BOB });
   assert.equal(wrongKind.status, "denied");
   assert.deepEqual(bridge.rejected, [], "every approval request was valid for the real Pi bridge");
+});
+
+test("make demo WALLET_PHRASE: the first run imports the user's phrase, a different phrase is refused", () => {
+  const phrase = "test test test test test test test test test test test junk";
+  const dir = join(temp, "own-phrase");
+  mkdirSync(join(dir, "wallet"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "password"), "own-password-123\n", { mode: 0o600 });
+  writeFileSync(join(dir, "passphrase"), "own-passphrase-456\n", { mode: 0o600 });
+  const phraseFile = join(dir, "phrase.txt");
+  writeFileSync(phraseFile, `${phrase}\n`, { mode: 0o600 });
+  const env = {
+    ...baseEnv,
+    WALLET_DIR: join(dir, "wallet"),
+    WALLET_KEY_FILE: join(dir, "wallet", "key"),
+    WALLET_PASSWORD_FILE: join(dir, "password"),
+    WALLET_SIGNER_DIR: join(dir, "signer"),
+    WALLET_SIGNER_PASSPHRASE_FILE: join(dir, "passphrase"),
+    DEMO_WALLET_PHRASE_FILE: phraseFile,
+  } as NodeJS.ProcessEnv;
+  const script = [join(ROOT, "wallet", "scripts", "devnet", "our-wallet.ts")];
+  const tsx = join(ROOT, "node_modules", ".bin", "tsx");
+
+  const first = JSON.parse(execFileSync(tsx, script, { env, encoding: "utf8", timeout: 120_000 }).trim().split("\n").at(-1)!);
+  assert.equal(first.address, "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266");
+  assert.equal(first.imported, true);
+  assert.match(first.railgunAddress, /^0zk1/);
+  assert.equal(existsSync(join(dir, "wallet", "RECOVERY-PHRASE.txt")), false, "the user's phrase is not copied");
+
+  // Same phrase again: reused, not re-imported.
+  const again = JSON.parse(execFileSync(tsx, script, { env, encoding: "utf8", timeout: 120_000 }).trim().split("\n").at(-1)!);
+  assert.deepEqual([again.address, again.created, again.imported], [first.address, false, false]);
+
+  writeFileSync(phraseFile, "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about\n", { mode: 0o600 });
+  assert.throws(
+    () => execFileSync(tsx, script, { env, encoding: "utf8", timeout: 120_000, stdio: "pipe" }),
+    (error: { stderr?: string }) => /make demo-reset/.test(String(error.stderr)),
+  );
 });

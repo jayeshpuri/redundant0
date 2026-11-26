@@ -81,6 +81,19 @@ npm run wallet -- shell
 ```
 
 See `docs/cli.md` for commands, exit codes, the lock file, and approval rules.
+`npm run wallet -- help` (or `/help` in Pi) lists every command at every level.
+
+### Create or import a wallet
+
+```bash
+npm run wallet -- init          # new wallet: shielded + public account, one recovery phrase
+npm run wallet -- import        # paste an existing recovery phrase (hidden input)
+npm run wallet -- import-key    # paste a private key: public account only, stored encrypted
+npm run wallet -- accounts      # list public accounts; `accounts select <0x>` to switch
+```
+
+Phrases and keys are typed in the terminal, never in the Pi chat. A private key
+cannot create a shielded wallet; that needs a recovery phrase.
 
 ## Agent surface
 
@@ -219,7 +232,9 @@ export WALLET_SIGNER_RPC_URLS=https://ethereum-sepolia-rpc.publicnode.com
 
 ## Initialize or Restore Wallet
 ```bash
-  pi-wallet init
+  pi-wallet init          # new wallet
+  pi-wallet import        # restore from a recovery phrase
+  pi-wallet import-key    # add a public account from a private key
 ```
 # Fund using Google faucenet
 

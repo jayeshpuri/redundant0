@@ -120,7 +120,10 @@ def ensure_our_wallet(p: dict[str, Path], contracts: dict) -> dict:
         info = json.loads(result.stdout.strip().splitlines()[-1])
     except (IndexError, json.JSONDecodeError) as error:
         raise DemoError(f"our-wallet.ts returned no JSON:\n{result.stdout}\n{result.stderr}") from error
-    if info.get("created"):
+    if info.get("imported"):
+        log(f"Imported your wallet from WALLET_PHRASE: {info['address']}")
+        log("Demo keys are stored next to their password files in .demo; do not use a phrase that holds real funds.")
+    elif info.get("created"):
         log(f"Created our wallet: {info['address']} (seed phrase in {paths['recovery']}, demo only)")
     else:
         log(f"Reusing our wallet: {info['address']}")

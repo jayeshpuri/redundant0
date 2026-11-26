@@ -152,11 +152,21 @@ edited `~/.pi/wallet/policy.json` after a permission prompt.
 For a disposable local setup that uses **this repo's own wallet**:
 
 ```bash
-make demo               # our wallet (default): new seed, encrypted keystore, simulated private wallet
-make demo WALLET=anvil  # Anvil test account #0 signs; shielded tools off
-make demo-private       # real Railgun signer on a Sepolia fork over live Tor; fails closed if Tor is down
-make demo-stop          # stop Anvil and the x402 demo seller
+make help                      # every command: make targets, wallet CLI, Pi commands, what to ask
+make demo                      # our wallet (default): new seed, encrypted keystore, simulated private wallet
+make demo WALLET_PHRASE=FILE   # first run: use your own recovery phrase (0600 file) instead
+make demo WALLET=anvil         # Anvil test account #0 signs; shielded tools off
+make demo-private              # real Railgun signer on a Sepolia fork over live Tor; fails closed if Tor is down
+make demo-stop                 # stop Anvil and the x402 demo seller
+make demo-reset                # stop and archive .demo; the next make demo starts a fresh wallet
 ```
+
+Inside Pi, `/help` shows the same guide. To bring an existing wallet, run
+`npm run wallet -- import` (recovery phrase) or `npm run wallet -- import-key`
+(private key) in a terminal after `source .demo/env.sh`, then restart Pi.
+`WALLET_PHRASE` only applies when `.demo` has no wallet yet; a different phrase
+is refused until `make demo-reset`. Demo keys sit next to their password files
+in `.demo`, so never use a phrase that holds real funds.
 
 With the default `WALLET=ours`, the wallet is created by our wallet code on the
 first run and reused afterwards:

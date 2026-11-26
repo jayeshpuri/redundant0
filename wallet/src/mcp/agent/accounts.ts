@@ -8,11 +8,14 @@
  *   derived at m/44'/60'/0'/0/i. Its password comes from WALLET_PASSWORD_FILE
  *   (0600), never from a tool argument.
  * - `wallets.json`: account list and the selected account (no secrets).
+ * - `imported/<address>.json`: one ethers JSON keystore per private key the
+ *   user pasted with `pi-wallet import-key` (same password as keystore.json).
+ *   `pi-wallet import` puts an existing recovery phrase into keystore.json.
  *
  * The mnemonic never leaves this module through MCP.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { HDNodeWallet, Mnemonic, Wallet, encryptKeystoreJson, getAddress, randomBytes } from "ethers";
 
 import type { WalletMcpConfig } from "../config.ts";
@@ -23,6 +26,8 @@ export interface AccountEntry {
   label: string;
   source: "imported" | "hd";
   index?: number;
+  /** Imported keys only: encrypted keystore path, relative to the wallet directory. */
+  keystore?: string;
   createdAt: number;
 }
 
@@ -32,7 +37,16 @@ export interface AccountsFile {
 }
 
 export class AccountsError extends Error {
-  readonly code: "no_password" | "bad_password_file" | "unknown_account" | "no_accounts" | "keystore";
+  readonly code:
+    | "no_password"
+    | "bad_password_file"
+    | "unknown_account"
+    | "no_accounts"
+    | "keystore"
+    | "keystore_exists"
+    | "bad_phrase"
+    | "bad_key"
+    | "duplicate";
 
   constructor(code: AccountsError["code"], message: string) {
     super(message);
@@ -60,6 +74,37 @@ function writePrivate(path: string, text: string) {
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, text, { mode: 0o600 });
   renameSync(temp, path);
+}
+
+/** Lowercase, single-spaced phrase; throws if it is not a valid BIP-39 phrase. */
+export function normalizePhrase(phrase: string): string {
+  const normalized = phrase.trim().toLowerCase().split(/\s+/).join(" ");
+  const words = normalized ? normalized.split(" ").length : 0;
+  if (![12, 15, 18, 21, 24].includes(words) || !Mnemonic.isValidMnemonic(normalized)) {
+    throw new AccountsError(
+      "bad_phrase",
+      `That is not a valid recovery phrase (${words} words; expected 12, 15, 18, 21 or 24 BIP-39 words with a valid checksum).`,
+    );
+  }
+  return normalized;
+}
+
+/** 0x-prefixed 32-byte hex key; throws on anything else. */
+export function normalizePrivateKey(key: string): string {
+  const trimmed = key.trim();
+  const hex = trimmed.startsWith("0x") || trimmed.startsWith("0X") ? trimmed.slice(2) : trimmed;
+  if (!/^[0-9a-fA-F]{64}$/.test(hex) || /^0+$/.test(hex)) {
+    throw new AccountsError("bad_key", "That is not a private key (expected 64 hex characters, optionally starting with 0x).");
+  }
+  return `0x${hex.toLowerCase()}`;
+}
+
+function scryptN(): number {
+  return Number(process.env.WALLET_KEYSTORE_SCRYPT_N ?? 131072);
+}
+
+function cleanLabel(label: string | undefined, fallback: string): string {
+  return (label ?? "").replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 40) || fallback;
 }
 
 function readPassword(paths: AccountPaths): string {
@@ -135,7 +180,7 @@ export class AccountStore {
       if (!createIfMissing) throw new AccountsError("keystore", "no HD keystore yet; create an account first");
       const mnemonic = Mnemonic.fromEntropy(randomBytes(16));
       const root = HDNodeWallet.fromMnemonic(mnemonic, "m/44'/60'/0'/0/0");
-      const n = Number(process.env.WALLET_KEYSTORE_SCRYPT_N ?? 131072);
+      const n = scryptN();
       const json = await encryptKeystoreJson(
         {
           address: root.address,
@@ -176,7 +221,7 @@ export class AccountStore {
     const wallet = await this.derive(index);
     const entry: AccountEntry = {
       address: wallet.address,
-      label: label.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 40) || `account ${index}`,
+      label: cleanLabel(label, `account ${index}`),
       source: "hd",
       index,
       createdAt: Date.now(),
@@ -186,11 +231,108 @@ export class AccountStore {
     return entry;
   }
 
+  /**
+   * Put an existing recovery phrase into keystore.json and select its first
+   * account (m/44'/60'/0'/0/0). Refuses to overwrite an existing keystore
+   * unless `replace` is set; the old keystore is then kept as a backup.
+   */
+  async importPhrase(phrase: string, options: { label?: string; replace?: boolean } = {}): Promise<AccountEntry> {
+    const normalized = normalizePhrase(phrase);
+    const password = readPassword(this.paths);
+    const file = this.read();
+    if (existsSync(this.paths.keystoreFile)) {
+      if (!options.replace) {
+        throw new AccountsError(
+          "keystore_exists",
+          `A recovery phrase is already stored in ${this.paths.keystoreFile}. Re-run with --replace to swap it (the old file is kept as a backup).`,
+        );
+      }
+      renameSync(this.paths.keystoreFile, `${this.paths.keystoreFile}.replaced-${Date.now()}`);
+      file.accounts = file.accounts.filter((account) => account.source !== "hd");
+    }
+    const mnemonic = Mnemonic.fromPhrase(normalized);
+    const root = HDNodeWallet.fromMnemonic(mnemonic, "m/44'/60'/0'/0/0");
+    const json = await encryptKeystoreJson(
+      {
+        address: root.address,
+        privateKey: root.privateKey,
+        mnemonic: { entropy: mnemonic.entropy, path: root.path ?? undefined, locale: "en" },
+      },
+      password,
+      { scrypt: { N: scryptN() } },
+    );
+    writePrivate(this.paths.keystoreFile, json);
+    this.root = root;
+    const entry: AccountEntry = {
+      address: root.address,
+      label: cleanLabel(options.label, "main"),
+      source: "hd",
+      index: 0,
+      createdAt: Date.now(),
+    };
+    file.accounts = file.accounts.filter((account) => account.address !== entry.address);
+    file.accounts.push(entry);
+    file.selected = entry.address;
+    this.save(file);
+    return entry;
+  }
+
+  /** Encrypt a pasted private key under the wallet password and select it. */
+  async importKey(privateKey: string, options: { label?: string } = {}): Promise<AccountEntry> {
+    const key = normalizePrivateKey(privateKey);
+    const password = readPassword(this.paths);
+    const wallet = new Wallet(key);
+    const file = this.read();
+    const existing = file.accounts.find((account) => account.address === wallet.address);
+    if (existing) {
+      throw new AccountsError("duplicate", `${wallet.address} is already one of this wallet's accounts (${existing.label}).`);
+    }
+    const target = join(this.importedDir(), `${wallet.address}.json`);
+    const json = await encryptKeystoreJson({ address: wallet.address, privateKey: key }, password, {
+      scrypt: { N: scryptN() },
+    });
+    writePrivate(target, json);
+    const entry: AccountEntry = {
+      address: wallet.address,
+      label: cleanLabel(options.label, "imported key"),
+      source: "imported",
+      keystore: relative(this.walletDir(), target),
+      createdAt: Date.now(),
+    };
+    file.accounts.push(entry);
+    file.selected = entry.address;
+    this.save(file);
+    return entry;
+  }
+
+  private walletDir(): string {
+    return dirname(this.paths.keystoreFile);
+  }
+
+  private importedDir(): string {
+    return join(this.walletDir(), "imported");
+  }
+
   /** Private key for an account. Only called inside the wallet process. */
   async privateKeyFor(address: string): Promise<string> {
     const file = this.read();
     const entry = file.accounts.find((account) => account.address.toLowerCase() === address.toLowerCase());
     if (!entry) throw new AccountsError("unknown_account", `${address} is not one of this wallet's accounts`);
+    if (entry.source === "imported" && entry.keystore) {
+      const path = resolve(this.walletDir(), entry.keystore);
+      // Only files this store wrote: never follow a path out of imported/.
+      if (relative(this.importedDir(), path).startsWith("..")) {
+        throw new AccountsError("keystore", `refusing keystore path outside ${this.importedDir()}`);
+      }
+      try {
+        const decrypted = await Wallet.fromEncryptedJson(readFileSync(path, "utf8"), readPassword(this.paths));
+        if (decrypted.address !== entry.address) throw new Error("address mismatch");
+        return decrypted.privateKey;
+      } catch (error) {
+        if (error instanceof AccountsError) throw error;
+        throw new AccountsError("keystore", `cannot decrypt ${path}: ${(error as Error).message}`);
+      }
+    }
     if (entry.source === "imported") {
       const key = safeLegacyKey(this.config);
       if (!key || new Wallet(key).address !== entry.address) {

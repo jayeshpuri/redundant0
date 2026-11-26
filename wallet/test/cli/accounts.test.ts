@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+import { loadConfig } from "../../src/mcp/config.ts";
+import { AccountStore, accountPaths } from "../../src/mcp/agent/accounts.ts";
+import { COMMANDS, TOPICS, renderHelp } from "../../src/help.ts";
+
+// Well-known test phrase (Anvil/Hardhat): its first account is 0xf39F...2266.
+const PHRASE = "test test test test test test test test test test test junk";
+const PHRASE_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+// Anvil key #1 and its address.
+const KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+const KEY_ADDRESS = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+
+const temp = mkdtempSync(join(tmpdir(), "pi-wallet-accounts-"));
+after(() => rmSync(temp, { recursive: true, force: true }));
+
+function walletDir(name: string) {
+  const dir = join(temp, name);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "password"), "wallet-password-123\n", { mode: 0o600 });
+  return dir;
+}
+
+function envFor(dir: string, extra: Record<string, string> = {}) {
+  return {
+    ...process.env,
+    WALLET_DIR: dir,
+    WALLET_PASSWORD_FILE: join(dir, "password"),
+    WALLET_KEYSTORE_SCRYPT_N: "1024",
+    WALLET_SHIELDED_BACKEND: "mock",
+    WALLET_SIGNER_DIR: join(dir, "signer"),
+    WALLET_SIGNER_CHAIN_ID: "11155111",
+    WALLET_SIGNER_PASSPHRASE: "correct horse battery",
+    WALLET_SIGNER_DEMO: "1",
+    WALLET_SIGNER_TOR_SOCKS: "127.0.0.1:1",
+    ...extra,
+  };
+}
+
+function storeFor(dir: string) {
+  const env = envFor(dir) as NodeJS.ProcessEnv;
+  const config = loadConfig(env);
+  return new AccountStore(config, accountPaths(config, env));
+}
+
+const cli = new URL("../../src/cli.ts", import.meta.url).pathname;
+function run(dir: string, ...args: string[]) {
+  const result = spawnSync(process.execPath, ["--import", "tsx", cli, ...args], {
+    env: envFor(dir),
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+}
+
+function secretFile(dir: string, name: string, text: string, mode = 0o600) {
+  const path = join(dir, name);
+  writeFileSync(path, `${text}\n`, { mode });
+  return path;
+}
+
+test("importPhrase stores the phrase, selects account 0, and refuses to overwrite without replace", async () => {
+  process.env.WALLET_KEYSTORE_SCRYPT_N = "1024";
+  const dir = walletDir("phrase-unit");
+  const store = storeFor(dir);
+  const entry = await store.importPhrase(`  ${PHRASE.toUpperCase().replace(/ /g, "   ")}  `);
+  assert.equal(entry.address, PHRASE_ADDRESS);
+  assert.equal(store.selected()?.address, PHRASE_ADDRESS);
+  assert.equal(await store.privateKeyFor(PHRASE_ADDRESS), "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
+
+  await assert.rejects(storeFor(dir).importPhrase(PHRASE), /already stored.*--replace/);
+
+  // A derived account disappears with the phrase it came from; the old file is kept.
+  await storeFor(dir).create("second");
+  const replaced = await storeFor(dir).importPhrase(
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    { replace: true },
+  );
+  const after = storeFor(dir).list();
+  assert.deepEqual(after.map((account) => account.address), [replaced.address]);
+  assert.ok(readdirSync(dir).some((name) => name.startsWith("keystore.json.replaced-")));
+});
+
+test("importPhrase and importKey reject malformed input", async () => {
+  const store = storeFor(walletDir("malformed"));
+  await assert.rejects(store.importPhrase("test test test"), /not a valid recovery phrase \(3 words/);
+  await assert.rejects(store.importPhrase(PHRASE.replace("junk", "test")), /not a valid recovery phrase/); // bad checksum
+  await assert.rejects(store.importKey("0x1234"), /not a private key/);
+  await assert.rejects(store.importKey("0x" + "0".repeat(64)), /not a private key/);
+  await assert.rejects(store.importKey(PHRASE), /not a private key/);
+});
+
+test("importKey encrypts the key, signs with it, and refuses duplicates", async () => {
+  const dir = walletDir("key-unit");
+  const store = storeFor(dir);
+  const entry = await store.importKey(KEY.slice(2).toUpperCase(), { label: "backup" });
+  assert.equal(entry.address, KEY_ADDRESS);
+  assert.equal(entry.keystore, join("imported", `${KEY_ADDRESS}.json`));
+  assert.equal(storeFor(dir).selected()?.address, KEY_ADDRESS);
+  assert.equal(await storeFor(dir).privateKeyFor(KEY_ADDRESS), KEY);
+
+  const onDisk = readFileSync(join(dir, "imported", `${KEY_ADDRESS}.json`), "utf8");
+  assert.ok(!onDisk.toLowerCase().includes(KEY.slice(2)), "private key is not stored in plain text");
+  assert.ok(!readFileSync(join(dir, "wallets.json"), "utf8").toLowerCase().includes(KEY.slice(2)));
+
+  await assert.rejects(storeFor(dir).importKey(KEY), /already one of this wallet's accounts/);
+});
+
+test("a tampered keystore path in wallets.json cannot point outside imported/", async () => {
+  const dir = walletDir("traversal");
+  await storeFor(dir).importKey(KEY);
+  const listPath = join(dir, "wallets.json");
+  const list = JSON.parse(readFileSync(listPath, "utf8"));
+  list.accounts[0].keystore = "../../etc/passwd";
+  writeFileSync(listPath, JSON.stringify(list), { mode: 0o600 });
+  await assert.rejects(storeFor(dir).privateKeyFor(KEY_ADDRESS), /outside/);
+});
+
+test("CLI: import puts one phrase into the public account and the shielded wallet", () => {
+  const dir = walletDir("cli-both");
+  const result = run(dir, "--json", "import", "--file", secretFile(dir, "phrase.txt", PHRASE));
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const body = JSON.parse(result.stdout.trim().split("\n").at(-1)!);
+  assert.equal(body.ok, true);
+  assert.equal(body.public.address, PHRASE_ADDRESS);
+  assert.match(body.shielded.railgunAddress, /^0zk1/);
+  assert.match(body.note, /Restart Pi/);
+
+  // A second import keeps both sides and explains how to proceed.
+  const again = run(dir, "--json", "import", "--file", join(dir, "phrase.txt"));
+  assert.equal(again.status, 1);
+  const second = JSON.parse(again.stdout.trim().split("\n").at(-1)!);
+  assert.match(second.public.error, /--replace/);
+  assert.match(second.shielded.error, /already exists/);
+});
+
+test("CLI: import-key, accounts list, and accounts select", () => {
+  const dir = walletDir("cli-key");
+  const imported = run(dir, "--json", "import-key", "--file", secretFile(dir, "key.txt", KEY), "--label", "backup");
+  assert.equal(imported.status, 0, imported.stderr + imported.stdout);
+  assert.equal(JSON.parse(imported.stdout.trim()).imported, KEY_ADDRESS);
+
+  assert.equal(run(dir, "import", "--public", "--file", secretFile(dir, "phrase.txt", PHRASE)).status, 0);
+
+  const listed = run(dir, "accounts");
+  assert.equal(listed.status, 0);
+  assert.match(listed.stdout, new RegExp(`\\* ${PHRASE_ADDRESS}  main  \\(recovery phrase #0\\)`));
+  assert.match(listed.stdout, new RegExp(`  ${KEY_ADDRESS}  backup  \\(imported key\\)`));
+
+  assert.equal(run(dir, "accounts", "select", KEY_ADDRESS).status, 0);
+  assert.equal(storeFor(dir).selected()?.address, KEY_ADDRESS);
+  assert.equal(run(dir, "accounts", "select", "0x" + "ab".repeat(20)).status, 2);
+  assert.equal(run(dir, "accounts", "select", "nonsense").status, 2);
+});
+
+test("CLI refuses secrets on the command line, readable secret files, and bad input", () => {
+  const dir = walletDir("cli-deny");
+  const asArg = run(dir, "import-key", KEY);
+  assert.equal(asArg.status, 2);
+  assert.match(asArg.stdout, /shell history/);
+  assert.equal(run(dir, "import", ...PHRASE.split(" ")).status, 2);
+
+  const loose = run(dir, "import-key", "--file", secretFile(dir, "loose.txt", KEY, 0o644));
+  assert.equal(loose.status, 2);
+  assert.match(loose.stdout, /chmod 600/);
+
+  const bad = run(dir, "import", "--public", "--file", secretFile(dir, "bad.txt", "not a phrase"));
+  assert.equal(bad.status, 2);
+  assert.match(bad.stdout, /not a valid recovery phrase/);
+  assert.equal(run(dir, "import", "--public", "--shielded", "--file", join(dir, "bad.txt")).status, 2);
+  assert.ok(!existsSync(join(dir, "keystore.json")));
+});
+
+test("help: overview, topics, commands, --help on every command, unknown input", () => {
+  const dir = walletDir("cli-help");
+  const overview = run(dir, "help");
+  assert.equal(overview.status, 0);
+  for (const topic of TOPICS) assert.match(overview.stdout, new RegExp(`\\b${topic.id}\\b`));
+  assert.match(run(dir).stdout, /Wallet help/); // no command at all
+
+  assert.match(run(dir, "help", "wallet").stdout, /import-key/);
+  assert.match(run(dir, "import-key", "--help").stdout, /^Usage: pi-wallet import-key/);
+  assert.match(run(dir, "accounts", "-h").stdout, /accounts \[list/);
+  const unknown = run(dir, "help", "nope");
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stdout, /Topics: start/);
+
+  // Every command named in the help has a detail page, and every page renders.
+  for (const name of Object.keys(COMMANDS)) assert.equal(renderHelp(name).known, true, name);
+  assert.equal(renderHelp("/pi").known, true);
+  assert.match(renderHelp("all").text, /Ask the agent/);
+});

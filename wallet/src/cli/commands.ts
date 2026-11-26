@@ -1,7 +1,8 @@
-import { readFileSync, statSync } from "node:fs";
 
 import type { Balance } from "../shielded/wallet/backend.ts";
 import { checkTransport } from "../shielded/tor.ts";
+import { renderCommand, renderHelp } from "../help.ts";
+import { accountsCommand, importKeyCommand, importPhraseCommand, importPublicPhrase } from "./accounts.ts";
 import { approveDraft } from "./approve.ts";
 import {
   CliError,
@@ -23,11 +24,22 @@ export async function runCommand(
   args: string[],
   globals: Globals,
 ): Promise<number> {
+  // `pi-wallet <command> --help` works for every command.
+  if (command !== "help" && (args.includes("--help") || args.includes("-h"))) {
+    const text = renderCommand(command);
+    if (!text) throw new CliError(EXIT.usage, `Unknown command "${command}". Run pi-wallet help.`);
+    print(text, false);
+    return EXIT.ok;
+  }
   switch (command) {
     case "init":
-      return init(globals);
+      return init(args, globals);
     case "import":
-      return importWallet(args, globals);
+      return importPhraseCommand(args, globals, (phrase) => importShielded(phrase, globals));
+    case "import-key":
+      return importKeyCommand(args, globals);
+    case "accounts":
+      return accountsCommand(args, globals);
     case "status":
       return status(globals);
     case "whoami":
@@ -69,7 +81,7 @@ export async function runCommand(
     case "agent":
       return agentTool(args, globals);
     case "help":
-      return help();
+      return help(args[0]);
     default:
       throw new CliError(EXIT.usage, `Unknown command "${command}". Run pi-wallet help.`);
   }
@@ -90,7 +102,7 @@ async function withRuntime<T>(
   }
 }
 
-async function init(globals: Globals): Promise<number> {
+async function init(args: string[], globals: Globals): Promise<number> {
   requireTty();
   if (globals.json) {
     throw new CliError(EXIT.usage, "init cannot use --json; the recovery phrase is TTY-only.");
@@ -104,13 +116,27 @@ async function init(globals: Globals): Promise<number> {
       if (again !== pass) throw new CliError(EXIT.usage, "Passphrases do not match.");
     }
     const { mnemonic, info } = await runtime.signer.createWallet(pass);
+    // Same phrase for the public account, so one recovery phrase restores both.
+    let publicAccount: unknown = "skipped (--shielded-only)";
+    let note: string | undefined;
+    if (!args.includes("--shielded-only")) {
+      try {
+        const imported = await importPublicPhrase(mnemonic, { label: "main" });
+        publicAccount = imported.address;
+        note = imported.notes.join(" ");
+      } catch (error) {
+        publicAccount = `not created: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
     print(
       {
         ok: true,
         publicAddress: info.publicAddress,
         railgunAddress: info.railgunAddress,
+        publicAccount,
         mnemonic,
         warning: "Write the recovery phrase down; it is shown once.",
+        ...(note ? { note } : {}),
       },
       globals.json,
     );
@@ -118,23 +144,17 @@ async function init(globals: Globals): Promise<number> {
   });
 }
 
-async function importWallet(args: string[], globals: Globals): Promise<number> {
-  const file = option(args, "--file");
-  if (!file) throw new CliError(EXIT.usage, "import needs --file <0600 file>.");
-  if (process.platform !== "win32") {
-    const mode = statSync(file).mode & 0o777;
-    if ((mode & 0o077) !== 0) {
-      throw new CliError(EXIT.usage, `${file} is group/world-readable (${mode.toString(8)}); chmod 600 it.`);
-    }
-  }
-  const mnemonic = readFileSync(file, "utf8").trim();
+/** Shielded half of `pi-wallet import`; the phrase is already validated. */
+async function importShielded(phrase: string, globals: Globals): Promise<Record<string, unknown>> {
   return withRuntime(globals, "import", async (runtime) => {
-    requireTty();
     const demo = process.env.WALLET_SIGNER_DEMO === "1";
-    const pass = (demo ? process.env.WALLET_SIGNER_PASSPHRASE : undefined) ?? (await askSecret("Passphrase: "));
-    const info = await runtime.signer.importWallet(pass, mnemonic);
-    print({ ok: true, ...info }, globals.json);
-    return EXIT.ok;
+    const demoPass = demo ? process.env.WALLET_SIGNER_PASSPHRASE : undefined;
+    const pass = demoPass ?? (await askSecret("New shielded signer passphrase (10+ characters): "));
+    if (!demoPass && (await askSecret("Again: ")) !== pass) {
+      throw new CliError(EXIT.usage, "Passphrases do not match.");
+    }
+    const info = await runtime.signer.importWallet(pass, phrase);
+    return { publicAddress: info.publicAddress, railgunAddress: info.railgunAddress };
   });
 }
 
@@ -579,32 +599,8 @@ async function wrap(args: string[], globals: Globals): Promise<number> {
   });
 }
 
-function help(): number {
-  print(
-    `pi-wallet — local human wallet door
-
-Usage: pi-wallet [--dir PATH] [--chain ID] [--json] [--debug] <command> [args]
-
-  init | import --file <0600> | status | whoami | balance | wrap --amount N
-  shield --token SYM --amount N [--to self|0zk]
-  send --to <0x|0zk|ens> --token SYM --amount N
-  unshield --to <0x|ens> --token SYM --amount N
-  swap --from SYM --to SYM --amount N [--slippage PCT]   private swap inside Railgun
-  drafts [list|show <id>|approve <id>|decline <id>]
-  policy [show|set --token SYM --per-tx N --daily N --auto N|kill on|off]
-  audit [tail] [--limit N]
-  inspect [<id>|--last]
-  tor status
-  poi                        broadcast mode, POI mode, balances waiting on POI
-  rescan                     full shielded merkletree rescan (slow)
-  artifacts fetch [--variants 1x2,2x2]   pre-download proving artifacts
-  restore-guide
-  export mnemonic
-  mcp
-  agent [list | <tool> key=value ...]   agent-wallet tools (balance, sign, send, swap, earn, x402,
-                                        delegation, ...); approvals prompt on this terminal
-  shell`,
-    false,
-  );
-  return EXIT.ok;
+function help(topic?: string): number {
+  const { text, known } = renderHelp(topic);
+  print(text, false);
+  return known ? EXIT.ok : EXIT.usage;
 }

@@ -23,6 +23,7 @@ import optimus from "./optimus/src/index.ts";
 import policyCommand from "./policy-command.ts";
 import cybertron from "./cybertron/index.ts";
 import walletApprovalBridge from "./wallet/approval-bridge.ts";
+import walletHelp from "./wallet/help-command.ts";
 
 export default function piIntegration(pi: ExtensionAPI): void {
   // Audit blocks ([egress], [pii], [optimus]). Registered first so its context
@@ -37,4 +38,5 @@ export default function piIntegration(pi: ExtensionAPI): void {
   walletApprovalBridge(pi);
   jazz(pi);
   policyCommand(pi);
+  walletHelp(pi);
 }

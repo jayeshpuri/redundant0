@@ -13,8 +13,16 @@ pi-wallet <command>
 ## Commands
 
 ```text
-init                         create a wallet; recovery phrase shown once (TTY)
-import --file <0600 file>    import a recovery phrase from a file
+help [topic|command|all]     every command at every level (also: <command> --help)
+init [--shielded-only]       create a wallet (shielded + public account, one
+                             recovery phrase shown once; TTY)
+import [--file F] [--public|--shielded] [--replace] [--label L]
+                             import a recovery phrase: paste (hidden) or 0600 file
+import-key [--file F] [--label L]
+                             import a public account from a private key (stored
+                             encrypted; paste hidden or 0600 file)
+accounts [list|create [--label L]|select <0x>]
+                             public 0x accounts; * marks the signing account
 status                       wallet dir, chain, lock holder, Tor state
 whoami                       public 0x and private 0zk
 balance                      public + shielded balances (spendable/clearing)
@@ -33,6 +41,13 @@ shell                        unlock once, then run commands in a REPL
 ```
 
 Global flags may appear anywhere: `--dir`, `--chain`, `--json`, `--debug`.
+
+Secrets (recovery phrases, private keys) are only read from hidden terminal
+input or a 0600 `--file`. Passing one as an argument is refused because it
+would land in shell history. Public accounts use the password in
+`WALLET_PASSWORD_FILE` (default `<WALLET_DIR>/password`; created on first use).
+Restart Pi after importing or selecting an account so the MCP server signs
+with it.
 
 ## Approval
 

@@ -162,6 +162,12 @@ The sandbox extension registers these model-facing tools:
 > **The AI model CANNOT execute these commands as tools.** They are registered via `pi.registerCommand()` and can only be triggered by the human user typing `/` directly into the Pi interactive TUI.
 > When a user asks the agent to perform any action governed by these commands (e.g., signing a spending policy, adding or verifying contacts, modifying sandbox permissions, or clearing PII cache), the agent **must guide the user to run the appropriate slash command** with the exact syntax.
 
+### Help (`wallet/help-command.ts`)
+
+| Command | Syntax | What It Does & What to Tell the User |
+|---|---|---|
+| `/help` | `/help [start\|wallet\|money\|pi\|ask\|advanced\|all\|<command>]` | **Every command at every level**: make targets, the `pi-wallet` terminal CLI (create/import wallet, payments), Pi slash commands, and example requests for the agent. `/wallet-help` is an alias. Same text as `npm run wallet -- help`. When the user asks "what can I do?" or "which command?", tell them: *"Run `/help` (or `/help wallet` for creating/importing a wallet)."* |
+
 ### Wallet Policy & Security (`policy-command.ts`)
 
 | Command | Syntax | What It Does & What to Tell the User |
@@ -221,6 +227,11 @@ When a user asks for an action, check whether you (the agent) can call a tool di
 | User Goal | Can Agent Do It? | What Agent Should Call or Tell User |
 |---|:---:|---|
 | Check wallet balance & address | **YES** | Call `tools.mcp__pi_wallet__wallet_status()` |
+| See all available commands | **NO (User-Only)** | Tell user: *"Run `/help` in Pi, or `npm run wallet -- help` in a terminal."* |
+| Create a new wallet | **NO (Terminal)** | Tell user: *"`make demo` creates one on first run, or run `npm run wallet -- init` in a terminal."* |
+| Import a recovery phrase | **NO (Terminal)** | Tell user: *"Run `npm run wallet -- import` in a terminal and paste the phrase when asked (input is hidden)."* **Never ask for or accept a recovery phrase in chat**; if one is pasted, tell the user to treat it as exposed. |
+| Import a private key | **NO (Terminal)** | Tell user: *"Run `npm run wallet -- import-key` in a terminal and paste the key when asked."* A private key gives a public account only; shielded (0zk) needs a recovery phrase. |
+| List or switch public accounts | **YES** | Call `wallet_accounts` / `wallet_account_select` (opens approval), or tell user `npm run wallet -- accounts [select <0x>]`. |
 | Re-sign wallet spending policy | **NO (User-Only)** | Tell user: *"Run `/policy sign` to re-sign `~/.pi/wallet/policy.json` with your owner key."* |
 | Look up saved contacts | **YES** | Call `tools.mcp__pi_wallet__list_contacts()` or `resolve_recipient` |
 | Add, edit, or verify a contact | **NO (User-Only)** | Tell user: *"Run `/contact-add`, `/contact-edit`, or `/contact-verify` in your TUI."* |

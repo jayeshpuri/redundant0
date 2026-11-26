@@ -42,6 +42,7 @@ export const TOPICS: Topic[] = [
       ["make demo WALLET_PHRASE=<file>", "First run: use your own recovery phrase (0600 file) for the demo wallet"],
       ["make demo WALLET=anvil", "Same, but with Anvil test key #0 and shielded tools off"],
       ["make demo-private", "The same demo with the signer behind Tor (fails closed without Tor)"],
+      ["make simple", "Reuse the last demo env and start Pi only (hy4-flash-free; fast UI iteration)"],
       ["make demo-start [TOR=1]", "Set the demo up without opening Pi"],
       ["make demo-stop", "Stop the fork, fake POI node, x402 seller and Tor"],
       ["make demo-reset", "Stop and archive .demo; the next make demo starts a fresh wallet"],

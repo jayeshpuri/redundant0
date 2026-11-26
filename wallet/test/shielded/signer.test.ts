@@ -355,6 +355,28 @@ test("native ETH: shield counts against the WETH limits and binds the native fla
   assert.equal((await signer.approve(eth.id!, de.hash)).status, "confirmed");
 });
 
+test("native ETH: a private transfer of ETH moves WETH inside the pool and is sent (no built_tx_mismatch:native)", async () => {
+  // The real decoder reports native=false for every private transfer (ETH is
+  // WETH inside Railgun). A draft that claimed native=true failed every time.
+  const r = await signer.submit({ action: "private_transfer", token: "ETH", amount: "0.0023", recipient: ALICE, chainId: CHAIN });
+  assert.equal(r.status, "pending_approval");
+  const d = signer.describe(r.id!)!;
+  assert.equal(d.native, false);
+  assert.equal(d.title, "Private transfer");
+  const out = await signer.approve(r.id!, d.hash);
+  assert.equal(out.status, "confirmed", out.message);
+  assert.equal(backend.broadcasts.length, 1);
+});
+
+test("native ETH: an unshield of ETH still pays native ETH and keeps the native flag", async () => {
+  const r = await signer.submit({ action: "unshield", token: "ETH", amount: "0.01", recipient: ALICE_PUBLIC, chainId: CHAIN });
+  assert.equal(r.status, "pending_approval");
+  const d = signer.describe(r.id!)!;
+  assert.equal(d.native, true);
+  assert.equal(d.title, "Unshield as native ETH (public payment)");
+  assert.equal((await signer.approve(r.id!, d.hash)).status, "confirmed");
+});
+
 test("native ETH: a built tx that sends a different native value is refused", async () => {
   const r = await signer.submit({ action: "shield", token: "ETH", amount: "0.05", recipient: "self", chainId: CHAIN });
   backend.tamper = { nativeValueWei: 10n ** 18n };

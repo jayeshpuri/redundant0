@@ -200,7 +200,10 @@ export class Signer {
     const draft: ResolvedDraft = {
       id, action: input.action, chainId: this.cfg.chainId,
       tokenSymbol: token.symbol, tokenAddress: token.address, decimals: token.decimals,
-      ...(token.native ? { native: true } : {}),
+      // Native ETH only crosses the pool boundary: a shield wraps it and an unshield
+      // can unwrap it. Inside Railgun ETH is WETH, so a private transfer of "ETH" is
+      // a WETH note transfer; marking it native would never match the built tx.
+      ...(token.native && (input.action === "shield" || input.action === "unshield") ? { native: true } : {}),
       policySymbol: policySymbolFor(token),
       amountBase: amountBase.toString(),
       recipientAddress: r.address, recipientLabel: displayLabel ?? r.label,

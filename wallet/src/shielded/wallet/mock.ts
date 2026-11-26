@@ -103,7 +103,10 @@ export class MockBackend implements WalletBackend {
       this.progress.push(step);
       onProgress?.(step);
     }
-    const native = Boolean(d.native);
+    // Like the real decoder (effect.ts): only a shield or unshield through
+    // RelayAdapt moves native ETH. Inside the pool ETH is WETH, so a private
+    // transfer or swap is never native, whatever the draft says.
+    const native = Boolean(d.native) && (d.action === "shield" || d.action === "unshield");
     const effect: TxEffect = {
       action: d.action, chainId: d.chainId, tokenAddress: d.tokenAddress,
       amountBase: BigInt(d.amountBase), recipientAddress: d.recipientAddress,

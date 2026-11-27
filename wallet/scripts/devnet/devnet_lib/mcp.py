@@ -17,6 +17,8 @@ from .common import (
     log,
     run,
     rpc_url,
+    tor_enabled,
+    tor_socks,
     warn,
 )
 
@@ -48,6 +50,8 @@ def mcp_entry(p: dict[str, Path]) -> dict:
             "WALLET_SIGNER_CHAIN_ID": str(chain_id()),
             "EGRESS_ENABLED": "1",
             "EGRESS_LOG_FILE": str(p["base"] / "egress.jsonl"),
+            # demo-private: public RPC, Uniswap, x402 and POI traffic go through Tor too.
+            **({"WALLET_TOR": "1", "WALLET_TOR_SOCKS": tor_socks()} if tor_enabled() else {}),
             **extra,
         },
     }

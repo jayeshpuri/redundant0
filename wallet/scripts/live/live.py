@@ -336,7 +336,13 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
         "WALLET_SIGNER_POI": "real",  # real POI nodes; the fake dev node is refused off Anvil
     }
     if tor:
-        values.update({"WALLET_SIGNER_TOR_MODE": "system", "WALLET_SIGNER_TOR_SOCKS": socks})
+        values.update({
+            "WALLET_SIGNER_TOR_MODE": "system",
+            "WALLET_SIGNER_TOR_SOCKS": socks,
+            # Public RPC, Uniswap, x402 and POI requests go through Tor too.
+            "WALLET_TOR": "1",
+            "WALLET_TOR_SOCKS": socks,
+        })
     else:
         values["WALLET_SIGNER_TOR_BREAKGLASS"] = "1"
     return values

@@ -138,7 +138,7 @@ def cmd_start(_args: argparse.Namespace) -> None:
     log(f"=== wallet demo: Sepolia fork, real Railgun ZK, {'Tor ON' if tor_enabled() else 'no Tor'} ===")
     log(f"Chain:   {rpc_url()} (local fork of Sepolia {chain_id()} at block {state.get('fork_block') or '?'}, upstream {upstream_rpc().split('?')[0]})")
     if tor_enabled():
-        log(f"Tor:     {tor_socks()} (signer traffic goes through Tor; fails closed without it)")
+        log(f"Tor:     {tor_socks()} (all wallet traffic and the fork's Sepolia reads go through Tor; fails closed without it)")
     else:
         log("Tor:     off (direct RPC). `make demo-private` is the same demo with Tor.")
     if mode == "ours":

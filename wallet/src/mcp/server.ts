@@ -1,3 +1,6 @@
+// First: whole-process Tor routing before any module can open a connection.
+import { torPlan } from "../tor-boot.ts";
+import { torRoutingEndpoint } from "../shielded/tor.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -26,6 +29,13 @@ function reply(value: unknown, isError = false) {
   };
 }
 
+function transportSummary() {
+  const endpoint = torRoutingEndpoint();
+  return endpoint
+    ? { tor: true, socks: endpoint, reason: torPlan.enabled ? torPlan.reason : "Railgun signer started Tor", loopback: "direct" }
+    : { tor: false, reason: torPlan.reason };
+}
+
 const server = new McpServer({ name: "pi-wallet", version: "0.2.0" });
 
 // The demo starts this file directly, not through `pi-wallet mcp`.
@@ -51,7 +61,7 @@ server.registerTool(
   },
   async () => {
     const wallet = runtime.wallet;
-    if (!wallet) return reply({ configured: false, error: runtime.startupError }, true);
+    if (!wallet) return reply({ configured: false, error: runtime.startupError, transport: transportSummary() }, true);
     refreshPolicy();
     const chainId = wallet.chainId;
     try {
@@ -141,6 +151,7 @@ server.registerTool(
         policy: policySummary(),
         sessions,
         ...ledgerState,
+        transport: transportSummary(),
       });
     } catch (error) {
       return reply(
@@ -148,6 +159,7 @@ server.registerTool(
           configured: true,
           address: wallet.address,
           error: error instanceof Error ? error.message : String(error),
+          transport: transportSummary(),
         },
         true,
       );

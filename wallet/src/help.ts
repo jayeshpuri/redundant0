@@ -182,6 +182,7 @@ export const TOPICS: Topic[] = [
       ["WALLET_SIGNER_WAKU_FEE_SIGNER", "Trusted broadcaster fee signer 0zk address(es); required for waku"],
       ["WALLET_SIGNER_POI=real|dev|off", "Proof of Innocence: real nodes / local fake node (default) / none"],
       ["WALLET_SIGNER_TOR_MODE / _TOR_SOCKS", "system|docker|external / SOCKS5 host:port (default 127.0.0.1:9050)"],
+      ["WALLET_TOR=1 / WALLET_TOR_SOCKS", "Route ALL wallet traffic (public RPC, Uniswap, x402, Railgun POI) through Tor; on by default with the Railgun signer"],
       ["WALLET_SIGNER_IDLE_LOCK_MS", "Lock the signer after this much idle time (default 15 min)"],
       ["WALLET_SIGNER_RAILGUN_DEBUG=1", "Show Railgun SDK logs and merkletree scan progress"],
       ["WALLET_SHIELDED_BACKEND", "railgun (real; both demos) | mock (tests) | devnet (legacy offline simulation)"],

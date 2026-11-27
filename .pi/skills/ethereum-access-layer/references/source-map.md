@@ -82,6 +82,7 @@ enforces it for codemode scripts.
 | `WALLET_SIGNER_TOR_MODE` | `docker`, `system`, or `external`. |
 | `WALLET_SIGNER_TOR_SOCKS` | SOCKS5 endpoint. |
 | `WALLET_SIGNER_TOR_BREAKGLASS` | Developer-only direct RPC; refused in release. |
+| `WALLET_TOR` / `WALLET_TOR_SOCKS` | `1` routes all wallet traffic (public RPC, Uniswap, x402, Railgun POI) through Tor; auto-on with the Railgun signer. `wallet_status.transport` reports it. |
 | `WALLET_SIGNER_RELEASE` | `1` refuses the break-glass path. |
 | `WALLET_SHIELDED_BACKEND` | `mock` for tests only. |
 | `WALLET_SIGNER_DEMO` | `1` allows the demo passphrase and test auto-unlock. |

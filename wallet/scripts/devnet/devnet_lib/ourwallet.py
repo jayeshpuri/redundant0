@@ -131,7 +131,13 @@ def _fund(address: str, usdc: str) -> None:
 def transport_env() -> dict[str, str]:
     """The one difference between the two demos: Tor (demo-private) or direct RPC (demo)."""
     if tor_enabled():
-        return {"WALLET_SIGNER_TOR_MODE": "system", "WALLET_SIGNER_TOR_SOCKS": tor_socks()}
+        return {
+            "WALLET_SIGNER_TOR_MODE": "system",
+            "WALLET_SIGNER_TOR_SOCKS": tor_socks(),
+            # Whole wallet process (public tools too), not just the signer.
+            "WALLET_TOR": "1",
+            "WALLET_TOR_SOCKS": tor_socks(),
+        }
     # Developer break-glass: the signer talks to the local fork directly, no Tor.
     # Refused in release builds; only the demo env sets it.
     return {"WALLET_SIGNER_TOR_BREAKGLASS": "1"}

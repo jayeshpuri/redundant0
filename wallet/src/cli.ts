@@ -3,6 +3,8 @@
  * Human door for the same shielded signer the MCP server uses.
  * The CLI never duplicates wallet logic: it calls Signer/Store/PolicyEngine.
  */
+// First: whole-process Tor routing before any module can open a connection.
+import "./tor-boot.ts";
 import { runCommand } from "./cli/commands.ts";
 import { CliError, EXIT, parseArgs, print } from "./cli/io.ts";
 import { startShell } from "./cli/shell.ts";

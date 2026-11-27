@@ -3,10 +3,12 @@
  *
  * The wallet server runs in its own process, so it appends events to a file and
  * the Pi host tails the new lines. Dedupe is by the monotonic `seq` field the
- * writer adds.
+ * writer adds. Rotation is detected by file identity (dev/ino): a new file at
+ * the same path starts over from byte 0 with a fresh dedupe set, while
+ * in-place truncation keeps the old seq numbers.
  */
 
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync, type Stats } from "node:fs";
 
 import type { EgressEvent } from "./types.ts";
 
@@ -44,30 +46,45 @@ export function createEgressTailer(file: string | undefined): EgressTailer {
   let buffer = "";
   let carry = Buffer.alloc(0); // bytes of an incomplete trailing UTF-8 sequence
   const seen = new Set<number>();
+  // Identity of the file being tailed. Rotation replaces the file at the same
+  // path with a new inode; size alone cannot distinguish that from growth.
+  let fileId: { dev: number; ino: number } | undefined;
 
   return {
     readNew(): EgressEvent[] {
       if (!file) return [];
 
-      let size: number;
+      let info: Stats;
       try {
-        size = statSync(file).size;
+        info = statSync(file);
       } catch {
         return [];
       }
-      if (size < offset) {
-        // The file was rotated or truncated; start over.
+      const id = { dev: info.dev, ino: info.ino };
+      if (fileId && (fileId.dev !== id.dev || fileId.ino !== id.ino)) {
+        // Rotated: the path now holds a new file generation. Start over from
+        // byte 0 and forget the old generation's seq numbers — a restarted
+        // writer legitimately reuses them.
+        offset = 0;
+        buffer = "";
+        carry = Buffer.alloc(0);
+        seen.clear();
+      }
+      fileId = id;
+      if (info.size < offset) {
+        // Same file, truncated in place (copytruncate): start over, but keep
+        // the dedupe set — the same writer continues its seq numbers.
         offset = 0;
         buffer = "";
         carry = Buffer.alloc(0);
       }
-      if (size === offset) return [];
+      if (info.size === offset) return [];
 
       let chunk: Buffer;
       try {
         const fd = openSync(file, "r");
         try {
-          const length = size - offset;
+          const length = info.size - offset;
           chunk = Buffer.alloc(length);
           // The writer may append concurrently: consume exactly what was read.
           const read = readSync(fd, chunk, 0, length, offset);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -342,6 +342,56 @@ test("the tailer keeps multi-byte UTF-8 intact when a write spans reads", () => 
 
   const events = tailer.readNew();
   assert.deepEqual(events, [], "the line was already delivered by the completing read");
+});
+
+test("the tailer follows a same-size rotation and honors the new generation's seq numbers", () => {
+  const file = join(temp, "rotate-same.jsonl");
+  const row = (tag: string, seq: number) =>
+    `${JSON.stringify({ seq, ts: "t", dest: "rpc", purpose: `${tag}-${seq}` })}\n`;
+  writeFileSync(file, row("old", 1) + row("old", 2) + row("old", 3));
+  const tailer = createEgressTailer(file);
+  assert.deepEqual(tailer.readNew().map((r) => r.purpose), ["old-1", "old-2", "old-3"]);
+
+  // Rotate: the old file moves aside and a new file of the SAME byte size
+  // takes the path, with its writer restarting seq numbering. The old size
+  // guard (size < offset) sees nothing here; only file identity does.
+  renameSync(file, `${file}.1`);
+  writeFileSync(file, row("new", 1) + row("new", 2) + row("new", 3));
+  assert.deepEqual(tailer.readNew().map((r) => r.purpose), ["new-1", "new-2", "new-3"]);
+  assert.deepEqual(tailer.readNew(), []);
+});
+
+test("the tailer follows a larger rotation from byte 0, not from the old offset", () => {
+  const file = join(temp, "rotate-big.jsonl");
+  const row = (seq: number) => `${JSON.stringify({ seq, ts: "t", dest: "rpc", purpose: `r${seq}` })}\n`;
+  writeFileSync(file, row(1) + row(2));
+  const tailer = createEgressTailer(file);
+  assert.deepEqual(tailer.readNew().map((r) => r.purpose), ["r1", "r2"]);
+
+  // The replacement file is larger than the old offset: every new row must
+  // arrive, including the ones before the old byte offset, and the reused
+  // seq numbers must not be deduped away.
+  renameSync(file, `${file}.1`);
+  writeFileSync(file, row(1) + row(2) + row(3) + row(4) + row(5));
+  assert.deepEqual(tailer.readNew().map((r) => r.purpose), ["r1", "r2", "r3", "r4", "r5"]);
+});
+
+test("same-file truncation starts over but keeps the dedupe set", () => {
+  const file = join(temp, "truncate.jsonl");
+  const row = (seq: number, purpose: string) =>
+    `${JSON.stringify({ seq, ts: "t", dest: "rpc", purpose })}\n`;
+  writeFileSync(file, row(1, "old-1") + row(2, "old-2"));
+  const tailer = createEgressTailer(file);
+  assert.deepEqual(tailer.readNew().map((r) => r.purpose), ["old-1", "old-2"]);
+
+  // copytruncate: the same file emptied; the same writer continues its seqs.
+  writeFileSync(file, "");
+  appendFileSync(file, row(3, "cont-3"));
+  assert.deepEqual(tailer.readNew().map((r) => r.purpose), ["cont-3"]);
+
+  // A reused seq from the same generation is still deduped after truncation.
+  appendFileSync(file, row(3, "dup-3"));
+  assert.deepEqual(tailer.readNew(), []);
 });
 
 test("the test preloader strips inherited demo wallet/egress env (issue #7)", () => {

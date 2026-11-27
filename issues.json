@@ -1,43 +1,43 @@
 {
   "meta": {
     "title": "Issues · jayeshpuri/re0",
-    "triaged": "2026-11-27T18:45+05:30",
-    "source": "github.com/jayeshpuri/re0 (scrape of 2026-11-27 18:35 IST, 29 open issues)",
-    "kept": 17,
-    "resolved_removed": [
-      { "number": 2, "commit": "6f5e63f" },
-      { "number": 5, "commit": "6f5e63f" },
-      { "number": 12, "commit": "6f5e63f" },
-      { "number": 7, "commit": "d554621" },
-      { "number": 10, "commit": "d554621" },
-      { "number": 14, "commit": "d554621" },
-      { "number": 17, "commit": "d554621" },
-      { "number": 22, "commit": "d554621" },
-      { "number": 9, "commit": "uncommitted working tree (audit/tail.ts rotation-by-identity; commit pending)" }
+    "triaged": "2026-11-27",
+    "source": "gh issue list --state open (29 open issues, #2-#30)",
+    "fixed": 22,
+    "deferred": 7,
+    "resolved": [
+      { "number": 2, "commit": "6f5e63f", "note": "verified: live x402 default start/reuse/stop" },
+      { "number": 5, "commit": "6f5e63f + a4c3f40", "note": "unusable hits ([null], [{}]) now refused / served stale" },
+      { "number": 6, "commit": "16eec73" },
+      { "number": 7, "commit": "d554621", "note": "verified: test preloader strips the demo env" },
+      { "number": 8, "commit": "deb7239", "note": "fixed project path was already in; added the /tmp project test and fixed the README" },
+      { "number": 9, "commit": "051a584", "note": "verified: same-size, larger and truncation rotation tests" },
+      { "number": 10, "commit": "d554621", "note": "verified: 2/3/4-byte UTF-8 splits" },
+      { "number": 11, "commit": "16eec73" },
+      { "number": 12, "commit": "6f5e63f", "note": "verified: identity-checked seller kill" },
+      { "number": 13, "commit": "dff7d9e" },
+      { "number": 14, "commit": "02c4648", "note": "d554621 covered Railgun only; the live seller and deploy now ask eth_chainId" },
+      { "number": 15, "commit": "16eec73" },
+      { "number": 16, "commit": "16eec73" },
+      { "number": 17, "commit": "d554621", "note": "verified: malformed records preserved" },
+      { "number": 18, "commit": "de7ce3e" },
+      { "number": 20, "commit": "c2dd645", "note": "stop() releases SDK providers and snarkjs worker threads" },
+      { "number": 22, "commit": "d554621", "note": "verified: concurrent writers keep every entry" },
+      { "number": 23, "commit": "c36c12e" },
+      { "number": 26, "commit": "a48c2c1" },
+      { "number": 28, "commit": "02c4648" },
+      { "number": 29, "commit": "9b1b18c" },
+      { "number": 30, "commit": "9b1b18c" }
     ],
-    "dropped": [
-      { "number": 19, "reason": "burner-payee gas snapshot: no such contract or snapshot in wallet/contracts" },
-      { "number": 21, "reason": "Rust hanging-indexer test: no such component in this repo" },
-      { "number": 27, "reason": "pinned Clippy gate: no Rust code in this repo (same 'Companion' family as #19/#21)" }
-    ]
+    "deferred_reason": "bumblebee/ (vendored zkAPI) is reference-only until the zkAPI integration starts; these stay open on GitHub"
   },
   "issues": [
-    { "number": 29, "priority": "P0", "area": "wallet/shielded", "title": "Railgun chain-mismatch errors disclose RPC URL path and query credentials", "url": "https://github.com/jayeshpuri/re0/issues/29", "note": "Regression of the #14 fix (d554621): assertRpcChainMatchesConfig prints the RPC URL redacting only user:pass@, but Alchemy/Infura keys live in the PATH segment and query. Fix the redaction to show scheme+host only." },
-    { "number": 28, "priority": "P1", "area": "apis/live", "title": "Live x402 start reports success for a different endpoint than the caller requested", "url": "https://github.com/jayeshpuri/re0/issues/28", "note": "Regression of the #2 fix (6f5e63f): startSeller returns an existing running seller without comparing state.endpoint to the requested one, so 'start blogs' happily reports the weather seller. Compare endpoints; refuse or replace." },
-    { "number": 30, "priority": "P1", "area": "wallet/shielded", "title": "Railgun accepts a successful simulation result from an RPC on the wrong chain", "url": "https://github.com/jayeshpuri/re0/issues/30", "note": "Follow-up to #14: the start() check covers opts.rpcUrls[0]; opts.simRpc (separate simulation endpoint) is pinned with staticNetwork and never verified against the configured chain." },
-    { "number": 26, "priority": "P1", "area": "root", "title": "Declared Node 22.13 minimum cannot start the wallet MCP server or run TypeScript tests", "url": "https://github.com/jayeshpuri/re0/issues/26", "note": "engines and AGENTS.md claim >=22.13; the code and test paths need newer. Verify the real floor on 22.13, then either fix usage or raise the declared minimum (engines, .nvmrc, AGENTS.md, with-node22.sh)." },
-    { "number": 20, "priority": "P1", "area": "wallet/shielded", "title": "Real Railgun fork test stays alive after its end-to-end assertions pass", "url": "https://github.com/jayeshpuri/re0/issues/20", "note": "Opt-in RAILGUN_FORK_TEST hang: engine/POI timers keep the process alive after the last assertion." },
-    { "number": 15, "priority": "P2", "area": "devnet", "title": "Demo setup and reset discard unrelated top-level project MCP settings", "url": "https://github.com/jayeshpuri/re0/issues/15" },
-    { "number": 16, "priority": "P2", "area": "devnet", "title": "A failed delegation setup leaves demo sellers running without recorded PIDs", "url": "https://github.com/jayeshpuri/re0/issues/16", "note": "Killing leaked sellers is now identity-safe (#12), but the leak remains: state is written too late." },
-    { "number": 11, "priority": "P2", "area": "devnet", "title": "Restarting the demo silently reuses sellers with obsolete prices or ports", "url": "https://github.com/jayeshpuri/re0/issues/11", "note": "Reuse check compares usdc/rpc and now verifies identity (#12), but not the price env or requested port." },
-    { "number": 13, "priority": "P2", "area": "devnet", "title": "Wallet devnet integration setup intermittently reuses a spent Anvil nonce", "url": "https://github.com/jayeshpuri/re0/issues/13" },
-    { "number": 8, "priority": "P2", "area": "cybertron", "title": "Cybertron's default-policy test depends on where the checkout lives", "url": "https://github.com/jayeshpuri/re0/issues/8" },
-    { "number": 18, "priority": "P2", "area": "wallet docs", "title": "Wallet MCP guide links to missing setup and residual-risk documents", "url": "https://github.com/jayeshpuri/re0/issues/18" },
-    { "number": 23, "priority": "P3", "area": "devnet", "title": "Demo launcher ignores DEMO_DIR when sourcing the generated wallet environment", "url": "https://github.com/jayeshpuri/re0/issues/23" },
-    { "number": 6, "priority": "P3", "area": "devnet", "title": "Devnet seller port fallback can report exhaustion while a documented port is free", "url": "https://github.com/jayeshpuri/re0/issues/6" },
-    { "number": 3, "priority": "P3", "area": "bumblebee", "title": "Bumblebee is missing the npm lockfiles required for clean installation and version checks", "url": "https://github.com/jayeshpuri/re0/issues/3" },
-    { "number": 4, "priority": "P3", "area": "bumblebee", "title": "Bumblebee's GitHub Actions workflows are outside the repository workflow directory", "url": "https://github.com/jayeshpuri/re0/issues/4" },
-    { "number": 24, "priority": "P4", "area": "bumblebee/sdk", "title": "Sample host cannot install either SDK dependency from its published git references", "url": "https://github.com/jayeshpuri/re0/issues/24" },
-    { "number": 25, "priority": "P4", "area": "dependency", "title": "Pinned browser WASM rebuild produces a different binary from the shipped SDK", "url": "https://github.com/jayeshpuri/re0/issues/25" }
+    { "number": 3, "area": "bumblebee", "title": "Bumblebee is missing the npm lockfiles required for clean installation and version checks", "url": "https://github.com/jayeshpuri/re0/issues/3", "status": "deferred" },
+    { "number": 4, "area": "bumblebee", "title": "Bumblebee's GitHub Actions workflows are outside the repository workflow directory", "url": "https://github.com/jayeshpuri/re0/issues/4", "status": "deferred" },
+    { "number": 19, "area": "bumblebee/protocol", "title": "Pinned Foundry CI gas snapshot fails for the burner-payee close", "url": "https://github.com/jayeshpuri/re0/issues/19", "status": "deferred" },
+    { "number": 21, "area": "bumblebee/crates", "title": "Companion hanging-indexer regression test times out in the default parallel Rust suite", "url": "https://github.com/jayeshpuri/re0/issues/21", "status": "deferred" },
+    { "number": 24, "area": "bumblebee/sdk", "title": "Sample host cannot install either SDK dependency from its published git references", "url": "https://github.com/jayeshpuri/re0/issues/24", "status": "deferred" },
+    { "number": 25, "area": "bumblebee/sdk", "title": "Pinned browser WASM rebuild produces a different binary from the shipped SDK", "url": "https://github.com/jayeshpuri/re0/issues/25", "status": "deferred" },
+    { "number": 27, "area": "bumblebee/crates", "title": "Companion fails the pinned Clippy warnings-as-errors gate", "url": "https://github.com/jayeshpuri/re0/issues/27", "status": "deferred" }
   ]
 }

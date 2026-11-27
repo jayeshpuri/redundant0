@@ -132,13 +132,15 @@ The demo deploys Uniswap V3 with `MEME` (listed via the pinned token list),
 
 ## 5. x402 — `agent/x402.ts`
 
-The demo starts a local seller at the URL in `.demo/env.sh`
-(`WALLET_X402_DEMO_URL`), charging 0.01 USDC.
+The demo starts the local paid-APIs seller (`apis/src/server.mjs`) at the URL
+in `.demo/env.sh` (`WALLET_X402_DEMO_URL`), charging 0.01 USDC per request.
 
 | Tool | Manual check | Expected |
 |---|---|---|
 | `wallet_x402_inspect` | `{ url: "<demo seller URL>/weather", method: "GET" }`. | Price, payee, network, and exactly what would be signed — no payment. |
 | `wallet_x402_pay` | `{ url: "<same URL>" }`, approve. | 0.01 USDC draft, one approval window, seller returns the paid content, request reaches terminal state. Never repeat for the same purchase. |
+| `wallet_x402_inspect` | `{ url: "<demo seller origin>/blogs" }`. | Same price and payee for the Hacker News digest. |
+| `wallet_x402_pay` | `{ url: "<same /blogs URL>", intent: "read the Hacker News digest" }`, approve. | Paid digest with `stories`; if HN is unreachable the seller serves the cached copy (`"stale": true`) or refuses with 503 before settlement. |
 
 ## 6. Smart account / delegation — `agent/smart-account.ts`
 

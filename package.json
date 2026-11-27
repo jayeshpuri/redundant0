@@ -16,12 +16,13 @@
     ]
   },
   "scripts": {
-    "test": "npm run test:pii && npm run test:audit && npm run test:contactbook && npm run test:notifications && npm run check:legacy-prefix && npm run test:wallet && npm run test:cybertron && npm run test:optimus && npm run test:contracts",
+    "test": "npm run test:pii && npm run test:audit && npm run test:contactbook && npm run test:notifications && npm run test:apis && npm run check:legacy-prefix && npm run test:wallet && npm run test:cybertron && npm run test:optimus && npm run test:contracts",
     "test:pii": "node pii/test/pii-guard-check.ts",
     "test:audit": "node --test audit/test/*.test.ts",
     "check:legacy-prefix": "node wallet/scripts/check-legacy-prefix.mjs",
     "test:contactbook": "node --test contactbook/test/*.test.ts",
     "test:notifications": "node --test notifications/test/*.test.ts",
+    "test:apis": "node --test apis/test/*.test.mjs",
     "test:cybertron": "node --test cybertron/test/*.test.ts",
     "test:optimus": "node --test optimus/test/*.test.ts",
     "typecheck:cybertron": "tsc --noEmit -p cybertron/tsconfig.json",
@@ -33,7 +34,7 @@
     "wallet:mcp": "node wallet/src/mcp/server.ts",
     "wallet:mcp:init": "node wallet/scripts/mcp/init-policy.ts",
     "wallet:setup": "tsx wallet/scripts/setup.ts",
-    "test:wallet": "node --test wallet/test/mcp/*.test.ts && tsx --test wallet/test/shielded/*.test.ts wallet/test/cli/*.test.ts wallet/test/live/*.test.ts",
+    "test:wallet": "node --test --test-concurrency=1 wallet/test/mcp/*.test.ts && tsx --test --test-concurrency=1 wallet/test/shielded/*.test.ts wallet/test/cli/*.test.ts wallet/test/live/*.test.ts",
     "typecheck:wallet": "tsc --noEmit -p wallet/tsconfig.json",
     "preview:approval": "tsx contactbook/scripts/preview.ts",
     "test:contracts": "forge test --root wallet/contracts"

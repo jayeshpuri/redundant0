@@ -14,7 +14,7 @@ const temp = mkdtempSync(join(tmpdir(), "contactbook-"));
 const dbPath = join(temp, "contacts.json");
 process.env.CONTACTBOOK_FILE = dbPath;
 
-const { default: contactbook, requestPermission } = await import("../src/index.ts");
+const { default: contactbook, addContactFlow, editContactFlow, requestPermission } = await import("../src/index.ts");
 
 after(() => {
   delete process.env.CONTACTBOOK_FILE;
@@ -111,11 +111,11 @@ test("contact book registers its commands", () => {
   for (const name of [
     "permission-test",
     "contactbook",
-    "contact-add",
-    "contact-edit",
   ]) {
     assert.ok(commands.has(name), `missing command: ${name}`);
   }
+  assert.equal(commands.has("contact-add"), false);
+  assert.equal(commands.has("contact-edit"), false);
 });
 
 test("add defaults to eip155:* and persists with 0600", async () => {
@@ -126,7 +126,7 @@ test("add defaults to eip155:* and persists with 0600", async () => {
     confirms: [true],
   });
 
-  await commands.get("contact-add")!.handler("", ctx);
+  await addContactFlow(ctx);
 
   const rows = readDb();
   assert.equal(rows.length, 1);
@@ -142,14 +142,14 @@ test("duplicate address on the same chain is rejected", async () => {
     inputs: ["Alice", ALICE, "eip155:*", "", ""],
     confirms: [true],
   });
-  await commands.get("contact-add")!.handler("", first.ctx);
+  await addContactFlow(first.ctx);
   assert.equal(readDb().length, 1);
 
   const second = makeCtx({
     inputs: ["Other Alice", ALICE, "eip155:*", "", ""],
     confirms: [true],
   });
-  await commands.get("contact-add")!.handler("", second.ctx);
+  await addContactFlow(second.ctx);
   assert.equal(readDb().length, 1);
   assert.ok(second.notes.some((note) => note.message.includes("Already saved")));
 });
@@ -173,11 +173,64 @@ test("editing an address updates the saved contact", async () => {
     return undefined;
   };
 
-  await commands.get("contact-edit")!.handler("", ctx);
+  await editContactFlow(ctx);
 
   const rows = readDb();
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.address, CAROL);
+});
+
+test("contactbook manage adds a contact and reopens the picker", async () => {
+  writeDb([]);
+  const commands = createHarness();
+  let pickerCalls = 0;
+  const { ctx, getEditor } = makeCtx({
+    inputs: ["Zed", ALICE, "", "", ""],
+    confirms: [true],
+    select: (title, items) => {
+      if (title.includes("Choose a recipient")) {
+        pickerCalls += 1;
+        return pickerCalls === 1
+          ? "⚙ Manage contacts…"
+          : items.find((item) => item.includes("Zed"));
+      }
+      if (title === "Manage contacts") return "＋ Add new contact";
+      return undefined;
+    },
+  });
+
+  await commands.get("contactbook")!.handler("", ctx);
+
+  const rows = readDb();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.name, "Zed");
+  assert.match(getEditor(), /^contact:/, "the new contact is selected after adding");
+});
+
+test("contactbook manage edits a contact and reopens the picker", async () => {
+  writeDb([contact()]);
+  const commands = createHarness();
+  let pickerCalls = 0;
+  const { ctx } = makeCtx({
+    inputs: ["Alicia"],
+    confirms: [true],
+    select: (title, items) => {
+      if (title.includes("Choose a recipient")) {
+        pickerCalls += 1;
+        return pickerCalls === 1
+          ? "⚙ Manage contacts…"
+          : items.find((item) => item.includes("Alicia"));
+      }
+      if (title === "Manage contacts") return "✎ Edit a contact";
+      if (title.includes("Edit which contact")) return items[0];
+      if (title.includes("Choose field")) return "Name";
+      return undefined;
+    },
+  });
+
+  await commands.get("contactbook")!.handler("", ctx);
+
+  assert.equal(readDb()[0]!.name, "Alicia");
 });
 
 test("malformed records are ignored with a warning", async () => {
@@ -197,7 +250,7 @@ test("notes are sanitized before persistence", async () => {
     inputs: ["Alice", ALICE, "eip155:*", "", "hello\u001b[31mred"],
     confirms: [true],
   });
-  await commands.get("contact-add")!.handler("", ctx);
+  await addContactFlow(ctx);
   const rows = readDb();
   assert.equal(rows[0]!.notes, "hello [31mred");
 });

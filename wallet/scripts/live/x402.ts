@@ -5,8 +5,8 @@
  *   npx tsx wallet/scripts/live/x402.ts start | stop | status
  *   (with the live env sourced: ~/.pi/wallet-sepolia/env.sh)
  *
- * The seller (wallet/scripts/devnet/x402-server.mjs, unchanged) listens on
- * 127.0.0.1 only. Its payee and facilitator is the wallet's "x402 merchant"
+ * The seller (apis/src/server.mjs, the same paid APIs as `make demo`) listens
+ * on 127.0.0.1 only. Its payee and facilitator is the wallet's "x402 merchant"
  * account: the next HD account of the same recovery phrase, created on first
  * start and never selected, so payer (your main account) and payee differ.
  * The facilitator key is decrypted here and handed only to the child process
@@ -29,7 +29,7 @@ import { assertTestnetChain } from "../../src/testnet.ts";
 
 export const MERCHANT_LABEL = "x402 merchant";
 const SEPOLIA_USDC = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
-const SERVER = fileURLToPath(new URL("../devnet/x402-server.mjs", import.meta.url));
+const SERVER = fileURLToPath(new URL("../../../apis/src/server.mjs", import.meta.url));
 const MIN_GAS_ETH = parseEther("0.002");
 const PRICE = "10000"; // 0.01 USDC
 
@@ -82,7 +82,7 @@ function pidAlive(pid: number): boolean {
 /** Only signal a pid that is still our seller (pids get reused). */
 function isOurSeller(pid: number): boolean {
   try {
-    return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("x402-server.mjs");
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(SERVER);
   } catch {
     // No /proc (macOS): fall back to the liveness check alone.
     return process.platform !== "linux" && pidAlive(pid);

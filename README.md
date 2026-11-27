@@ -205,9 +205,9 @@ first run and reused afterwards:
 
 Try, in Pi: "send 20 USDC to Alice", "shield 100 USDC", "privately send 10 USDC
 to Alice Private", "unshield 5 USDC to Bob", "privately swap 20 USDC to WETH",
-"swap 50 USDC to ETH", "deposit 100 USDC into the vault", "buy the weather from
-the x402 demo", "what is MEME worth?", "buy 0.01 ETH of MEME", "buy 0.01 ETH of
-$WALLET_DEMO_TRAP" (refused: honeypot).
+"swap 50 USDC to ETH", "deposit 100 USDC into the vault", "buy the weather or
+the Hacker News digest from the x402 demo", "what is MEME worth?", "buy 0.01 ETH
+of MEME", "buy 0.01 ETH of $WALLET_DEMO_TRAP" (refused: honeypot).
 
 You never need to run `npm install` by hand: `make demo` (and
 `devnet.py start` on its own) runs `npm ci` whenever `node_modules` is missing
@@ -215,11 +215,12 @@ or older than `package.json`/`package-lock.json`.
 
 Besides Sepolia's USDC and WETH, the demo deploys a Uniswap-V2-style pool
 (USDC/WETH, also used for private swaps), an ERC-4626 vault, MetaMask's
-Delegation Framework (EIP-7702), a local x402 seller and a Uniswap V3 market
-(canonical bytecode; MEME, a TRAP honeypot and a 10%-tax TAX token, plus a mock
-Chainlink ETH/USD feed) onto the fork, all signed into the demo policy. Buying
-any token is checked on-chain only (pool quote, TWAP, buy-then-sell-back
-simulation as you), with no price or token API. Try "swap 50 USDC to ETH", "deposit
+Delegation Framework (EIP-7702), the local x402 paid APIs (`apis/`, currently
+a weather report and a Hacker News digest) and a Uniswap V3 market (canonical
+bytecode; MEME, a TRAP honeypot and a 10%-tax TAX token, plus a mock Chainlink
+ETH/USD feed) onto the fork, all signed into the demo policy. Buying any token
+is checked on-chain only (pool quote, TWAP, buy-then-sell-back simulation as
+you), with no price or token API. Try "swap 50 USDC to ETH", "deposit
 100 USDC into the vault" or "buy the weather from the x402 demo"; see
 [`wallet/docs/agent-wallet.md`](./wallet/docs/agent-wallet.md).
 
@@ -311,7 +312,7 @@ is a project skill that documents the harness inventory: built-in Pi tools,
 sandbox tools, wallet MCP tools, user-only slash commands, and the PII/payment guardrails
 that constrain them. It provides an explicit guide for the agent to distinguish
 model-executable tools from human-only slash commands (such as `/policy sign`, `/contactbook`,
-`/contact-add`, `/contact-verify`, `/sandbox-allow`, and `/pii-clear`). Load it with
+`/sandbox-allow`, and `/pii-clear`). Load it with
 `/skill:ethereum-access-layer` or let Pi pick it when a task asks what the harness can do.
 Update it when tools or commands change; [`references/source-map.md`](./.pi/skills/ethereum-access-layer/references/source-map.md)
 maps each surface to its implementation.

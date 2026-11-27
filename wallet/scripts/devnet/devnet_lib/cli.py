@@ -150,7 +150,9 @@ def cmd_start(_args: argparse.Namespace) -> None:
     log(f"Swap:    LocalSwap router {contracts['router']} (USDC/WETH pool, ~$2,000/ETH)")
     log(f"Earn:    MockVault {contracts['vault']}")
     log(f"V3:      Uniswap V3 router {state['v3']['router']} (MEME listed; TRAP honeypot {state['v3']['tokens']['TRAP']['address']}, TAX 10% buy tax {state['v3']['tokens']['TAX']['address']})")
-    log(f"x402:    {state['x402']['url']} (0.01 USDC per request)")
+    x402 = state["x402"]
+    blogs_url = x402.get("blogs_url") or x402["url"].replace("/weather", "/blogs")
+    log(f"x402:    {x402['url']} + {blogs_url} (0.01 USDC per request)")
     log(f"7702:    EIP7702StatelessDeleGator {state['delegation']['statelessDeleGator']} (DelegationManager {state['delegation']['delegationManager']})")
     log(f"Policy:  {p['policy']} ({hash_value[:16]}...)")
     log(
@@ -168,7 +170,7 @@ def cmd_start(_args: argparse.Namespace) -> None:
     log("  make demo-stop   # stop the fork, POI node, x402 seller and Tor")
     log(f"  source {p['env']} && pi -e {ROOT / 'index.ts'}")
     log("  send 20 USDC to Alice | shield 100 USDC | privately send 10 USDC to Alice Private")
-    log("  swap 50 USDC to ETH | deposit 100 USDC into the vault | buy the weather from the x402 demo")
+    log("  swap 50 USDC to ETH | deposit 100 USDC into the vault | buy the weather or the Hacker News digest from the x402 demo")
     log("  what is MEME worth | buy 0.01 ETH of MEME | buy 0.01 ETH of $WALLET_DEMO_TRAP (refused: honeypot)")
     log("  advanced: python3 wallet/scripts/devnet/devnet.py {status|reset|logs|token|accounts}")
 

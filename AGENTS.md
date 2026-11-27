@@ -16,6 +16,10 @@ and fails closed until it has a key. `wallet/` contains the public EVM MCP
 server, human CLI, Railgun signer, deployment helpers, documentation, and
 wallet tests. `pii/` is the deterministic rules-based PII guard (placeholder
 restore policy). `notifications/` delivers native desktop notifications.
+`apis/` is the cumulative folder of local x402 paywalled HTTP APIs (weather,
+Hacker News blogs, future AI services) that `make demo` serves to exercise the
+wallet's approval and payment layer; a new paid API is one file in
+`apis/src/endpoints/` plus one line in `apis/src/registry.mjs`.
 `.pi/skills/` documents the tools exposed to Pi. Keep feature logic and
 regression tests together in the relevant directory.
 
@@ -37,6 +41,7 @@ npm run test:cybertron      # run Cybertron sandbox tests
 npm run test:optimus        # run Optimus guard tests (fetch mocked, no API key needed)
 npm run test:pii            # run PII guard tests (rules mode, no model needed)
 npm run test:notifications  # run notification tests
+npm run test:apis          # run the x402 paid-APIs tests (offline, no RPC needed)
 make demo                   # Sepolia fork + real Railgun ZK wallet demo and Pi (demo-private: + Tor)
 make demo-stop              # stop its Anvil process
 ```

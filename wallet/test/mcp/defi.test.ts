@@ -27,6 +27,7 @@ let client: Client;
 let provider: JsonRpcProvider;
 let seller: ChildProcess | undefined;
 let sellerUrl = "";
+let blogsUrl = "";
 const addr: Record<string, string> = {};
 const ERC20 = ["function balanceOf(address) view returns (uint256)", "function approve(address,uint256) returns (bool)", "function mint(address,uint256)", "function deposit() payable"];
 
@@ -61,13 +62,34 @@ before(async () => {
   const router = new Contract(addr.router, ["function addLiquidity(address,address,uint256,uint256,uint256,uint256,address,uint256)"], lp);
   await (await router.addLiquidity(addr.usdc, addr.weth, 200_000n * 10n ** 6n, parseEther("100"), 0, 0, lp.address, 99_999_999_999n)).wait();
 
-  // x402 seller/facilitator.
+  // x402 seller/facilitator (apis/: /weather + /blogs, HN served from a fixture).
   const port = await freePort();
-  seller = spawn(process.execPath, [new URL("../../scripts/devnet/x402-server.mjs", import.meta.url).pathname], {
-    env: { ...process.env, X402_RPC_URL: anvil.url, X402_USDC: addr.usdc, X402_PAY_TO: MERCHANT, X402_FACILITATOR_KEY: FACILITATOR_KEY, X402_PORT: String(port), X402_PRICE: "10000" },
+  const hnFixture = join(temp, "hn_front_page.json");
+  writeFileSync(
+    hnFixture,
+    JSON.stringify({
+      hits: [
+        { objectID: "101", title: "First story", url: "https://example.com/1", points: 42, num_comments: 7, author: "alice" },
+        { objectID: "102", title: "Ask HN: no url", url: null, points: 5, num_comments: 2, author: "bob" },
+      ],
+    }),
+  );
+  seller = spawn(process.execPath, [new URL("../../../apis/src/server.mjs", import.meta.url).pathname], {
+    env: {
+      ...process.env,
+      X402_RPC_URL: anvil.url,
+      X402_USDC: addr.usdc,
+      X402_PAY_TO: MERCHANT,
+      X402_FACILITATOR_KEY: FACILITATOR_KEY,
+      X402_PORT: String(port),
+      X402_PRICE: "10000",
+      X402_PRICE_BLOGS: "10000",
+      X402_HN_FIXTURE: hnFixture,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   sellerUrl = `http://127.0.0.1:${port}/weather`;
+  blogsUrl = `http://127.0.0.1:${port}/blogs`;
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("x402 seller did not start")), 15_000);
     seller!.stdout!.on("data", (chunk) => {
@@ -220,4 +242,32 @@ test("x402: inspect shows the price; pay settles on-chain once; declined pays no
   assert.ok((tooExpensive.reasons as string[]).some((r) => r.startsWith("price_above_max")));
   const remote = await call(client, "wallet_x402_inspect", { url: "http://example.com/paid" });
   assert.match(String(remote.error), /https/);
+});
+
+test("x402 blogs: same paywall on /blogs; malformed X-PAYMENT never settles; unknown paths 404", async () => {
+  const inspect = await call(client, "wallet_x402_inspect", { url: blogsUrl });
+  assert.equal(inspect.paymentRequired, true);
+  const accept = (inspect.accepts as Array<{ amount: string; supported: boolean }>)[0]!;
+  assert.deepEqual([accept.amount, accept.supported], ["0.01", true]);
+
+  const merchantBefore = await usdcOf(MERCHANT);
+  bridge.decisions.push(true);
+  const paid = await call(client, "wallet_x402_pay", { url: blogsUrl, maxAmount: "0.05", intent: "read the Hacker News digest" });
+  assert.equal(paid.state, "confirmed", JSON.stringify(paid));
+  const digest = JSON.parse(String(paid.body)) as { stories: Array<{ title: string; url: string }>; stale: boolean };
+  assert.equal(digest.stories.length, 2);
+  assert.equal(digest.stories[0]!.title, "First story");
+  assert.equal(digest.stories[1]!.url, "https://news.ycombinator.com/item?id=102");
+  assert.equal((paid.settlement as { success: boolean }).success, true);
+  assert.equal((await usdcOf(MERCHANT)) - merchantBefore, 10_000n);
+
+  // Malformed X-PAYMENT: the seller refuses with 402 and nothing settles.
+  const malformed = await fetch(blogsUrl, { headers: { "X-PAYMENT": Buffer.from("not json").toString("base64") } });
+  assert.equal(malformed.status, 402);
+  assert.match(String((await malformed.json() as { error?: string }).error), /not base64 JSON/);
+  assert.equal(await usdcOf(MERCHANT), merchantBefore + 10_000n);
+
+  // Unknown path stays a plain 404, no payment requirement advertised.
+  const missing = await fetch(`${new URL(blogsUrl).origin}/nope`);
+  assert.equal(missing.status, 404);
 });

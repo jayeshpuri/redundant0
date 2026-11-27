@@ -286,7 +286,7 @@ and approval on every payment. A policy you edit and re-sign yourself is kept;
 `make live-setup REFRESH_POLICY=1` replaces it (a backup is kept).
 
 **Later: x402 in the cloud.** The seller binds to 127.0.0.1. Hosting it for
-other people's agents needs a host setting in `scripts/devnet/x402-server.mjs`,
+other people's agents needs a host setting in `apis/src/server.mjs`,
 a container, the facilitator key as a deployment secret, and
 `WALLET_X402_DEMO_URL` pointing at the public URL.
 

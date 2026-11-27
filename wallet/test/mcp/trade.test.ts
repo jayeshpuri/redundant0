@@ -2,119 +2,33 @@
  * Buy-any-token end to end on a fresh Anvil with the canonical Uniswap V3
  * bytecode (factory, SwapRouter, QuoterV2), devnet tokens (normal, honeypot,
  * 10% buy tax), a USDC/WETH pool and a mock Chainlink ETH/USD feed.
+ * SwapRouter02 (the router live Sepolia uses) runs in trade-router02.test.ts.
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { Contract, JsonRpcProvider, Wallet, formatUnits, parseEther } from "ethers";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
-import { loadConfig } from "../../src/mcp/config.ts";
-import { initPolicy, savePolicy } from "../../src/mcp/policy.ts";
-// @ts-expect-error -- plain .mjs devnet script without type declarations
-import { deployV3Market } from "../../scripts/devnet/deploy-v3-market.mjs";
-import { ANVIL_ADDR_0, ANVIL_KEY_0, call, connect, startAnvil, startFakeBridge, stopAnvil, type FakeBridge } from "./helpers/devchain.ts";
+import { ANVIL_ADDR_0, call, type FakeBridge } from "./helpers/devchain.ts";
+import { MARKET_KEY, WHALE_KEY, startTradeEnv, type Market, type TradeEnv } from "./helpers/v3-trade-env.ts";
 
-const CONTRACTS = new URL("../../contracts", import.meta.url).pathname;
-const MARKET_KEY = "0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba"; // anvil #5
-const WHALE_KEY = "0x92db14e403b83dfe3df233f83dfa3a0d7096f21ca9b0d6d6b8d88b2b4ec1564e"; // anvil #6
-
-interface Market {
-  weth: string;
-  factory: string;
-  router: string;
-  quoter: string;
-  feed: string;
-  usdcPool: string;
-  tokens: Record<"MEME" | "TRAP" | "TAX", { address: string; pool: string }>;
-}
-
-const temp = mkdtempSync(join(tmpdir(), "agent-trade-"));
-let anvil: Awaited<ReturnType<typeof startAnvil>>;
+let env: TradeEnv;
 let bridge: FakeBridge;
 let client: Client;
 let provider: JsonRpcProvider;
 let market: Market;
 let usdc = "";
-const ERC20 = ["function balanceOf(address) view returns (uint256)", "function mint(address,uint256)", "function approve(address,uint256) returns (bool)"];
-
-function forgeCreate(contract: string, ...args: string[]): string {
-  const output = execFileSync(
-    "forge",
-    ["create", contract, "--root", CONTRACTS, "--broadcast", "--rpc-url", anvil.url, "--private-key", ANVIL_KEY_0, ...(args.length ? ["--constructor-args", ...args] : [])],
-    { cwd: CONTRACTS, encoding: "utf8", timeout: 300_000 },
-  );
-  const match = /Deployed to:\s*(0x[0-9a-fA-F]{40})/.exec(output.replace(/\x1b\[[0-9;]*m/g, ""));
-  if (!match) throw new Error(`forge create ${contract} failed:\n${output}`);
-  return match[1]!;
-}
-
-const balanceOf = async (token: string, who = ANVIL_ADDR_0) => (await new Contract(token, ERC20, provider).balanceOf(who)) as bigint;
+const balanceOf = (token: string, who = ANVIL_ADDR_0) => env.balanceOf(token, who);
 
 before(async () => {
-  anvil = await startAnvil(31337, ["--hardfork", "prague"]);
-  provider = new JsonRpcProvider(anvil.url, 31337);
-  const weth = forgeCreate("src/WETH9.sol:WETH9");
-  usdc = forgeCreate("src/MockUSDC.sol:MockUSDC", "1000000");
-  const maker = new Wallet(MARKET_KEY, provider);
-  const usdcAsDeployer = new Contract(usdc, ERC20, new Wallet(ANVIL_KEY_0, provider));
-  await (await usdcAsDeployer.mint(maker.address, 250_000n * 10n ** 6n)).wait();
-  await (await usdcAsDeployer.mint(ANVIL_ADDR_0, 1_000n * 10n ** 6n)).wait();
-  market = (await deployV3Market({ rpcUrl: anvil.url, deployerKey: MARKET_KEY, weth, usdc, feed: true, warpSeconds: 1900 })) as Market;
-
-  bridge = await startFakeBridge(temp);
-  const walletDir = join(temp, "wallet");
-  mkdirSync(walletDir, { recursive: true, mode: 0o700 });
-  const env = {
-    ...process.env,
-    WALLET_DIR: walletDir,
-    WALLET_KEY_FILE: join(walletDir, "key"),
-    WALLET_NETWORKS_FILE: join(walletDir, "networks.json"),
-    WALLET_POLICY_FILE: join(walletDir, "policy.json"),
-    WALLET_POLICY_KEY_FILE: join(walletDir, "policy.key"),
-    WALLET_LEDGER_FILE: join(walletDir, "ledger.jsonl"),
-    WALLET_AUDIT_FILE: join(walletDir, "audit.jsonl"),
-    CONTACTBOOK_FILE: join(temp, "contacts.json"),
-    WALLET_APPROVAL_BRIDGE: bridge.file,
-    WALLET_APPROVAL_TIMEOUT_MS: "20000",
-    WALLET_SIGNER_ENABLED: "0",
-    EVM_RPC_URL: anvil.url,
-    EVM_CHAIN_ID: "31337",
-  };
-  const config = loadConfig(env as NodeJS.ProcessEnv);
-  writeFileSync(config.keyFile, `${ANVIL_KEY_0}\n`, { mode: 0o600 });
-  writeFileSync(config.networksFile, JSON.stringify({ networks: [{ name: "Local Anvil", chainId: 31337, rpcUrl: anvil.url, nativeSymbol: "ETH" }] }));
-  writeFileSync(env.CONTACTBOOK_FILE, "[]");
-  const base = initPolicy(config, { force: true }).policy;
-  savePolicy(config, {
-    ...base,
-    perTxCapWei: parseEther("1").toString(),
-    tokens: [
-      { chainId: 31337, address: usdc, symbol: "USDC", decimals: 6, maxPerTx: "1000000000", maxDaily: "10000000000" },
-      { chainId: 31337, address: weth, symbol: "WETH", decimals: 18, maxPerTx: parseEther("1").toString(), maxDaily: parseEther("5").toString() },
-    ],
-    agent: {
-      mode: "guard",
-      allowlists: { addresses: [], tokenRecipients: [] },
-      outflow: { windowHours: 24, limitUsd: "1000" },
-      // Signed fallback prices deliberately differ from the feed ($2,000) so the source is visible.
-      prices: { ETH: "1500", WETH: "1500", USDC: "1" },
-      venues: [{ chainId: 31337, kind: "uniswap_v3", name: "Uniswap V3 (local)", address: market.router, quoter: market.quoter, routerVersion: "v1" }],
-      priceFeeds: [{ chainId: 31337, symbol: "ETH", address: market.feed, maxAgeSeconds: 3600 }],
-      tokenBuy: { unlistedMaxUsd: "50", maxTaxPct: 5, maxPriceImpactPct: 10, twapSeconds: 1800, maxTwapDeviationPct: 5 },
-    },
-  });
-  client = await connect(env);
+  env = await startTradeEnv({ routerVersion: "v1" });
+  ({ bridge, client, provider, market, usdc } = env);
 });
 
 after(async () => {
-  await client?.close().catch(() => undefined);
-  await bridge?.close();
-  if (anvil) await stopAnvil(anvil.child);
-  rmSync(temp, { recursive: true, force: true });
+  await env?.close();
 });
 
 test("token price: any token by address, from the pool and the Chainlink feed; unknown symbols need an address", async () => {
@@ -228,6 +142,62 @@ test("sell an unlisted token for native ETH: valued by what is received, router 
   const lines = bridge.seen.at(-1)!.actionLines as string[];
   assert.ok(lines.some((line) => line.includes("Router multicall") && line.includes("Unwrap")), lines.join("\n"));
   assert.ok((await provider.getBalance(ANVIL_ADDR_0)) > ethBefore, "received native ETH net of gas");
+});
+
+test("a feed move between quote and execute is re-priced: the unlisted cap is checked at the new price", async () => {
+  const quote = await call(client, "wallet_buy_quote", { token: market.tokens.MEME.address, spend: "0.02" }); // $40 at $2,000
+  assert.match(String(quote.verdict), /passes the safety checks/, JSON.stringify(quote));
+  assert.ok(Math.abs((quote.spend as { usd: number }).usd - 40) < 0.01);
+  const windows = bridge.seen.length;
+  const before = await balanceOf(market.tokens.MEME.address);
+  await env.setEthUsd(3000n); // the same 0.02 ETH is now $60 > the $50 unlisted cap
+  try {
+    const denied = await call(client, "wallet_buy_execute", { quoteId: quote.quoteId });
+    assert.equal(denied.state, "denied", JSON.stringify(denied));
+    assert.ok((denied.reasons as string[]).some((r) => r.startsWith("unlisted_token_above_cap:60.00>50.00USD")), JSON.stringify(denied));
+    assert.equal(bridge.seen.length, windows, "refused before any approval window");
+    assert.equal(await balanceOf(market.tokens.MEME.address), before);
+  } finally {
+    await env.setEthUsd(2000n);
+  }
+});
+
+test("a feed move while the approval window is open is caught by the send-time re-check", async () => {
+  const quote = await call(client, "wallet_buy_quote", { token: market.tokens.MEME.address, spend: "0.02" }); // $40
+  assert.match(String(quote.verdict), /passes the safety checks/, JSON.stringify(quote));
+  const before = await balanceOf(market.tokens.MEME.address);
+  bridge.decisions.push(true);
+  bridge.beforeDecision = () => env.setEthUsd(3000n); // moves while the human is looking at $40
+  try {
+    const done = await call(client, "wallet_buy_execute", { quoteId: quote.quoteId });
+    assert.ok((bridge.seen.at(-1)!.actionLines as string[]).some((line) => line.includes("Outflow: $40.00")), "the window showed the price at approval");
+    assert.equal(done.state, "denied", JSON.stringify(done));
+    assert.match(String(done.error), /re-check at send time/);
+    assert.ok((done.reasons as string[]).some((r) => r.startsWith("unlisted_token_above_cap:60.00>50.00USD")), JSON.stringify(done));
+    assert.equal(await balanceOf(market.tokens.MEME.address), before, "nothing was sent");
+  } finally {
+    bridge.beforeDecision = undefined;
+    await env.setEthUsd(2000n);
+  }
+});
+
+test("the outflow ledger records the value at send time, not the approval-time value", async () => {
+  const quote = await call(client, "wallet_buy_quote", { token: market.tokens.MEME.address, spend: "0.01" }); // $20
+  assert.match(String(quote.verdict), /passes the safety checks/, JSON.stringify(quote));
+  bridge.decisions.push(true);
+  bridge.beforeDecision = () => env.setEthUsd(2200n); // within every cap: $22
+  try {
+    const done = await call(client, "wallet_buy_execute", { quoteId: quote.quoteId });
+    assert.equal(done.state, "confirmed", JSON.stringify(done));
+    assert.ok((bridge.seen.at(-1)!.actionLines as string[]).some((line) => line.includes("Outflow: $20.00")));
+    const entries = readFileSync(join(env.walletDir, "outflow.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { usd: number; id: string });
+    const recorded = entries.find((entry) => entry.id === done.pollingId);
+    assert.ok(recorded, `ledger entry for ${String(done.pollingId)}`);
+    assert.ok(Math.abs(recorded.usd - 22) < 0.01, `recorded $${recorded.usd}, expected the send-time $22`);
+  } finally {
+    bridge.beforeDecision = undefined;
+    await env.setEthUsd(2000n);
+  }
 });
 
 test("a stale feed falls back to the signed price with a warning", async () => {

@@ -15,6 +15,11 @@
  * With `usdc` (the deployer must already hold 200,000 USDC) it also adds a
  * USDC/WETH 0.3% pool at $2,000/ETH, so USDC -> WETH -> token routes exist.
  *
+ * With `router02` it also deploys SwapRouter02 (the router live Sepolia and
+ * mainnet use: no deadline in ExactInputParams, deadline via multicall) from
+ * the canonical bytecode vendored in ./artifacts/SwapRouter02.json (see its
+ * `_source`), over the same factory and WETH. Tests only; `make demo` uses v1.
+ *
  * Env (CLI): V3_RPC_URL, V3_DEPLOYER_KEY (devnet key only), V3_WETH, V3_USDC,
  *            V3_FEED=1 to deploy a MockAggregator ETH/USD at $2,000,
  *            V3_WARP_SECONDS to advance chain time afterwards (TWAP history).
@@ -23,7 +28,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { Contract, ContractFactory, JsonRpcProvider, NonceManager, Wallet, getAddress, parseEther } from "ethers";
+import { Contract, ContractFactory, JsonRpcProvider, NonceManager, Wallet, ZeroAddress, getAddress, parseEther } from "ethers";
 
 const require = createRequire(import.meta.url);
 const CONTRACTS = fileURLToPath(new URL("../../contracts/", import.meta.url));
@@ -32,6 +37,7 @@ const UNI = {
   router: require("@uniswap/v3-periphery/artifacts/contracts/SwapRouter.sol/SwapRouter.json"),
   quoter: require("@uniswap/v3-periphery/artifacts/contracts/lens/QuoterV2.sol/QuoterV2.json"),
 };
+const ROUTER_02_ARTIFACT = fileURLToPath(new URL("./artifacts/SwapRouter02.json", import.meta.url));
 const FEE = 3000;
 const TOKENS_PER_ETH = 1_000_000n;
 const POOL_ETH = parseEther("100");
@@ -65,7 +71,7 @@ export function sqrtPriceX96(amount0, amount1) {
 }
 
 /**
- * @param {{ rpcUrl: string, deployerKey: string, weth: string, usdc?: string, feed?: boolean, warpSeconds?: number, log?: (line: string) => void }} opts
+ * @param {{ rpcUrl: string, deployerKey: string, weth: string, usdc?: string, feed?: boolean, router02?: boolean, warpSeconds?: number, log?: (line: string) => void }} opts
  */
 export async function deployV3Market(opts) {
   const log = opts.log ?? (() => {});
@@ -86,6 +92,12 @@ export async function deployV3Market(opts) {
   const factory = await deploy("UniswapV3Factory", UNI.factory);
   const router = await deploy("SwapRouter", UNI.router, await factory.getAddress(), weth.target);
   const quoter = await deploy("QuoterV2", UNI.quoter, await factory.getAddress(), weth.target);
+  // SwapRouter02(factoryV2, factoryV3, positionManager, WETH9): the V2 factory
+  // and position manager are only used by V2 swaps and approveAndCall, which
+  // the wallet never calls, so they are left at zero.
+  const router02 = opts.router02
+    ? await deploy("SwapRouter02", JSON.parse(readFileSync(ROUTER_02_ARTIFACT, "utf8")), ZeroAddress, await factory.getAddress(), ZeroAddress, weth.target)
+    : undefined;
   const helper = await deploy("V3Liquidity", local("V3Liquidity"));
 
   await send(weth.deposit({ value: POOL_ETH * 5n }));
@@ -153,6 +165,7 @@ export async function deployV3Market(opts) {
     liquidity: getAddress(helper.target),
     fee: FEE,
     tokens,
+    ...(router02 ? { router02: getAddress(router02.target) } : {}),
     ...(usdcPool ? { usdcPool } : {}),
     ...(feed ? { feed } : {}),
   };

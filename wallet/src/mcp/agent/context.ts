@@ -177,6 +177,11 @@ export interface ExecuteOptions {
   result?: Record<string, unknown>;
   /** Tool-specific policy findings: refused in guard mode, warnings in beast mode. */
   policyFindings?: string[];
+  /**
+   * Price-dependent tool findings, re-computed at send time from the prices
+   * read then (e.g. the unlisted-token USD cap). Same guard/beast handling.
+   */
+  sendTimeFindings?: (prices: Record<string, string>) => string[];
   /** Refused in every mode (e.g. a token the simulation could buy but not sell). */
   alwaysDeny?: string[];
   /** Extra warnings shown in the approval window. */
@@ -432,7 +437,7 @@ async function approveAndSend(state: PipelineState): Promise<ExecuteResult> {
 async function sendApprovedCalls(
   state: PipelineState & { request: AgentRequest; prepared: PreparedPayment[]; sendCalls: CallSpec[]; batched: boolean; account: string; chainId: number },
 ): Promise<ExecuteResult> {
-  const { options, wallet, live, checkInput, check, request, prepared, sendCalls, batched, account, chainId, reservation } = state;
+  const { options, wallet, checkInput, request, prepared, sendCalls, batched, account, chainId, reservation } = state;
   const fail = (error: string) => ({ request: requests.update(request.pollingId, { state: "failed", error }), ok: false });
 
   const latest = refreshPolicy();
@@ -441,7 +446,19 @@ async function sendApprovedCalls(
   const moved = signerChanged(wallet, account);
   if (moved) return fail(moved);
   const latestAgent = agentPolicy(latest.policy);
-  const recheck = checkAgentPolicy({ ...latest.policy, agent: { ...latestAgent, prices: live.prices } }, checkInput, outflow, Date.now(), reservation);
+  // Read the feeds again: the approval window may have been open for minutes,
+  // and the outflow and USD caps must hold at the prices of the moment we send.
+  const fresh = await livePriceTable(wallet.readProvider(), latest.policy, chainId).catch(() => ({
+    prices: latestAgent.prices,
+    warnings: ["price_feeds_unavailable (using signed prices)"],
+  }));
+  const sendInput = {
+    ...checkInput,
+    extraFindings: [...new Set([...(checkInput.extraFindings ?? []), ...(options.sendTimeFindings?.(fresh.prices) ?? [])])],
+  };
+  // From here to the reservation update below there is no await, so a
+  // concurrent action sees this one's re-priced outflow.
+  const recheck = checkAgentPolicy({ ...latest.policy, agent: { ...latestAgent, prices: fresh.prices } }, sendInput, outflow, Date.now(), reservation);
   const sendDeny = [...recheck.deny];
   for (const call of options.calls) {
     if (call.value > BigInt(latest.policy.perTxCapWei)) sendDeny.push(`native_value_above_per_tx_cap:${formatEther(call.value)}`);
@@ -452,6 +469,7 @@ async function sendApprovedCalls(
     safeAudit({ ...auditBase(request.pollingId), event: "agent_denied", error: `send_time_recheck:${sendDeny.join(",")}` });
     return { request: requests.update(request.pollingId, { state: "denied", reasons: sendDeny, error: "refused by the policy re-check at send time" }), ok: false };
   }
+  outflow.reserve(reservation, recheck.outflowUsd ?? 0);
 
   const hashes: string[] = [];
   for (const [index, call] of sendCalls.entries()) {
@@ -483,7 +501,8 @@ async function sendApprovedCalls(
       return { request: requests.update(request.pollingId, { state: "failed", txHashes: hashes, error: errorText(error) }), ok: false };
     }
   }
-  if (check.outflowUsd) outflow.record(request.pollingId, check.outflowUsd);
+  // Record the value checked at send time, not the (possibly stale) approval-time one.
+  if (recheck.outflowUsd) outflow.record(request.pollingId, recheck.outflowUsd);
   outflow.release(reservation);
   return {
     request: requests.update(request.pollingId, { state: "confirmed", txHashes: hashes, ...(batched ? { result: { ...(options.result ?? {}), batched: true } } : {}) }),

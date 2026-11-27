@@ -7,7 +7,7 @@
  *
  *   wallet_token_price  live price of any token: Uniswap V3 quote + pool TWAP + Chainlink USD
  *   wallet_buy_quote    resolve -> best V3 route -> TWAP check -> buy/sell-back simulation -> findings
- *   wallet_buy_execute  re-quote + re-run every check, then exact approval + swap after ONE approval window
+ *   wallet_buy_execute  re-quote + re-price + re-run every check, then exact approval + swap after ONE approval window
  *
  * Decisions (see policy-agent.ts for guard/beast):
  *   always refused: the simulation cannot buy, receives nothing, or cannot sell back (honeypot)
@@ -42,7 +42,7 @@ import {
   type TwapReading,
   type V3Venue,
 } from "./market.ts";
-import { agentPolicy } from "./policy-agent.ts";
+import { agentPolicy, usdValue, type OutflowItem } from "./policy-agent.ts";
 import { priceInfo } from "./prices.ts";
 
 const QUOTE_TTL_MS = 60_000;
@@ -103,6 +103,42 @@ async function usdOf(provider: JsonRpcProvider, policy: Policy, chainId: number,
   return { usd: Number(formatUnits(amount, token.decimals)) * info.usd, source: `${info.source} ${token.symbol} price`, warning: info.warning };
 }
 
+/**
+ * USD value of a trade, read now: by what is spent, or (spent token unpriced,
+ * e.g. selling an unlisted token) by the listed token received.
+ */
+async function valueTrade(
+  provider: JsonRpcProvider,
+  policy: Policy,
+  chainId: number,
+  from: ResolvedToken,
+  amountIn: bigint,
+  to: ResolvedToken,
+  amountOut: bigint,
+): Promise<{ usd?: number; source: string; warning?: string; valuedByOutput: boolean }> {
+  const spent = await usdOf(provider, policy, chainId, from, amountIn);
+  if (spent.usd !== undefined) return { ...spent, valuedByOutput: false };
+  const received = await usdOf(provider, policy, chainId, to, amountOut);
+  if (received.usd !== undefined) return { ...received, source: `${received.source} (valued by the amount received)`, valuedByOutput: true };
+  return { ...spent, valuedByOutput: false };
+}
+
+/**
+ * The unlisted-token cap (agent.tokenBuy.unlistedMaxUsd): refused in guard,
+ * warnings in beast. Price-dependent, so it is re-run at execute and again at
+ * send time with fresh prices.
+ */
+export function unlistedFindings(from: ResolvedToken, to: ResolvedToken, usdIn: number | undefined, limits: ReturnType<typeof tokenBuyLimits>): string[] {
+  const unlisted = [from, to].filter((token) => !token.listed);
+  if (!unlisted.length) return [];
+  const cap = Number(limits.unlistedMaxUsd);
+  const where = unlisted.map((t) => t.address).join(",");
+  if (!(cap > 0)) return [`unlisted_token_not_allowed:${where} (agent.tokenBuy.unlistedMaxUsd is 0)`];
+  if (usdIn === undefined) return [`unlisted_token_unpriced:${where}`];
+  if (usdIn > cap) return [`unlisted_token_above_cap:${usdIn.toFixed(2)}>${cap.toFixed(2)}USD`];
+  return [];
+}
+
 /** Pure decision logic, exported for unit tests. */
 export function assessTrade(input: {
   from: ResolvedToken;
@@ -120,13 +156,7 @@ export function assessTrade(input: {
     out.warnings.push(`unverified_token:${token.symbol}@${token.address} (name and symbol come from the contract; owner powers such as minting, pausing or blacklisting cannot be ruled out by simulation)`);
     if (token.impersonates) out.policyFindings.push(`symbol_impersonates_listed_token:${token.symbol}@${token.address}`);
   }
-  if (unlisted.length) {
-    const cap = Number(limits.unlistedMaxUsd);
-    const where = unlisted.map((t) => t.address).join(",");
-    if (!(cap > 0)) out.policyFindings.push(`unlisted_token_not_allowed:${where} (agent.tokenBuy.unlistedMaxUsd is 0)`);
-    else if (input.usdIn === undefined) out.policyFindings.push(`unlisted_token_unpriced:${where}`);
-    else if (input.usdIn > cap) out.policyFindings.push(`unlisted_token_above_cap:${input.usdIn.toFixed(2)}>${cap.toFixed(2)}USD`);
-  }
+  out.policyFindings.push(...unlistedFindings(from, to, input.usdIn, limits));
 
   if (input.impactPct === undefined) out.warnings.push("price_impact_unknown");
   else if (input.impactPct > limits.maxPriceImpactPct) out.policyFindings.push(`price_impact_above_max:${input.impactPct.toFixed(2)}%>${limits.maxPriceImpactPct}%`);
@@ -198,23 +228,14 @@ async function buildTrade(wallet: NormalWallet, policy: Policy, venue: V3Venue, 
   const twap = await twapCheck(provider, route.pools, limits.twapSeconds);
   const probe = await runProbe(provider, wallet.address, venue, route, amountIn, from.native);
 
-  // Value the trade by what is spent; if that is unpriced (e.g. selling an unlisted token), by what is received.
-  let value = await usdOf(provider, policy, chainId, from, amountIn);
-  let valuedByOutput = false;
-  if (value.usd === undefined) {
-    const received = await usdOf(provider, policy, chainId, to, route.amountOut);
-    if (received.usd !== undefined) {
-      value = { ...received, source: `${received.source} (valued by the amount received)` };
-      valuedByOutput = true;
-    }
-  }
+  const value = await valueTrade(provider, policy, chainId, from, amountIn, to, route.amountOut);
   const assessment = assessTrade({ from, to, usdIn: value.usd, impactPct, twap, probe, limits });
   if (value.warning) assessment.warnings.push(value.warning);
   const list = pinnedTokenList(policy, chainId);
   if (list.warning) assessment.warnings.push(list.warning);
   return {
     chainId, account: wallet.address, venue, from, to, amountIn, route, minOut, slippagePct: args.slippagePct,
-    impactPct, twap, probe, usdIn: value.usd, usdSource: value.source, valuedByOutput, assessment,
+    impactPct, twap, probe, usdIn: value.usd, usdSource: value.source, valuedByOutput: value.valuedByOutput, assessment,
   };
 }
 
@@ -370,7 +391,7 @@ export function registerTradeTools(server: McpServer): void {
     "wallet_buy_execute",
     {
       description:
-        "Execute a wallet_buy_quote. Re-quotes and re-runs every safety check first (refuses if the output fell below the minimum or a check now fails), then sends an exact-amount approval (when needed) plus the swap after ONE approval window. Never re-execute a failed buy without asking the user.",
+        "Execute a wallet_buy_quote. Re-quotes, re-prices (live feed) and re-runs every safety check first (refuses if the output fell below the minimum or a check now fails), then sends an exact-amount approval (when needed) plus the swap after ONE approval window. Never re-execute a failed buy without asking the user.",
       inputSchema: {
         quoteId: z.string().regex(/^[0-9a-f]{16}$/),
         intent: z.string().max(200).optional(),
@@ -391,7 +412,8 @@ export function registerTradeTools(server: McpServer): void {
       quote.pollingId = "pending";
       try {
         const provider = wallet.readProvider();
-        // Fresh price on the quoted path, then every check again (a token owner can flip a switch within 60s).
+        // Fresh pool price on the quoted path and fresh USD value, then every check
+        // again (a token owner can flip a switch, or a feed can move, within 60s).
         const fresh = await quotePath(provider, quote.venue.quoter, quote.route.path, quote.amountIn);
         if (!fresh || fresh.amountOut < quote.minOut) {
           quote.pollingId = undefined;
@@ -402,8 +424,11 @@ export function registerTradeTools(server: McpServer): void {
         const impactPct = await priceImpactPct(provider, quote.venue.quoter, route.path, quote.amountIn, fresh.amountOut);
         const twap = await twapCheck(provider, route.pools, limits.twapSeconds);
         const probe = await runProbe(provider, wallet.address, quote.venue, route, quote.amountIn, quote.from.native);
-        const assessment = assessTrade({ from: quote.from, to: quote.to, usdIn: quote.usdIn, impactPct, twap, probe, limits });
-        assessment.warnings.push(...quote.assessment.warnings.filter((w) => !assessment.warnings.includes(w)));
+        const value = await valueTrade(provider, policy.policy, wallet.chainId, quote.from, quote.amountIn, quote.to, fresh.amountOut);
+        const assessment = assessTrade({ from: quote.from, to: quote.to, usdIn: value.usd, impactPct, twap, probe, limits });
+        if (value.warning && !assessment.warnings.includes(value.warning)) assessment.warnings.push(value.warning);
+        // Quote-time warnings still apply, except price-feed ones: the fresh read above supersedes them.
+        assessment.warnings.push(...quote.assessment.warnings.filter((w) => !w.startsWith("price_feed_unusable:") && !assessment.warnings.includes(w)));
 
         const me = wallet.address;
         const router = quote.venue.router;
@@ -411,12 +436,19 @@ export function registerTradeTools(server: McpServer): void {
         const chainNow = (await provider.getBlock("latest"))?.timestamp ?? Math.floor(Date.now() / 1000);
         const deadline = BigInt(chainNow + DEADLINE_S);
         const swapTo = quote.to.native ? router : me; // native out: the router unwraps WETH to us
-        const exact = quote.venue.router02
-          ? ROUTER_02.encodeFunctionData("exactInput", [{ path: route.path, recipient: swapTo, amountIn: quote.amountIn, amountOutMinimum: quote.minOut }])
-          : ROUTER_V3.encodeFunctionData("exactInput", [{ path: route.path, recipient: swapTo, deadline, amountIn: quote.amountIn, amountOutMinimum: quote.minOut }]);
-        const swapData = quote.to.native
-          ? ROUTER_V3.encodeFunctionData("multicall", [[exact, ROUTER_V3.encodeFunctionData("unwrapWETH9", [quote.minOut, me])]])
-          : exact;
+        const exactParams = { path: route.path, recipient: swapTo, amountIn: quote.amountIn, amountOutMinimum: quote.minOut };
+        const unwrap = ROUTER_V3.encodeFunctionData("unwrapWETH9", [quote.minOut, me]);
+        let swapData: string;
+        if (quote.venue.router02) {
+          // SwapRouter02 has no deadline in ExactInputParams; it enforces one only
+          // through multicall(deadline, data), so every router02 swap goes through it.
+          // Native ETH in: the value goes to the payable multicall and the router wraps it.
+          const exact = ROUTER_02.encodeFunctionData("exactInput", [exactParams]);
+          swapData = ROUTER_02.encodeFunctionData("multicall", [deadline, quote.to.native ? [exact, unwrap] : [exact]]);
+        } else {
+          const exact = ROUTER_V3.encodeFunctionData("exactInput", [{ ...exactParams, deadline }]);
+          swapData = quote.to.native ? ROUTER_V3.encodeFunctionData("multicall", [[exact, unwrap]]) : exact;
+        }
         const calls: CallSpec[] = [];
         if (!quote.from.native) {
           const allowance = (await new Contract(quote.from.address, ERC20, provider).allowance(me, router)) as bigint;
@@ -426,20 +458,24 @@ export function registerTradeTools(server: McpServer): void {
 
         const outBefore = quote.to.native ? await provider.getBalance(me) : ((await new Contract(quote.to.address, ERC20, provider).balanceOf(me)) as bigint);
         const sim = probe.ok ? probe : undefined;
+        const outflowItem: OutflowItem = {
+          // Unlisted symbols are attacker-chosen: never let them hit the price table.
+          symbol: quote.from.listed ? quote.from.symbol : `${quote.from.symbol.slice(0, 12)}*`,
+          amount: quote.amountIn,
+          decimals: quote.from.decimals,
+          // Spent token unpriced (unlisted or no price): value it as the listed token
+          // received, priced from the live table at check time AND at send time.
+          ...(value.valuedByOutput ? { valueAs: { symbol: quote.to.symbol, amount: fresh.amountOut, decimals: quote.to.decimals } } : {}),
+        };
         const result = await executeCalls({
           kind: "swap",
           title: `Buy ${quote.to.symbol} with ${formatUnits(quote.amountIn, quote.from.decimals)} ${quote.from.symbol}`.slice(0, 80),
           intent,
           summary: `Buy at least ${formatUnits(quote.minOut, quote.to.decimals)} ${label(quote.to)} for ${formatUnits(quote.amountIn, quote.from.decimals)} ${label(quote.from)} on ${quote.venue.name}`,
           calls,
-          outflows: [{
-            // Unlisted symbols are attacker-chosen: never let them hit the price table.
-            symbol: quote.from.listed ? quote.from.symbol : `${quote.from.symbol.slice(0, 12)}*`,
-            amount: quote.amountIn,
-            decimals: quote.from.decimals,
-            // Spent token unpriced (unlisted or no price): count the value received instead.
-            ...(quote.valuedByOutput && quote.usdIn !== undefined ? { usd: quote.usdIn } : {}),
-          }],
+          outflows: [outflowItem],
+          // The unlisted cap again at send time, with the prices read then.
+          sendTimeFindings: (prices) => unlistedFindings(quote.from, quote.to, usdValue(outflowItem, prices), limits),
           counterparties: [router],
           extraAllowed: quote.from.native ? [] : [quote.from.address],
           policyFindings: assessment.policyFindings,
@@ -453,7 +489,7 @@ export function registerTradeTools(server: McpServer): void {
             sim
               ? `Simulated as you: buy ${sim.buyOk ? "ok" : "FAILED"}, sell-back ${sim.sellOk ? "ok" : "FAILED"}, buy tax ${pct(sim.buyTaxPct)}, sell tax ${pct(sim.sellTaxPct)}`
               : `Simulation unavailable: ${(probe as { unavailable: string }).unavailable}`,
-            quote.usdIn !== undefined ? `Value: $${quote.usdIn.toFixed(2)} (${quote.usdSource})` : "Value: unpriced",
+            value.usd !== undefined ? `Value: $${value.usd.toFixed(2)} (${value.source})` : "Value: unpriced",
           ],
           result: { quoteId },
         });

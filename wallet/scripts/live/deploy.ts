@@ -20,7 +20,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { Contract, ContractFactory, JsonRpcProvider, NonceManager, Wallet, formatEther, formatUnits, type Signer } from "ethers";
+import { Contract, ContractFactory, JsonRpcProvider, NonceManager, Wallet, formatEther, formatUnits, getAddress, isAddress, type Signer } from "ethers";
 
 import { assertTestnetChain } from "../../src/testnet.ts";
 // @ts-expect-error -- plain ESM script without type declarations
@@ -115,6 +115,18 @@ export async function runLiveDeploy(options: LiveDeployOptions): Promise<Deploym
   const previous = readDeployments(options.deploymentsFile);
   if (previous && previous.chainId !== options.chainId) {
     throw new Error(`${options.deploymentsFile} is for chain ${previous.chainId}, not ${options.chainId}`);
+  }
+  // Resume only what this same account deployed: live.py signs these contracts
+  // into the policy as trusted, so a file from another deployer must never be
+  // extended (or reported as "already deployed") under this account's name.
+  if (previous) {
+    const recorded = typeof previous.deployer === "string" && isAddress(previous.deployer) ? getAddress(previous.deployer) : undefined;
+    if (recorded !== getAddress(deployer)) {
+      throw new Error(
+        `${options.deploymentsFile} was written by ${recorded ?? "an unknown deployer"}, not ${deployer} (your selected account). ` +
+          "Select that account again, or move the file aside to deploy fresh contracts from this one.",
+      );
+    }
   }
   const state: Deployments = previous ?? { chainId: options.chainId, deployer, txs: {}, updatedAt: "" };
 

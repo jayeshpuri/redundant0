@@ -121,3 +121,25 @@ test("a malformed deployments file is refused, not overwritten", { skip }, async
   );
   assert.equal(readFileSync(bad, "utf8"), "[1,2]");
 });
+
+test("resume is bound to the deployer: a file written by another account is refused before anything is sent", { skip }, async () => {
+  const foreign = join(dir, "foreign.json");
+  const content = `${JSON.stringify({ chainId: 31337, deployer: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", vault: "0x00000000000000000000000000000000000000aa", txs: {}, updatedAt: "" })}\n`;
+  execFileSync("sh", ["-c", `cat > '${foreign}'`], { input: content });
+  const sentBefore = await signer.provider!.getTransactionCount(await signer.getAddress());
+  let asked = false;
+  await assert.rejects(
+    runLiveDeploy({ signer, chainId: 31337, deploymentsFile: foreign, usdc, confirm: async () => (asked = true), log: () => {} }),
+    /written by 0x70997970C51812dc3A010C7d01b50e0d17dc79C8, not 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266/,
+  );
+  assert.equal(asked, false, "never asked to confirm");
+  assert.equal(readFileSync(foreign, "utf8"), content, "file untouched");
+  assert.equal(await signer.provider!.getTransactionCount(await signer.getAddress()), sentBefore, "nothing sent");
+
+  const anonymous = join(dir, "anonymous.json");
+  execFileSync("sh", ["-c", `printf '{"chainId":31337,"txs":{}}' > '${anonymous}'`]);
+  await assert.rejects(
+    runLiveDeploy({ signer, chainId: 31337, deploymentsFile: anonymous, usdc, confirm: async () => true, log: () => {} }),
+    /written by an unknown deployer/,
+  );
+});

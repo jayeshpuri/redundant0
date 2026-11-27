@@ -208,6 +208,9 @@ def ensure_v3_market(state: dict, contracts: dict) -> dict:
 
 # ---------- x402 demo seller ----------
 
+SELLER_SCRIPT = ROOT / "apis" / "src" / "server.mjs"
+
+
 def _pid_alive(pid: int | None) -> bool:
     if not pid:
         return False
@@ -216,6 +219,44 @@ def _pid_alive(pid: int | None) -> bool:
         return True
     except OSError:
         return False
+
+
+def _command_of(pid: int | None) -> str:
+    """The pid's command line: /proc on Linux, `ps` elsewhere (mirrors live.py).
+
+    Empty when the identity cannot be established: fail closed, never signal
+    or reuse a pid whose command we cannot read.
+    """
+    if not pid:
+        return ""
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+    except OSError:
+        pass
+    try:
+        out = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, timeout=2, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if out.returncode != 0:
+        return ""
+    return out.stdout.decode(errors="replace").strip()
+
+
+def _is_our_seller(pid: int | None) -> bool:
+    """Only trust a pid that still runs the demo seller script (pids get reused)."""
+    command = _command_of(pid)
+    if not command:
+        return False
+    return str(SELLER_SCRIPT) in command or str(SELLER_SCRIPT.resolve()) in command
+
+
+def _kill_seller(pid: int | None) -> None:
+    """SIGTERM a recorded seller pid only when its command line still is the seller."""
+    if _is_our_seller(pid):
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+        except OSError:
+            pass
 
 
 X402_RANGE_START = 4021
@@ -261,14 +302,6 @@ def x402_manifest() -> list[dict]:
     return endpoints
 
 
-def _kill(pid: int | None) -> None:
-    if _pid_alive(pid):
-        try:
-            os.kill(int(pid), signal.SIGTERM)
-        except OSError:
-            pass
-
-
 def ensure_x402(state: dict, contracts: dict, log_file: Path) -> dict:
     """Start (or keep) one seller per paid API, each on its own port."""
     manifest = x402_manifest()
@@ -283,7 +316,7 @@ def ensure_x402(state: dict, contracts: dict, log_file: Path) -> dict:
         and current.get("rpc_url") == rpc_url()
         and len(cached) == len(manifest)
         and all(
-            _pid_alive(cached.get(entry["name"], {}).get("pid"))
+            _is_our_seller(cached.get(entry["name"], {}).get("pid"))
             and _healthy(int(cached.get(entry["name"], {}).get("port", 0)))
             for entry in manifest
         )
@@ -349,7 +382,7 @@ def ensure_x402(state: dict, contracts: dict, log_file: Path) -> dict:
             )
     except Exception:
         for entry in started:
-            _kill(entry.get("pid"))
+            _kill_seller(entry.get("pid"))
         raise
 
     by_name = {entry["name"]: entry for entry in started}
@@ -375,5 +408,6 @@ def stop_x402(state: dict) -> None:
     if not isinstance(pids, list):
         pids = [current.get("pid")]
     for pid in pids:
-        _kill(pid)
+        # Identity-checked: a reused pid never gets signalled (issue #12).
+        _kill_seller(pid)
     state.pop("x402", None)

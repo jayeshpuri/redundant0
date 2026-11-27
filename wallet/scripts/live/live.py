@@ -30,6 +30,7 @@ import re
 import secrets
 import shlex
 import socket
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -113,15 +114,33 @@ def read_json(path: Path) -> dict:
     return value
 
 
+def seller_command(pid: int) -> str | None:
+    """The pid's command line: /proc on Linux, `ps` elsewhere (mirrors x402.ts).
+
+    None when the identity cannot be established: fail closed, never signal or
+    trust a pid whose command we cannot read.
+    """
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+    except OSError:
+        pass
+    try:
+        out = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, timeout=2, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    text = out.stdout.decode(errors="replace").strip()
+    return text or None
+
+
 def is_our_seller(pid: int) -> bool:
     """The pid is still x402.ts's seller, not a reused pid (mirrors isOurSeller in x402.ts)."""
-    try:
-        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except OSError:
-        # No /proc (macOS): fall back to the liveness check alone.
-        return sys.platform != "linux"
-    script = {str(SELLER_SCRIPT).encode(), os.path.realpath(SELLER_SCRIPT).encode()}
-    return any(arg in script for arg in argv)
+    command = seller_command(pid)
+    if not command:
+        return False
+    script = {str(SELLER_SCRIPT), os.path.realpath(SELLER_SCRIPT)}
+    return any(str(path) in command for path in script)
 
 
 def x402_running(state: dict) -> bool:

@@ -34,7 +34,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { setOptimusEgressSink } from "../optimus/src/client.ts";
 import { onDecision } from "../optimus/src/state.ts";
-import { clip, redactionPreview } from "./redact.ts";
+import { clip, maskedPreview, redactionPreview } from "./redact.ts";
 import {
   EGRESS_HEADERS,
   OPTIMUS_HEADERS,
@@ -176,7 +176,7 @@ export function registerAudit(pi: ExtensionAPI): void {
     emitPii({
       ts: new Date().toISOString(),
       surface: "llm prompt (preview)",
-      userText: clip(lastPrompt),
+      userText: clip(maskedPreview(lastPrompt)),
       redactedText: clip(preview.text),
       categories: Object.keys(preview.categories),
       count: preview.count,
@@ -217,23 +217,32 @@ export function registerAudit(pi: ExtensionAPI): void {
         purpose: `sandbox ${String(input.kind ?? "access")}`,
         status: "requested",
       });
-      return;
     }
+  });
 
-    if (!WALLET_PUBLIC_TOOLS.has(tool)) return;
+  // The public-chain row is written only once a wallet call has actually run
+  // (tool_result without an error). A call blocked by Optimus, Cybertron or
+  // the user never executes, so it leaves no row claiming data went public.
+  pi.on("tool_result", (event) => {
+    const tool = normalizeToolName(event.toolName);
+    if (!WALLET_PUBLIC_TOOLS.has(tool) || event.isError) return;
+    const input = (event.input ?? {}) as Record<string, unknown>;
 
     const preview = redactionPreview(lastPrompt);
+    // prepare_payment / prepare_transfer name the recipient `to`; the
+    // shielded tools name it `recipient`.
+    const recipient = input.to ?? input.recipient;
     const publicBits = [
       input.amount !== undefined ? String(input.amount) : "",
       input.token !== undefined ? String(input.token) : "",
-      input.recipient !== undefined ? `→ ${String(input.recipient)}` : "",
+      recipient !== undefined ? `→ ${maskedPreview(String(recipient))}` : "",
     ]
       .filter(Boolean)
       .join(" ");
     emitPii({
       ts: new Date().toISOString(),
       surface: `public chain (${tool})`,
-      userText: lastPrompt ? clip(lastPrompt) : "[prompt not captured]",
+      userText: lastPrompt ? clip(maskedPreview(lastPrompt)) : "[prompt not captured]",
       redactedText: clip(
         publicBits
           ? `${preview.text} — public: ${publicBits}`

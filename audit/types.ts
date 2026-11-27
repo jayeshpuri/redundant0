@@ -25,7 +25,7 @@ export interface PiiPair {
   redactedText: string;
   categories: string[];
   count: number;
-  /** `rules-only` while the PII guard is disabled; the row is a preview. */
+  /** The deterministic rules engine (the same one the PII guard uses). */
   engine: "rules-only" | "guard";
 }
 

@@ -213,16 +213,22 @@ function descriptionFor(request: ApprovalRequest): string {
   return `${request.amount} ${request.tokenSymbol} to ${request.contactName}`;
 }
 
+/**
+ * The approval card's details, one "Key: value" per line. Warnings come
+ * first so nothing (a long action list or simulation) can push them out of
+ * view; the card parses line by line and shows every caveat line.
+ */
 export function detailsFor(request: ApprovalRequest): string {
+  const warnings = request.warnings.length ? `Warnings: ${request.warnings.join("; ")}` : "";
   if (request.kind === "agent_action") {
     return [
+      warnings,
       ...(request.actionLines ?? []).map((line) => printable(line, 300)),
       `Network: ${request.networkName} (eip155:${request.chainId})`,
       request.feeEth !== "0" ? `Gas, at most: ${request.feeEth} ${request.feeSymbol}` : "",
       request.simulation ? `Simulation: ${request.simulation}` : "",
       `Approval code: ${request.payloadHash}`,
       request.policyReasons.length ? `Why you are asked: ${request.policyReasons.join(", ")}` : "",
-      request.warnings.length ? `Warnings: ${request.warnings.join("; ")}` : "",
       "",
       "The model cannot approve this. Deny on Esc or close.",
     ]
@@ -230,9 +236,12 @@ export function detailsFor(request: ApprovalRequest): string {
       .join("\n");
   }
   return [
+    warnings,
     `Recipient: ${request.contactName}${
       request.recipientSource ? ` (${request.recipientSource})` : ""
     } <${request.recipient}>`,
+    request.tokenAddress ? `Token contract: ${request.tokenAddress}` : "",
+    request.calldataSummary ? `Call: ${printable(request.calldataSummary, 300)}` : "",
     `Network: ${request.networkName} (eip155:${request.chainId})`,
     `Gas, at most: ${request.feeEth} ${request.feeSymbol}`,
     request.tokenFee ? `Token fee, at most: ${request.tokenFee}` : "",
@@ -242,7 +251,6 @@ export function detailsFor(request: ApprovalRequest): string {
       ? "The wallet does not verify this name; the address is authoritative."
       : "",
     request.policyReasons.length ? `Why you are asked: ${request.policyReasons.join(", ")}` : "",
-    request.warnings.length ? `Warnings: ${request.warnings.join("; ")}` : "",
     request.memo ? `Memo (stays local): ${request.memo}` : "",
     "",
     "The model cannot approve this. Deny on Esc or close.",

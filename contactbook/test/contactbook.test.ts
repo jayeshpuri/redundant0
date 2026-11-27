@@ -262,3 +262,57 @@ test("requestPermission fails closed without a TUI", async () => {
   );
   assert.equal(allowed, false);
 });
+
+/** Render the permission card once (fake TUI) and return its plain text. */
+async function renderCard(request: { title: string; description: string; details?: string }, width = 110): Promise<string> {
+  let text = "";
+  await requestPermission(
+    {
+      mode: "tui",
+      hasUI: true,
+      ui: {
+        custom: async (factory: (tui: unknown, theme: unknown, keys: unknown, done: (v: boolean) => void) => { render(w: number): string[] }) => {
+          const component = factory({ requestRender() {} }, undefined, {}, () => {});
+          text = component.render(width).join("\n");
+          return false;
+        },
+      },
+    },
+    request,
+  );
+  return text;
+}
+
+test("approval card: warnings stay visible after a long details block, and are listed first", async () => {
+  const { detailsFor } = await import("../../wallet/approval-bridge.ts");
+  const details = detailsFor({
+    kind: "agent_action", amount: "0", tokenSymbol: "ETH", contactName: "Uniswap", recipient: "0x" + "ab".repeat(20),
+    chainId: 11155111, networkName: "Sepolia fork", feeEth: "0.001", feeSymbol: "ETH", payloadHash: "0x" + "11".repeat(32),
+    policyReasons: ["above_auto_approve"], warnings: ["honeypot_suspected:MEME"],
+    actionTitle: "Swap", actionLines: Array.from({ length: 12 }, (_, i) => `Step ${i}: ${"x".repeat(120)}`),
+  } as never);
+  assert.ok(details.length > 1500, "the details block is long");
+  assert.ok(details.startsWith("Warnings: honeypot_suspected:MEME"));
+  const card = await renderCard({ title: "Swap", description: "Uniswap", details });
+  assert.match(card, /Warning\s+honeypot_suspected:MEME/);
+  assert.match(card, /Why asked\s+above_auto_approve/);
+  assert.match(card, /The model cannot approve this/);
+});
+
+test("approval card: the full recipient address and the unverified-name caveat are shown", async () => {
+  const address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+  const card = await renderCard({
+    title: "Confirm token transfer",
+    description: "20 USDC to Alice",
+    details: [
+      `Recipient: Alice (ENS) <${address}>`,
+      "Network: Sepolia (eip155:11155111)",
+      "The wallet does not verify this name; the address is authoritative.",
+      "Why you are asked: human_approval_required",
+      "The model cannot approve this. Deny on Esc or close.",
+    ].join("\n"),
+  });
+  assert.ok(card.includes(address), card);
+  assert.match(card, /The wallet does not verify this name/);
+  assert.match(card, /Why asked\s+human_approval_required/);
+});

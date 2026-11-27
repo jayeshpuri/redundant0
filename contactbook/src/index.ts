@@ -380,9 +380,11 @@ export async function requestPermission(
               return lines;
             }
 
-            // Parse details and extract hero fields if this is a transfer/payment request
+            // Parse details line by line. Each line is capped on its own (never
+            // the whole block), so a long simulation or action list can no
+            // longer push Warnings or the approval code out of the card.
             const rawLines = request.details
-              ? printable(request.details).split("\n").map(s => s.trim()).filter(Boolean)
+              ? request.details.split("\n").map((s) => printable(s, 600).trim()).filter(Boolean).slice(0, 80)
               : [];
 
             let amount = "";
@@ -395,14 +397,16 @@ export async function requestPermission(
             }
 
             const tableRows: Array<{ key: string; val: string }> = [];
+            const warningRows: Array<{ key: string; val: string }> = [];
+            /** Caveats ("the wallet does not verify this name", ...) shown as a footer, never dropped. */
+            const caveats: string[] = [];
+            let fullAddress = "";
 
             for (const line of rawLines) {
               const colon = line.indexOf(":");
               if (colon <= 0 || colon >= 25) {
-                // Ignore boilerplate legal/technical notes
-                if (!line.includes("The model cannot approve") && !line.includes("The wallet does not verify")) {
-                  tableRows.push({ key: "Details", val: line });
-                }
+                if (/The model cannot approve|The wallet does not verify/i.test(line)) caveats.push(line);
+                else tableRows.push({ key: "Details", val: line });
                 continue;
               }
               const rawKey = line.slice(0, colon).trim();
@@ -413,9 +417,10 @@ export async function requestPermission(
                 const nameMatch = val.match(/^([^(<]+)/);
                 const name = nameMatch ? nameMatch[1].trim() : "";
                 if (addrMatch) {
-                  const addr = addrMatch[1];
-                  const shortAddr = addr.length > 14 ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr;
-                  recipient = name ? `${name} (${shortAddr})` : shortAddr;
+                  // The full address is shown on its own row below: the hero
+                  // line names the contact, the address row is authoritative.
+                  fullAddress = addrMatch[1];
+                  recipient = name || fullAddress;
                 } else {
                   recipient = val;
                 }
@@ -433,7 +438,12 @@ export async function requestPermission(
               }
 
               if (/^Why you are asked$/i.test(rawKey)) {
-                tableRows.push({ key: "Trigger", val });
+                tableRows.push({ key: "Why asked", val });
+                continue;
+              }
+
+              if (/^Warnings?$/i.test(rawKey)) {
+                warningRows.push({ key: "⚠ Warning", val });
                 continue;
               }
 
@@ -453,10 +463,13 @@ export async function requestPermission(
 
             const isHero = Boolean(amount && recipient);
 
+            if (fullAddress) tableRows.unshift({ key: "Address", val: fullAddress });
             if (!isHero) {
               if (request.title) tableRows.unshift({ key: "Action", val: printable(request.title, 100) });
               if (request.description) tableRows.splice(1, 0, { key: "Summary", val: printable(request.description, 200) });
             }
+            // Warnings are pinned first: they are what the user most needs to see.
+            tableRows.unshift(...warningRows);
 
             const lines: string[] = [];
             const title = isHero ? "Approve payment" : "Permission required";
@@ -472,19 +485,35 @@ export async function requestPermission(
               lines.push(row(""));
             }
 
-            // Human-readable rows only; tool reasons ("human_approval_required")
-            // and empty filler are noise in a confirmation dialog.
-            const visibleRows = tableRows.filter((r) => !/^Trigger$/i.test(r.key));
+            // Warnings, the full address and anything wide get a full-width
+            // row; the rest may share two columns.
+            const visibleRows = tableRows;
+            const fullWidth = (r: { key: string; val: string }) =>
+              /^(⚠ Warning|Address)$/.test(r.key) || r.val.length > 60;
             if (visibleRows.length > 0) {
               const fit = (text: string, width: number) =>
                 text + " ".repeat(Math.max(0, width - visibleWidth(text)));
+              const keyW = Math.min(16, Math.max(8, ...visibleRows.map((r) => visibleWidth(r.key))));
+              const single = (r: { key: string; val: string }) => {
+                const chunks = wrapText(r.val, Math.max(8, innerW - keyW - 6));
+                chunks.forEach((chunk, chunkIndex) => {
+                  const key = chunkIndex === 0 ? fg(/Warning/.test(r.key) ? "warning" : "muted", r.key.padEnd(keyW)) : " ".repeat(keyW);
+                  lines.push(row(`  ${key}    ${fg(/Warning/.test(r.key) ? "warning" : "text", chunk)}`));
+                });
+              };
               if (visibleRows.length > 1 && innerW >= 76) {
                 // Two columns so a wide dialog is not half empty.
                 const colW = Math.floor((innerW - 6) / 2);
-                const keyW = Math.min(16, Math.max(8, ...visibleRows.map((r) => visibleWidth(r.key))));
-                for (let index = 0; index < visibleRows.length; index += 2) {
-                  const cells = [visibleRows[index], visibleRows[index + 1]]
-                    .filter((row): row is { key: string; val: string } => row !== undefined)
+                for (let index = 0; index < visibleRows.length; ) {
+                  if (fullWidth(visibleRows[index]!)) {
+                    single(visibleRows[index]!);
+                    index += 1;
+                    continue;
+                  }
+                  const next = visibleRows[index + 1];
+                  const pair = next && !fullWidth(next) ? [visibleRows[index]!, next] : [visibleRows[index]!];
+                  index += pair.length;
+                  const cells = pair
                     .map((row) => {
                       const chunks = wrapText(row.val, Math.max(8, colW - keyW - 2));
                       return chunks.map((chunk, chunkIndex) =>
@@ -499,17 +528,14 @@ export async function requestPermission(
                   }
                 }
               } else {
-                const keyW = Math.min(16, Math.max(8, ...visibleRows.map((r) => visibleWidth(r.key))));
-                for (const r of visibleRows) {
-                  const chunks = wrapText(r.val, Math.max(8, innerW - keyW - 6));
-                  chunks.forEach((chunk, chunkIndex) => {
-                    const key = chunkIndex === 0 ? fg("muted", r.key.padEnd(keyW)) : " ".repeat(keyW);
-                    lines.push(row(`  ${key}    ${fg("text", chunk)}`));
-                  });
-                }
+                for (const r of visibleRows) single(r);
               }
               lines.push(row(""));
             }
+            for (const caveat of caveats) {
+              for (const chunk of wrapText(caveat, Math.max(8, innerW - 4))) lines.push(row(`  ${fg("dim", chunk)}`));
+            }
+            if (caveats.length) lines.push(row(""));
 
             lines.push(row(""));
             const pill = (label: string, selected: boolean, color: "error" | "success") =>

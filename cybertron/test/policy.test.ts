@@ -296,6 +296,19 @@ test("deny-glob scan warns when its budget trips", () => {
   assert.ok(files.every((file) => file.endsWith(".env")));
 });
 
+test("a project under the default writable /tmp is readable and writable without a prompt", () => {
+  // The intended semantics of the default "/tmp" allowWrite entry (issue #8):
+  // write paths imply read, so a checkout under /tmp opens to the file tools,
+  // while the built-in secret patterns stay denied.
+  const cwd = "/tmp/re0-checkout";
+  const fs = DEFAULT_CONFIG.filesystem;
+  assert.deepEqual(decideRead(`${cwd}/README.md`, { ...fs, baseCwd: cwd }), { action: "allow" });
+  assert.deepEqual(decideWrite(`${cwd}/notes.txt`, { ...fs, baseCwd: cwd }), { action: "allow" });
+  assert.equal(decideRead(`${cwd}/.env`, { ...fs, baseCwd: cwd }).action, "deny");
+  assert.equal(decideWrite(`${cwd}/server.key`, { ...fs, baseCwd: cwd }).action, "deny");
+  assert.deepEqual(fs.allowWrite, [".pi/skills/ethereum-access-layer", "/tmp"], "README documents this default");
+});
+
 test("the default allow list opens only the ethereum-access-layer skill", () => {
   // A fixed project path: the checkout may live under /tmp, which the default
   // allowWrite (and so read) covers, and that must not change this test.

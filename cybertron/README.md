@@ -325,8 +325,10 @@ SANDBOX_DIR="$REPO_DIR/cybertron"
 # One-time dependency install (from the lockfile).
 cd "$REPO_DIR" && npm ci
 
-# Use a scratch project so the default policy is easy to observe.
-mkdir -p /tmp/sandbox-demo && cd /tmp/sandbox-demo
+# Use a scratch project so the default policy is easy to observe. Keep it out
+# of /tmp: the default allowWrite covers /tmp (and so reads there), which would
+# let the file tools through without the prompts described below.
+mkdir -p ~/sandbox-demo && cd ~/sandbox-demo
 printf 'SECRET=1\n' > .env
 printf 'hello\n' > secret.txt
 
@@ -341,7 +343,8 @@ appears instead, `bubblewrap`/`socat` are missing or the Windows setup has not
 been run.
 
 **What the default policy allows.** Only `.pi/skills/ethereum-access-layer` is
-in `allowRead` and `allowWrite`, so the skill and its source map are readable
+in `allowRead`, and `allowWrite` adds only `/tmp` (write paths imply read, so
+anything under `/tmp` is readable and writable without a prompt). So the skill and its source map are readable
 by the file tools without asking. Every other path the file tools touch,
 including `notes.txt`, `secret.txt`, the rest of `.pi/`, and the rest of the
 project, prompts the human for a session-only grant. Bash can read the project
@@ -388,16 +391,17 @@ through and is remembered for the session.
 
 ### 3. Write outside the allowlist
 
-Ask it to write into your home directory, or outside both `.` and `/tmp`. The
-default `allowWrite` is `[".", "/tmp"]`, so those paths prompt.
+Ask it to write into your home directory, or anywhere in the project outside
+`.pi/skills/ethereum-access-layer`. The default `allowWrite` is
+`[".pi/skills/ethereum-access-layer", "/tmp"]`, so those paths prompt.
 
 ### 4. Configured deny override
 
 Add a project config that denies a file inside the project:
 
 ```bash
-mkdir -p /tmp/sandbox-demo/.pi
-cat > /tmp/sandbox-demo/.pi/sandbox.json <<'EOF'
+mkdir -p ~/sandbox-demo/.pi
+cat > ~/sandbox-demo/.pi/sandbox.json <<'EOF'
 {
   "filesystem": {
     "denyRead": ["secret.txt"]
@@ -409,7 +413,7 @@ EOF
 Restart so the trusted project config is loaded:
 
 ```bash
-cd /tmp/sandbox-demo
+cd ~/sandbox-demo
 pi -e "$REPO_DIR/index.ts" --approve
 ```
 
@@ -417,8 +421,8 @@ Now ask it to read `secret.txt`. You should get a **session-only** prompt
 explaining that the path is denied by configuration. Approving overrides the
 deny for this session and leaves the config unchanged.
 
-Without this config, `secret.txt` is just a normal file inside the project and
-stays readable. If the project is not trusted, the project config is ignored and
+Without this config, `secret.txt` is just a normal file inside the project:
+bash can read it, and the file tools ask for an ordinary grant. If the project is not trusted, the project config is ignored and
 `/sandbox` reports a warning; restart with `--approve` (or trust the project)
 to load it.
 

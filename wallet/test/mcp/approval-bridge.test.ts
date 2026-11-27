@@ -1,16 +1,22 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import walletApprovalBridge from "../../approval-bridge.ts";
+import { formatStatusRow } from "../../status-footer.ts";
+import type { WalletSnapshot, WalletStatusSource } from "../../src/bridge.ts";
+import { loadConfig } from "../../src/mcp/config.ts";
+import { initPolicy, savePolicy } from "../../src/mcp/policy.ts";
+import { ANVIL_ADDR_0, ANVIL_KEY_0, call, connect, startAnvil, stopAnvil } from "./helpers/devchain.ts";
 
 interface Bridge {
   file: string;
   prompts: () => number;
   post: (body: unknown) => Promise<Response>;
   handlers: Map<string, (...args: unknown[]) => unknown>;
+  source: () => WalletStatusSource | undefined;
 }
 
 async function withBridge(run: (bridge: Bridge) => Promise<void>): Promise<void> {
@@ -37,7 +43,8 @@ async function withBridge(run: (bridge: Bridge) => Promise<void>): Promise<void>
       handlers.set(name, handler);
     },
   };
-  walletApprovalBridge(pi as never);
+  let source: WalletStatusSource | undefined;
+  walletApprovalBridge(pi as never, (next) => { source = next; });
 
   try {
     await handlers.get("session_start")!({}, ctx);
@@ -45,6 +52,7 @@ async function withBridge(run: (bridge: Bridge) => Promise<void>): Promise<void>
     await run({
       file,
       handlers,
+      source: () => source,
       prompts: () => prompts,
       post: (body) =>
         fetch(`${info.url}/approve`, {
@@ -63,6 +71,84 @@ async function withBridge(run: (bridge: Bridge) => Promise<void>): Promise<void>
     rmSync(temp, { recursive: true, force: true });
   }
 }
+
+test("wallet display reads authenticated balances even when the model is denied", async () => {
+  await withBridge(async ({ file, source }) => {
+    const anvil = await startAnvil();
+    try {
+      const dir = dirname(file);
+      const password = join(dir, "password");
+      writeFileSync(password, "test password", { mode: 0o600 });
+      const env = {
+        ...process.env,
+        WALLET_DIR: dir,
+        WALLET_PASSWORD_FILE: password,
+        WALLET_KEYSTORE_SCRYPT_N: "1024",
+        WALLET_APPROVAL_MODE: "auto",
+        WALLET_PRIVATE_KEY: ANVIL_KEY_0,
+        WALLET_APPROVAL_BRIDGE: file,
+        WALLET_SIGNER_ENABLED: "0",
+        EVM_CHAIN_ID: "31337",
+        EVM_RPC_URL: anvil.url,
+      };
+      const config = loadConfig(env);
+      const { policy } = initPolicy(config, { force: true });
+      savePolicy(config, { ...policy, disclosure: { ...policy.disclosure, showBalanceToModel: false } });
+      const client = await connect(env);
+      try {
+        const info = JSON.parse(readFileSync(file, "utf8")) as { url: string; token: string };
+        const register = (authorization: string, body: string) => fetch(`${info.url}/wallet-status-source`, {
+          method: "POST", headers: { authorization }, body,
+        });
+        assert.equal((await register("Bearer invalid", "1 " + "a".repeat(64))).status, 401);
+        assert.equal((await register(`Bearer ${info.token}`, "65536 " + "a".repeat(64))).status, 400);
+        for (let i = 0; !source() && i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+        const statusSource = source();
+        assert.ok(statusSource, "wallet announces its local status source");
+        const url = `http://127.0.0.1:${statusSource.port}/status`;
+        assert.equal((await fetch(url)).status, 401);
+        assert.equal((await fetch(url, { headers: { authorization: `Bearer ${info.token}` } })).status, 401);
+
+        const response = await fetch(url, { headers: { authorization: `Bearer ${statusSource.token}` } });
+        assert.equal(response.status, 200);
+        const snapshot = await response.json() as WalletSnapshot;
+        assert.equal(snapshot.account?.address, ANVIL_ADDR_0);
+        assert.deepEqual(snapshot.public[0], { symbol: "ETH", amount: "10000.0" });
+        assert.equal((await call(client, "wallet_balance")).hidden, true);
+        const tools = await client.listTools();
+        assert.ok(!tools.tools.some(({ name }) => name === "wallet_tui_status"));
+
+        const created = await call(client, "wallet_account_create", { label: "second" });
+        assert.equal(created.state, "applied", JSON.stringify(created));
+        const { address } = created.result as { address: string };
+        const selected = await call(client, "wallet_account_select", { address });
+        assert.equal(selected.state, "applied", JSON.stringify(selected));
+        const next = await fetch(url, { headers: { authorization: `Bearer ${statusSource.token}` } });
+        const updated = await next.json() as WalletSnapshot;
+        assert.equal(updated.account?.address, address);
+        assert.equal(updated.public[0].amount, "0.0");
+      } finally {
+        await client.close();
+      }
+    } finally {
+      await stopAnvil(anvil.child);
+    }
+  });
+});
+
+test("wallet row gives security warnings priority on narrow terminals", () => {
+  const theme = { fg: (_color: string, text: string) => text };
+  const security = [{ text: "Sandbox ✓", warning: false }, { text: "Optimus disconnected", warning: true }];
+  const snapshot = {
+    account: { address: ANVIL_ADDR_0, chainId: 31337, network: "Anvil" },
+    public: [{ symbol: "ETH", amount: "0.0000001" }, { symbol: "USDC", amount: "25.0" }],
+    checkedAt: Date.now(),
+  };
+  const wide = formatStatusRow(100, security, snapshot, "ready", theme);
+  assert.match(wide, /^Sandbox ✓ · Optimus disconnected.*Anvil · 0xf39F…2266 · <0.0001 ETH · 25 USDC$/);
+  const narrow = formatStatusRow(25, security, snapshot, "stale", theme);
+  assert.equal(narrow, "Optimus disconnected");
+});
 
 function transferRequest(overrides: Record<string, unknown> = {}) {
   return {

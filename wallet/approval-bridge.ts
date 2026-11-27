@@ -3,7 +3,7 @@
  * writes a request to a local token-protected socket. This extension shows the
  * same modal Deny/Allow prompt used by /policy and never returns a link or key.
  */
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,7 +12,7 @@ import { dirname } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { requestPermission } from "../contactbook/src/index.ts";
-import { approvalBridgeFile } from "./src/bridge.ts";
+import { approvalBridgeFile, hasBridgeToken, isLocalBridgeRequest, type WalletStatusSource } from "./src/bridge.ts";
 import type { ApprovalRequest } from "./src/mcp/approval.ts";
 
 const MAX_BODY = 32_768;
@@ -22,7 +22,10 @@ const MAX_BODY = 32_768;
  */
 const MIN_PROMPT_GAP_MS = 3_000;
 
-export default function walletApprovalBridge(pi: ExtensionAPI): void {
+export default function walletApprovalBridge(
+  pi: ExtensionAPI,
+  onStatusSource?: (source: WalletStatusSource) => void,
+): void {
   let server: Server | undefined;
   let bridgeFile: string | undefined;
   let uiContext: unknown;
@@ -69,7 +72,7 @@ export default function walletApprovalBridge(pi: ExtensionAPI): void {
     mkdirSync(dirname(bridgeFile), { recursive: true, mode: 0o700 });
 
     server = createServer((req, res) => {
-      void handle(req, res, token, ask);
+      void handle(req, res, token, ask, onStatusSource);
     });
     await new Promise<void>((resolve, reject) => {
       server!.once("error", reject);
@@ -97,6 +100,7 @@ async function handle(
   res: ServerResponse,
   token: string,
   ask: (request: ApprovalRequest) => Promise<boolean>,
+  registerStatusSource?: (source: WalletStatusSource) => void,
 ): Promise<void> {
   const send = (status: number, body: unknown) => {
     res.writeHead(status, {
@@ -107,17 +111,13 @@ async function handle(
     res.end(JSON.stringify(body));
   };
 
-  if (req.method !== "POST" || req.url !== "/approve") {
+  if (req.method !== "POST" || (req.url !== "/approve" && req.url !== "/wallet-status-source")) {
     return send(404, { error: "not found" });
   }
-  const address = req.socket.localAddress ?? "";
-  const port = req.socket.localPort;
-  if (!address.startsWith("127.") || req.headers.host !== `127.0.0.1:${port}`) {
+  if (!isLocalBridgeRequest(req)) {
     return send(421, { error: "bad host" });
   }
-  const expected = Buffer.from(`Bearer ${token}`);
-  const got = Buffer.from(req.headers.authorization ?? "");
-  if (got.length !== expected.length || !timingSafeEqual(got, expected)) {
+  if (!hasBridgeToken(req, token)) {
     return send(401, { error: "unauthorised" });
   }
 
@@ -132,6 +132,15 @@ async function handle(
     }
   } catch {
     return send(400, { error: "unreadable body" });
+  }
+
+  if (req.url === "/wallet-status-source") {
+    if (!registerStatusSource) return send(404, { error: "not found" });
+    const match = /^(\d{1,5}) ([a-f0-9]{64})$/.exec(body);
+    const port = Number(match?.[1]);
+    if (!match || port < 1 || port > 65535) return send(400, { error: "invalid status source" });
+    registerStatusSource({ port, token: match[2] });
+    return send(200, { ok: true });
   }
 
   let request: ApprovalRequest;

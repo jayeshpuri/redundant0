@@ -22,6 +22,7 @@ import {
 } from "../shielded/tor.ts";
 import type { WalletBackend } from "../shielded/wallet/backend.ts";
 import { MockBackend } from "../shielded/wallet/mock.ts";
+import type { WalletSnapshot } from "../bridge.ts";
 
 export type ShieldedAction = "shield" | "private_transfer" | "unshield" | "private_swap";
 
@@ -35,6 +36,19 @@ interface ShieldedRuntime {
 let runtimePromise: Promise<ShieldedRuntime> | undefined;
 /** Set once the runtime has started, so address lookups never wait on engine start-up. */
 let startedRuntime: ShieldedRuntime | undefined;
+
+export async function shieldedStatusForTui(): Promise<WalletSnapshot["shielded"]> {
+  if (process.env.WALLET_SIGNER_ENABLED !== "1") return undefined;
+  const chainId = startedRuntime?.cfg.chainId ?? loadConfig().chainId;
+  if (!startedRuntime?.signer.isUnlocked()) return { chainId, state: "locked", balances: [] };
+  try {
+    const balances = (await startedRuntime.signer.balances())
+      .map(({ symbol, spendable }) => ({ symbol, amount: spendable }));
+    return { chainId, state: "ready", balances };
+  } catch {
+    return { chainId, state: "unavailable", balances: [] };
+  }
+}
 
 export interface WalletAddresses {
   /** Private Railgun receive address: share it to get paid privately. */

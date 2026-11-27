@@ -151,8 +151,8 @@ export function formatReport(input: ReportInput): string {
 }
 
 export function formatStatus(active: boolean, runtimeAvailable: boolean): string {
-  if (!active) return "";
-  return runtimeAvailable ? "🔒 sandbox" : "⚠ sandbox unavailable";
+  if (!active) return "Sandbox off";
+  return runtimeAvailable ? "Sandbox ✓" : "Sandbox unavailable";
 }
 
 export type DependencyChoice = "install" | "show" | "disable";

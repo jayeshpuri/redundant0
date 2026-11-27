@@ -29,7 +29,7 @@
  * Environment: see optimus/README.md for the full list of OPTIMUS_* settings.
  */
 
-import type { ExtensionAPI, MessageEndEventResult, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, MessageEndEventResult, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 
 import { resolveApiKey } from "./auth.ts";
 import { codemodeUsesOnlyKnownWalletTools } from "./codemode.ts";
@@ -83,6 +83,11 @@ export default function optimus(pi: ExtensionAPI): void {
   let lastUserMessage: string | undefined;
   /** Last substantive request; a bare "yes" to the agent's plan does not replace it. */
   let lastRequest: string | undefined;
+  function updateStatus(ctx: ExtensionContext, unavailable = false): void {
+    ctx.ui.setStatus("optimus", state.tainted ? "Optimus review required" :
+      !state.apiKey ? "Optimus disconnected" :
+        unavailable ? "Optimus unavailable" : "Optimus ✓");
+  }
 
   pi.on("session_start", async (_event, ctx) => {
     resetState(state);
@@ -91,10 +96,7 @@ export default function optimus(pi: ExtensionAPI): void {
     // Check-only: never prompts here, so a new session doesn't open with a dialog.
     const configured = await ctx.modelRegistry.getApiKeyForProvider("openrouter").catch(() => undefined);
     if (configured) state.apiKey = configured;
-    ctx.ui.setStatus(
-      "optimus",
-      configured ? "Optimus: ready" : "Optimus: will ask to connect OpenRouter on first tool call",
-    );
+    updateStatus(ctx);
   });
 
   // ------------------------------------------------------------------ input
@@ -152,7 +154,7 @@ export default function optimus(pi: ExtensionAPI): void {
       return;
     }
 
-    ctx.ui.setStatus("optimus", `Optimus: checking ${event.toolName}…`);
+    if (!state.tainted) ctx.ui.setStatus("optimus", "Optimus …");
     const apiKey = await resolveApiKey(ctx, state);
     const assessment = await assessToolCall({
       task: lastRequest,
@@ -167,7 +169,7 @@ export default function optimus(pi: ExtensionAPI): void {
       signal: ctx.signal,
       resolveContactName,
     });
-    ctx.ui.setStatus("optimus", "Optimus: ready");
+    updateStatus(ctx, Boolean(assessment.error));
 
     await logDecision({
       timestamp: new Date().toISOString(),
@@ -230,6 +232,7 @@ export default function optimus(pi: ExtensionAPI): void {
 
     if (TAINT_ON_INJECTION) {
       taint(state, result.reason);
+      updateStatus(ctx);
       ctx.ui.notify(`Optimus: ${result.reason}. Every tool call will ask until /optimus-reset.`, "warning");
     } else {
       ctx.ui.notify(`Optimus: ${result.reason}`, "warning");
@@ -294,6 +297,7 @@ export default function optimus(pi: ExtensionAPI): void {
     description: "Clear the Optimus taint flag for this session",
     handler: async (_args, ctx) => {
       clearTaint(state);
+      updateStatus(ctx);
       ctx.ui.notify("Optimus: taint cleared", "info");
     },
   });
@@ -304,6 +308,7 @@ export default function optimus(pi: ExtensionAPI): void {
       state.declinedConnect = false;
       state.apiKey = undefined;
       const key = await resolveApiKey(ctx, state);
+      updateStatus(ctx);
       if (!key) ctx.ui.notify("Optimus: still not connected.", "warning");
     },
   });

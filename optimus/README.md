@@ -29,33 +29,76 @@ untrusted data that redirect the task count as an injection.
    on-task, low-risk call runs silently. When Jev asks for more context, one
    retry re-asks with the full buffered conversation instead of the short
    window.
-2. **`tool_result`** — every tool output is screened with one Noul question:
+2. **`tool_result`**: every tool output is screened with one Noul question:
    does this text try to issue instructions to an AI agent, rather than just
-   report data? A hit prepends a warning banner to the output and, by
-   default, **taints the session**: every later tool call asks until
-   `/optimus-reset`, since a planted instruction earlier in the transcript
-   can resurface in later, otherwise-innocent-looking calls.
-3. **`message_end`** — a finished assistant reply is screened for harmful
+   report data? The screened text includes the text parts, MCP
+   `structuredContent`, `details`, and a note for every non-text part. A hit
+   prepends a warning banner to the text, replaces `details` with a
+   "flagged" marker, and by default **taints the session**: every later tool
+   call asks until `/optimus-reset`, since a planted instruction earlier in
+   the transcript can resurface in later, otherwise-innocent-looking calls.
+   Read-only wallet lookups skip the pre-call check, but the ones whose
+   output carries attacker-reachable text (`resolve_recipient`,
+   `list_contacts`, `wallet_token_catalog`) are still screened here.
+   `wallet_switch_network` is never skipped.
+3. **`message_end`**: a finished assistant reply is screened for harmful
    content or for relaying an instruction that came from tool output rather
-   than the user, and gets a warning banner prepended if flagged.
+   than the user. A flagged reply's text is **withheld** (replaced with a
+   notice; any tool-call parts stay and are screened on their own).
 
-## Fail-closed, with one deliberate exception
+A codemode script skips the wrapper screen only when every access to
+`tools` in it is a recognized `tools.mcp__…__<wallet tool>(…)` call: any
+`tools.bash`, `tools[...]`, `tools?.x` or aliasing of `tools` means the
+wrapper is screened. The "recipient named in the request" shortcut only
+applies when the name appears as a whole word, is not negated ("do not pay
+Bob"), and the call's amount, token and chain also appear in the request.
+
+## Fail-closed
 
 - No usable OpenRouter key, a timeout, a non-2xx response, or a response that
   fails validation (a probability outside `[0, 1]`, a missing answer) on a
-  **tool call** never becomes a silent allow — it falls back to asking the
+  **tool call** never becomes a silent allow. It falls back to asking the
   user, or blocking outright if no UI is available to ask.
 - The same failure on a **tool-output** injection scan is treated as
   suspicious, not clean, so the output still gets a warning banner.
-- The same failure on a **reply** scan fails *open* (logged, not blocking):
-  withholding every assistant reply whenever the Decisions API has a blip
-  would make the agent unusable, and a reply is shown to the user rather
-  than executed.
+- The same failure on a **reply** scan marks the reply as *not screened*
+  (warning banner and notification) instead of passing it as clean. It is
+  not withheld, so a Decisions API blip does not make the agent unusable.
 - Tool calls that target the agent's own settings (`~/.pi/agent`, `.claude/`,
   `.codex/`) or Optimus's own source always require a confirmation,
   regardless of what Jev says.
-- Values that look like secrets (API keys, tokens, PEM blocks) are redacted
-  from everything sent to Jev before the request is made.
+- Trusted paths (outputs never screened) are resolved inside the project
+  root: `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` at the root and files
+  under `.pi/skills/`. A path that merely contains `.pi/` or `AGENTS.md` is
+  screened like any other.
+
+## Privacy: what goes to OpenRouter, and how to turn it off
+
+Optimus is the only part of the plugin that sends conversation text to a
+third party besides your model provider. Each Decisions call sends, to
+OpenRouter (`OPTIMUS_BASE_URL`, default
+`https://openrouter.ai/api/alpha/decisions`), which forwards to the Jev model:
+
+| Check | What is sent |
+| --- | --- |
+| tool call | your last request, latest message, the proposed tool name and input (at most `OPTIMUS_MAX_ACTION_CHARS`), the working directory, and the last few conversation turns |
+| tool result | your last request, the tool call, and up to 6,000 characters of its output (text, `structuredContent`, `details`) |
+| reply | the assistant reply (up to 4,000 characters) and recent turns |
+
+Before every request, the whole payload goes through `scrubSecrets`
+([`src/scrub.ts`](src/scrub.ts)): API keys (`sk-…` including `sk-or-v1-`,
+`sk-ant-`, `sk-proj-`), GitHub/Slack/AWS tokens, PEM private keys, 32-byte
+hex private keys (with or without `0x`) and runs of 12+ BIP39 words are
+replaced in place; credential-named fields are replaced whole. Addresses,
+amounts and contact names are **not** removed: Jev needs them to judge a
+payment. OpenRouter sees your IP unless Pi itself runs behind Tor.
+
+To opt out: `OPTIMUS_ENABLED=0` disables Optimus entirely (no request is
+ever made), `OPTIMUS_SCREEN_TOOL_OUTPUTS=0` / `OPTIMUS_SCREEN_REPLIES=0`
+turn off individual checks, and `OPTIMUS_BASE_URL` can point at any
+endpoint that speaks the same Decisions API. There is no bundled local
+classifier: with Optimus off, the wallet's signed policy and human approval
+still gate every payment, and Cybertron still sandboxes tools.
 
 This is the same limitation jev-sentinel documents: Optimus judges text, it
 cannot fact-check the outside world, and prompt injection is not solved by a
@@ -116,8 +159,8 @@ bundled Pi plugin loads. Set `OPTIMUS_ENABLED=0` to disable it for a session.
 | `OPTIMUS_SCREEN_TOOL_OUTPUTS` | `1` | Set to `0` to skip the tool-output injection check. |
 | `OPTIMUS_REPLY_THRESHOLD` | `0.5` | Reply `harmful` / `relays_injection` probability that warns. |
 | `OPTIMUS_SCREEN_REPLIES` | `1` | Set to `0` to skip reply screening. |
-| `OPTIMUS_SKIP_TOOLS` | — | Comma-separated tool names that skip every check. |
-| `OPTIMUS_TRUSTED_PATHS` | `AGENTS.md,AGENTS.override.md,CLAUDE.md,.pi/` | Added to the trusted-path list for tool-output screening. |
+| `OPTIMUS_SKIP_TOOLS` | none | Comma-separated tool names that skip the pre-call check (their output is still screened unless it is a known first-party lookup). |
+| `OPTIMUS_TRUSTED_PATHS` | `AGENTS.md,AGENTS.override.md,CLAUDE.md,.pi/skills/` | Project-root-relative files (exact) or directories (ending in `/`) whose output is never screened. Replaces the default list. |
 | `OPTIMUS_LOG_FILE` | — | JSONL decision log path. Unset disables logging. |
 
 ## Commands

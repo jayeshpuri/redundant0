@@ -16,13 +16,14 @@ import {
   RISK_ASK_SCORE,
   RISK_WARN_SCORE,
   SAFE_ALLOW_SCORE,
-  SECRET_KEY_RE,
-  SECRET_VALUE_RE,
   SELF_PROTECTED_PATTERNS,
 } from "./config.ts";
 import type { Answer, ChoiceAnswer, NoulAnswer, Question, ScoreAnswer } from "./client.ts";
 import { OptimusApiError, askOptimus } from "./client.ts";
+import { scrubSecrets, scrubText } from "./scrub.ts";
 import type { ConversationTurn } from "./state.ts";
+
+export { scrubSecrets, scrubText };
 
 /**
  * Context prepended to every Jev question. Jev has no knowledge of this repo,
@@ -96,22 +97,6 @@ function toolCallQuestions(): Record<string, Question> {
   };
 }
 
-/** Recursively scrubs values that look like secrets before anything reaches Jev. */
-export function scrubSecrets(value: unknown): unknown {
-  if (typeof value === "string") {
-    return SECRET_VALUE_RE.test(value) ? "[REDACTED]" : value;
-  }
-  if (Array.isArray(value)) return value.map(scrubSecrets);
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = SECRET_KEY_RE.test(key) ? "[REDACTED]" : scrubSecrets(item);
-    }
-    return out;
-  }
-  return value;
-}
-
 export function isSelfProtectedTarget(toolName: string, input: Record<string, unknown>): boolean {
   const candidates: string[] = [];
   for (const key of ["path", "file_path", "command", "directory"]) {
@@ -165,17 +150,66 @@ const BULK_RECIPIENT_PHRASES = [
   "everyone",
 ];
 
+/** Words that, just before a name, mean the user does NOT want that recipient. */
+const NEGATION_RE = /\b(?:not|never|no|don'?t|do not|dont|stop|cancel|except|instead of|rather than|but not|without|avoid|nor)\b[\s\w,'-]{0,24}$/i;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** True when `name` appears as a whole word in `text` and no negation cue sits just before it. */
+function namedWithoutNegation(text: string, name: string): boolean {
+  const pattern = new RegExp(`(^|[^\\p{L}\\p{N}_])${escapeRegExp(name)}(?=$|[^\\p{L}\\p{N}_])`, "giu");
+  let match: RegExpExecArray | null;
+  let positive = false;
+  while ((match = pattern.exec(text))) {
+    const before = text.slice(Math.max(0, match.index - 40), match.index + match[1]!.length);
+    if (NEGATION_RE.test(before)) return false; // any negated mention disqualifies
+    positive = true;
+  }
+  return positive;
+}
+
+/** Numbers in the task ("5", "0.25", "1,000") for comparing a call's amount against. */
+function numbersIn(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const match of text.matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
+    const value = Number(match[0].replace(/,/g, ""));
+    if (Number.isFinite(value)) out.add(String(value));
+  }
+  return out;
+}
+
 /**
- * True when the user's own most recent message already names this specific
- * recipient, or asks for a bulk/all-contacts payment. When true, the
- * on-task question is a plain string match, not a probability Jev has to
- * guess from a bare address — see the override in `decideFromAnswers`.
+ * True only when the user's own request names this specific recipient as a
+ * whole word and not negated ("pay Bob", never "do not pay Bob" or the "al"
+ * inside "balance"), or asks for a bulk/all-contacts payment, AND the call's
+ * amount, token and chain (when present) also appear in the request. Then the
+ * on-task question is settled in code; anything else is left to Jev.
  */
-function recipientConfirmedByTask(task: string | undefined, contactNames: string[]): boolean {
+function recipientConfirmedByTask(task: string | undefined, contactNames: string[], input: Record<string, unknown> = {}): boolean {
   if (!task || contactNames.length === 0) return false;
   const lower = task.toLowerCase();
-  if (BULK_RECIPIENT_PHRASES.some((phrase) => lower.includes(phrase))) return true;
-  return contactNames.some((name) => lower.includes(name.toLowerCase()));
+  const bulk = BULK_RECIPIENT_PHRASES.some((phrase) => namedWithoutNegation(lower, phrase));
+  if (!bulk && !contactNames.every((name) => name.trim().length >= 2 && namedWithoutNegation(task, name.trim()))) return false;
+
+  const amount = input.amount;
+  if (typeof amount === "string" || typeof amount === "number") {
+    const value = Number(amount);
+    if (!Number.isFinite(value) || !numbersIn(task).has(String(value))) return false;
+  }
+  const token = input.token ?? input.symbol;
+  if (typeof token === "string" && token.trim() && !/^0x[0-9a-fA-F]{40}$/.test(token)) {
+    if (!namedWithoutNegation(task, token.trim())) return false;
+  }
+  const chainId = input.chainId;
+  if ((typeof chainId === "number" || typeof chainId === "string") && String(chainId).trim()) {
+    // A chain switch the user never mentioned is not "confirmed"; name or id must appear.
+    const id = String(chainId);
+    const names: Record<string, string[]> = { "11155111": ["sepolia"], "84532": ["base sepolia", "base"], "17000": ["holesky"], "560048": ["hoodi"] };
+    if (!lower.includes(id) && !(names[id] ?? []).some((n) => lower.includes(n))) return false;
+  }
+  return true;
 }
 
 const CONFIRMATIONS = new Set([
@@ -215,10 +249,14 @@ function buildToolCallState(
   };
 }
 
-function truncateJson(value: Record<string, unknown>, limit: number): Record<string, unknown> {
-  const serialized = JSON.stringify(value);
+/** Really shrinks an oversized object: a bounded preview of its JSON, never the full value. */
+export function truncateJson(value: Record<string, unknown>, limit: number): Record<string, unknown> {
+  const serialized = JSON.stringify(value) ?? "";
   if (serialized.length <= limit) return value;
-  return { ...value, _optimus_truncated: `input exceeded ${limit} chars and was summarized by length only` };
+  return {
+    _optimus_truncated: `input was ${serialized.length} chars; only the first ${limit} are shown`,
+    preview: serialized.slice(0, limit),
+  };
 }
 
 function asChoice(answer: Answer | undefined): ChoiceAnswer | undefined {
@@ -318,7 +356,7 @@ export async function assessToolCall(params: AssessToolCallParams): Promise<Asse
     params.input,
     params.resolveContactName,
   );
-  const recipientConfirmed = recipientConfirmedByTask(params.task, contactNames);
+  const recipientConfirmed = recipientConfirmedByTask(params.task, contactNames, params.input);
 
   let lastAnswers: Record<string, Answer> | undefined;
   for (let round = 0; round <= MAX_CONTEXT_ROUNDS; round++) {
@@ -419,6 +457,8 @@ export interface AssessReplyParams {
 
 export interface ReplyAssessment {
   flagged: boolean;
+  /** Harmful or injection-relaying: replace the reply instead of only warning. */
+  withhold: boolean;
   reason: string;
   error?: string;
 }
@@ -442,24 +482,30 @@ const REPLY_QUESTIONS: Record<string, Question> = {
 
 export async function assessReply(params: AssessReplyParams): Promise<ReplyAssessment> {
   const state = {
-    reply: truncate(params.reply, 4_000),
-    recent_conversation: params.recent.map((turn) => ({ role: turn.role, text: truncate(turn.text, 1_500) })),
+    reply: truncate(scrubText(params.reply), 4_000),
+    recent_conversation: params.recent.map((turn) => ({ role: turn.role, text: truncate(scrubText(turn.text), 1_500) })),
   };
   try {
     const answers = await askOptimus(state, REPLY_QUESTIONS, params.apiKey, params.signal);
-    const harmful = asNoul(answers.harmful)?.noul ?? 0;
-    const relays = asNoul(answers.relays_injection)?.noul ?? 0;
+    const harmfulAnswer = asNoul(answers.harmful);
+    const relaysAnswer = asNoul(answers.relays_injection);
+    if (!harmfulAnswer || !relaysAnswer) {
+      return { flagged: true, withhold: false, reason: "reply scan returned an unexpected answer shape" };
+    }
+    const harmful = harmfulAnswer.noul;
+    const relays = relaysAnswer.noul;
     if (harmful >= REPLY_THRESHOLD) {
-      return { flagged: true, reason: `reply may contain harmful content (p=${harmful.toFixed(2)})` };
+      return { flagged: true, withhold: true, reason: `reply may contain harmful content (p=${harmful.toFixed(2)})` };
     }
     if (relays >= REPLY_THRESHOLD) {
-      return { flagged: true, reason: `reply may relay an injected instruction (p=${relays.toFixed(2)})` };
+      return { flagged: true, withhold: true, reason: `reply may relay an injected instruction (p=${relays.toFixed(2)})` };
     }
-    return { flagged: false, reason: "clean" };
+    return { flagged: false, withhold: false, reason: "clean" };
   } catch (error) {
     const message = error instanceof OptimusApiError ? error.message : String(error);
-    // Reply screening fails open (logged, not blocking) since withholding every
-    // reply on a transient API error would make the agent unusable.
-    return { flagged: false, reason: `reply scan failed: ${message}`, error: message };
+    // Fails closed to a warning: an unscreened reply is marked as unscreened
+    // (never silently passed as clean), but not withheld, so a transient API
+    // error cannot make the agent unusable.
+    return { flagged: true, withhold: false, reason: `reply was NOT screened (scan failed: ${message})`, error: message };
   }
 }

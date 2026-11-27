@@ -10,6 +10,7 @@
 import { z } from "zod";
 
 import { BASE_URL, MODEL, TIMEOUT_MS } from "./config.ts";
+import { scrubSecrets } from "./scrub.ts";
 
 export interface NoulQuestion {
   type: "noul";
@@ -140,7 +141,8 @@ export async function askOptimus(
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort);
 
-  const body = JSON.stringify({ model: MODEL, state, questions });
+  // Every payload is scrubbed here, whatever builder produced it.
+  const body = JSON.stringify({ model: MODEL, state: scrubSecrets(state), questions });
   const bytes = Buffer.byteLength(body, "utf8");
 
   let res: Response;

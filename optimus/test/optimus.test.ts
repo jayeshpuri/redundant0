@@ -259,10 +259,12 @@ test("assessReply does not flag a clean reply", async () => {
   assert.equal(result.flagged, false);
 });
 
-test("assessReply fails open (does not flag) on a scan failure", async () => {
+test("assessReply fails closed to a warning on a scan failure (flagged as unscreened, not withheld)", async () => {
   mockDecisions({}, { status: 500 });
   const result = await assessReply({ reply: "anything", recent: [], apiKey: TEST_KEY });
-  assert.equal(result.flagged, false);
+  assert.equal(result.flagged, true);
+  assert.equal(result.withhold, false);
+  assert.match(result.reason, /NOT screened/);
   assert.ok(result.error);
 });
 

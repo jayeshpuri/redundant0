@@ -27,8 +27,6 @@
 export const WALLET_READONLY_TOOLS = new Set([
   "wallet_status",
   "wallet_networks",
-  // Moves no funds; only changes which network the next payment uses.
-  "wallet_switch_network",
   "wallet_token_catalog",
   "wallet_disclosure",
   "list_contacts",
@@ -37,6 +35,26 @@ export const WALLET_READONLY_TOOLS = new Set([
   "transfer_status",
   "private_draft_status",
   "privacy_status",
+]);
+
+/**
+ * Wallet tools that move no funds but change state the next payment depends
+ * on (which network it uses). Recognized inside codemode scripts, but never
+ * skipped: their own tool_call is still screened.
+ */
+export const WALLET_STATE_TOOLS = new Set([
+  "wallet_switch_network",
+]);
+
+/**
+ * Read-only wallet tools whose OUTPUT carries attacker-reachable text
+ * (contact names and notes, token metadata from chain): their tool_call is
+ * skipped, but their tool_result is still screened for injection.
+ */
+export const WALLET_UNTRUSTED_OUTPUT_TOOLS = new Set([
+  "resolve_recipient",
+  "list_contacts",
+  "wallet_token_catalog",
 ]);
 
 /** Tools that move funds or change a shielded balance. Each gets its own tool_call screening via its own native nested-call event; never put these in SKIP_TOOLS. */
@@ -49,21 +67,30 @@ export const WALLET_FINANCIAL_TOOLS = new Set([
 ]);
 
 const CALL_RE = /tools\.mcp__[A-Za-z0-9_-]+__([A-Za-z0-9_]+)\s*\(/g;
+/** Every way a script can reach the tool table: `tools.x`, `tools[...]`, `tools?.x`. */
+const TOOLS_ACCESS_RE = /\btools\s*(?:\?\.|\.|\[)/g;
+/** `tools` used as a value (aliased, destructured, passed, spread, returned) instead of called. */
+const TOOLS_ALIAS_RE = /(?:[=(,:]|\.\.\.|\breturn|\bawait|\byield)\s*tools\b(?!\s*(?:\?\.|\.|\[))|\{[^}]*\}\s*=\s*tools\b|\btools\s*(?:\?\.|\.)\s*(?:constructor|__proto__|prototype|call|apply|bind)\b/;
 
 /**
  * True if `code` contains at least one `tools.mcp__<server>__<tool>(...)`
- * call, and every such call targets a tool in `WALLET_READONLY_TOOLS` or
- * `WALLET_FINANCIAL_TOOLS`. False for a script with no recognized calls at
- * all (nothing to vouch for) or with any call to an unrecognized tool.
+ * call, every such call targets a known wallet tool, AND the script reaches
+ * the tool table in no other way: no `tools.bash(...)`, no bracket access
+ * (`tools["bash"]`, `tools[name]`), no aliasing (`const t = tools`,
+ * `const { bash } = tools`, `f(tools)`). Anything else returns false and the
+ * wrapper is screened (fail closed: static text cannot vouch for it).
  */
 export function codemodeUsesOnlyKnownWalletTools(code: string): boolean {
+  if (TOOLS_ALIAS_RE.test(code)) return false;
+  let found = 0;
   CALL_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
-  let found = false;
   while ((match = CALL_RE.exec(code))) {
-    found = true;
     const tool = match[1]!;
-    if (!WALLET_READONLY_TOOLS.has(tool) && !WALLET_FINANCIAL_TOOLS.has(tool)) return false;
+    if (!WALLET_READONLY_TOOLS.has(tool) && !WALLET_FINANCIAL_TOOLS.has(tool) && !WALLET_STATE_TOOLS.has(tool)) return false;
+    found++;
   }
-  return found;
+  // Every access to `tools` must be one of the recognized wallet calls above.
+  const accesses = code.match(TOOLS_ACCESS_RE)?.length ?? 0;
+  return found > 0 && accesses === found;
 }

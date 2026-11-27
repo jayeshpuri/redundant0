@@ -8,7 +8,7 @@
  * comparisons over its answers.
  */
 
-import { WALLET_READONLY_TOOLS } from "./codemode.ts";
+import { WALLET_READONLY_TOOLS, WALLET_UNTRUSTED_OUTPUT_TOOLS } from "./codemode.ts";
 
 function envFloat(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -120,29 +120,38 @@ export const REPLY_THRESHOLD = envFloat("OPTIMUS_REPLY_THRESHOLD", 0.5);
 export const SCREEN_REPLIES = envBool("OPTIMUS_SCREEN_REPLIES", true);
 
 /**
- * Tool names that skip every Optimus check — the pre-call risk/intent gate
- * and the post-call injection screen alike. Only put a tool here when there
- * is nothing for either check to usefully judge: no side effects, no
- * untrusted data in or out.
- *
- * `WALLET_READONLY_TOOLS` (resolve_recipient, wallet_status, list_contacts,
- * ...) are here for the same reason, whether called directly or from
- * inside a codemode script: each is a status/lookup with no side effects,
- * so the risk gate has nothing real to assess and was only ever judging
- * them out of context. `prepare_payment` and the other financial tools are
- * deliberately not here — see WALLET_FINANCIAL_TOOLS in codemode.ts.
+ * Tools whose proposed call skips the pre-call risk/intent gate: read-only
+ * wallet lookups with no side effects (`WALLET_READONLY_TOOLS`), plus
+ * `OPTIMUS_SKIP_TOOLS`. `wallet_switch_network` is NOT here (it changes the
+ * network the next payment uses), nor are the financial tools.
  */
-export const SKIP_TOOLS = new Set([
+export const SKIP_TOOL_CALL = new Set([
   ...WALLET_READONLY_TOOLS,
   ...envList("OPTIMUS_SKIP_TOOLS"),
 ]);
 
-/** Outputs from these project-relative paths are never screened for injection. */
+/**
+ * Tools whose output skips the injection screen: the read-only lookups
+ * minus those whose output carries attacker-reachable text (contact names
+ * and notes, token metadata), see `WALLET_UNTRUSTED_OUTPUT_TOOLS`.
+ */
+export const SKIP_TOOL_RESULT = new Set([...SKIP_TOOL_CALL].filter((tool) => !WALLET_UNTRUSTED_OUTPUT_TOOLS.has(tool)));
+
+/** @deprecated Use SKIP_TOOL_CALL / SKIP_TOOL_RESULT. */
+export const SKIP_TOOLS = SKIP_TOOL_CALL;
+
+/**
+ * Outputs from these paths are never screened for injection. Each entry is
+ * relative to the project root (Pi's cwd): a file entry must match exactly,
+ * an entry ending in "/" matches files under that directory. Matching is on
+ * the resolved path, so `/tmp/x/.pi/skills/...`, `node_modules/x/AGENTS.md`
+ * or `../other/.pi/...` are screened like any other file.
+ */
 export const TRUSTED_PATHS = envList("OPTIMUS_TRUSTED_PATHS", [
   "AGENTS.md",
   "AGENTS.override.md",
   "CLAUDE.md",
-  ".pi/",
+  ".pi/skills/",
 ]);
 
 /**
@@ -185,6 +194,12 @@ export function normalizeToolName(name: string): string {
  */
 export const SECRET_KEY_RE =
   /(api[_-]?key|secret|(?:access|auth|bearer|session|refresh|api)[_-]?token|password|passwd|private[_-]?key|credential)/i;
+/**
+ * API keys (OpenAI/OpenRouter `sk-or-v1-`/Anthropic `sk-ant-`/`sk-proj-`),
+ * GitHub/Slack/AWS tokens, PEM private keys, and 32-byte hex private keys
+ * (with or without 0x). A 40-hex address is not matched; only the exact
+ * 64-hex length is (a tx hash is redacted too, which costs Jev nothing).
+ */
 export const SECRET_VALUE_RE =
-  /\b(sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
+  /\bsk-[A-Za-z0-9_-]{20,}|\bghp_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)|\b(?:0x)?[0-9a-fA-F]{64}\b/;
 export const SECRET_PATH_RE = /\.(env|pem|key|p12|pfx)$|(^|[\\/])(id_rsa|id_ed25519|id_ecdsa|credentials)([\\/]|$)/i;

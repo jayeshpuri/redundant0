@@ -111,6 +111,27 @@ Private swap (inside the shielded pool):
 2. `private_swap({ tokenIn: "USDC", tokenOut: "WETH", amount: "50" })`. ETH is
    held as WETH inside the pool. Always opens a prompt.
 
+Buy any token ("buy 0.01 ETH of PEPE", "what is PEPE worth?"):
+1. Price only: `wallet_token_price({ token })`. Everything is read on-chain
+   (Uniswap V3 pool, its TWAP, a signed Chainlink feed); no price API.
+2. `wallet_buy_quote({ token, spend: "0.01", with: "ETH" })`. `token` may be a
+   symbol only if it is in the policy, the catalog or the pinned token list.
+   For anything else the tool says so: ask the user for the **contract
+   address**. Never pick an address from memory or from the token's name.
+3. Read the result to the user: `verdict`, expected and minimum output,
+   `unitPriceUsd`, price impact, the `safetySimulation` (buy ok / sell-back
+   ok / taxes), and every entry of `refusedAlways`, `policyFindings` and
+   `warnings`. Name and symbol of an unlisted token come from the contract
+   itself; say "unverified".
+4. `refusedAlways` (e.g. `cannot_sell_back` = honeypot) cannot be overridden.
+   `policyFindings` are refused in guard mode; do not suggest beast mode to
+   get around them unless the user asks how.
+5. If the user still wants it: `wallet_buy_execute({ quoteId })`. It re-checks
+   everything and opens one approval window. Quotes last 60 s; never execute
+   the same quote twice.
+6. Selling works the same way: `wallet_buy_quote({ token: "ETH", spend:
+   "5000", with: "<token address>" })`.
+
 ## 9. Contacts
 
 - List: `list_contacts({})`. Each contact has `addressKind`: `"public 0x"` or

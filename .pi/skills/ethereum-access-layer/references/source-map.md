@@ -29,7 +29,7 @@ after `optimus` so Jev sees placeholders, not restored raw values.
 | Public wallet MCP tools | `wallet/src/mcp/server.ts` |
 | Shielded MCP tools | `wallet/src/mcp/shielded-tools.ts` |
 | Both addresses (`private0zk`, `walletType`, `routes`) in `wallet_address` / `wallet_status` | `wallet/src/mcp/addresses.ts` (reads the signer store via `shieldedAddresses()` in `shielded-tools.ts`) |
-| Agent-wallet tools (`wallet_address`, `wallet_balance`, swaps, x402, earn, delegations, …) | `wallet/src/mcp/agent/tools.ts`, `defi.ts`, `x402.ts`, `smart-account.ts` |
+| Agent-wallet tools (`wallet_address`, `wallet_balance`, swaps, x402, earn, delegations, …) | `wallet/src/mcp/agent/tools.ts`, `defi.ts`, `trade.ts` + `market.ts` + `prices.ts` (buy any token, live prices), `x402.ts`, `smart-account.ts` |
 | `prepare_payment` / `prepare_transfer` handling | `wallet/src/mcp/server.ts`, `wallet/src/mcp/draft.ts`, `wallet/src/mcp/payment.ts` |
 | Policy schema and evaluation | `wallet/src/mcp/policy.schema.ts`, `wallet/src/mcp/policy.ts` |
 | Contacts resolution and masking; `addressKind` (0x vs 0zk) matching | `wallet/src/mcp/contacts.ts` |

@@ -87,6 +87,9 @@ enforces it for codemode scripts.
 | `WALLET_SIGNER_DEMO` | `1` allows the demo passphrase and test auto-unlock. |
 | `EGRESS_ENABLED` | `0` disables the wallet MCP egress JSONL. |
 | `EGRESS_LOG_FILE` | JSONL file the wallet MCP writes and the host tails (devnet: `.demo/egress.jsonl`). |
+| `EGRESS_CHAT` | `hidden` (default), `collapsed`, or `full` audit blocks in the TUI; `/export` always keeps them. |
+| `CODEMODE_CHAT` | `hidden` (default), `collapsed`, or `full` for `codemode` tool rows; `/export` always keeps them. |
+| `WALLET_X402_DEMO_URL`, `WALLET_X402_BLOGS_URL`, `WALLET_X402_ENDPOINTS` | Per-API x402 seller URLs (one port each). |
 
 ## Checks to run after changing a surface
 

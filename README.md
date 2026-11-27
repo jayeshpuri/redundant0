@@ -292,6 +292,10 @@ table, while the TUI renderer draws nothing (`ctrl+o` still expands it inline).
 `EGRESS_CHAT=collapsed` shows a compact summary (label, row count, two rows,
 `ctrl+o` to expand); `EGRESS_CHAT=full` shows the whole table inline.
 
+`CODEMODE_CHAT=hidden|collapsed|full` (default `hidden`) applies the same idea to
+the built-in `codemode` tool: its code and output stay in `/export` but not in
+the chat; `ctrl+o` expands them inline.
+
 Every block is stripped from LLM requests by a `context` /
 `context_with_system` filter, so the model never sees them. `triggerTurn: false`
 means the agent never reacts to a block.

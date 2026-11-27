@@ -120,7 +120,7 @@ Runtime limits come from the signed policy, not these variables.
 
 ### MCP configuration
 
-See [`mcp.json.example`](./mcp.json.example). Add it to `~/.pi/agent/mcp.json`
+See [`mcp.json.example`](../examples/mcp.json.example). Add it to `~/.pi/agent/mcp.json`
 or project `.pi/mcp.json`. The server writes MCP frames to stdout and logs to
 stderr.
 

@@ -2,6 +2,36 @@
 
 This file records notable changes to the standalone repository.
 
+## 2026-11-27
+
+### Review fixes (judge verdict on b45a853)
+
+- Wallet: the macOS stale-PID check no longer signals unrelated processes;
+  the Railgun disclosure says "via Tor" only when Tor routing is installed;
+  Waku is refused under Tor; every outbound request is logged centrally in a
+  SHA-256 hash-chained egress log; a partly sent batch keeps its outflow;
+  delegations always expire, are re-checked after approval and show unsigned
+  caveat args; x402 refuses unverified token domains, enforces the per-token
+  daily cap and re-checks the policy after approval; the terminal approval
+  shows full 0zk addresses; `make demo-private` checks Anvil really uses Tor
+  and gives the sandbox the Tor endpoint.
+- Optimus: real truncation, `structuredContent`/`details` screened,
+  project-rooted trusted paths, `wallet_switch_network` and attacker-reachable
+  lookups screened, codemode aliasing caught, negation/amount/token-aware
+  recipient shortcut, flagged replies withheld, scan failures never pass as
+  clean, every OpenRouter payload secret-scrubbed, and the request taken after
+  the PII transform.
+- PII guard re-enabled (after Optimus, before Cybertron) with a Bech32m 0zk
+  rule; audit blocks never store raw prompts and log public-chain rows only
+  for calls that ran; the approval card keeps warnings, caveats, "Why asked"
+  and the full address.
+- Cybertron: demo accounts, recovery phrases, keystores, signer DBs and the
+  live wallet folders are hard-denied; project-relative deny globs now mask
+  files below the project root for bash too.
+- Added a composed plugin test, CI on Ubuntu and macOS, an architecture
+  diagram, a "who sees what" table, published attack-corpus results, measured
+  benchmarks and A/B comparisons, and a demo video script.
+
 ## 2026-11-24
 
 ### Initial repository migration

@@ -1,26 +1,33 @@
 # Manual local-chain test plan for wallet tools
 
-Scope: every tool that can be exercised **reliably** against `make demo`'s local
-Anvil chain. Real Tor/Railgun ZK mode, mainnet/fork chains, real ENS, and live
-price feeds are deliberately out of scope — see "Not covered" at the end.
+Scope: every tool that can be exercised **reliably** against `make demo`'s
+local Sepolia fork. `make demo` already uses real Railgun ZK proofs on the fork
+(with a fake local POI node and the Tor break-glass); `make demo-private` is
+the same demo with Tor. Live Sepolia (no fork), real ENS and live price feeds
+are out of scope; see "Not covered" at the end.
 
 ## 0. What the demo provides
 
 `make demo` (default `WALLET=ours`) starts and configures:
 
-- Anvil at `127.0.0.1:8545`, chain id `31337`, hardfork `prague`.
-- `MockUSDC` (6 decimals), `WETH`, a `LocalSwapRouter` with a seeded
-  USDC/WETH pool (~$2,000/ETH), and `MockVault` (ERC-4626, USDC, seeded with
-  yield).
+- Anvil at `127.0.0.1:8545` forking Sepolia: chain id `11155111`, hardfork
+  `prague`.
+- Sepolia's own USDC (`0x1c7D…7238`, 6 decimals) and WETH (the tokens Railgun
+  pins), minted to your wallet on the fork only; a `LocalSwapRouter` with a
+  seeded USDC/WETH pool (~$2,000/ETH); and `MockVault` (ERC-4626, USDC,
+  seeded with yield).
 - A local x402 seller/facilitator (0.01 USDC per request).
 - Uniswap V3 (canonical bytecode) with `MEME`, `TRAP` (honeypot) and `TAX`
   (10% buy tax) WETH pools, a USDC/WETH pool and a mock Chainlink ETH/USD feed.
 - MetaMask Delegation Framework (DelegationManager, EIP7702StatelessDeleGator,
   enforcers) for EIP-7702 smart-account tools.
-- A fresh encrypted HD wallet with a shielded **devnet** backend (simulated
-  pool, real local token movement, no ZK proofs, no Tor, no privacy claim),
-  auto-unlocked via `.demo/signer.passphrase`.
-- Contacts: Alice, Bob, Carol, Dave — all confirmed and scoped to chain 31337.
+- A fresh encrypted HD wallet with the real **Railgun** shielded backend (real
+  ZK proofs on the fork, a fake local POI node, RPC direct under the developer
+  break-glass, so the disclosure says "NO Tor"), auto-unlocked via
+  `.demo/signer.passphrase`.
+- Contacts: Alice, Alice Private (a real 0zk address), Bob, Carol, Dave, scoped
+  to chain 11155111. There is no verified/unverified tier: the approval window
+  always shows the full address, which is authoritative.
 - A signed policy: per-tx 25 ETH / 100 USDC, daily 50 ETH / 1,000 USDC,
   fee cap 0.01 ETH, `autoApproveBelowWei = 0` (every payment opens the human
   approval modal), two live sessions (`demo-eth`, `demo-usdc`), agent mode
@@ -38,15 +45,15 @@ make demo          # leaves you inside Pi; keep this terminal open
 ```
 
 If an existing `.demo/` came from `WALLET=anvil` or `make demo-private`, run
-`make demo-reset` first — this plan assumes the default `WALLET=ours` devnet
-backend (shielded tools enabled, no Tor).
+`make demo-reset` first. This plan assumes the default `WALLET=ours` Railgun
+backend (shielded tools enabled, no Tor; use `make demo-private` for Tor).
 
 In another shell, useful helpers:
 
 ```bash
-python3 wallet/scripts/devnet.py status
-python3 wallet/scripts/devnet.py accounts
-python3 wallet/scripts/devnet.py logs
+python3 wallet/scripts/devnet/devnet.py status
+python3 wallet/scripts/devnet/devnet.py accounts
+python3 wallet/scripts/devnet/devnet.py logs
 source .demo/env.sh && npm run wallet -- help
 ```
 
@@ -62,18 +69,18 @@ Record a baseline before mutating tests: `wallet_status`, `wallet_balance`,
 
 | Tool | Manual check | Expected |
 |---|---|---|
-| `wallet_status` | Call with no args. | `configured: true`, chainId 31337, address, balance, signed policy caps, `demo-eth` and `demo-usdc` sessions. |
-| `wallet_networks` | Call with no args. | One network (`Local Anvil`), `policyAllowed: true`, `activeChainId: 31337`. |
-| `wallet_token_catalog` | `{}` and `{ chainId: 31337 }`. | USDC and WETH listed with decimals 6/18 and policy caps. |
+| `wallet_status` | Call with no args. | `configured: true`, chainId 11155111, address, balance, signed policy caps, `demo-eth` and `demo-usdc` sessions. |
+| `wallet_networks` | Call with no args. | One network (the Sepolia fork), `policyAllowed: true`, `activeChainId: 11155111`. |
+| `wallet_token_catalog` | `{}` and `{ chainId: 11155111 }`. | USDC and WETH listed with decimals 6/18 and policy caps. |
 | `resolve_recipient` | `{ input: "alice" }`, `{ input: "alice.eth" }`, `{ input: "0x7099…" }`. | Unique verified contact for Alice; unknown names return `needsClarification`, never a guessed address. |
-| `list_contacts` | Call with no args. | Alice/Bob/Carol/Dave, sorted, with `user_confirmed`. Free-form notes omitted. |
+| `list_contacts` | Call with no args. | Alice, Alice Private, Bob, Carol, Dave, sorted, each with its address kind (0x or 0zk). Free-form notes omitted. |
 | `prepare_payment` | `{ to: "<Alice address>", amount: "0.0001", token: "ETH" }`, approve in modal, then poll. | Draft id, `pending_approval` → `sent`, tx hash. `waitForFinal: true` returns the terminal state directly. |
 | `prepare_payment` | `{ to: "<Alice>", amount: "1", token: "USDC" }`. | USDC draft; spends the `demo-usdc` session; same approval flow. |
 | `prepare_transfer` | `{ amount: "0.0001", recipient: "<Alice address>" }`. | Legacy alias works on active chain; a mismatched `chainId` is rejected. |
 | `draft_status` | Poll the id from `prepare_payment`. | Same terminal status and tx hash. |
 | `transfer_status` | Poll the same id. | Identical to `draft_status` (alias). |
 | `wallet_disclosure` | `{ limit: 5 }`. | Per-draft rows of what the model saw, RPC saw, and chain recorded; no secrets. |
-| `wallet_switch_network` | `{ chainId: 31337 }`, then `{ chainId: 8453 }`. | Same-chain = no-op success; 8453 = denied (not in signed policy) and active chain unchanged. |
+| `wallet_switch_network` | `{ chainId: 11155111 }`, then `{ chainId: 8453 }`. | Same-chain = no-op success; 8453 = denied (not in signed policy) and active chain unchanged. |
 
 ## 3. Agent tools — general (`agent/tools.ts`)
 
@@ -82,7 +89,7 @@ Record a baseline before mutating tests: `wallet_status`, `wallet_balance`,
 | `wallet_doctor` | Call. | Config, policy, signer, Tor/transport, RPC checks reported without leaking secrets. |
 | `wallet_accounts` | Call. | The demo HD accounts and which is selected. |
 | `wallet_address` | Call. | Same address as `wallet_status`. |
-| `wallet_add_fund` | Call. | Address, chain 31337, `ethereum:<address>@31337` URI; explicitly read-only. |
+| `wallet_add_fund` | Call. | Address, chain 11155111, `ethereum:<address>@11155111` URI; explicitly read-only. |
 | `wallet_balance` | `{}`, then `{ tokens: ["USDC"] }`. | Native and token balances match `wallet_status`/`cast balance`. |
 | `wallet_price` | `{ symbols: ["ETH", "USDC"] }`. | $2,000 and $1 from the signed policy price table. |
 | `wallet_token_info` | `{ token: "USDC" }`. | Address, decimals 6, policy membership. |
@@ -150,7 +157,7 @@ Requires the locally deployed Delegation Framework (the demo deploys it).
 |---|---|---|
 | `wallet_smart_account_status` | Call before upgrading. | Reports EOA, signed framework addresses, enabling atomic batches/delegations. |
 | `wallet_smart_account_upgrade` | `{ action: "upgrade" }`, approve. | EIP-7702 delegation to the signed `EIP7702StatelessDeleGator`; same address and key. Repeat returns `applied`/already upgraded. |
-| `wallet_delegation_create` | After upgrading: `{ delegate: "<another Anvil address>", permission: { type: "erc20-token-allowance", amount: "1", token: "USDC" }, maxCalls: 1 }`, approve. | Signed delegation with on-chain caveats, usable on chain 31337 only. |
+| `wallet_delegation_create` | After upgrading: `{ delegate: "<another Anvil address>", permission: { type: "erc20-token-allowance", amount: "1", token: "USDC" }, maxCalls: 1 }`, approve. | Signed delegation with on-chain caveats, usable on chain 11155111 only. |
 | `wallet_delegations` | List. | The created delegation with scope, expiry and remaining allowance. |
 | `wallet_delegation_redeem` | Use it for a small allowed action. | On-chain redemption, allowance decreases. |
 | `wallet_delegation_revoke` | Revoke it, approve. | Delegation marked revoked; a further redeem fails. |
@@ -161,16 +168,16 @@ it and skip; everything else in the plan is independent.
 
 ## 7. Shielded tools — `shielded-tools.ts` (default `WALLET=ours`)
 
-The devnet backend needs no Tor and auto-unlocks from
+The Railgun backend runs without Tor under the demo's break-glass and auto-unlocks from
 `.demo/signer.passphrase`. Verify `privacy_status` first; if it reports
 `locked`, the MCP server did not get the passphrase file from `.demo/env.sh`.
 
 | Tool | Manual check | Expected |
 |---|---|---|
-| `privacy_status` | Call. | Enabled, unlocked, backend `devnet`, Tor not required, POI/clearing state. No keys or tokens. |
+| `privacy_status` | Call. | `enabled` and `unlocked` true, `transport.tor` false under the demo break-glass (true under demo-private), `broadcastMode`, POI mode and pending balances. No keys or tokens. |
 | `private_balances` | Call. | USDC/ETH public vs shielded vs spendable vs clearing. |
-| `shield` | `{ token: "USDC", amount: "2" }`, approve. | Draft, one approval window, public 0x → shielded 0zk; `private_draft_status` reaches terminal, shielded balance rises. |
-| `private_transfer` | `{ token: "USDC", amount: "1", recipient: "<Bob 0zk or contact>" }`, approve if prompted. | Proof-only transfer; no public amount/recipient. New/over-limit recipient triggers a window. |
+| `shield` | `{ token: "USDC", amount: "2" }`, approve. | Draft, one approval window, public 0x → shielded 0zk; `private_draft_status` reaches terminal, shielded balance rises (spendable once the fake POI node clears it). |
+| `private_transfer` | `{ token: "USDC", amount: "1", recipient: "Alice Private" }`, approve. | A real ZK proof (tens of seconds); no public amount/recipient. The window shows the full 127-character 0zk address. |
 | `private_swap` | `{ tokenIn: "USDC", tokenOut: "WETH", amount: "1", slippagePct: 0.5 }`, approve. | Pool account really swaps on the local AMM and reshields to this wallet; result reports received token. Max slippage is 0–5%. |
 | `unshield` | `{ token: "USDC", amount: "1", recipient: "<your 0x>" }`, approve. | Always requires a window (recipient/amount become public); shielded balance falls, public rises. |
 | `private_draft_status` | Poll every shielded id above. | Draft status/progress and final receipt. |
@@ -180,8 +187,13 @@ The devnet backend needs no Tor and auto-unlocks from
 These prove fail-closed behavior without extra setup:
 
 - `prepare_payment` over the per-tx cap (e.g. 30 ETH) → denied.
-- `prepare_payment` to an unverified/unknown recipient → needs clarification or
-  a window with a warning; never auto-sends.
+- `prepare_payment` to an unknown recipient → needs clarification or a window
+  with a warning; never auto-sends.
+- `wallet_x402_pay` with the USDC daily cap lowered in the policy → denied
+  `token_daily_cap:USDC`; lowering it while the window is open → denied after
+  approval, nothing signed.
+- `wallet_delegation_create` without `expiresInHours`, in guard or beast mode
+  → denied `no_expiry`.
 - `wallet_switch_network` to a chain absent from the signed policy → denied.
 - `wallet_swap_execute` with a stale/duplicate `quoteId` → rejected.
 - `wallet_earn_supply` with a vault name not in `agent.venues` → rejected.
@@ -189,8 +201,8 @@ These prove fail-closed behavior without extra setup:
 - Tamper with `.demo/wallet/policy.json` and call `wallet_status` (works) then
   `prepare_payment` (denied by MAC), then restore via `/policy sign` or
   `make demo-reset`. **Do not edit the real `~/.pi/wallet` policy.**
-- Read a built-in secret path (e.g. `.env` or `~/.ssh`) → sandbox hard-denies
-  without granting; other paths prompt the human.
+- Read a built-in secret path (e.g. `.env`, `.demo/accounts.json`, `~/.ssh`)
+  → sandbox hard-denies without granting; other paths prompt the human.
 
 ## 9. Cleanup
 
@@ -201,10 +213,10 @@ make demo-reset       # stop and archive .demo for a fresh wallet next time
 
 ## Not covered locally
 
-- Real Railgun ZK proofs and Tor transport (`make demo-private`) — needs a live
-  Tor bridge and verifying RPC; intentionally not part of this plan.
-- Mainnet/Sepolia chains, real ENS resolution, real market prices/liquidity,
-  and multi-chain switching.
+- Tor transport (`make demo-private`): needs a working Tor client (or bridge);
+  run the same plan there and check every disclosure says "via Tor".
+- Live Sepolia without a fork (`make live`), real ENS resolution, real market
+  prices/liquidity, real POI, and multi-chain switching.
 - Mainnet-only smart-account/delegation deployments.
 - Behavior of tools whose prerequisites cannot be reproduced on Anvil (if the
   local delegation deploy fails, mark those six as `skipped` rather than

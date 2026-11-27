@@ -2,12 +2,43 @@
 
 One Pi plugin bundling:
 
+- `audit/` — `[egress]`, `[pii]` and `[optimus]` audit blocks (kept out of the model's context)
 - `contactbook/` — contact book and permission prompts
 - `notifications/` — native notifications
 - `optimus/` — agent guardrail backed by Jev (OpenRouter Decisions API)
-- `pii/` — deterministic TypeScript PII guard
+- `pii/` — deterministic TypeScript PII guard (on by default; `PI_PII_ENABLED=0` turns it off)
 - `cybertron/` — filesystem and network sandbox (Cybertron)
 - `index.ts` — the single plugin entry point
+
+![re0 architecture](docs/architecture.svg)
+
+Architecture diagram: [`docs/architecture.svg`](docs/architecture.svg)
+(editable source [`docs/architecture.mmd`](docs/architecture.mmd)). Test
+results: [`wallet/docs/results/RESULTS.md`](wallet/docs/results/RESULTS.md).
+Benchmarks: [`wallet/docs/benchmarks.md`](wallet/docs/benchmarks.md). Demo
+video script: [`docs/demo-video.md`](docs/demo-video.md).
+
+## Who sees what
+
+Every party outside your machine, what it receives, and how to turn it off.
+"Tor" means the wallet's whole-process routing (`WALLET_TOR=1`, `make
+demo-private`, or automatically with the real Railgun signer): fetch, the
+http(s) agents and ethers all go through SOCKS5 with no direct fallback, and
+every outbound request is recorded in the hash-chained `egress.jsonl`.
+
+| Party | Receives | When | Your IP? | Turn it off / reduce it |
+|---|---|---|---|---|
+| LLM provider (Pi's model) | The conversation and tool results, with 0x/0zk/ENS/email/phone/IP replaced by PII placeholders | Every turn | Yes (Pi's own connection) | Use a local model in Pi; `PI_PII_ENABLED=0` would send raw values |
+| OpenRouter → Jev (Optimus) | Your last request, the proposed tool call, up to 6,000 chars of tool output, replies; secrets scrubbed (API keys, private keys, mnemonics); PII as placeholders | Each tool call, tool result and reply | Yes | `OPTIMUS_ENABLED=0`, or `OPTIMUS_SCREEN_TOOL_OUTPUTS=0` / `OPTIMUS_SCREEN_REPLIES=0`; `OPTIMUS_BASE_URL` for another endpoint |
+| Ethereum RPC (Sepolia, fork upstream) | Your public 0x address, balances you read, transactions you send | Wallet reads and sends | No under Tor | `WALLET_TOR=1`; `make demo-private` forks through Tor too (fails closed if Anvil ignores the proxy) |
+| Public chain | Recipient, amount, token for public sends and unshields; only "a Railgun tx happened" for private transfers | Each approved send | n/a | Use shielded tools (`private_transfer`) |
+| Railgun POI node, artifact hosts | Proof-of-innocence queries for your shielded notes; circuit downloads | Shielded operations | No under Tor | The demo uses a local fake POI node |
+| Waku broadcaster | A proved transaction, fee token and timing | Only with `WALLET_SIGNER_BROADCAST=waku` | Yes, so it is **refused while Tor is on** | Default `public_wallet` mode (links your 0x as gas payer) |
+| x402 seller | The resource URL and a signed EIP-3009 authorization (amount, payee, nonce) | Each approved paid request | No under Tor (loopback demo seller is local) | Don't call `wallet_x402_pay`; per-token daily cap in the signed policy |
+| Uniswap / Chainlink (on-chain reads) | Quote and price reads via the RPC above | Trades, price checks | No under Tor | As RPC |
+| ENS (via RPC) | Names you resolve | Recipient resolution | No under Tor | Pay by address |
+| Tor network | Encrypted circuits; the exit sees destination hosts, not your IP | Whenever Tor routing is on | Entry guard sees your IP, not destinations | n/a |
+| OS sandbox (local) | Nothing leaves; bash network is off by default and prompts per domain (through Tor with `SANDBOX_TOR_SOCKS_ENDPOINT`, set by `make demo-private`) | Bash commands | n/a | `/sandbox` |
 
 `wallet/` is the MCP server and shielded signer. `wallet/src/mcp` holds the public EVM wallet and MCP tools; `wallet/src/shielded` holds the Railgun signer. It includes
 a common network/token catalog (Sepolia, Ethereum, Base, Arbitrum, Optimism,
@@ -21,6 +52,9 @@ re0/
   policy-command.ts
   tsconfig.root.json
   Makefile
+  test/integration.test.ts   # whole plugin composed on one fake Pi
+  docs/                      # architecture diagram (.svg + .mmd), demo video script
+  audit/
   contactbook/
     src/index.ts
     test/contactbook.test.ts
@@ -98,8 +132,10 @@ PAN/IFSC/UPI, URLs, MAC addresses, dates, and free-text PII — is intentionally
 not redacted. Because the
 engine is model-free it loads instantly and reports `PII: ready (rules only)`.
 
-The guard is currently disabled in `index.ts`; the `[pii]` audit block computes
-the same rules-only preview so the chat still shows what would be redacted.
+The guard is loaded by `index.ts` (after Optimus, so Jev sees placeholders,
+and before Cybertron, so the sandbox inspects restored arguments). Set
+`PI_PII_ENABLED=0` to turn it off. The `[pii]` audit block shows the same
+rules-only redaction, with detected values masked (`0x7099…79C8`), never raw.
 
 ### Tool-name normalization
 
@@ -163,7 +199,7 @@ make demo WALLET=anvil         # Anvil test account #0 signs; shielded tools off
 make demo SHIELDED=mock        # zk tools on the in-process mock (no chain)
 make demo SHIELDED=off         # zk/shielded tools disabled
 make demo-private              # the same demo with the signer behind Tor; fails closed if Tor is down
-make simple                    # reuse the last demo env, start Pi only with hy4-flash-free (SIMPLE_MODEL= to change)
+make simple                    # reuse the last demo env, start Pi only with opencode/hy4-flash-free (SIMPLE_MODEL= to change)
 make demo-start [TOR=1]        # set the demo up without opening Pi
 make demo-stop                 # stop the fork, fake POI node, x402 seller and Tor
 make demo-reset                # stop and archive .demo; the next make demo starts a fresh wallet
@@ -306,8 +342,10 @@ means the agent never reacts to a block.
 
 The wallet MCP server runs in a separate process, so it appends redacted JSONL
 to `EGRESS_LOG_FILE` (the devnet sets `.demo/egress.jsonl`) and the host tails
-it. Set `EGRESS_ENABLED=0` to disable wallet egress logging. With the PII guard
-disabled in `index.ts`, the `[pii]` block is explicitly labeled a preview.
+it. Set `EGRESS_ENABLED=0` to disable wallet egress logging. Each line is
+SHA-256 hash-chained to the one before (`prev`/`hash`), so an edited, deleted
+or reordered line is detectable (`verifyEgressFile` in `wallet/src/mcp/egress.ts`).
+The `[pii]` block never stores the raw prompt: detected values are masked.
 
 ## Local skill
 
@@ -335,5 +373,13 @@ npm run test:notifications
 npm run test:cybertron
 npm run test:wallet
 npm run test:optimus
-npm run typecheck         # PII + wallet MCP + sandbox
+npm run test:audit
+npm run test:apis
+npm run test:integration  # the whole plugin (root index.ts) on one fake Pi
+npm run typecheck         # root + PII + wallet + sandbox + Optimus
+node wallet/scripts/results.mjs   # publish the attack corpus to wallet/docs/results/
+node wallet/scripts/bench.mjs     # measure and write wallet/docs/benchmarks.md
 ```
+
+CI (`.github/workflows/ci.yml`) runs the typecheck and the full suite on
+Ubuntu and macOS for every push and pull request.

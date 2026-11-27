@@ -46,7 +46,7 @@ help:
 	@echo "  make demo WALLET_PHRASE=FILE  same, but import your recovery phrase (0600 file) on the first run"
 	@echo "  make demo WALLET=anvil        Anvil test key #0, shielded tools off"
 	@echo "  make demo-private             the same demo with Tor (fails closed without Tor)"
-	@echo "  make simple                   reuse the last demo env, start Pi only (hy4-flash-free; SIMPLE_MODEL= to change)"
+	@echo "  make simple                   reuse the last demo env, start Pi only (opencode/hy4-flash-free; SIMPLE_MODEL= to change)"
 	@echo "  make demo-start [TOR=1]       set the demo up without opening Pi"
 	@echo "  make demo-stop                stop the fork, POI node, x402 seller and Tor"
 	@echo "  make demo-reset               stop and archive .demo (fresh wallet next time)"
@@ -107,7 +107,7 @@ test: deps
 
 # `make simple` defaults to this model; override with SIMPLE_MODEL=provider/model
 # or TEST_MODEL=provider/model.
-SIMPLE_MODEL ?= $(if $(strip $(TEST_MODEL)),$(TEST_MODEL),hy4-flash-free)
+SIMPLE_MODEL ?= $(if $(strip $(TEST_MODEL)),$(TEST_MODEL),opencode/hy4-flash-free)
 
 # Fast UI iteration: reuse the last demo env and start Pi only. No fork,
 # contracts, POI, Tor or wallet setup; run `make demo` once first.

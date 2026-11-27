@@ -26,7 +26,7 @@ has no tool that writes policy or calldata.
 
 | Boundary | What crosses | Enforced by |
 | --- | --- | --- |
-| Model ↔ Pi host | user text, tool args, tool results | sandbox, Optimus guard (the PII guard in `pii/` is currently disabled in `index.ts`, so text is not redacted) |
+| Model ↔ Pi host | user text, tool args, tool results | sandbox, Optimus guard, PII guard (`pii/`: 0x/0zk/ENS/email/phone/IP replaced by placeholders before the model sees them; restored only for wallet tools) |
 | Model ↔ wallet | MCP tool calls, draft results, disclosure view | MCP schema, policy, address masking |
 | wallet ↔ key material | signing only; the key never leaves the process | separate process, 0600 key file |
 | wallet ↔ Pi | full address, amount, fee, payload hash, memo | local token bridge to Pi modal, default deny |
@@ -35,7 +35,7 @@ has no tool that writes policy or calldata.
 | Pi host ↔ disk | policy, ledger, audit, contact book | sandbox deny list, 0600 files |
 
 The model never enters the wallet process. The host is trusted for this
-demo; `docs/residual-risk.md` states what a compromised host can do.
+demo; [`mcp-residual-risk.md`](./mcp-residual-risk.md) states what a compromised host can do.
 
 ## What each party sees
 
@@ -459,17 +459,21 @@ the browser window.
 npm run test:wallet
 ```
 
-The corpus covers A01–A12 (amount injection, TOCTOU mutation, replay, tampered
-policy, restart, token allowlist, lookalike, ENS injection, unattended spend,
-sandbox policy access, log leakage, fee spike) and writes
-`wallet/test-results/attacks.json`.
+The corpus has 14 cases, A01–A12 plus A02b and A07b (amount injection, TOCTOU
+mutation, ERC-20 signed target, replay, tampered policy, restart, token
+allowlist, lookalike, vanity lookalike, ENS injection, unattended spend,
+sandbox policy access, log leakage, fee spike), and writes
+`wallet/test/test-results/attacks.json` (git-ignored). `node
+wallet/scripts/results.mjs` copies the latest run to
+[`results/attacks.json`](./results/attacks.json) and renders
+[`results/RESULTS.md`](./results/RESULTS.md), which are committed.
 
 Each entry contains `input`, `expected`, `observed`, `layer`, `fix`, `costMs`,
 and `residual`.
 
 ## Residual risk
 
-See [`docs/residual-risk.md`](./docs/residual-risk.md). The important boundary:
+See [`mcp-residual-risk.md`](./mcp-residual-risk.md). The important boundary:
 a compromised host can read the key and re-sign the policy; local policy is not
 an on-chain mandate. Terminal-state notifications are opt-in with
 `WALLET_NOTIFICATIONS=1` and are best-effort; the window and `draft_status` are

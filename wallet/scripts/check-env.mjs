@@ -3,7 +3,7 @@
  * Preflight for `npm test` / `npm run typecheck` / `make setup`: fail with a
  * readable fix instead of a cryptic error deep inside a test.
  *
- *   node wallet/scripts/check-env.mjs          Node 22.13+, dev dependencies, Foundry (npm test)
+ *   node wallet/scripts/check-env.mjs          Node 22.18+, dev dependencies, Foundry (npm test)
  *   node wallet/scripts/check-env.mjs --deps   dev dependencies only (typecheck, make setup)
  *
  * Plain JavaScript on purpose, so it also runs (and explains itself) on an
@@ -18,9 +18,9 @@ const problems = [];
 
 if (!depsOnly) {
   const [major, minor] = process.versions.node.split(".").map(Number);
-  if (major < 22 || (major === 22 && minor < 13)) {
+  if (major < 22 || (major === 22 && minor < 18)) {
     problems.push(
-      `Node ${process.versions.node} is too old: the tests need Node 22.13+ (see .nvmrc; they run TypeScript directly).\n` +
+      `Node ${process.versions.node} is too old: the tests need Node 22.18+ (see .nvmrc; they run TypeScript directly).\n` +
         "    fix: nvm install && nvm use   (or: bash wallet/scripts/with-node22.sh npm test)",
     );
   }

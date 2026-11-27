@@ -48,7 +48,7 @@ make demo                   # Sepolia fork + real Railgun ZK wallet demo and Pi 
 make demo-stop              # stop its Anvil process
 ```
 
-Node 22.13 or newer is required (`.nvmrc`), and the tests need Foundry (`forge`,
+Node 22.18 or newer is required (`.nvmrc`), and the tests need Foundry (`forge`,
 `anvil`) on PATH; `npm test` checks both first (`wallet/scripts/check-env.mjs`),
 and `bash wallet/scripts/with-node22.sh npm test` picks them up from nvm and
 `~/.foundry/bin`. `package-lock.json` is committed;

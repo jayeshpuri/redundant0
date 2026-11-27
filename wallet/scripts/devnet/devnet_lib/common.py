@@ -283,9 +283,11 @@ def require_tools() -> None:
             + "\nInstall Foundry (anvil, forge, cast) and Node 22+."
         )
     node = run(["node", "--version"]).stdout.strip()
-    match = re.match(r"v(\d+)", node)
-    if not match or int(match.group(1)) < 22:
-        raise DemoError(f"Node 22.13+ is required; found {node}. Run `nvm use` (the repo has .nvmrc) or install Node 22.")
+    # 22.18 is the first 22.x that runs the .ts entry points (the wallet MCP
+    # server, the tests) without a flag: native type stripping (#26).
+    match = re.match(r"v(\d+)\.(\d+)", node)
+    if not match or (int(match.group(1)), int(match.group(2))) < (22, 18):
+        raise DemoError(f"Node 22.18+ is required; found {node}. Run `nvm use` (the repo has .nvmrc) or install Node 22.")
     ensure_node_deps()
     if not (ROOT / "wallet" / "src" / "mcp" / "server.ts").exists():
         raise DemoError("wallet/src/mcp/server.ts is missing")
@@ -314,7 +316,7 @@ def ensure_node_deps() -> None:
         return
     npm = shutil.which("npm")
     if not npm:
-        raise DemoError("npm was not found on PATH; install Node 22.13+ (it ships npm)")
+        raise DemoError("npm was not found on PATH; install Node 22.18+ (it ships npm)")
     lockfile = ROOT / "package-lock.json"
     args = [npm, "ci"] if lockfile.exists() else [npm, "install"]
     log(f"Installing Node dependencies ({' '.join(args[1:])}) in {ROOT} ...")

@@ -58,18 +58,18 @@ help:
 	@echo "  make help                     this list"
 	@echo ""
 	@if [ -d node_modules ]; then $(NPM) run -s wallet -- help 2>/dev/null || \
-		echo "Wallet commands: npm run wallet -- help (needs Node 22.13+, see .nvmrc)"; \
+		echo "Wallet commands: npm run wallet -- help (needs Node 22.18+, see .nvmrc)"; \
 		else echo "Run 'make setup', then 'npm run wallet -- help' for wallet commands."; fi
 
 deps: $(STAMP)
 
 $(STAMP): package.json $(wildcard package-lock.json)
-	@command -v $(NPM) >/dev/null 2>&1 || { echo "error: '$(NPM)' was not found on PATH; install Node 22.13+"; exit 1; }
+	@command -v $(NPM) >/dev/null 2>&1 || { echo "error: '$(NPM)' was not found on PATH; install Node 22.18+"; exit 1; }
 	@if [ -f package-lock.json ]; then $(NPM) ci; else $(NPM) install; fi
 	@node wallet/scripts/check-env.mjs --deps
 	@touch $(STAMP)
 
-# with-node22.sh: Node 22.13+ (via nvm if needed) and Foundry on PATH, for the
+# with-node22.sh: Node 22.18+ (via nvm if needed) and Foundry on PATH, for the
 # setup and for Pi, so the wallet MCP server Pi spawns gets the right node too.
 WITH_NODE = bash "$(CURDIR)/wallet/scripts/with-node22.sh"
 DEMO_SETUP = DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" DEMO_SHIELDED=$(SHIELDED) $(WITH_NODE) $(PYTHON) wallet/scripts/devnet/devnet.py start

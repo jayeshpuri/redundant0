@@ -362,7 +362,7 @@ maps each surface to its implementation.
 
 ## Tests
 
-Needs Node 22.13+ and Foundry (`forge`, `anvil`); `npm test` checks both first
+Needs Node 22.18+ and Foundry (`forge`, `anvil`); `npm test` checks both first
 and says how to fix a missing one. `bash wallet/scripts/with-node22.sh npm test`
 uses nvm's Node 22 and `~/.foundry/bin` when your shell defaults differ.
 

@@ -9,7 +9,7 @@
  *       + the same through the wallet's Tor routing (A/B: direct vs Tor)
  *
  * Every number is measured on this machine when the script runs; rows that
- * need something not configured say so instead of showing a guess. Node 22.13+
+ * need something not configured say so instead of showing a guess. Node 22.18+
  * (type stripping) is needed because it imports the TypeScript sources.
  */
 import { execFileSync, spawnSync } from "node:child_process";

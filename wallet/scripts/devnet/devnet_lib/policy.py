@@ -317,7 +317,7 @@ def ensure_token_list(p: dict[str, Path], v3: dict | None) -> str | None:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
-def ensure_env_file(p: dict[str, Path], x402_url: str | None = None, v3: dict | None = None) -> None:
+def ensure_env_file(p: dict[str, Path], x402: dict | None = None, v3: dict | None = None) -> None:
     values = {
         "WALLET_DIR": str(p["wallet"]),
         "WALLET_POLICY_FILE": str(p["policy"]),
@@ -335,8 +335,17 @@ def ensure_env_file(p: dict[str, Path], x402_url: str | None = None, v3: dict | 
         "EGRESS_ENABLED": "1",
         "EGRESS_LOG_FILE": str(p["base"] / "egress.jsonl"),
     }
-    if x402_url:
-        values["WALLET_X402_DEMO_URL"] = x402_url
+    if x402:
+        if x402.get("url"):
+            values["WALLET_X402_DEMO_URL"] = x402["url"]
+        if x402.get("blogs_url"):
+            values["WALLET_X402_BLOGS_URL"] = x402["blogs_url"]
+        endpoints = x402.get("endpoints") or []
+        if endpoints:
+            values["WALLET_X402_ENDPOINTS"] = json.dumps(
+                {entry["name"]: entry["url"] for entry in endpoints},
+                separators=(",", ":"),
+            )
     if v3:
         for symbol in ("MEME", "TRAP", "TAX"):
             values[f"WALLET_DEMO_{symbol}"] = v3["tokens"][symbol]["address"]

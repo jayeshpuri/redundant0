@@ -6,7 +6,10 @@
  * price, same X402_PRICE env.
  */
 export const weather = {
+  name: "weather",
   path: "/weather",
+  // Subdomain-style default port; the devnet moves it if the port is busy.
+  port: 4021,
   description: "Local demo weather report",
   price: { env: "X402_PRICE", default: "10000" },
   mimeType: "application/json",

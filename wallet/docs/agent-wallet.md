@@ -205,9 +205,10 @@ tokens with 0.3% WETH pools: `MEME` (normal, in the pinned demo token list),
 
 `make demo` also runs `apis/src/server.mjs`, the local seller plus
 facilitator for the cumulative paid-APIs folder (`apis/`; see
-[`apis/README.md`](../../apis/README.md)). `GET /weather` costs 0.01 USDC,
-`GET /blogs` (a Hacker News digest from the Algolia front page, cached 60s)
-costs 0.01 USDC, and the weather URL is in `WALLET_X402_DEMO_URL`.
+[`apis/README.md`](../../apis/README.md)). Each API has its own port and serves
+at `/`: weather on `:4021/` and the Hacker News digest on `:4022/` (Algolia
+front page, cached 60s), 0.01 USDC each. The URLs are in
+`WALLET_X402_DEMO_URL`, `WALLET_X402_BLOGS_URL`, and `WALLET_X402_ENDPOINTS`.
 
 `wallet_x402_pay` works like this:
 

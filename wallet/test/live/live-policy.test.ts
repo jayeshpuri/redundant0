@@ -7,6 +7,7 @@ import { after, test } from "node:test";
 
 import { loadConfig } from "../../src/mcp/config.ts";
 import { loadPolicy } from "../../src/mcp/policy.ts";
+import { resolveEndpoint, sellerEnv } from "../../scripts/live/x402.ts";
 
 const LIVE = new URL("../../scripts/live", import.meta.url).pathname;
 const dirs: string[] = [];
@@ -156,6 +157,27 @@ const MERCHANT = "0x00000000000000000000000000000000000000Bb";
 const SIGNING = "0x00000000000000000000000000000000000000Aa";
 const children: ChildProcess[] = [];
 
+test("x402.ts: the live seller env names the endpoint it serves (issue #2)", () => {
+  const options = {
+    rpcUrl: "http://127.0.0.1:8545",
+    chainId: 11155111,
+    payTo: MERCHANT,
+    facilitatorKey: `0x${"0".repeat(64)}`,
+    stateFile: "",
+    logFile: "",
+  };
+  for (const name of ["weather", "blogs"]) {
+    const endpoint = resolveEndpoint(name);
+    const env = sellerEnv(options, endpoint, 4021);
+    // Since the per-endpoint split the server exits(1) without X402_ENDPOINT.
+    assert.equal(env.X402_ENDPOINT, name, `the "${name}" seller must select its endpoint`);
+    assert.equal(env[endpoint.price.env], "10000");
+    assert.equal(env.X402_NETWORK, "sepolia");
+    assert.equal(env.X402_PORT, "4021");
+  }
+  assert.throws(() => resolveEndpoint("nope"), /unknown endpoint/);
+});
+
 after(() => {
   for (const child of children) child.kill("SIGKILL");
 });
@@ -197,9 +219,7 @@ print(json.dumps({"x402": live.trusted_x402(p, live.read_json(p["x402"])), "depl
   return { ...JSON.parse(run.stdout.trim().split("\n").at(-1)!), warnings: run.stderr };
 }
 
-const linuxOnly = process.platform === "linux" ? false : "needs /proc (Linux)";
-
-test("x402: a running seller paying this wallet's merchant account is trusted", { skip: linuxOnly }, async () => {
+test("x402: a running seller paying this wallet's merchant account is trusted", async () => {
   const dir = walletDir();
   accounts(dir);
   const { pid, port } = await listener(true);
@@ -208,7 +228,7 @@ test("x402: a running seller paying this wallet's merchant account is trusted", 
   assert.equal(result.x402.payTo, MERCHANT, result.warnings);
 });
 
-test("x402: a payee that is not this wallet's merchant account is never signed in", { skip: linuxOnly }, async () => {
+test("x402: a payee that is not this wallet's merchant account is never signed in", async () => {
   const dir = walletDir();
   accounts(dir);
   const { pid, port } = await listener(true);
@@ -230,7 +250,7 @@ test("x402: a payee that is not this wallet's merchant account is never signed i
   assert.match(trusted(bare).warnings, /no "x402 merchant" account/);
 });
 
-test("x402: a stale file whose pid is now another process, or whose url points elsewhere, is not trusted", { skip: linuxOnly }, async () => {
+test("x402: a stale file whose pid is now another process, or whose url points elsewhere, is not trusted", async () => {
   const dir = walletDir();
   accounts(dir);
   const impostor = await listener(false); // alive and listening, but not the seller (reused pid)

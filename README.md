@@ -16,7 +16,8 @@ Architecture diagram: [`docs/architecture.svg`](docs/architecture.svg)
 (editable source [`docs/architecture.mmd`](docs/architecture.mmd)). Test
 results: [`wallet/docs/results/RESULTS.md`](wallet/docs/results/RESULTS.md).
 Benchmarks: [`wallet/docs/benchmarks.md`](wallet/docs/benchmarks.md). Demo
-video script: [`docs/demo-video.md`](docs/demo-video.md).
+video script: [`docs/demo-video.md`](docs/demo-video.md). Open items and
+known limitations: [`docs/MISSING.md`](docs/MISSING.md).
 
 ## Who sees what
 

@@ -2,11 +2,13 @@
  * `make live-x402` / `make live-stop`: the x402 demo seller on this machine,
  * settling real USDC payments on live Sepolia.
  *
- *   npx tsx wallet/scripts/live/x402.ts start | stop | status
+ *   npx tsx wallet/scripts/live/x402.ts start [endpoint] | stop | status
  *   (with the live env sourced: ~/.pi/wallet-sepolia/env.sh)
  *
  * The seller (apis/src/server.mjs, the same paid APIs as `make demo`) listens
- * on 127.0.0.1 only. Its payee and facilitator is the wallet's "x402 merchant"
+ * on 127.0.0.1 only. Since the per-endpoint split each process serves one
+ * registry entry, selected by `X402_ENDPOINT`; this launcher defaults to
+ * "weather" and accepts any registry name (`start blogs`, ...). Its payee and facilitator is the wallet's "x402 merchant"
  * account: the next HD account of the same recovery phrase, created on first
  * start and never selected, so payer (your main account) and payee differ.
  * The facilitator key is decrypted here and handed only to the child process
@@ -25,6 +27,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JsonRpcProvider, formatEther, parseEther } from "ethers";
 
+import { endpoints, type PaidEndpoint } from "../../../apis/src/registry.mjs";
 import { assertTestnetChain } from "../../src/testnet.ts";
 
 export const MERCHANT_LABEL = "x402 merchant";
@@ -32,14 +35,40 @@ const SEPOLIA_USDC = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
 const SERVER = fileURLToPath(new URL("../../../apis/src/server.mjs", import.meta.url));
 const MIN_GAS_ETH = parseEther("0.002");
 const PRICE = "10000"; // 0.01 USDC
+const DEFAULT_ENDPOINT = "weather";
 
 export interface SellerState {
   pid: number;
   port: number;
   url: string;
+  endpoint: string;
   payTo: string;
   chainId: number;
   startedAt: string;
+}
+
+/** One registry entry by name; fails fast on a typo instead of a dying child. */
+export function resolveEndpoint(name: string): PaidEndpoint {
+  const endpoint = endpoints.find((entry) => entry.name === name);
+  if (!endpoint) {
+    throw new Error(`unknown endpoint "${name}"; must be one of: ${endpoints.map((entry) => entry.name).join(", ")}`);
+  }
+  return endpoint;
+}
+
+/** The child seller's env: one process per paid API, so `X402_ENDPOINT` is required. */
+export function sellerEnv(options: StartOptions, endpoint: PaidEndpoint, port: number): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    X402_RPC_URL: options.rpcUrl,
+    X402_USDC: options.usdc ?? SEPOLIA_USDC,
+    X402_PAY_TO: options.payTo,
+    X402_FACILITATOR_KEY: options.facilitatorKey,
+    X402_ENDPOINT: endpoint.name,
+    X402_PORT: String(port),
+    [endpoint.price.env]: PRICE,
+    X402_NETWORK: "sepolia",
+  };
 }
 
 function portAnswers(port: number): Promise<boolean> {
@@ -79,23 +108,20 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-/** The pid's full command line, or undefined when it cannot be read. */
-function commandLine(pid: number): string | undefined {
+/** The pid's command line: /proc on Linux, `ps` elsewhere; undefined when unknowable. */
+function sellerCommand(pid: number): string | undefined {
   try {
-    return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+    if (process.platform === "linux") return readFileSync(`/proc/${pid}/cmdline`, "utf8");
+    // No /proc (macOS): ask the OS for the command instead of trusting liveness.
+    const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 2_000 }).trim();
+    return command.length ? command : undefined;
   } catch {
-    // No /proc (macOS, BSD): ask ps. Never fall back to liveness alone, or a
-    // reused pid (even this process) would be signalled.
-    try {
-      return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    } catch {
-      return undefined;
-    }
+    return undefined; // unknown identity: fail closed, never signal
   }
 }
 
 /** Only signal a pid that is still our seller (pids get reused). Unknown = not ours. */
-export function isOurSeller(pid: number, readCommand: (pid: number) => string | undefined = commandLine): boolean {
+export function isOurSeller(pid: number, readCommand: (pid: number) => string | undefined = sellerCommand): boolean {
   const command = readCommand(pid);
   return typeof command === "string" && command.includes(SERVER);
 }
@@ -137,6 +163,8 @@ export interface StartOptions {
   facilitatorKey: string;
   stateFile: string;
   logFile: string;
+  /** Registry endpoint this seller serves; defaults to "weather". */
+  endpoint?: string;
   usdc?: string;
   log?: (message: string) => void;
 }
@@ -144,6 +172,7 @@ export interface StartOptions {
 export async function startSeller(options: StartOptions): Promise<SellerState> {
   const log = options.log ?? console.log;
   assertTestnetChain(options.chainId, "live x402 seller");
+  const endpoint = resolveEndpoint(options.endpoint ?? DEFAULT_ENDPOINT);
   const existing = readState(options.stateFile);
   if (await sellerRunning(existing)) {
     log(`The live x402 seller is already running on ${existing!.url}`);
@@ -164,28 +193,20 @@ export async function startSeller(options: StartOptions): Promise<SellerState> {
   const port = await freePort();
   const out = openSync(options.logFile, "a", 0o600);
   const child = spawn(process.execPath, [SERVER], {
-    env: {
-      ...process.env,
-      X402_RPC_URL: options.rpcUrl,
-      X402_USDC: options.usdc ?? SEPOLIA_USDC,
-      X402_PAY_TO: options.payTo,
-      X402_FACILITATOR_KEY: options.facilitatorKey,
-      X402_PORT: String(port),
-      X402_PRICE: PRICE,
-      X402_NETWORK: "sepolia",
-    },
+    env: sellerEnv(options, endpoint, port),
     stdio: ["ignore", out, out],
     detached: true,
   });
   child.unref();
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`x402 seller exited with code ${child.exitCode}; see ${options.logFile}`);
+    if (child.exitCode !== null) throw new Error(`x402 "${endpoint.name}" seller exited with code ${child.exitCode}; see ${options.logFile}`);
     if (await portAnswers(port)) {
       const state: SellerState = {
         pid: child.pid!,
         port,
-        url: `http://127.0.0.1:${port}/weather`,
+        url: `http://127.0.0.1:${port}${endpoint.path}`,
+        endpoint: endpoint.name,
         payTo: options.payTo,
         chainId: options.chainId,
         startedAt: new Date().toISOString(),
@@ -193,13 +214,13 @@ export async function startSeller(options: StartOptions): Promise<SellerState> {
       const temp = `${options.stateFile}.${process.pid}.tmp`;
       writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
       renameSync(temp, options.stateFile);
-      log(`Live x402 seller on ${state.url} (0.01 USDC per request, paid to ${options.payTo}); log ${options.logFile}`);
+      log(`Live x402 "${endpoint.name}" seller on ${state.url} (0.01 USDC per request, paid to ${options.payTo}); log ${options.logFile}`);
       return state;
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   child.kill("SIGKILL");
-  throw new Error(`x402 seller did not start within 15s; see ${options.logFile}`);
+  throw new Error(`x402 "${endpoint.name}" seller did not start within 15s; see ${options.logFile}`);
 }
 
 async function main(): Promise<void> {
@@ -216,7 +237,9 @@ async function main(): Promise<void> {
     console.log((await sellerRunning(state)) ? `running on ${state!.url} (pid ${state!.pid}, payee ${state!.payTo})` : "not running");
     return;
   }
-  if (command !== "start") throw new Error(`usage: x402.ts start | stop | status (got "${command}")`);
+  if (command !== "start") throw new Error(`usage: x402.ts start [endpoint] | stop | status (got "${command}")`);
+  const endpointName = process.argv[3] ?? DEFAULT_ENDPOINT;
+  resolveEndpoint(endpointName); // fail fast, before any account or state work
 
   const { openPublicStore } = await import("../../src/cli/accounts.ts");
   const { store } = await openPublicStore(false);
@@ -235,6 +258,7 @@ async function main(): Promise<void> {
     facilitatorKey: await store.privateKeyFor(merchant.address),
     stateFile,
     logFile: join(config.walletDir, "x402.log"),
+    endpoint: endpointName,
   });
   console.log("Run `make live` (it re-reads x402.json) so the agent can pay this API.");
 }

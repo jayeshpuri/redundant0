@@ -21,6 +21,7 @@ import {
   serializeDraft,
 } from "./payment.ts";
 import { auditBase, maybeMask, policySummary, refreshPolicy, runtime, safeAudit } from "./state.ts";
+import { startTuiStatus } from "./tui-status.ts";
 
 function reply(value: unknown, isError = false) {
   return {
@@ -732,11 +733,13 @@ console.error(
 );
 
 const transport = new StdioServerTransport();
+const stopTuiStatus = startTuiStatus();
 // Stop the Railgun engine cleanly (LevelDB, Waku) when the host disconnects.
 let closing = false;
 const shutdown = () => {
   if (closing) return;
   closing = true;
+  stopTuiStatus();
   void stopShielded().finally(() => process.exit(0));
 };
 transport.onclose = shutdown;

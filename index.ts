@@ -24,6 +24,7 @@ import policyCommand from "./policy-command.ts";
 import cybertron from "./cybertron/index.ts";
 import walletApprovalBridge from "./wallet/approval-bridge.ts";
 import walletHelp from "./wallet/help-command.ts";
+import walletStatusFooter from "./wallet/status-footer.ts";
 
 export default function piIntegration(pi: ExtensionAPI): void {
   // Audit blocks ([egress], [pii], [optimus]). Registered first so its context
@@ -37,7 +38,7 @@ export default function piIntegration(pi: ExtensionAPI): void {
   arcee(pi);
   cybertron(pi);
   contactbook(pi);
-  walletApprovalBridge(pi);
+  walletApprovalBridge(pi, walletStatusFooter(pi));
   jazz(pi);
   policyCommand(pi);
   walletHelp(pi);

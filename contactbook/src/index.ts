@@ -12,7 +12,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile, chmod } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -73,37 +73,99 @@ function exclusive<T>(fn: () => Promise<T>): Promise<T> {
   queue = next.then(() => undefined, () => undefined);
   return next;
 }
+
+/**
+ * Cross-process lock around every read-modify-write of the contact file.
+ * Two processes sharing the file (two Pi sessions, a script) must not
+ * interleave load→mutate→save cycles: the last rename would silently drop
+ * the other's already-acknowledged addition. Fail closed with a clear error
+ * after the wait; a lock left behind by a crash is stolen once stale.
+ */
+const LOCK_STALE_MS = 30_000;
+function lockWaitMs(): number {
+  const override = Number(process.env.CONTACTBOOK_LOCK_WAIT_MS);
+  return Number.isFinite(override) && override >= 0 ? override : 10_000;
+}
+async function acquireFileLock(): Promise<() => Promise<void>> {
+  const lockPath = `${DB_PATH}.lock`;
+  const deadline = Date.now() + lockWaitMs();
+  for (;;) {
+    try {
+      const handle = await open(lockPath, "wx", 0o600);
+      await handle.write(`${process.pid} ${Date.now()}\n`);
+      await handle.close();
+      return async () => {
+        await unlink(lockPath).catch(() => { });
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      try {
+        // Stale lock (crashed holder): remove it and retry.
+        const info = await stat(lockPath);
+        if (Date.now() - info.mtimeMs > LOCK_STALE_MS) await unlink(lockPath).catch(() => { });
+      } catch { /* the lock vanished; just retry */ }
+      if (Date.now() > deadline) {
+        throw new Error("the contact book is locked by another process; try again in a moment");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+}
+async function withContactLock<T>(fn: () => Promise<T>): Promise<T> {
+  return exclusive(async () => {
+    const release = await acquireFileLock();
+    try {
+      return await fn();
+    } finally {
+      await release();
+    }
+  });
+}
+
 let loadWarning: string | undefined;
 function noteContactWarning(ctx: any): void {
   if (!loadWarning) return;
   ctx.ui.notify(loadWarning, "warning");
   loadWarning = undefined;
 }
-async function loadContacts(): Promise<Contact[]> {
+
+function isContact(value: unknown): value is Contact {
+  return !!value && typeof value === "object" &&
+    typeof (value as Contact).id === "string" && typeof (value as Contact).name === "string" &&
+    typeof (value as Contact).address === "string" && isValidAddress((value as Contact).address) &&
+    typeof (value as Contact).chain === "string" && Array.isArray((value as Contact).aliases) &&
+    typeof (value as Contact).notes === "string";
+}
+
+/** Valid records plus the malformed ones, kept verbatim so a save never destroys them. */
+async function loadAll(): Promise<{ contacts: Contact[]; kept: unknown[] }> {
   try {
     const parsed: unknown = JSON.parse(await readFile(DB_PATH, "utf8"));
     if (!Array.isArray(parsed)) throw new Error("Invalid contact database format");
-    // Validate essential fields before using a persisted record.
-    const valid = parsed.filter((c): c is Contact =>
-      !!c && typeof c === "object" &&
-      typeof c.id === "string" && typeof c.name === "string" &&
-      typeof c.address === "string" && isValidAddress(c.address) &&
-      typeof c.chain === "string" && Array.isArray(c.aliases) &&
-      typeof c.notes === "string"
-    );
-    const dropped = parsed.length - valid.length;
-    if (dropped > 0) {
+    // Validate essential fields before using a persisted record; anything
+    // malformed is reported and preserved untouched on disk, never rewritten
+    // away by the next save.
+    const contacts: Contact[] = [];
+    const kept: unknown[] = [];
+    for (const record of parsed) {
+      if (isContact(record)) contacts.push(record);
+      else kept.push(record);
+    }
+    if (kept.length > 0) {
       loadWarning =
-        `Contact book: ignored ${dropped} malformed record${dropped === 1 ? "" : "s"}. ` +
+        `Contact book: ${kept.length} malformed record${kept.length === 1 ? "" : "s"} kept untouched on disk. ` +
         "Fix or remove them from the JSON file.";
     }
-    return valid;
+    return { contacts, kept };
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { contacts: [], kept: [] };
     throw error;
   }
 }
-async function saveContacts(contacts: Contact[]): Promise<void> {
+async function loadContacts(): Promise<Contact[]> {
+  return (await loadAll()).contacts;
+}
+async function saveContacts(contacts: Array<Contact | unknown>): Promise<void> {
   await mkdir(dirname(DB_PATH), { recursive: true, mode: 0o700 });
   const temp = `${DB_PATH}.${randomUUID()}.tmp`;
   try {
@@ -112,7 +174,6 @@ async function saveContacts(contacts: Contact[]): Promise<void> {
     await chmod(DB_PATH, 0o600);
   } catch (error) {
     // Avoid leaving temporary files on unexpected write errors.
-    const { unlink } = await import("node:fs/promises");
     await unlink(temp).catch(() => { });
     throw error;
   }
@@ -198,13 +259,14 @@ export async function addContactFlow(ctx: any): Promise<Contact | undefined> {
       aliases: parseAliases(aliasesInput), notes,
       createdAt: now, updatedAt: now,
     };
-    await exclusive(async () => {
-      const all = await loadContacts();
+    await withContactLock(async () => {
+      const { contacts: all, kept } = await loadAll();
       if (all.some(c => c.chain === chain && normalizeAddress(c.address) === normalizeAddress(address))) {
         throw new Error("Address was already added");
       }
       all.push(contact);
-      await saveContacts(all);
+      // The malformed records stay on disk, untouched by this save.
+      await saveContacts([...all, ...kept]);
     });
     ctx.ui.notify(`Added ${name}`, "info");
     return contact;
@@ -245,8 +307,8 @@ export async function editContactFlow(ctx: any): Promise<boolean> {
         `Changing ${field.toLowerCase()}:\nOld: ${initial}\nNew: ${edited}\nContinue?`);
       if (!ok) return false;
     }
-    await exclusive(async () => {
-      const contacts = await loadContacts();
+    await withContactLock(async () => {
+      const { contacts, kept } = await loadAll();
       const c = contacts.find(x => x.id === selected.id);
       if (!c) throw new Error("Contact no longer exists");
       if (c.updatedAt !== selected.updatedAt) throw new Error("Contact changed; reopen editor");
@@ -260,7 +322,8 @@ export async function editContactFlow(ctx: any): Promise<boolean> {
         throw new Error("Another contact already has that address on this chain");
       }
       c.updatedAt = new Date().toISOString();
-      await saveContacts(contacts);
+      // The malformed records stay on disk, untouched by this save.
+      await saveContacts([...contacts, ...kept]);
     });
     ctx.ui.notify("Contact updated", "info");
     return true;

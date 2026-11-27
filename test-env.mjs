@@ -1,0 +1,38 @@
+/**
+ * Test preloader: strip the active demo's wallet/egress environment so no
+ * test inherits live configuration (issue #7).
+ *
+ * `make demo` and `make live` write env files (.demo/env.sh,
+ * ~/.pi/wallet-sepolia/env.sh) that export WALLET_*, EVM_*, EGRESS_*,
+ * CONTACTBOOK_FILE, SANDBOX_* into the shell that sourced them. Without this
+ * preloader, `npm test` and the processes its tests spawn silently pick that
+ * configuration up: a wallet test could read the live demo's policy, an audit
+ * test could tail the demo's egress log, and results depend on what happens
+ * to be running on this machine.
+ *
+ * Wired into every `npm run test:*` script via NODE_OPTIONS="--import
+ * ./test-env.mjs" plus the one-shot PI_TEST_ENV_CLEAN marker: the marker is
+ * set only in the script shell, so exactly the top test process cleans here
+ * and then drops the marker. Spawned children skip cleaning entirely — they
+ * inherit the already-cleaned environment, and any configuration a test
+ * passes to a child explicitly (temp WALLET_DIR, WALLET_PASSWORD_FILE, ...)
+ * must survive untouched.
+ */
+const PREFIXES = ["WALLET_", "EGRESS_", "EVM_", "SANDBOX_", "PI_PII_"];
+// Names without a family prefix (WALLET_PRIVATE_KEY is belt and braces: it
+// matches WALLET_, but a leaked key is the worst possible inheritance).
+const NAMES = ["CONTACTBOOK_FILE", "WALLET_PRIVATE_KEY"];
+
+if (process.env.PI_TEST_ENV_CLEAN === "1") {
+  delete process.env.PI_TEST_ENV_CLEAN;
+  let removed = 0;
+  for (const name of Object.keys(process.env)) {
+    if (NAMES.includes(name) || PREFIXES.some((prefix) => name.startsWith(prefix))) {
+      delete process.env[name];
+      removed += 1;
+    }
+  }
+  if (removed > 0) {
+    console.warn(`[test-env] removed ${removed} inherited demo wallet/egress env var(s)`);
+  }
+}

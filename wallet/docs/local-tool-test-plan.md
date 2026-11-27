@@ -139,15 +139,18 @@ The demo deploys Uniswap V3 with `MEME` (listed via the pinned token list),
 
 ## 5. x402 — `agent/x402.ts`
 
-The demo starts the local paid-APIs seller (`apis/src/server.mjs`) at the URL
-in `.demo/env.sh` (`WALLET_X402_DEMO_URL`), charging 0.01 USDC per request.
+The demo starts one local paid-API seller per endpoint (`apis/src/server.mjs`)
+at the URLs in `.demo/env.sh` (`WALLET_X402_DEMO_URL` for weather on `:4021/`,
+`WALLET_X402_BLOGS_URL` for Hacker News on `:4022/`), charging 0.01 USDC per
+request. Each serves at its port root; the old `/weather` and `/blogs` paths
+still work on the same ports.
 
 | Tool | Manual check | Expected |
 |---|---|---|
-| `wallet_x402_inspect` | `{ url: "<demo seller URL>/weather", method: "GET" }`. | Price, payee, network, and exactly what would be signed — no payment. |
+| `wallet_x402_inspect` | `{ url: "<weather URL>", method: "GET" }`. | Price, payee, network, and exactly what would be signed — no payment. |
 | `wallet_x402_pay` | `{ url: "<same URL>" }`, approve. | 0.01 USDC draft, one approval window, seller returns the paid content, request reaches terminal state. Never repeat for the same purchase. |
-| `wallet_x402_inspect` | `{ url: "<demo seller origin>/blogs" }`. | Same price and payee for the Hacker News digest. |
-| `wallet_x402_pay` | `{ url: "<same /blogs URL>", intent: "read the Hacker News digest" }`, approve. | Paid digest with `stories`; if HN is unreachable the seller serves the cached copy (`"stale": true`) or refuses with 503 before settlement. |
+| `wallet_x402_inspect` | `{ url: "<blogs URL>" }`. | Same price and payee for the Hacker News digest. |
+| `wallet_x402_pay` | `{ url: "<same blogs URL>", intent: "read the Hacker News digest" }`, approve. | Paid digest with `stories`; if HN is unreachable the seller serves the cached copy (`"stale": true`) or refuses with 503 before settlement. |
 
 ## 6. Smart account / delegation — `agent/smart-account.ts`
 

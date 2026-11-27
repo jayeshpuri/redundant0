@@ -97,14 +97,18 @@ function createPi() {
     signal: new AbortController().signal,
     sessionManager: { getBranch: () => [] },
     modelRegistry: { getApiKeyForProvider: async () => "test-key" },
-    ui: {
-      notify: (message: string) => notes.push(message),
-      setStatus: () => {},
-      confirm: async () => false,
-      select: async (_title: string, options: string[]) => options.find((o) => /abort|deny/i.test(o)) ?? options[0],
-      input: async () => undefined,
-      custom: async () => false,
-    },
+    // Any other UI call (footer, widgets, themes): a no-op.
+    ui: new Proxy(
+      {
+        notify: (message: string) => notes.push(message),
+        setStatus: () => {},
+        confirm: async () => false,
+        select: async (_title: string, options: string[]) => options.find((o) => /abort|deny/i.test(o)) ?? options[0],
+        input: async () => undefined,
+        custom: async () => false,
+      } as Record<string, unknown>,
+      { get: (target, key: string) => target[key] ?? (() => undefined) },
+    ),
   };
 
   async function emit(name: string, event: any): Promise<any> {

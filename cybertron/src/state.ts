@@ -137,7 +137,7 @@ export function createState(pi: ExtensionAPI): SandboxState {
     },
 
     clearStatus(ctx: StatusContext): void {
-      ctx.ui.setStatus?.(EXTENSION_STATUS_KEY, "");
+      ctx.ui.setStatus?.(EXTENSION_STATUS_KEY, formatStatus(false, false));
     },
 
     notifyWarnings(ctx: UiContextLike, warnings: string[]): void {

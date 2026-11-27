@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -240,7 +242,7 @@ test("malformed records are ignored with a warning", async () => {
     select: (_title, items) => items[0],
   });
   await commands.get("contactbook")!.handler("", ctx);
-  assert.ok(notes.some((note) => note.message.includes("ignored 1 malformed record")));
+  assert.ok(notes.some((note) => note.message.includes("1 malformed record kept untouched on disk")));
 });
 
 test("notes are sanitized before persistence", async () => {
@@ -315,4 +317,75 @@ test("approval card: the full recipient address and the unverified-name caveat a
   assert.ok(card.includes(address), card);
   assert.match(card, /The wallet does not verify this name/);
   assert.match(card, /Why asked\s+human_approval_required/);
+});
+
+// ---------- issue #17: a save never destroys malformed records ----------
+
+test("adding a contact preserves unrelated malformed records on disk (#17)", async () => {
+  const broken = { id: "broken", note: "hand-edited, do not delete" };
+  writeDb([contact(), broken]);
+  const { ctx } = makeCtx({ inputs: ["Bob", BOB, "eip155:*", "", ""], confirms: [true] });
+  await addContactFlow(ctx);
+  const rows = readDb();
+  assert.equal(rows.length, 3, "one valid added, one valid kept, one malformed kept");
+  assert.ok(rows.some((row) => row.name === "Bob"), "the new contact was added");
+  const kept = rows.find((row) => row.id === "broken");
+  assert.ok(kept, "the malformed record survives the save");
+  assert.equal(kept!.note, "hand-edited, do not delete", "kept verbatim");
+});
+
+test("editing a contact preserves unrelated malformed records on disk (#17)", async () => {
+  const broken = { id: "broken", note: "hand-edited, do not delete" };
+  writeDb([contact(), broken]);
+  const { ctx } = makeCtx({ inputs: ["Alicia"], confirms: [true] });
+  ctx.ui.select = async (title: string, items: string[]) => {
+    if (title.includes("Edit which contact")) return items[0];
+    if (title.includes("Choose field")) return "Name";
+    return undefined;
+  };
+  await editContactFlow(ctx);
+  const rows = readDb();
+  assert.equal(rows.length, 2);
+  assert.ok(rows.some((row) => row.name === "Alicia"), "the edit was applied");
+  assert.ok(rows.some((row) => row.id === "broken"), "the malformed record survives the save");
+});
+
+// ---------- issue #22: concurrent saves cannot lose an acknowledged addition ----------
+
+test("a concurrent save waits for another process's lock, then persists (#22)", async () => {
+  writeDb([]);
+  // Simulate another process mid-save: a fresh lock it releases shortly.
+  writeFileSync(`${dbPath}.lock`, `${process.pid} holding\n`, { mode: 0o600 });
+  setTimeout(() => rmSync(`${dbPath}.lock`, { force: true }), 300);
+  const { ctx } = makeCtx({ inputs: ["Alice", ALICE, "eip155:*", "", ""], confirms: [true] });
+  await addContactFlow(ctx);
+  assert.equal(readDb().length, 1, "the addition persisted after the holder released");
+  assert.ok(!existsSync(`${dbPath}.lock`), "our own lock was cleaned up");
+});
+
+test("a stuck lock fails the save without touching the file (#22)", async () => {
+  writeDb([contact()]);
+  process.env.CONTACTBOOK_LOCK_WAIT_MS = "200";
+  try {
+    writeFileSync(`${dbPath}.lock`, "1 stuck\n", { mode: 0o600 });
+    const { ctx, notes } = makeCtx({ inputs: ["Bob", BOB, "eip155:*", "", ""], confirms: [true] });
+    await addContactFlow(ctx);
+    assert.ok(notes.some((note) => note.message.includes("locked by another process")), "a clear, honest error");
+    assert.equal(readDb().length, 1, "nothing was added and nothing was overwritten");
+    assert.ok(existsSync(`${dbPath}.lock`), "the holder's lock is left alone");
+  } finally {
+    delete process.env.CONTACTBOOK_LOCK_WAIT_MS;
+    rmSync(`${dbPath}.lock`, { force: true });
+  }
+});
+
+test("a stale lock from a crashed holder is stolen and the save proceeds (#22)", async () => {
+  writeDb([]);
+  writeFileSync(`${dbPath}.lock`, "1 crashed\n", { mode: 0o600 });
+  const stale = new Date(Date.now() - 60_000);
+  utimesSync(`${dbPath}.lock`, stale, stale);
+  const { ctx } = makeCtx({ inputs: ["Alice", ALICE, "eip155:*", "", ""], confirms: [true] });
+  await addContactFlow(ctx);
+  assert.equal(readDb().length, 1, "the save proceeded after stealing the stale lock");
+  assert.ok(!existsSync(`${dbPath}.lock`));
 });

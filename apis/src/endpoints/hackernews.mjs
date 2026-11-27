@@ -7,6 +7,8 @@
  * serving through brief upstream outages with `"stale": true`, and throws
  * UnavailableError only when there is nothing to serve - the server then
  * refuses the payment with 503 instead of charging for an empty response.
+ * "Nothing to serve" includes a well-formed but empty digest: an empty
+ * `stories` array is never served as billable data and never cached.
  *
  * X402_HN_FIXTURE points at a JSON file used instead of the network (Algolia
  * response shape), which keeps tests and offline demos hermetic.
@@ -47,7 +49,10 @@ async function loadFixture(path) {
 }
 
 export const hackernews = {
+  name: "blogs",
   path: "/blogs",
+  // Subdomain-style default port; the devnet moves it if the port is busy.
+  port: 4022,
   description: "Top Hacker News stories (Algolia front page)",
   price: { env: "X402_PRICE_BLOGS", default: "10000" },
   mimeType: "application/json",
@@ -65,6 +70,9 @@ export const hackernews = {
         if (!response.ok) throw new UnavailableError(`HN upstream answered ${response.status}`);
         stories = normalizeHits((await response.json()).hits);
       }
+      // An empty digest is "no data": refuse rather than bill for it, and
+      // never let it into the cache.
+      if (stories.length === 0) throw new UnavailableError("HN upstream returned no stories");
       cache = { at: Date.now(), stories };
       return { stories, fetchedAt: new Date().toISOString(), stale: false };
     } catch (error) {

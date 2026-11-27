@@ -7,7 +7,6 @@ import { after, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { registerAudit } from "../index.ts";
-import { codemodeResolver } from "../tool-view.ts";
 import { redactionPreview } from "../redact.ts";
 import { createAuditRenderer } from "../renderer.ts";
 import { createEgressTailer } from "../tail.ts";
@@ -26,7 +25,6 @@ function fakePi() {
   const handlers = new Map<string, Handler[]>();
   const sent: Array<{ message: Record<string, unknown>; options?: Record<string, unknown> }> = [];
   const renderers = new Map<string, unknown>();
-  const toolRenderers: unknown[] = [];
   const api = {
     on(event: string, handler: Handler) {
       const list = handlers.get(event) ?? [];
@@ -40,9 +38,6 @@ function fakePi() {
     registerMessageRenderer(customType: string, renderer: unknown) {
       renderers.set(customType, renderer);
     },
-    registerToolRenderer(resolver: unknown) {
-      toolRenderers.push(resolver);
-    },
     registerCommand() {},
   } as unknown as ExtensionAPI;
 
@@ -52,7 +47,7 @@ function fakePi() {
     return results;
   };
 
-  return { api, sent, emit, handlers, renderers, toolRenderers };
+  return { api, sent, emit, handlers, renderers };
 }
 
 function custom(customType: string) {
@@ -294,39 +289,6 @@ test("collapsed blocks show a summary, two rows, and an expand hint", () => {
 
   assert.equal(renderer(message, { ...options, expanded: true } as never, theme), undefined);
   assert.equal(renderer({ ...message, details: undefined } as never, options, theme), undefined);
-});
-
-test("codemode rows are hidden unless expanded, or when CODEMODE_CHAT=full", () => {
-  const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as never;
-  const base = {
-    renderCall: () => ({ render: () => ["base-call"], invalidate() {} }),
-    renderResult: () => ({ render: () => ["base-result"], invalidate() {} }),
-  };
-  const next = () => base;
-  const hidden = codemodeResolver("hidden")("codemode", next)!;
-  assert.deepEqual(
-    hidden.renderCall?.({ code: "a\nb" } as never, theme, { expanded: false } as never)?.render(80),
-    [],
-  );
-  assert.deepEqual(
-    hidden.renderResult?.({} as never, { expanded: false } as never, theme, {
-      expanded: false,
-    } as never)?.render(80),
-    [],
-  );
-  assert.deepEqual(
-    hidden.renderCall?.({} as never, theme, { expanded: true } as never)?.render(80),
-    ["base-call"],
-  );
-  assert.equal(codemodeResolver("full")("codemode", next), base);
-
-  const collapsed = codemodeResolver("collapsed")("codemode", next)!;
-  const line = collapsed.renderResult?.({} as never, { expanded: false } as never, theme, {
-    expanded: false,
-    isError: false,
-    durationMs: 1200,
-  } as never);
-  assert.match(String(line?.render(80)[0]), /codemode/);
 });
 
 test("the wallet JSONL tailer reads incrementally and dedupes by seq", () => {

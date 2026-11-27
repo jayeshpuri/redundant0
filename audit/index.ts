@@ -47,7 +47,6 @@ import {
   renderPii,
 } from "./format.ts";
 import { createAuditRenderer, createHiddenRenderer, type AuditDetails } from "./renderer.ts";
-import { codemodeChatMode, codemodeResolver } from "./tool-view.ts";
 import { createEgressTailer } from "./tail.ts";
 import type { EgressEvent, OptimusDecisionRow, PiiPair } from "./types.ts";
 
@@ -146,9 +145,6 @@ export function registerAudit(pi: ExtensionAPI): void {
     pi.registerMessageRenderer<AuditDetails>("pii", createAuditRenderer("pii"));
     pi.registerMessageRenderer<AuditDetails>("optimus", createAuditRenderer("optimus"));
   }
-
-  // codemode tool rows follow CODEMODE_CHAT (independent of EGRESS_CHAT).
-  pi.registerToolRenderer(codemodeResolver(codemodeChatMode()));
 
   /** PII rows are emitted as they happen, one block per event. */
   const emitPii = (row: PiiPair): void => {

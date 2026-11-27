@@ -71,6 +71,7 @@ import { WakuBroadcaster, type BroadcasterPayload, type BroadcasterQuote } from 
 import { decodeRailgunEffect, type RailgunContracts } from "./effect.ts";
 import { assertTestnetChain } from "../../testnet.ts";
 import { describeHost, nowIso, recordWalletEgress } from "../../mcp/egress.ts";
+import { assertRpcChainId } from "../../rpc-chain.ts";
 
 const TXID = TXIDVersion.V2_PoseidonMerkle;
 /** One cross-contract call, in the SDK's own ethers typing (see swapCalls). */
@@ -145,29 +146,30 @@ export class RailgunBackend implements WalletBackend {
     return new JsonRpcProvider(this.opts.rpcUrls[0], this.opts.chainId, { staticNetwork: true });
   }
 
+  /** Every distinct RPC this backend trusts: the SDK's fallback list and the simulation endpoint. */
+  private trustedRpcUrls(): string[] {
+    return [...new Set([...this.opts.rpcUrls, this.opts.simRpc].filter((url) => url))];
+  }
+
   /**
-   * Fail closed before the engine starts: the RPC must actually report the
-   * configured chain. Every provider below is pinned with staticNetwork, so
-   * nothing else would ever notice a mismatched RPC (a wrong URL, a proxy
-   * fronting a different chain): the signer would sign and send under the
-   * configured chain ID while talking to another network. The check provider
-   * deliberately omits staticNetwork so ethers really asks eth_chainId.
+   * Fail closed before the engine starts: every RPC must actually report the
+   * configured chain. Every provider below is pinned with staticNetwork, and
+   * the SDK gets the whole rpcUrls list as fallbacks, so nothing else would
+   * ever notice a mismatched RPC (a wrong URL, a proxy fronting a different
+   * chain): the signer would sign and send under the configured chain ID while
+   * talking to another network, or trust a simulation run elsewhere (#30).
+   * Errors name the endpoint by host only (#29).
    */
   private async assertRpcChainMatchesConfig(): Promise<void> {
-    const url = this.opts.rpcUrls[0];
-    const provider = new JsonRpcProvider(url);
-    try {
-      const detected = await provider.getNetwork();
-      if (Number(detected.chainId) !== this.opts.chainId) {
-        const shown = url.replace(/\/\/[^/@]+@/, "//***@");
-        throw new Error(
-          `RPC ${shown} reports chain ${detected.chainId}, but the signer is configured for ${this.opts.chainId}. ` +
-            "Fix the RPC URL or the chain configuration; the signer refuses to start against a different chain.",
-        );
-      }
-    } finally {
-      provider.destroy();
-    }
+    for (const url of this.trustedRpcUrls()) await this.assertRpcChain(url);
+  }
+
+  private readonly verifiedRpcs = new Set<string>();
+
+  private async assertRpcChain(url: string): Promise<void> {
+    if (this.verifiedRpcs.has(url)) return;
+    await assertRpcChainId(url, this.opts.chainId, "the signer");
+    this.verifiedRpcs.add(url);
   }
 
   async start() {
@@ -433,6 +435,9 @@ export class RailgunBackend implements WalletBackend {
     const host = describeHost(url);
     const raw = tx.raw as ContractTransaction & { from?: string };
     try {
+      // A result from another chain proves nothing (#30); start() checks this
+      // too, but simulate() must not depend on having been called after it.
+      await this.assertRpcChain(url);
       if (tx.pre?.length) {
         // The main tx depends on the prerequisite approvals. A stateless
         // eth_call cannot see them, so on Anvil run them in a snapshot and

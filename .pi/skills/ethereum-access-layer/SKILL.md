@@ -1,6 +1,6 @@
 ---
 name: ethereum-access-layer
-description: How to do wallet and crypto work in this Pi harness, and which tool to call. Use for ANY request about the wallet - my address, balances, send / pay / transfer (public or private), shield, unshield, swaps, contacts, transaction status, networks, spending limits, signing, x402, vaults, delegations - and for sandbox access, blocked tool calls, and slash commands the user must run. The wallet is a zero-knowledge Railgun wallet with a public 0x address and a private 0zk address; this skill says which of the four send routes to use.
+description: How to do wallet and crypto work in this Pi harness, and which tool to call. Use for ANY request about the wallet - my address, balances, send / pay / transfer (public or private), shield, unshield, swaps, buying any token, token prices, contacts, transaction status, networks, spending limits, signing, x402, vaults, delegations - and for sandbox access, blocked tool calls, and slash commands the user must run. The wallet is a zero-knowledge Railgun wallet with a public 0x address and a private 0zk address; this skill says which of the four send routes to use.
 ---
 
 # Ethereum access layer: what to do, which tool to use
@@ -93,6 +93,8 @@ labelled, unless they asked for only one.
 | "Pay `0x…` from my private balance" | Shielded → public address | `unshield({recipient: "0x…"})` |
 | "Swap 50 USDC to ETH" | Public swap | `wallet_swap_quote` → show quote → `wallet_swap_execute({quoteId})` |
 | "Swap privately" | Swap inside the shielded pool | `private_swap` |
+| "What is PEPE worth?" / price of any token | Live on-chain price (pool + Chainlink) | `wallet_token_price({token})` (a symbol from the trusted lists, or the contract address) |
+| "Buy 0.01 ETH of PEPE" / buy any coin | Buy through the signed Uniswap V3 venue with safety checks | `wallet_buy_quote({token, spend, with})` → show the verdict and findings → `wallet_buy_execute({quoteId})` only if the user still wants it. Unknown name → ask the user for the contract address; never guess one |
 | "Who can I pay?" / "Find Alice" | Read contacts | `list_contacts` (shows `addressKind`) / `resolve_recipient` |
 | "Add / edit a contact" | User-only | Tell them: `/contactbook` → Manage contacts |
 | "Did it go through?" | Status of an earlier action | `draft_status` (public `prepare_payment` ids), `private_draft_status` (`shield` / `private_transfer` / `unshield` / `private_swap` ids), `wallet_swap_status`, `wallet_tx({hash})` |

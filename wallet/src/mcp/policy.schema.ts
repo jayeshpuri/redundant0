@@ -77,12 +77,69 @@ export const AgentPolicySchema = z
         z
           .object({
             chainId: z.number().int().positive(),
-            kind: z.enum(["uniswap_v2", "erc4626"]),
+            kind: z.enum(["uniswap_v2", "uniswap_v3", "erc4626"]),
             name: z.string().min(1).max(40),
             address: Address,
+            /** uniswap_v3 only: the QuoterV2 used for on-chain quotes (required for uniswap_v3). */
+            quoter: Address.optional(),
+            /** uniswap_v3 only: "02" = SwapRouter02 (default; Sepolia/mainnet), "v1" = SwapRouter. */
+            routerVersion: z.enum(["v1", "02"]).optional(),
+          })
+          .strict()
+          .superRefine((venue, ctx) => {
+            if (venue.kind === "uniswap_v3" && !venue.quoter) {
+              ctx.addIssue({ code: "custom", path: ["quoter"], message: "uniswap_v3 venues need a QuoterV2 address" });
+            }
+            if (venue.kind !== "uniswap_v3" && (venue.quoter || venue.routerVersion)) {
+              ctx.addIssue({ code: "custom", path: ["kind"], message: "quoter/routerVersion only apply to uniswap_v3 venues" });
+            }
+          }),
+      )
+      .optional(),
+    /**
+     * Live USD prices read on-chain from Chainlink AggregatorV3 feeds (no API).
+     * A feed older than maxAgeSeconds (by block time) is ignored and the
+     * signed `prices` entry is used instead, with a warning.
+     */
+    priceFeeds: z
+      .array(
+        z
+          .object({
+            chainId: z.number().int().positive(),
+            symbol: z.string().min(1).max(16),
+            address: Address,
+            maxAgeSeconds: z.number().int().min(60).max(7 * 86400),
           })
           .strict(),
       )
+      .optional(),
+    /**
+     * Buy-any-token limits (wallet_buy_*). Absent: unlisted tokens are refused
+     * in guard mode and the defaults below apply to the safety checks.
+     */
+    tokenBuy: z
+      .object({
+        /** Guard mode: max USD per buy of a token that is not in the policy, catalog or pinned token list ("0" refuses them). */
+        unlistedMaxUsd: Decimal,
+        /** Max buy or sell tax measured by the pre-trade simulation, percent (default 5). */
+        maxTaxPct: z.number().min(0).max(100),
+        /** Max price impact of the trade, percent (default 10). */
+        maxPriceImpactPct: z.number().min(0).max(100),
+        /** TWAP window for the manipulation check, seconds (default 1800). */
+        twapSeconds: z.number().int().min(60).max(86400),
+        /** Max spot-vs-TWAP deviation per pool, percent (default 5). */
+        maxTwapDeviationPct: z.number().min(0).max(100),
+      })
+      .strict()
+      .optional(),
+    /**
+     * Pins a local Uniswap-format token list file (WALLET_TOKEN_LIST_FILE,
+     * default <walletDir>/tokenlist.json) by its SHA-256, so the wallet can
+     * resolve names offline. A file with a different hash is ignored.
+     */
+    tokenList: z
+      .object({ sha256: z.string().regex(/^[0-9a-f]{64}$/, "expected a lowercase hex SHA-256") })
+      .strict()
       .optional(),
     /**
      * MetaMask Delegation Framework deployment (DelegationManager,

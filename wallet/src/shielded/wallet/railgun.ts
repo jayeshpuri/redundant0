@@ -73,6 +73,8 @@ import { assertTestnetChain } from "../../testnet.ts";
 import { describeHost, nowIso, recordWalletEgress } from "../../mcp/egress.ts";
 
 const TXID = TXIDVersion.V2_PoseidonMerkle;
+/** One cross-contract call, in the SDK's own ethers typing (see swapCalls). */
+type SdkContractCall = Parameters<typeof generateCrossContractCallsProof>[8][number];
 const SWAP_IFACE = new Interface([
   "function approve(address spender, uint256 amount) returns (bool)",
   "function getAmountsOut(uint256 amountIn, address[] path) view returns (uint256[] amounts)",
@@ -110,6 +112,8 @@ export interface RailgunBackendOptions {
   poiNodes: string[];
   poiMode: PoiMode;
   broadcastMode: BroadcastMode;
+  /** Trusted broadcaster fee signer(s) (WALLET_SIGNER_WAKU_FEE_SIGNER); required for "waku". */
+  wakuFeeSigners?: string[];
   debug: boolean;
   /** Demo only: private-swap router on a local Anvil fork (refused on any other RPC). */
   swapRouter?: string;
@@ -142,6 +146,7 @@ export class RailgunBackend implements WalletBackend {
   }
 
   async start() {
+    this.useClassicRelayAdapt();
     await this.requireRailgunContracts();
     const dbDir = join(this.opts.dir, "railgun-db");
     mkdirSync(dbDir, { recursive: true, mode: 0o700 });
@@ -179,7 +184,7 @@ export class RailgunBackend implements WalletBackend {
     }
     if (this.opts.broadcastMode === "waku") {
       // BROADCASTER: DISABLED BY DEFAULT (WALLET_SIGNER_BROADCAST=waku).
-      this.broadcaster = new WakuBroadcaster(this.opts.chainId, { debug });
+      this.broadcaster = new WakuBroadcaster(this.opts.chainId, { debug, trustedFeeSigners: this.opts.wakuFeeSigners ?? [] });
       await this.broadcaster.start();
     }
   }
@@ -542,7 +547,11 @@ export class RailgunBackend implements WalletBackend {
     return amountIn - (amountIn * fee) / 10_000n;
   }
 
-  private swapCalls(d: ResolvedDraft, swapIn: bigint, minOut: bigint, path: string[]): ContractTransaction[] {
+  // Plain call objects, typed as the SDK's own (CommonJS) ethers ContractTransaction:
+  // since wallet 11 the SDK's typings and our ESM ethers import resolve to
+  // different declaration files, and the class-private Signature field makes
+  // them nominally incompatible even though the objects are identical.
+  private swapCalls(d: ResolvedDraft, swapIn: bigint, minOut: bigint, path: string[]): SdkContractCall[] {
     const router = d.swap!.router;
     const deadline = BigInt(Math.floor(Date.now() / 1000) + 30 * 60);
     return [
@@ -667,8 +676,9 @@ export class RailgunBackend implements WalletBackend {
     gasPrice: bigint,
   ): TransactionGasDetails {
     const type = getEVMGasTypeForTransaction(this.network, !viaBroadcaster);
-    if (type === EVMGasType.Type2) {
-      return { evmGasType: EVMGasType.Type2, gasEstimate, maxFeePerGas, maxPriorityFeePerGas };
+    // Type 4 (EIP-7702, shared-models 8) carries EIP-1559 fees like type 2.
+    if (type === EVMGasType.Type2 || type === EVMGasType.Type4) {
+      return { evmGasType: type, gasEstimate, maxFeePerGas, maxPriorityFeePerGas };
     }
     return { evmGasType: type, gasEstimate, gasPrice };
   }
@@ -699,10 +709,13 @@ export class RailgunBackend implements WalletBackend {
         // Allowance is in place, so the estimate must succeed; errors are real.
         gasEstimate = (await gasEstimateForShield(TXID, this.network, shieldPrivateKey, this.recipients(d), [], w.publicAddress)).gasEstimate;
       } else {
-        // eth_estimateGas reverts until the exact approval is mined. Use the
-        // standard shield limit as a cap; the shield itself is simulated
-        // after a snapshot approval on Anvil (see simulate()).
-        gasEstimate = 750_000n;
+        // eth_estimateGas reverts until the exact approval is mined, so use a
+        // fixed cap; the shield itself is simulated after a snapshot approval
+        // on Anvil (see simulate()). On live Sepolia an ERC-20 shield used
+        // 947k gas, and the old 750k cap (900k after the SDK's 1.2x buffer)
+        // reverted out of gas. Unused gas is refunded, so a generous cap
+        // costs nothing beyond the up-front balance check.
+        gasEstimate = 1_200_000n;
       }
     }
     return {
@@ -726,6 +739,25 @@ export class RailgunBackend implements WalletBackend {
             : "Check WALLET_SIGNER_RPC_URLS points at the right network."),
       );
     }
+  }
+
+  /**
+   * Wallet SDK 11 routes native-ETH unshields through RelayAdapt7702 on
+   * networks flagged `supports7702`: a type-4 transaction to a per-wallet
+   * ephemeral account carrying an EIP-7702 authorization. This wallet keeps
+   * the classic RelayAdapt path it was built and tested on, for two reasons:
+   * the signer's calldata check (effect.ts) only accepts the Railgun proxy or
+   * RelayAdapt as the target, so a 7702 transaction would be refused as
+   * `target_not_railgun`; and the 7702 path needs ethers >= 6.14, which reuses
+   * nonces on instantly-mining chains (ethers is pinned to 6.13.1). The flag is
+   * the SDK's own switch: networks without it already take the classic path.
+   */
+  private useClassicRelayAdapt() {
+    const cfg = NETWORK_CONFIG[this.network] as { supports7702?: boolean; relayAdaptContract?: string };
+    if (!cfg.relayAdaptContract) {
+      throw new Error(`Railgun on ${this.network} has only RelayAdapt7702, which this wallet does not support yet.`);
+    }
+    cfg.supports7702 = false;
   }
 
   private async isAnvil(url: string): Promise<{ anvil: boolean; client: string }> {
@@ -845,11 +877,21 @@ export async function prefetchArtifacts(
 ): Promise<string[]> {
   const downloader = new ArtifactDownloader(makeArtifactStore(join(dir, "artifacts")), false);
   for (const variant of variants) {
-    if (!/^\d{1,2}x\d{1,2}$/.test(variant)) throw new Error(`bad artifact variant "${variant}" (expected NxM, e.g. 1x2)`);
+    const sdkVariant = sdkArtifactVariant(variant);
     onVariant(variant);
-    await downloader.downloadArtifacts(variant);
+    await downloader.downloadArtifacts(sdkVariant);
   }
   return variants;
+}
+
+/**
+ * `1x2` (what users type) -> `01x02` (the SDK's name since wallet 11, which
+ * keys its pinned artifact hashes by the zero-padded form).
+ */
+export function sdkArtifactVariant(variant: string): string {
+  const match = /^(\d{1,2})x(\d{1,2})$/.exec(variant);
+  if (!match) throw new Error(`bad artifact variant "${variant}" (expected NxM, e.g. 1x2)`);
+  return `${match[1]!.padStart(2, "0")}x${match[2]!.padStart(2, "0")}`;
 }
 
 function makeArtifactStore(dir: string) {

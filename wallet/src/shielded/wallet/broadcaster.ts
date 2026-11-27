@@ -8,8 +8,11 @@
  * broadcaster then signs and pays gas, and takes a fee in the sent token.
  *
  * `@railgun-community/waku-broadcaster-client-node` is an optional
- * dependency (8.2.7, matching wallet 10.4.0 / shared-models 7.6.1). It is
- * loaded with a dynamic import so the default path never starts libp2p.
+ * dependency (10.0.1, used with wallet 11.3.5 / shared-models 8.2.3 through
+ * an npm override). It is loaded with a dynamic import so the default path
+ * never starts libp2p. Since 10.x the client only accepts fee quotes signed by
+ * a trusted fee signer, so WALLET_SIGNER_WAKU_FEE_SIGNER is required: there is
+ * no built-in default, and starting without one fails closed.
  */
 import {
   BroadcasterConnectionStatus,
@@ -56,14 +59,18 @@ export class WakuBroadcaster {
   private waku: WakuModule | undefined;
   private status: BroadcasterConnectionStatus = BroadcasterConnectionStatus.Disconnected;
   private readonly chain: Chain;
-  private readonly opts: { poiActiveListKeys?: string[]; peerDiscoveryTimeoutMs: number; debug: boolean };
+  private readonly opts: { poiActiveListKeys?: string[]; peerDiscoveryTimeoutMs: number; debug: boolean; trustedFeeSigners: string[] };
 
-  constructor(chainId: number, opts: { poiActiveListKeys?: string[]; peerDiscoveryTimeoutMs?: number; debug?: boolean } = {}) {
+  constructor(
+    chainId: number,
+    opts: { poiActiveListKeys?: string[]; peerDiscoveryTimeoutMs?: number; debug?: boolean; trustedFeeSigners?: string[] } = {},
+  ) {
     this.chain = { type: ChainType.EVM, id: chainId };
     this.opts = {
       poiActiveListKeys: opts.poiActiveListKeys,
       peerDiscoveryTimeoutMs: opts.peerDiscoveryTimeoutMs ?? 60_000,
       debug: opts.debug ?? false,
+      trustedFeeSigners: opts.trustedFeeSigners ?? [],
     };
   }
 
@@ -72,13 +79,23 @@ export class WakuBroadcaster {
   }
 
   async start(): Promise<void> {
+    if (!this.opts.trustedFeeSigners.length) {
+      throw new Error(
+        "WALLET_SIGNER_BROADCAST=waku needs WALLET_SIGNER_WAKU_FEE_SIGNER (the trusted broadcaster fee signer's " +
+          "0zk address, comma-separated for several). Without it fee quotes cannot be trusted, so the broadcaster stays off.",
+      );
+    }
     this.waku = await loadWaku();
     const debug = this.opts.debug
       ? { log: (m: string) => console.log("[waku]", m), error: (e: Error) => console.error("[waku]", e.message) }
       : undefined;
     await this.waku.WakuBroadcasterClient.start(
       this.chain,
-      { poiActiveListKeys: this.opts.poiActiveListKeys, peerDiscoveryTimeout: this.opts.peerDiscoveryTimeoutMs },
+      {
+        trustedFeeSigner: this.opts.trustedFeeSigners.length === 1 ? this.opts.trustedFeeSigners[0]! : this.opts.trustedFeeSigners,
+        poiActiveListKeys: this.opts.poiActiveListKeys,
+        peerDiscoveryTimeout: this.opts.peerDiscoveryTimeoutMs,
+      },
       (_chain, status) => {
         this.status = status;
       },

@@ -35,6 +35,8 @@ Taken from the live server (`wallet/src/mcp/server.ts`, `shielded-tools.ts`,
 | `private_swap` | `tokenIn`, `tokenOut`, `amount`, `slippagePct?`, `chainId?`, `waitForFinal?` | prompt | Swap inside the shielded pool; output goes back to your 0zk. ETH is held as WETH. |
 | `wallet_swap_quote` | `from`, `to`, `amount`, `slippagePct?` | read | Public swap quote from the signed router; `quoteId` valid 60 s. |
 | `wallet_swap_execute` | `quoteId`, `intent?` | prompt | Execute a quote once (approval + swap in one window). |
+| `wallet_buy_quote` | `token`, `spend`, `with?` (default ETH), `slippagePct?` (default 1) | read | Buy (or sell) any ERC-20 on the signed Uniswap V3 venue. Best route (all fee tiers, direct or via WETH), price impact, TWAP check, and a buy-then-sell-back simulation as this account. Returns `verdict`, `refusedAlways` (honeypot etc.), `policyFindings` (refused in guard), `warnings`; `quoteId` valid 60 s. Unlisted tokens only by contract address. |
+| `wallet_buy_execute` | `quoteId`, `intent?` | prompt | Re-quotes and re-runs every check, then approval + swap in one window. Once per quote. |
 | `wallet_x402_inspect` | `url`, `method?` | read | Does a URL need an x402 payment, and how much. |
 | `wallet_x402_pay` | `url`, `method?`, `body?`, `maxAmount?`, `intent?` | prompt | Pay an x402 URL once (EIP-3009). Never retried automatically. |
 
@@ -71,10 +73,11 @@ then poll the matching status tool.
 | `wallet_switch_network` | `chainId?` or `name?` | state | Switch to a policy-allowed chain. Moves no funds. |
 | `wallet_token_catalog` | `chainId?` | read | Common tokens with addresses, decimals, and caps. |
 | `wallet_token_info` | `token` | read | On-chain token metadata. |
-| `wallet_price` | `symbols` | read | USD prices from the signed local table. |
+| `wallet_price` | `symbols` | read | USD prices: signed Chainlink feed read on-chain when configured, else the signed local table (`sources` says which). |
+| `wallet_token_price` | `token` (symbol or address) | read | Live price of any token: Uniswap V3 quote vs ETH (or a priced policy token) + pool TWAP + Chainlink USD. No price API. |
 | `wallet_policy` | none | read | The signed policy. Changing it is user-only (`/policy sign`). |
 | `wallet_trading_mode` | none | read | Guard or beast, allowlists, rolling outflow. |
-| `wallet_set_trading_mode` | `mode`, `intent?` | `guard`: state; `beast`: prompt | Never switch to beast unless the user asked. |
+| `wallet_set_trading_mode` | `mode`, `intent?` | prompt (both directions) | Never switch to beast unless the user asked. |
 
 ## Accounts, signing, raw transactions
 
@@ -83,9 +86,9 @@ then poll the matching status tool.
 | `wallet_account_create` | `label?`, `intent?` | prompt | New HD account. Needs the user's password file. |
 | `wallet_account_select` | `address`, `intent?` | prompt | Switch the signing account. |
 | `wallet_decode` | `payload?` or `typedData?` | read | Decode calldata or EIP-712 data and list risks. Use before signing foreign data. |
-| `wallet_sign_message` | `message`, `chainId?`, `intent?` | prompt | EIP-191 signature. |
-| `wallet_sign_typed_data` | `typedData`, `intent?` | prompt | EIP-712 signature; another chain's data is refused. |
-| `wallet_send_transaction` | `to`, `data?`, `value?`, `chainId?`, `intent?` | prompt | Raw tx: decoded, threat-checked, simulated, then approved. |
+| `wallet_sign_message` | `message`, `chainId?`, `intent?` | prompt | EIP-191 signature. Refused if the full message does not fit the window (~6,000 chars). |
+| `wallet_sign_typed_data` | `typedData`, `intent?` | prompt | EIP-712 signature; another chain's data, or data too large to show in full, is refused. |
+| `wallet_send_transaction` | `to`, `data?`, `value?`, `chainId?`, `intent?` | prompt | Raw tx: decoded, threat-checked, simulated, then approved. Every calldata byte is shown (max ~2,800 bytes). |
 
 ## Yield vaults, smart account, delegations
 
@@ -97,10 +100,10 @@ then poll the matching status tool.
 | `wallet_earn_withdraw` | `vault`, `amount` (or `"all"`), `intent?` | prompt | Withdraw. |
 | `wallet_smart_account_status` | none | read | EIP-7702 status. |
 | `wallet_smart_account_upgrade` | `action?` (`reset` to undo), `intent?` | prompt | Make the account a smart account (enables batching and delegations). |
-| `wallet_delegation_create` | `delegate`, `permission`, `allowedTargets?`, `allowedMethods?`, `expiresInHours?`, `maxCalls?`, `intent?` | prompt | Let another account spend within caveats. Only when the user asks. |
+| `wallet_delegation_create` | `delegate`, `permission`, `allowedTargets?`, `allowedMethods?`, `expiresInHours?`, `maxCalls?`, `intent?` | prompt | Let another account spend within caveats. Only when the user asks. Guard mode needs `expiresInHours` and room in the remaining outflow budget; the grant's exposure is recorded as outflow. |
 | `wallet_delegations` | none | read | Delegations this wallet signed. |
 | `wallet_delegation_revoke` | `hash`, `intent?` | prompt | Revoke one. |
-| `wallet_delegation_redeem` | `delegation`, `to`, `value?`, `data?`, `intent?` | prompt | Use a delegation granted to this wallet. |
+| `wallet_delegation_redeem` | `delegation`, `to`, `value?`, `data?`, `intent?` | prompt | Use a delegation granted to this wallet. Signature and revocation are verified; the inner call gets threat and allowlist checks. |
 
 `intent` is a short plain-language reason shown in the approval window. Fill
 it with what the user asked for.

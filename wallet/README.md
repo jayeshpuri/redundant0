@@ -152,6 +152,7 @@ MetaMask Delegation Framework permissions. See
 | `WALLET_SIGNER_DEVNET_ESCROW_KEY`, `WALLET_SIGNER_DEVNET_CONTRACTS` | unset | legacy devnet backend: pool account key and `{usdc, weth, router}` |
 | `WALLET_APPROVAL_MODE` | `auto` | `auto` (Pi bridge, then tty) or `tty` |
 | `WALLET_SIGNER_DEMO` | unset | `1` allows the demo passphrase file and test auto-unlock |
+| `WALLET_SIGNER_WAKU_FEE_SIGNER` | unset | trusted broadcaster fee signer(s), comma-separated 0zk addresses; required by `WALLET_SIGNER_BROADCAST=waku` |
 
 ## Railgun: what is real, what is off by default
 
@@ -180,9 +181,11 @@ Implemented but **disabled by default** (switch on for real wallets):
   transfers and unshields are signed by your public 0x, which links it to
   them on-chain. `privacy_status` reports this as `linkability`, and every
   self-signed private send asks for approval. The Waku path uses
-  `@railgun-community/waku-broadcaster-client-node` 8.2.7 (optional
+  `@railgun-community/waku-broadcaster-client-node` 10.0.1 (optional
   dependency), quotes a fee in the sent token, and re-quotes before proving;
-  a fee above the approved cap is refused.
+  a fee above the approved cap is refused. It needs
+  `WALLET_SIGNER_WAKU_FEE_SIGNER` (the trusted fee signer's 0zk address);
+  without it the broadcaster refuses to start.
 - **Real POI (`WALLET_SIGNER_POI=real`).** Uses public POI nodes. The default
   `dev` mode uses `scripts/dev-poi.ts`, which approves everything and is
   refused unless every chain RPC is Anvil.
@@ -210,7 +213,7 @@ Implemented but **disabled by default** (switch on for real wallets):
 ## Tests
 
 ```bash
-npm run test:wallet        # mock backend + calldata decoder (no chain)
+npm run test:wallet        # mock backend + calldata decoder + live tooling (local Anvil only)
 # Real backend on a Sepolia fork (slow; needs network for quick-sync/artifacts):
 bash wallet/scripts/chain.sh up && npx tsx wallet/scripts/dev-poi.ts &
 RAILGUN_FORK_TEST=1 npx tsx --test wallet/test/shielded/railgun-fork.test.ts
@@ -221,28 +224,71 @@ RAILGUN_FORK_TEST=1 npx tsx --test wallet/test/shielded/railgun-fork.test.ts
 make demo           # fork + dev POI + funded wallet + Pi (make demo-private: + Tor)
 ```
 
-## For Live Sepolia (11155111):
+## Live Sepolia (11155111)
+
+The same wallet on the real test network: no fork, no funding cheats. State
+lives outside the repo in `~/.pi/wallet-sepolia/` (env, signed policy,
+networks, contacts, `deployments.json`, `x402.json`) and
+`~/.pi/wallet-signer-sepolia/` (Railgun data). The code is locked to testnets
+(`src/testnet.ts`); mainnet is refused everywhere.
+
+**1. An RPC with your own key.** dRPC or Alchemy: sign in with Google, GitHub
+or email (a wallet sign-in only signs a login message; never approve a
+transaction there), create a key, copy the Ethereum Sepolia HTTPS URL. Or run
+your own node (Geth/Reth + Lighthouse with `--network sepolia`, checkpoint
+sync) and use `http://127.0.0.1:8545`.
+
+**2. Tor** for the signer's RPC traffic (it fails closed without it):
+`sudo apt install tor && sudo systemctl start tor` (macOS:
+`brew install tor && brew services start tor`). `NO_TOR=1` is a developer
+break-glass that shows your IP to the RPC provider.
+
+**3. Set up, create the wallet, fund it.**
+
 ```bash
-export WALLET_SIGNER_CHAIN_ID=11155111
-export WALLET_SIGNER_RPC_URLS=https://ethereum-sepolia-rpc.publicnode.com
-
+make live-setup               # asks for the RPC URL (hidden), checks it is Sepolia, signs the policy
+make live-init                # first time: 0x + 0zk from one recovery phrase (shown once)
+# fund the 0x: Sepolia ETH (Google Cloud Web3 faucet), USDC (faucet.circle.com, Ethereum Sepolia)
+source ~/.pi/wallet-sepolia/env.sh && pi-wallet tor status && pi-wallet balance && pi-wallet poi
 ```
-# can use both npm run wallet --cmd or pi-wallet cmd
 
-## start tor
+**4. Optional: deploy the demo contracts and run x402 on this machine.**
+
 ```bash
- brew install tor && brew services start tor
-
- pi-wallet tor status.   # tor status
+make live-deploy              # MockVault + 7702 Delegation Framework from your selected account (y/N first)
+make live-deploy SEED_VAULT=1 # also deposit 5 USDC + 1 USDC yield into the vault
+make live-x402                # x402 seller on 127.0.0.1, paid to your "x402 merchant" account
+make live-stop                # stop the seller
 ```
 
-## Initialize or Restore Wallet
-```bash
-  pi-wallet init          # new wallet
-  pi-wallet import        # restore from a recovery phrase
-  pi-wallet import-key    # add a public account from a private key
-```
-# Fund using Google faucenet
+Deploys cost well under 0.01 Sepolia ETH at normal testnet gas; the script
+prints the upper-bound cost and your balance before asking. They resume after
+an interruption and a second run deploys nothing. The merchant account (the
+next HD account of your phrase, never selected) pays settlement gas: fund it
+with `pi-wallet send --to <merchant 0x> --token ETH --amount 0.002`.
+
+**5. Start Pi.** `make live` re-runs the setup (signs `deployments.json` and a
+running seller into the policy) and opens Pi. `make demo` switches Pi back to
+the fork.
+
+| Feature | Live Sepolia |
+|---|---|
+| Public ETH/USDC sends, approvals, signed policy, audit, Tor | yes |
+| Swaps: Uniswap V2 + V3 (official Sepolia deployments), Chainlink ETH/USD prices | yes; testnet pools are not priced like the feed, so the price-impact/TWAP guards may refuse trades |
+| Shield | yes |
+| Private send / unshield | yes with Railgun wallet SDK 11.x (10.4.0 shipped outdated circuit keys: `Invalid Snark Proof`) |
+| Vault (ERC-4626), 7702 delegation | after `make live-deploy` |
+| x402 paid API | while `make live-x402` runs (local machine only) |
+| Waku broadcaster (unlinkable private sends) | off: untested live, needs `WALLET_SIGNER_WAKU_FEE_SIGNER` |
+
+The live policy is generated by `wallet/scripts/live/live.py` with small caps
+and approval on every payment. A policy you edit and re-sign yourself is kept;
+`make live-setup REFRESH_POLICY=1` replaces it (a backup is kept).
+
+**Later: x402 in the cloud.** The seller binds to 127.0.0.1. Hosting it for
+other people's agents needs a host setting in `apis/src/server.mjs`,
+a container, the facilitator key as a deployment secret, and
+`WALLET_X402_DEMO_URL` pointing at the public URL.
 
 ##  Running on Local Anvil Devnet (Fast & Free Testing)
    ```bash

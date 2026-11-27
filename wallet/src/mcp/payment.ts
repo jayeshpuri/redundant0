@@ -384,6 +384,15 @@ export async function sendDraft(draft: Draft): Promise<void> {
     safeAudit({ ...auditBase(draft.id), event: "failure", error: "network_changed" });
     return;
   }
+  if (draft.prepared.from.toLowerCase() !== wallet.address.toLowerCase()) {
+    runtime.ledger.release(draft.id);
+    draft.status = "failed";
+    draft.reasons = ["account_changed"];
+    draft.message = `Draft was approved for account ${draft.prepared.from}, but the active account is now ${wallet.address}; it was not sent.`;
+    safeAudit({ ...auditBase(draft.id), event: "failure", error: "account_changed" });
+    announce(draft);
+    return;
+  }
   if (Date.now() > draft.expiresAt) {
     runtime.ledger.release(draft.id);
     draft.status = "expired";

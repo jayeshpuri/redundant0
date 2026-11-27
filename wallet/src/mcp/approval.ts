@@ -44,7 +44,8 @@ export interface ApprovalResult {
   details?: string;
 }
 
-function payload(request: ApprovalRequest): string {
+/** The JSON the approval child reads on stdin (exported so tests pin the wire format). */
+export function approvalPayload(request: ApprovalRequest): string {
   return JSON.stringify({
     kind: request.kind,
     actionTitle: request.actionTitle,
@@ -133,7 +134,7 @@ function runApprovalChild(script: string, request: ApprovalRequest): Promise<App
         details: stderr.trim() || `approval process exited with code ${String(code)}`,
       });
     });
-    child.stdin?.end(payload(request));
+    child.stdin?.end(approvalPayload(request));
   });
 }
 

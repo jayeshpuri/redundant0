@@ -59,7 +59,10 @@ const tx = (to: string, data: string, value = 0n) => ({ to, data, value, gasLimi
 
 test("networkNameForChain refuses chains without Railgun instead of defaulting to Sepolia", () => {
   assert.equal(networkNameForChain(11155111), NetworkName.EthereumSepolia);
-  assert.throws(() => networkNameForChain(8453), /no deployment for chain 8453/);
+  // Base (8453) gained a Railgun deployment in shared-models 8; Optimism and
+  // Base Sepolia still have none.
+  assert.throws(() => networkNameForChain(10), /no deployment for chain 10\b/);
+  assert.throws(() => networkNameForChain(84532), /no deployment for chain 84532/);
 });
 
 test("ERC-20 shield: token, amount and target are decoded from calldata", () => {

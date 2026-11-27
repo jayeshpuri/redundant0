@@ -26,6 +26,7 @@ const cfg: SignerConfig = {
   poiNodes: [],
   poiMode: "dev",
   broadcastMode: "public_wallet",
+  wakuFeeSigners: [],
   confirmations: 1,
   receiptTimeoutMs: 1_000,
   torMode: "docker",

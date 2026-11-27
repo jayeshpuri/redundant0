@@ -13,6 +13,8 @@ price feeds are deliberately out of scope — see "Not covered" at the end.
   USDC/WETH pool (~$2,000/ETH), and `MockVault` (ERC-4626, USDC, seeded with
   yield).
 - A local x402 seller/facilitator (0.01 USDC per request).
+- Uniswap V3 (canonical bytecode) with `MEME`, `TRAP` (honeypot) and `TAX`
+  (10% buy tax) WETH pools, a USDC/WETH pool and a mock Chainlink ETH/USD feed.
 - MetaMask Delegation Framework (DelegationManager, EIP7702StatelessDeleGator,
   enforcers) for EIP-7702 smart-account tools.
 - A fresh encrypted HD wallet with a shielded **devnet** backend (simulated
@@ -23,7 +25,8 @@ price feeds are deliberately out of scope — see "Not covered" at the end.
   fee cap 0.01 ETH, `autoApproveBelowWei = 0` (every payment opens the human
   approval modal), two live sessions (`demo-eth`, `demo-usdc`), agent mode
   `guard`, prices ETH/WETH $2,000 and USDC $1, 24h outflow limit $1,000, and
-  signed `uniswap_v2` / `erc4626` venues.
+  signed `uniswap_v2` / `uniswap_v3` / `erc4626` venues, a signed ETH price feed,
+  `agent.tokenBuy` limits (unlisted cap $50) and a pinned token list with MEME.
 
 All amounts below are test-only. Keep them small.
 
@@ -91,7 +94,7 @@ Record a baseline before mutating tests: `wallet_status`, `wallet_balance`,
 | `wallet_policy` | Call. | Effective signed policy, including `agent` section (mode, venues, prices). |
 | `wallet_tx_history` / `wallet_tx` | List, then inspect a hash with `{ hash: "0x…" }`. | Local chain history with status/receipt details. |
 | `wallet_trading_mode` | Call. | Reports `guard`. |
-| `wallet_set_trading_mode` | `{ mode: "beast" }` (approve), then `{ mode: "guard" }` (immediate). | Beast needs an approval window; guard applies at once. Outflow findings are warnings in beast and denials in guard. Do not leave it in beast. |
+| `wallet_set_trading_mode` | `{ mode: "beast" }` (approve), then `{ mode: "guard" }` (approve). | Both directions need an approval window. Outflow findings are warnings in beast and denials in guard. Do not leave it in beast. |
 | `wallet_account_create` | Create one account, approve. | New HD account derived; recovery phrase never shown to the model. |
 | `wallet_account_select` | `{ address: "<new account>", intent: "test" }`, then switch back. | Active account changes; `wallet_address` follows. |
 
@@ -109,6 +112,23 @@ Use the signed venues reported by `wallet_earn_markets` and the policy.
 | `wallet_earn_positions` | Call. | Your shares/value (0 before supply). |
 | `wallet_earn_supply` | `{ vault: "MockVault USDC", amount: "10" }`, approve. | Approval + deposit, one window, outflow counted; position appears. |
 | `wallet_earn_withdraw` | `{ vault: "MockVault USDC", amount: "5" }`, then `"all"`, approve each. | Withdraw and redeem paths reach terminal state; position shrinks then empties. |
+
+## 4b. Buy any token — `agent/trade.ts`
+
+The demo deploys Uniswap V3 with `MEME` (listed via the pinned token list),
+`TRAP` (honeypot) and `TAX` (10% buy tax); addresses are in `.demo/env.sh`.
+
+| Tool | Manual check | Expected |
+|---|---|---|
+| `wallet_price` | `{ symbols: ["ETH", "USDC"] }`. | ETH from the signed feed (`sources.ETH: "chainlink"`), USDC from the signed table. |
+| `wallet_token_price` | `{ token: "MEME" }`, then `{ token: "$WALLET_DEMO_TAX" }`. | Price in ETH and USD, route, TWAP; TAX shows `listed: false`. |
+| `wallet_buy_quote` | `{ token: "MEME", spend: "0.01" }`. | Verdict "passes", sell-back ok, taxes 0, `quoteId`. |
+| `wallet_buy_execute` | Execute that quote, approve. | One window with the simulation line; MEME arrives. |
+| Honeypot | Quote `{ token: "$WALLET_DEMO_TRAP", spend: "0.01" }`, then execute. | `refusedAlways: cannot_sell_back:STF`; execute is denied without a window. |
+| Tax | Quote `{ token: "$WALLET_DEMO_TAX", spend: "0.01" }`. | `buy_tax_above_max:10.00%>5%` in `policyFindings`. |
+| Unlisted cap | Quote `TAX` or `TRAP` with `spend: "0.05"`. | `unlisted_token_above_cap` (demo cap $50). |
+| Name not trusted | `{ token: "PEPE", spend: "1" }`. | Error asking for the contract address. |
+| Sell | `{ token: "ETH", spend: "1000", with: "MEME" }`, execute. | Router multicall with unwrap; native ETH arrives. |
 
 ## 5. x402 — `agent/x402.ts`
 

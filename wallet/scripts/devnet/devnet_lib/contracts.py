@@ -1,4 +1,5 @@
-"""Demo contracts on the Sepolia fork, pool/vault seeding and the x402 demo seller.
+"""Demo contracts on the Sepolia fork, pool/vault seeding, the Uniswap V3 buy-any-token
+market and the x402 demo seller.
 
 Tokens are Sepolia's own USDC (Circle) and WETH, the ones Railgun and the wallet
 catalogs pin, so public and private balances are the same tokens. The swap pool
@@ -169,6 +170,40 @@ def ensure_delegation(state: dict) -> dict:
     deployed = json.loads(result.stdout.strip().splitlines()[-1])
 
     return deployed
+
+
+# ---------- Uniswap V3 market for buy-any-token ----------
+
+V3_MAKER_KEY = "0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba"  # account #5
+V3_MAKER_ADDRESS = "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"
+V3_MAKER_USDC = 250_000 * 10**6  # 200,000 for the USDC/WETH pool plus rounding room
+
+
+def ensure_v3_market(state: dict, contracts: dict) -> dict:
+    """Deploy (or reuse) Uniswap V3 (canonical bytecode), the MEME/TRAP/TAX demo
+    tokens with WETH pools, a USDC/WETH pool and a mock ETH/USD feed."""
+    current = state.get("v3") or {}
+    tokens = (current.get("tokens") or {}).values()
+    addresses = [current.get("router"), current.get("quoter"), current.get("feed"), *(t.get("address") for t in tokens)]
+    if current and all(code_at(address) for address in addresses):
+        log(f"Reusing the Uniswap V3 demo market (router {current['router']})")
+        return current
+    log("Deploying a local Uniswap V3 market (from @uniswap/v3-core and v3-periphery) with MEME / TRAP / TAX...")
+    mint_usdc(V3_MAKER_ADDRESS, V3_MAKER_USDC)
+    result = run(
+        ["node", str(ROOT / "wallet" / "scripts" / "devnet" / "deploy-v3-market.mjs")],
+        cwd=ROOT,
+        timeout=300,
+        env={
+            **os.environ,
+            "V3_RPC_URL": rpc_url(),
+            "V3_DEPLOYER_KEY": V3_MAKER_KEY,
+            "V3_WETH": contracts["weth"],
+            "V3_USDC": contracts["usdc"],
+            "V3_FEED": "1",
+        },
+    )
+    return json.loads(result.stdout.strip().splitlines()[-1])
 
 
 # ---------- x402 demo seller ----------

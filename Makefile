@@ -31,7 +31,7 @@ WALLET_PHRASE ?=
 # clone (or a dependency bump) never needs a manual `npm install`.
 STAMP := node_modules/.install-stamp
 
-.PHONY: help setup deps demo-start demo demo-private test simple demo-stop demo-reset
+.PHONY: help setup deps demo-start demo demo-private test simple demo-stop demo-reset live-setup live-init live-deploy live-x402 live-stop live
 
 setup: deps
 
@@ -50,6 +50,11 @@ help:
 	@echo "  make demo-start [TOR=1]       set the demo up without opening Pi"
 	@echo "  make demo-stop                stop the fork, POI node, x402 seller and Tor"
 	@echo "  make demo-reset               stop and archive .demo (fresh wallet next time)"
+	@echo "  make live-setup [RPC=URL]     live Sepolia (no fork): env, networks, signed policy in ~/.pi/wallet-sepolia"
+	@echo "  make live-init                first time only: create the live Sepolia wallet (recovery phrase shown once)"
+	@echo "  make live-deploy [SEED_VAULT=1]  vault + 7702 Delegation Framework on Sepolia from your wallet (asks first)"
+	@echo "  make live-x402                x402 seller on this machine against live Sepolia (make live-stop stops it)"
+	@echo "  make live                     start Pi on live Sepolia (make demo switches Pi back to the fork)"
 	@echo "  make help                     this list"
 	@echo ""
 	@if [ -d node_modules ]; then $(NPM) run -s wallet -- help 2>/dev/null || \
@@ -67,13 +72,16 @@ $(STAMP): package.json $(wildcard package-lock.json)
 # setup and for Pi, so the wallet MCP server Pi spawns gets the right node too.
 WITH_NODE = bash "$(CURDIR)/wallet/scripts/with-node22.sh"
 DEMO_SETUP = DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" DEMO_SHIELDED=$(SHIELDED) $(WITH_NODE) $(PYTHON) wallet/scripts/devnet/devnet.py start
-# Opens Pi on the demo env written by devnet.py.
+# Opens Pi on the demo env written by devnet.py (START_PI_ENV: any env file).
 define START_PI
-	@set -a; . "$(CURDIR)/.demo/env.sh"; set +a; \
+$(call START_PI_ENV,$(CURDIR)/.demo/env.sh,$(1))
+endef
+define START_PI_ENV
+	@set -a; . "$(1)"; set +a; \
 		$(WITH_NODE) sh -c 'command -v "$$0" >/dev/null 2>&1 || { \
 			echo "error: $$0 was not found on PATH."; \
-			echo "The demo is set up; run: source $(CURDIR)/.demo/env.sh && $$0 -e $(CURDIR)/index.ts"; \
-			exit 1; }; exec "$$0" "$$@"' $(PI) $(PI_FLAGS) $(1) -e "$(CURDIR)/index.ts"
+			echo "The demo is set up; run: source $(1) && $$0 -e $(CURDIR)/index.ts"; \
+			exit 1; }; exec "$$0" "$$@"' $(PI) $(PI_FLAGS) $(2) -e "$(CURDIR)/index.ts"
 endef
 
 TOR ?= 0
@@ -128,3 +136,49 @@ demo-stop:
 # creates (or imports, with WALLET_PHRASE) a fresh wallet.
 demo-reset:
 	$(PYTHON) wallet/scripts/devnet/devnet.py reset
+
+# Live Sepolia (11155111): the real test network, no fork. State lives in
+# ~/.pi/wallet-sepolia and ~/.pi/wallet-signer-sepolia. RPC= is your Sepolia
+# RPC URL (asked for, hidden, when not given; reused afterwards). NO_TOR=1 is
+# developer break-glass: the signer reaches the RPC without Tor.
+LIVE_DIR ?= $(HOME)/.pi/wallet-sepolia
+LIVE_ENV = $(LIVE_DIR)/env.sh
+NO_TOR ?= 0
+# REFRESH_POLICY=1 replaces a hand-edited live policy with the generated one (backup kept).
+REFRESH_POLICY ?= 0
+live-setup: deps
+	@$(PYTHON) wallet/scripts/live/live.py setup --wallet-dir "$(LIVE_DIR)" \
+		$(if $(strip $(RPC)),--rpc "$(RPC)") $(if $(filter 1,$(NO_TOR)),--no-tor) \
+		$(if $(filter 1,$(REFRESH_POLICY)),--refresh-policy)
+
+# Creates the shielded signer wallet and the public account from one recovery phrase.
+live-init: deps
+	@test -f "$(LIVE_ENV)" || { echo "error: run 'make live-setup' first."; exit 1; }
+	@set -a; . "$(LIVE_ENV)"; set +a; \
+		WALLET_SIGNER_PASSPHRASE="$$(cat "$$WALLET_SIGNER_PASSPHRASE_FILE")" \
+		$(WITH_NODE) node wallet/scripts/pi-wallet.mjs init
+
+# Deploys the vault and the 7702 Delegation Framework to Sepolia from the wallet's
+# selected account, after a y/N on the terminal. SEED_VAULT=1 also deposits 5 USDC
+# + 1 USDC yield. Resumable; a second run deploys nothing.
+SEED_VAULT ?= 0
+live-deploy: deps
+	@test -f "$(LIVE_ENV)" || { echo "error: run 'make live-setup' and 'make live-init' first."; exit 1; }
+	@test -f wallet/contracts/out/MockVault.sol/MockVault.json || $(WITH_NODE) forge build --root wallet/contracts
+	@set -a; . "$(LIVE_ENV)"; set +a; \
+		$(WITH_NODE) npx tsx wallet/scripts/live/deploy.ts $(if $(filter 1,$(SEED_VAULT)),--seed-vault)
+
+# The x402 seller on this machine (127.0.0.1), settling on live Sepolia; payee is
+# the wallet's "x402 merchant" account. `make live` picks it up while it runs.
+live-x402: deps
+	@test -f "$(LIVE_ENV)" || { echo "error: run 'make live-setup' and 'make live-init' first."; exit 1; }
+	@set -a; . "$(LIVE_ENV)"; set +a; $(WITH_NODE) npx tsx wallet/scripts/live/x402.ts start
+
+live-stop:
+	@test -f "$(LIVE_ENV)" || { echo "nothing to stop: no live setup yet."; exit 0; }
+	@set -a; . "$(LIVE_ENV)"; set +a; $(WITH_NODE) npx tsx wallet/scripts/live/x402.ts stop
+
+# Re-runs live-setup (refreshes the Pi MCP entry and the signed policy from
+# deployments.json / x402.json, checks RPC and Tor) and starts Pi.
+live: live-setup
+	$(call START_PI_ENV,$(LIVE_ENV),$(MODEL_FLAG))

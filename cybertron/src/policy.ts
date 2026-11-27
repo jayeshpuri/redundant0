@@ -75,20 +75,20 @@ export function builtinDenyReadPaths(): string[] {
   ];
   // A project-local demo or custom wallet lives wherever the env points. Deny
   // the resolved directory and every configured file, including a bare `key`.
-  for (const name of [
-    "WALLET_DIR",
-    "WALLET_KEY_FILE",
-    "WALLET_POLICY_FILE",
-    "WALLET_POLICY_KEY_FILE",
-    "WALLET_LEDGER_FILE",
-    "WALLET_AUDIT_FILE",
-    "CONTACTBOOK_FILE",
-    "WALLET_SIGNER_DIR",
-  ]) {
-    const value = process.env[name]?.trim();
+  // Matched by pattern, not a fixed list, so a new secret file variable (signer
+  // passphrase, keystore password, approval-bridge token, outflow ledger) is
+  // covered the day it is added.
+  for (const [name, raw] of Object.entries(process.env)) {
+    if (!isWalletPathEnv(name)) continue;
+    const value = raw?.trim();
     if (value) paths.push(value.replace(/^~(?=$|\/)/, home));
   }
   return paths;
+}
+
+/** Wallet/contact-book env variables that name a file or directory. */
+export function isWalletPathEnv(name: string): boolean {
+  return /^(?:WALLET|CONTACTBOOK)_(?:[A-Z0-9]+_)*(?:FILE|DIR|BRIDGE)$/.test(name);
 }
 
 /** Glob patterns for secrets, keys and environment files. */
@@ -117,6 +117,13 @@ export const BUILTIN_DENY_READ_GLOBS = [
   // wallet private key and is not matched by `**/*.key`.
   "**/.demo/wallet/**",
   "**/wallet/key",
+  // Demo signer state and its auto-unlock passphrase (`make demo` writes these
+  // next to the project, outside WALLET_DIR).
+  "**/*.passphrase",
+  "**/.demo/**/passphrase",
+  "**/.demo/signer/**",
+  "**/.demo/signer.*/**",
+  "**/.demo/private/**",
 ];
 
 /** True when a path is part of the built-in, non-overridable deny set. */

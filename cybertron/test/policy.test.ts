@@ -13,6 +13,7 @@ import {
   extractDomainsFromCommand,
   globToRegExp,
   isBuiltinDeniedPath,
+  isWalletPathEnv,
   matchesPattern,
 } from "../src/policy.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
@@ -109,6 +110,52 @@ test("a project-local .demo wallet is denied even without env", () => {
     false,
     "only wallet directories are hard-denied",
   );
+});
+
+test("every wallet secret file named by env is denied, not just a fixed list", () => {
+  const names = [
+    "WALLET_SIGNER_PASSPHRASE_FILE",
+    "WALLET_SIGNER_MNEMONIC_FILE",
+    "WALLET_PASSWORD_FILE",
+    "WALLET_APPROVAL_BRIDGE",
+    "WALLET_OUTFLOW_FILE",
+    "WALLET_REQUESTS_FILE",
+    "WALLET_DELEGATIONS_FILE",
+  ];
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  const dir = join(temp, "elsewhere");
+  try {
+    for (const name of names) process.env[name] = join(dir, name.toLowerCase());
+    for (const name of names) {
+      const file = join(dir, name.toLowerCase());
+      assert.equal(isBuiltinDeniedPath(file), true, name);
+      assert.equal(decideRead(file, { allowRead: [dir], allowWrite: [dir], denyRead: [] }).action, "deny", name);
+      assert.equal(decideWrite(file, { allowWrite: [dir], denyRead: [], denyWrite: [] }).action, "deny", name);
+    }
+    // Non-path wallet settings are not paths and deny nothing.
+    assert.equal(isWalletPathEnv("WALLET_SIGNER_SIM_RPC"), false);
+    assert.equal(isWalletPathEnv("WALLET_APPROVAL_MODE"), false);
+    assert.equal(isWalletPathEnv("CONTACTBOOK_FILE"), true);
+  } finally {
+    for (const name of names) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+  }
+});
+
+test("the demo signer passphrase and signer state are denied even without env", () => {
+  const demo = join(process.cwd(), ".demo");
+  for (const secret of [
+    join(demo, "signer.passphrase"),
+    join(demo, "signer-mock.passphrase"),
+    join(demo, "private", "passphrase"),
+    join(demo, "signer", "signer.db"),
+    join(demo, "signer.old-fork.20261126-142842", "signer.db"),
+  ]) {
+    assert.equal(isBuiltinDeniedPath(secret), true, secret);
+  }
+  assert.equal(isBuiltinDeniedPath(join(demo, "anvil.log")), false, "demo logs stay readable");
 });
 
 test("paths outside the allowlist prompt rather than silently allow", () => {

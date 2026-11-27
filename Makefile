@@ -66,6 +66,7 @@ deps: $(STAMP)
 $(STAMP): package.json $(wildcard package-lock.json)
 	@command -v $(NPM) >/dev/null 2>&1 || { echo "error: '$(NPM)' was not found on PATH; install Node 22.13+"; exit 1; }
 	@if [ -f package-lock.json ]; then $(NPM) ci; else $(NPM) install; fi
+	@node wallet/scripts/check-env.mjs --deps
 	@touch $(STAMP)
 
 # with-node22.sh: Node 22.13+ (via nvm if needed) and Foundry on PATH, for the

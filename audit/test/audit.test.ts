@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -306,4 +307,69 @@ test("the wallet JSONL tailer reads incrementally and dedupes by seq", () => {
 
   appendFileSync(file, `${JSON.stringify({ seq: 3, ts: "t", dest: "rpc", purpose: "c" })}\n`);
   assert.deepEqual(tailer.readNew().map((row) => row.purpose), ["c"]);
+});
+
+test("the tailer keeps multi-byte UTF-8 intact when a write spans reads", () => {
+  const file = join(temp, "utf8.jsonl");
+  const line = Buffer.from(
+    `${JSON.stringify({ seq: 1, ts: "t", dest: "rpc", purpose: "sök-日本語", detail: "payload 🚀 …" })}\n`,
+    "utf8",
+  );
+  writeFileSync(file, "");
+
+  const tailer = createEgressTailer(file);
+  // Feed the line in slices that repeatedly cut inside multi-byte characters.
+  // Every slice except the last leaves the line incomplete, so the tailer must
+  // emit nothing; the last slice carries the newline and must deliver the
+  // line intact, with no replacement characters.
+  const steps = [3, 5, 7, 2, 6, 4, 8];
+  let at = 0;
+  let i = 0;
+  while (at < line.length) {
+    const end = Math.min(line.length, at + steps[i % steps.length]!);
+    i += 1;
+    appendFileSync(file, line.subarray(at, end));
+    at = end;
+    const events = tailer.readNew();
+    if (end < line.length) {
+      assert.deepEqual(events, [], "nothing is emitted before the line is complete");
+    } else {
+      assert.equal(events.length, 1);
+      assert.equal(events[0]!.purpose, "sök-日本語");
+      assert.equal(events[0]!.detail, "payload 🚀 …");
+    }
+  }
+
+  const events = tailer.readNew();
+  assert.deepEqual(events, [], "the line was already delivered by the completing read");
+});
+
+test("the test preloader strips inherited demo wallet/egress env (issue #7)", () => {
+  // A top test process that "sourced the demo env" must have it removed by
+  // the test-env.mjs preloader before any test module could read it, and the
+  // one-shot marker must be dropped so spawned children keep their own,
+  // intentionally passed configuration.
+  const preloader = new URL("../../test-env.mjs", import.meta.url).pathname;
+  const probe = spawnSync(
+    process.execPath,
+    [
+      "--import", preloader, "-e",
+      `if (process.env.WALLET_DIR !== undefined || process.env.EGRESS_LOG_FILE !== undefined || process.env.CONTACTBOOK_FILE !== undefined) process.exit(3);` +
+        `if (process.env.PI_TEST_ENV_CLEAN !== undefined) process.exit(4);` +
+        `console.log("clean");`,
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PI_TEST_ENV_CLEAN: "1",
+        WALLET_DIR: "/demo/wallet",
+        EGRESS_LOG_FILE: "/demo/egress.jsonl",
+        CONTACTBOOK_FILE: "/demo/contacts.json",
+        WALLET_PRIVATE_KEY: "0xdeadbeef",
+      },
+    },
+  );
+  assert.equal(probe.status, 0, `preloader probe failed (exit ${probe.status}): ${probe.stderr}`);
+  assert.match(probe.stdout, /clean/);
 });

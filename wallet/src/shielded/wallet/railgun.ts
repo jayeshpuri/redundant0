@@ -145,7 +145,33 @@ export class RailgunBackend implements WalletBackend {
     return new JsonRpcProvider(this.opts.rpcUrls[0], this.opts.chainId, { staticNetwork: true });
   }
 
+  /**
+   * Fail closed before the engine starts: the RPC must actually report the
+   * configured chain. Every provider below is pinned with staticNetwork, so
+   * nothing else would ever notice a mismatched RPC (a wrong URL, a proxy
+   * fronting a different chain): the signer would sign and send under the
+   * configured chain ID while talking to another network. The check provider
+   * deliberately omits staticNetwork so ethers really asks eth_chainId.
+   */
+  private async assertRpcChainMatchesConfig(): Promise<void> {
+    const url = this.opts.rpcUrls[0];
+    const provider = new JsonRpcProvider(url);
+    try {
+      const detected = await provider.getNetwork();
+      if (Number(detected.chainId) !== this.opts.chainId) {
+        const shown = url.replace(/\/\/[^/@]+@/, "//***@");
+        throw new Error(
+          `RPC ${shown} reports chain ${detected.chainId}, but the signer is configured for ${this.opts.chainId}. ` +
+            "Fix the RPC URL or the chain configuration; the signer refuses to start against a different chain.",
+        );
+      }
+    } finally {
+      provider.destroy();
+    }
+  }
+
   async start() {
+    await this.assertRpcChainMatchesConfig();
     this.useClassicRelayAdapt();
     await this.requireRailgunContracts();
     const dbDir = join(this.opts.dir, "railgun-db");

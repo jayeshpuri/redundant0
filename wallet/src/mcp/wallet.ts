@@ -60,6 +60,8 @@ export interface PreparedPayment {
   feeWei: bigint;
   amount: string;
   chainId: number;
+  /** Account that prepared (and must sign) this transaction; bound into payloadHash. */
+  from: string;
   payloadHash: string;
 }
 
@@ -121,8 +123,9 @@ export function paymentIntentHash(
 }
 
 /**
- * The value the user approves: recipient, amount, calldata, chain, gas limit,
- * and fee caps. Nonce is left out here because it is assigned at send time (two
+ * The value the user approves: signer, recipient, amount, calldata, chain, gas
+ * limit, and fee caps. The signer is bound so an account switch after approval
+ * cannot make another key sign the approved draft. Nonce is left out here because it is assigned at send time (two
  * concurrent drafts must get distinct pending nonces); it is bound by
  * `signedFieldsMismatch` instead.
  */
@@ -133,12 +136,14 @@ export function paymentPayloadHash(
   chainId: number,
   gasLimit: bigint,
   maxFeePerGas: bigint,
-  maxPriorityFeePerGas?: bigint,
+  maxPriorityFeePerGas: bigint | undefined,
+  from: string,
 ): string {
   return keccak256(
     solidityPacked(
-      ["address", "uint256", "bytes", "uint256", "uint256", "uint256", "uint256"],
+      ["address", "address", "uint256", "bytes", "uint256", "uint256", "uint256", "uint256"],
       [
+        getAddress(from),
         getAddress(to),
         value,
         data,
@@ -161,6 +166,7 @@ export class NormalWallet {
   private wallet: Wallet | undefined;
   private connectionError: string | undefined;
   private nextNonce: number | undefined;
+  private sendLock: Promise<unknown> = Promise.resolve();
 
   private constructor(
     config: WalletMcpConfig,
@@ -365,6 +371,7 @@ export class NormalWallet {
       feeWei,
       amount: formatEther(call.value),
       chainId: this.active.chainId,
+      from: this.addressValue,
       payloadHash: paymentPayloadHash(
         to,
         call.value,
@@ -373,6 +380,7 @@ export class NormalWallet {
         gasLimit,
         maxFeePerGas,
         feeData.maxPriorityFeePerGas ?? undefined,
+        this.addressValue,
       ),
     };
   }
@@ -389,6 +397,10 @@ export class NormalWallet {
    * before it is broadcast.
    */
   async setCode(implementation: string, approvedHash: string): Promise<string> {
+    return this.exclusive(() => this.setCodeNow(implementation, approvedHash));
+  }
+
+  private async setCodeNow(implementation: string, approvedHash: string): Promise<string> {
     const provider = this.requireProvider();
     const target = getAddress(implementation);
     if (approvedHash !== setCodeApprovalHash(this.addressValue, target, this.active.chainId)) {
@@ -539,6 +551,7 @@ export class NormalWallet {
       feeWei,
       amount,
       chainId: this.active.chainId,
+      from: this.addressValue,
       payloadHash: paymentPayloadHash(
         to,
         value,
@@ -547,6 +560,7 @@ export class NormalWallet {
         gasLimit,
         maxFeePerGas,
         feeData.maxPriorityFeePerGas ?? undefined,
+        this.addressValue,
       ),
     };
   }
@@ -557,8 +571,30 @@ export class NormalWallet {
    * before the transaction can reach the chain.
    */
   async sendApproved(prepared: PreparedPayment): Promise<string> {
+    return this.exclusive(() => this.sendApprovedNow(prepared));
+  }
+
+  /**
+   * One signer at a time: payments, agent calls and EIP-7702 upgrades share the
+   * pending-nonce counter, so their sign+broadcast steps never interleave.
+   */
+  exclusive<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.sendLock.then(run);
+    this.sendLock = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  private async sendApprovedNow(prepared: PreparedPayment): Promise<string> {
     if (prepared.chainId !== this.active.chainId) {
       throw new SignedFieldMismatchError("chainId");
+    }
+    // The draft was approved for one account; never let a later
+    // wallet_account_select make a different key sign it.
+    if (normalizeAddress(prepared.from ?? "") !== normalizeAddress(this.addressValue)) {
+      throw new SignedFieldMismatchError("from");
     }
     const provider = this.requireProvider();
     const wallet = this.wallet!;
@@ -590,6 +626,7 @@ export class NormalWallet {
       prepared.gasLimit,
       prepared.maxFeePerGas,
       prepared.maxPriorityFeePerGas,
+      prepared.from,
     );
     if (currentHash !== prepared.payloadHash) throw new SignedFieldMismatchError("payloadHash");
 
@@ -606,6 +643,9 @@ export class NormalWallet {
 
       const mismatch = signedFieldsMismatch(prepared, parsed, nonce);
       if (mismatch) throw new SignedFieldMismatchError(mismatch);
+      if (normalizeAddress(parsed.from ?? "") !== normalizeAddress(prepared.from)) {
+        throw new SignedFieldMismatchError("from");
+      }
 
       const response = await this.traceRpc("rpc:broadcast", () =>
         provider.broadcastTransaction(signed),
@@ -690,6 +730,17 @@ function normalizeData(value: string | null | undefined): string {
 export function setCodeApprovalHash(account: string, implementation: string, chainId: number): string {
   return keccak256(
     solidityPacked(["string", "address", "address", "uint256"], ["eip7702", getAddress(account), getAddress(implementation), BigInt(chainId)]),
+  );
+}
+
+/** True when `fresh` costs no more than the approved transaction on every fee axis. */
+export function withinApprovedFees(fresh: PreparedPayment, approved: PreparedPayment, feeCapWei: bigint): boolean {
+  return (
+    fresh.gasLimit <= approved.gasLimit &&
+    fresh.maxFeePerGas <= approved.maxFeePerGas &&
+    (fresh.maxPriorityFeePerGas ?? 0n) <= (approved.maxPriorityFeePerGas ?? 0n) &&
+    fresh.feeWei <= approved.feeWei &&
+    fresh.feeWei <= feeCapWei
   );
 }
 

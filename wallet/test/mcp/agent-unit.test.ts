@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { Interface, MaxUint256, SigningKey, Transaction, Wallet, getAddress, parseEther, recoverAddress } from "ethers";
+import { Interface, MaxUint256, SigningKey, Transaction, TypedDataEncoder, Wallet, getAddress, parseEther, recoverAddress } from "ethers";
 
 import { decodeCalldata, decodeTypedData } from "../../src/mcp/agent/decode.ts";
 import {
@@ -15,10 +15,12 @@ import {
   type DelegationContracts,
 } from "../../src/mcp/agent/delegation.ts";
 import { authorizationDigest, decodeSetCodeTx, delegatedTo, signAuthorization, signSetCodeTx, signingHash } from "../../src/mcp/agent/eip7702.ts";
-import { checkAgentPolicy, OutflowLedger } from "../../src/mcp/agent/policy-agent.ts";
+import { checkAgentPolicy, grantWindowExposure, OutflowLedger } from "../../src/mcp/agent/policy-agent.ts";
 import { RequestStore } from "../../src/mcp/agent/requests.ts";
 import { assessCall } from "../../src/mcp/agent/threat.ts";
-import { chainIdForNetwork, urlAllowed } from "../../src/mcp/agent/x402.ts";
+import { chainIdForNetwork, resolveTokenDomain, urlAllowed } from "../../src/mcp/agent/x402.ts";
+import { fitsWindow, MAX_WINDOW_LINES, revealInvisible, windowLines } from "../../src/mcp/agent/display.ts";
+import { withinApprovedFees, type PreparedPayment } from "../../src/mcp/wallet.ts";
 import type { Policy } from "../../src/mcp/policy.schema.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "agent-unit-"));
@@ -145,4 +147,74 @@ test("x402 helpers: only https or localhost http; network names map to chains", 
   assert.equal(chainIdForNetwork("base-sepolia"), 84532);
   assert.equal(chainIdForNetwork("eip155:31337"), 31337);
   assert.equal(chainIdForNetwork("mars"), undefined);
+});
+
+test("outflow reservations: a concurrent action sees in-flight outflow; release and record settle it", () => {
+  const ledger = new OutflowLedger(join(temp, "reserve.jsonl"));
+  const p = policy({ mode: "guard", allowlists: { addresses: [BOB], tokenRecipients: [] }, outflow: { windowHours: 24, limitUsd: "100" }, prices: { ETH: "2000" } });
+  const input = { chainId: 31337, targets: [BOB], tokenRecipients: [], tokens: [], outflows: [{ symbol: "ETH", amount: parseEther("0.03"), decimals: 18 }], savedContacts: [] };
+  const first = checkAgentPolicy(p, input, ledger);
+  assert.deepEqual(first.deny, []);
+  ledger.reserve("a", first.outflowUsd!);
+  // $60 in flight + $60 more > $100: the second concurrent action is refused.
+  const second = checkAgentPolicy(p, input, ledger);
+  assert.ok(second.deny.some((d) => d.startsWith("outflow_limit:120.00")), JSON.stringify(second));
+  // The send-time re-check of the first action does not count its own reservation.
+  assert.deepEqual(checkAgentPolicy(p, input, ledger, Date.now(), "a").deny, []);
+  ledger.release("a");
+  assert.deepEqual(checkAgentPolicy(p, input, ledger).deny, []);
+  ledger.reserve("b", 60);
+  ledger.record("b-request", 60);
+  ledger.release("b");
+  assert.equal(ledger.windowUsd(24), 60, "recorded once, reservation gone");
+});
+
+test("dependent calls: a re-estimated tx is used only within every approved fee field", () => {
+  const approved = { gasLimit: 100_000n, maxFeePerGas: 10n, maxPriorityFeePerGas: 2n, feeWei: 1_000_000n } as PreparedPayment;
+  const cap = 10_000_000n;
+  assert.equal(withinApprovedFees({ ...approved, gasLimit: 90_000n, feeWei: 900_000n }, approved, cap), true);
+  assert.equal(withinApprovedFees({ ...approved, gasLimit: 90_000n, maxFeePerGas: 50n, feeWei: 4_500_000n }, approved, cap), false, "gas price spike");
+  assert.equal(withinApprovedFees({ ...approved, maxPriorityFeePerGas: 3n }, approved, cap), false, "tip raised");
+  assert.equal(withinApprovedFees({ ...approved, gasLimit: 120_000n, feeWei: 1_200_000n }, approved, cap), false, "more gas");
+  assert.equal(withinApprovedFees(approved, approved, 999_999n), false, "above the signed fee cap");
+});
+
+test("delegation grants: worst-case window exposure counts every period that starts in the window", () => {
+  assert.equal(grantWindowExposure({ periodic: false, amount: 100, periodHours: 1, windowHours: 24 }), 100);
+  assert.equal(grantWindowExposure({ periodic: true, amount: 10, periodHours: 1, windowHours: 24 }), 240);
+  assert.equal(grantWindowExposure({ periodic: true, amount: 10, periodHours: 1, windowHours: 24, expiresInHours: 3 }), 30);
+  assert.equal(grantWindowExposure({ periodic: true, amount: 10, periodHours: 48, windowHours: 24 }), 10);
+});
+
+test("approval window: long lines wrap instead of being cut; overflow is detected; hidden unicode is shown", () => {
+  const wrapped = windowLines(["x".repeat(650)]);
+  assert.deepEqual(wrapped.map((l) => l.length), [300, 300, 50]);
+  assert.equal(wrapped.join(""), "x".repeat(650));
+  assert.equal(fitsWindow(Array.from({ length: MAX_WINDOW_LINES }, () => "ok")), true);
+  assert.equal(fitsWindow([...Array.from({ length: MAX_WINDOW_LINES - 1 }, () => "ok"), "y".repeat(301)]), false);
+  assert.equal(revealInvisible("pay\u202eevil\u200b"), "pay\\u{202e}evil\\u{200b}");
+});
+
+test("x402 domain: taken from the token and checked against DOMAIN_SEPARATOR; seller mismatches refused", async () => {
+  const token = { address: TOKEN, symbol: "USDC" };
+  const real = { name: "USD Coin", version: "2", chainId: 31337, verifyingContract: getAddress(TOKEN) };
+  const separator = TypedDataEncoder.hashDomain(real);
+  const chain = { name: async () => "USD Coin", version: async () => "2", separator: async () => separator };
+
+  const ok = await resolveTokenDomain(chain, token, 31337, { name: "USD Coin", version: "2" });
+  assert.deepEqual(ok.deny, []);
+  assert.equal(ok.verifiedBy, "DOMAIN_SEPARATOR");
+  assert.deepEqual(ok.domain, real);
+
+  const lying = await resolveTokenDomain(chain, token, 31337, { name: "Totally USDC", version: "9" });
+  assert.ok(lying.deny.some((d) => d.startsWith("x402_domain_name_mismatch")));
+  assert.ok(lying.deny.some((d) => d.startsWith("x402_domain_version_mismatch")));
+
+  // No name/version on-chain: seller values are used, but the separator still has to match.
+  const noGetters = { separator: async () => separator };
+  assert.ok((await resolveTokenDomain(noGetters, token, 31337, { name: "Fake", version: "2" })).deny.includes("x402_domain_separator_mismatch"));
+
+  const unverifiable = await resolveTokenDomain({}, token, 31337, undefined);
+  assert.equal(unverifiable.verifiedBy, undefined);
+  assert.ok(unverifiable.warnings.some((w) => w.startsWith("x402_domain_unverified")));
 });

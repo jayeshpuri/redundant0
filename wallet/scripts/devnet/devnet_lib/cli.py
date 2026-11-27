@@ -48,10 +48,10 @@ from .common import (
     upstream_rpc,
     write_state,
 )
-from .contracts import ensure_contracts, ensure_delegation, ensure_x402, seed, stop_x402
+from .contracts import ensure_contracts, ensure_delegation, ensure_v3_market, ensure_x402, seed, stop_x402
 from .mcp import ensure_mcp, probe, remove_mcp_entry
 from .ourwallet import ensure_our_wallet, shielded_mode, wallet_mode, wallet_paths
-from .policy import ensure_accounts, ensure_contacts, ensure_env_file, ensure_networks, ensure_policy
+from .policy import ensure_accounts, ensure_contacts, ensure_env_file, ensure_networks, ensure_policy, ensure_token_list
 from .services import ensure_dev_poi, ensure_tor, stop_dev_poi, stop_tor
 
 
@@ -90,6 +90,9 @@ def cmd_start(_args: argparse.Namespace) -> None:
     state["contracts"] = contracts
     write_state(p, state)
     seed(contracts)
+    # Early, so the later setup steps mine blocks and the pools build TWAP history.
+    state["v3"] = ensure_v3_market(state, contracts)
+    write_state(p, state)
     state["x402"] = ensure_x402(state, contracts, p["base"] / "x402.log")
     state["delegation"] = ensure_delegation(state)
     write_state(p, state)
@@ -112,8 +115,9 @@ def cmd_start(_args: argparse.Namespace) -> None:
     ensure_networks(p)
     ensure_contacts(p)
     ensure_accounts(p)
-    _policy, hash_value = ensure_policy(p, token_address, contracts, state["x402"], state["delegation"])
-    ensure_env_file(p, state["x402"]["url"])
+    token_list_sha = ensure_token_list(p, state["v3"])
+    _policy, hash_value = ensure_policy(p, token_address, contracts, state["x402"], state["delegation"], state["v3"], token_list_sha)
+    ensure_env_file(p, state["x402"]["url"], state["v3"])
     ensure_mcp(p)
 
     state.update(
@@ -145,6 +149,7 @@ def cmd_start(_args: argparse.Namespace) -> None:
     log(f"Token:   USDC {token_address} (Sepolia's Circle USDC; test funds minted on the fork)")
     log(f"Swap:    LocalSwap router {contracts['router']} (USDC/WETH pool, ~$2,000/ETH)")
     log(f"Earn:    MockVault {contracts['vault']}")
+    log(f"V3:      Uniswap V3 router {state['v3']['router']} (MEME listed; TRAP honeypot {state['v3']['tokens']['TRAP']['address']}, TAX 10% buy tax {state['v3']['tokens']['TAX']['address']})")
     log(f"x402:    {state['x402']['url']} (0.01 USDC per request)")
     log(f"7702:    EIP7702StatelessDeleGator {state['delegation']['statelessDeleGator']} (DelegationManager {state['delegation']['delegationManager']})")
     log(f"Policy:  {p['policy']} ({hash_value[:16]}...)")
@@ -164,6 +169,7 @@ def cmd_start(_args: argparse.Namespace) -> None:
     log(f"  source {p['env']} && pi -e {ROOT / 'index.ts'}")
     log("  send 20 USDC to Alice | shield 100 USDC | privately send 10 USDC to Alice Private")
     log("  swap 50 USDC to ETH | deposit 100 USDC into the vault | buy the weather from the x402 demo")
+    log("  what is MEME worth | buy 0.01 ETH of MEME | buy 0.01 ETH of $WALLET_DEMO_TRAP (refused: honeypot)")
     log("  advanced: python3 wallet/scripts/devnet/devnet.py {status|reset|logs|token|accounts}")
 
 

@@ -1,11 +1,14 @@
 /**
  * Shared pipeline for agent-wallet actions.
  *
- * executeCalls(): decode -> threat check -> guard/beast policy -> simulate ->
- * one approval window covering every call -> send each (signed fields
- * re-checked by NormalWallet.sendApproved) -> wait for receipts -> record
- * outflow, audit and the persisted request. Fails closed at every step.
+ * executeCalls(): decode -> threat check -> guard/beast policy -> reserve the
+ * outflow -> simulate -> one approval window covering every call (refused if
+ * it cannot be shown in full) -> in the agent send queue: re-check policy,
+ * account and caps -> send each (signer and signed fields re-checked by
+ * NormalWallet.sendApproved) -> wait for receipts -> record outflow, audit and
+ * the persisted request. Fails closed at every step.
  */
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { Interface, formatEther, formatUnits, getAddress, keccak256, concat, type JsonRpcProvider } from "ethers";
 
@@ -14,18 +17,22 @@ import { tokensForChain } from "../catalogs.ts";
 import { loadContacts } from "../contacts.ts";
 import { auditBase, maybeMask, refreshPolicy, runtime, safeAudit } from "../state.ts";
 import type { NormalWallet, PreparedPayment } from "../wallet.ts";
-import { paymentIntentHash } from "../wallet.ts";
+import { paymentIntentHash, withinApprovedFees } from "../wallet.ts";
 import { AccountStore } from "./accounts.ts";
 import { decodeCalldata, type DecodedCall } from "./decode.ts";
 import { batchCalldata } from "./delegation.ts";
 import { agentPolicy, checkAgentPolicy, OutflowLedger, usdValue, type OutflowItem } from "./policy-agent.ts";
+import { livePriceTable } from "./prices.ts";
 import { RequestStore, type AgentRequest, type RequestKind } from "./requests.ts";
+import { chunk, fitsWindow, MAX_WINDOW_LINE, MAX_WINDOW_LINES, windowLines } from "./display.ts";
 import { describeChanges, simulateCall } from "./simulate.ts";
 import { assessCall, type ThreatResult } from "./threat.ts";
 
 export const requests = new RequestStore(process.env.WALLET_REQUESTS_FILE ?? join(runtime.config.walletDir, "requests.jsonl"));
 export const outflow = new OutflowLedger(process.env.WALLET_OUTFLOW_FILE ?? join(runtime.config.walletDir, "outflow.jsonl"));
 export const accounts = new AccountStore(runtime.config);
+
+export { chunk, fitsWindow, MAX_WINDOW_LINE, MAX_WINDOW_LINES, revealInvisible, windowLines } from "./display.ts";
 
 export function reply(value: unknown, isError = false) {
   return {
@@ -89,6 +96,13 @@ export function symbolOf(chainId: number, address: string): string {
   return findToken(chainId, address)?.symbol ?? maybeMask(address) ?? address;
 }
 
+/** Refuse when the account changed between showing the approval and signing. */
+export function signerChanged(wallet: NormalWallet, expected: string): string | undefined {
+  return wallet.address.toLowerCase() === expected.toLowerCase()
+    ? undefined
+    : `the active account changed from ${expected} to ${wallet.address} after approval; nothing was signed`;
+}
+
 export interface HumanQuestion {
   title: string;
   lines: string[];
@@ -106,11 +120,21 @@ export interface HumanQuestion {
 }
 
 export async function askHuman(question: HumanQuestion): Promise<ApprovalResult> {
+  // Blind-signing guard: if the full content does not fit, refuse instead of
+  // showing a truncated window the user would approve without seeing it all.
+  const lines = windowLines(question.lines);
+  if (lines.length > MAX_WINDOW_LINES) {
+    return {
+      allowed: false,
+      reason: "window_error",
+      details: `approval content needs ${lines.length} lines but the window shows ${MAX_WINDOW_LINES}; refused rather than truncated`,
+    };
+  }
   return serializedApproval({
     approvalMode: runtime.config.approvalMode,
     kind: "agent_action",
     actionTitle: question.title.slice(0, 80),
-    actionLines: question.lines.slice(0, 30).map((line) => line.slice(0, 300)),
+    actionLines: lines,
     amount: question.amount ?? "0",
     tokenSymbol: (question.symbol ?? "ETH").slice(0, 16),
     requestedAt: Date.now(),
@@ -151,6 +175,16 @@ export interface ExecuteOptions {
   counterparties?: string[];
   extraLines?: string[];
   result?: Record<string, unknown>;
+  /** Tool-specific policy findings: refused in guard mode, warnings in beast mode. */
+  policyFindings?: string[];
+  /** Refused in every mode (e.g. a token the simulation could buy but not sell). */
+  alwaysDeny?: string[];
+  /** Extra warnings shown in the approval window. */
+  warnings?: string[];
+  /** Contracts the calling tool already vetted (e.g. the token being sold). */
+  extraAllowed?: string[];
+  /** Model-supplied calldata: show every byte in the window (refused if it cannot fit). */
+  showCalldata?: boolean;
 }
 
 export interface ExecuteResult {
@@ -163,6 +197,18 @@ const ERC20_IFACE = new Interface(["function transfer(address to, uint256 amount
 async function hasCode(provider: JsonRpcProvider, address: string): Promise<boolean> {
   const code = await provider.getCode(address).catch(() => "0x");
   return Boolean(code) && code !== "0x";
+}
+
+let agentSendQueue: Promise<unknown> = Promise.resolve();
+
+/** Serialize the send-time re-check and broadcast of agent actions. */
+function serializedAgentSend<T>(run: () => Promise<T>): Promise<T> {
+  const result = agentSendQueue.then(run);
+  agentSendQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
 }
 
 export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResult> {
@@ -186,6 +232,7 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
       ...policy.policy.tokens.filter((t) => t.chainId === chainId).map((t) => t.address),
       ...(agent.venues ?? []).filter((v) => v.chainId === chainId).map((v) => v.address),
       ...(agent.delegation && agent.delegation.chainId === chainId ? [agent.delegation.delegationManager] : []),
+      ...(options.extraAllowed ?? []),
     ].map((a) => a.toLowerCase()),
   );
   const deny = new Set((agent.denylist ?? []).map((a) => a.toLowerCase()));
@@ -218,18 +265,25 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
     if (d.spender) targets.add(d.spender);
   }
 
-  const check = checkAgentPolicy(policy.policy, {
+  // Live Chainlink prices (signed feeds) override the signed table for the outflow check.
+  const live = await livePriceTable(provider, policy.policy, chainId).catch(() => ({ prices: agent.prices, warnings: ["price_feeds_unavailable (using signed prices)"] }));
+  const checkInput = {
     chainId,
     targets: [...targets],
     tokenRecipients: [...tokenRecipients],
     tokens: [...tokens],
     outflows: options.outflows,
     savedContacts: verified,
-  }, outflow);
+    extraFindings: options.policyFindings,
+    extraAllowed: options.extraAllowed,
+  };
+  // From here to the reservation below there is no await: the check and the
+  // reservation are atomic, so a concurrent action sees this one's outflow.
+  const check = checkAgentPolicy({ ...policy.policy, agent: { ...agent, prices: live.prices } }, checkInput, outflow);
 
   const malicious = threats.flatMap((threat) => (threat.level === "malicious" ? threat.reasons : []));
   const flagged = threats.flatMap((threat) => (threat.level === "flagged" ? threat.reasons : []));
-  const denyReasons = [...malicious.map((reason) => `malicious:${reason}`), ...check.deny];
+  const denyReasons = [...malicious.map((reason) => `malicious:${reason}`), ...(options.alwaysDeny ?? []), ...check.deny];
 
   // Native value against the signed per-transaction cap.
   for (const call of options.calls) {
@@ -238,13 +292,42 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
 
   const base = {
     kind: options.kind, chainId, account: wallet.address, intent: options.intent, summary: options.summary,
-    warnings: [...flagged, ...check.warnings],
+    warnings: [...new Set([...flagged, ...check.warnings, ...live.warnings, ...(options.warnings ?? [])])],
   };
   if (denyReasons.length) {
     const request = requests.create({ ...base, reasons: denyReasons, state: "denied", error: "refused by threat check or policy" });
     safeAudit({ ...auditBase(request.pollingId), event: "agent_denied", proposal: { kind: options.kind, summary: options.summary }, error: denyReasons.join(",") });
     return { request, ok: false };
   }
+
+  const reservation = `reserve:${randomUUID()}`;
+  outflow.reserve(reservation, check.outflowUsd ?? 0);
+  try {
+    return await approveAndSend({ options, wallet, policy, agent, live, checkInput, check, decoded, flagged, base, reservation });
+  } finally {
+    outflow.release(reservation);
+  }
+}
+
+interface PipelineState {
+  options: ExecuteOptions;
+  wallet: NormalWallet;
+  policy: NonNullable<ReturnType<typeof refreshPolicy>>;
+  agent: ReturnType<typeof agentPolicy>;
+  live: { prices: Record<string, string>; warnings: string[] };
+  checkInput: Parameters<typeof checkAgentPolicy>[1];
+  check: ReturnType<typeof checkAgentPolicy>;
+  decoded: DecodedCall[];
+  flagged: string[];
+  base: Omit<Parameters<typeof requests.create>[0], "reasons" | "state">;
+  reservation: string;
+}
+
+async function approveAndSend(state: PipelineState): Promise<ExecuteResult> {
+  const { options, wallet, policy, agent, live, checkInput, check, decoded, flagged, base, reservation } = state;
+  const provider = wallet.readProvider();
+  const chainId = wallet.chainId;
+  const account = wallet.address;
 
   // With an EIP-7702 smart account (the signed EIP7702StatelessDeleGator),
   // several calls go out as ONE atomic self-call in batch mode, so an
@@ -291,9 +374,6 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
   }
 
   const payloadHash = keccak256(concat(prepared.map((p) => p.payloadHash)));
-  const request = requests.create({ ...base, reasons: flagged.length ? ["flagged_by_threat_check"] : [], result: options.result });
-  safeAudit({ ...auditBase(request.pollingId), event: "agent_request", proposal: { kind: options.kind, summary: options.summary, calls: options.calls.length } });
-
   const lines = [
     ...(options.intent ? [`Intent (from the agent): ${options.intent}`] : []),
     options.summary,
@@ -304,7 +384,23 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
       : `Outflow: unpriced (${check.mode} mode)`,
     ...(options.extraLines ?? []),
     ...(batched ? ["Sent as ONE atomic transaction from your smart account (all calls succeed or none do)."] : []),
+    ...(options.showCalldata
+      ? options.calls.flatMap((call, index) => [`call ${index + 1} calldata, all ${(call.data.length - 2) / 2} bytes:`, ...chunk(call.data, MAX_WINDOW_LINE)])
+      : []),
+    `Signer: ${account}`,
   ];
+  if (!fitsWindow(lines)) {
+    const request = requests.create({
+      ...base,
+      reasons: [`approval_content_too_large:${windowLines(lines).length}>${MAX_WINDOW_LINES}_lines`],
+      state: "denied",
+      error: "the approval window cannot show this action in full; it was refused instead of being shown truncated",
+    });
+    return { request, ok: false };
+  }
+  const request = requests.create({ ...base, reasons: flagged.length ? ["flagged_by_threat_check"] : [], result: options.result });
+  safeAudit({ ...auditBase(request.pollingId), event: "agent_request", proposal: { kind: options.kind, summary: options.summary, calls: options.calls.length } });
+
   const approval = await askHuman({
     title: options.title,
     lines,
@@ -325,24 +421,55 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
     return { request: requests.update(request.pollingId, { state: "declined", error: approval.details ?? approval.reason }), ok: false };
   }
 
-  // Re-verify the policy at send time (it may have changed while the window was open).
-  if (!refreshPolicy()) {
-    return { request: requests.update(request.pollingId, { state: "failed", error: "policy became invalid before sending" }), ok: false };
+  return serializedAgentSend(() => sendApprovedCalls({ ...state, request, prepared, sendCalls, batched, account, chainId }));
+}
+
+/**
+ * Runs inside the agent send queue. Everything the approval relied on is
+ * re-checked first, because the policy, account, network or rolling outflow
+ * may have changed while the window was open.
+ */
+async function sendApprovedCalls(
+  state: PipelineState & { request: AgentRequest; prepared: PreparedPayment[]; sendCalls: CallSpec[]; batched: boolean; account: string; chainId: number },
+): Promise<ExecuteResult> {
+  const { options, wallet, live, checkInput, check, request, prepared, sendCalls, batched, account, chainId, reservation } = state;
+  const fail = (error: string) => ({ request: requests.update(request.pollingId, { state: "failed", error }), ok: false });
+
+  const latest = refreshPolicy();
+  if (!latest) return fail("policy became invalid before sending");
+  if (runtime.wallet !== wallet || wallet.chainId !== chainId) return fail("the wallet or network changed after approval; nothing was sent");
+  const moved = signerChanged(wallet, account);
+  if (moved) return fail(moved);
+  const latestAgent = agentPolicy(latest.policy);
+  const recheck = checkAgentPolicy({ ...latest.policy, agent: { ...latestAgent, prices: live.prices } }, checkInput, outflow, Date.now(), reservation);
+  const sendDeny = [...recheck.deny];
+  for (const call of options.calls) {
+    if (call.value > BigInt(latest.policy.perTxCapWei)) sendDeny.push(`native_value_above_per_tx_cap:${formatEther(call.value)}`);
   }
+  const feeCap = BigInt(latest.policy.feeCapWei);
+  if (prepared.reduce((sum, p) => sum + p.feeWei, 0n) > feeCap * BigInt(prepared.length)) sendDeny.push("fee_above_cap");
+  if (sendDeny.length) {
+    safeAudit({ ...auditBase(request.pollingId), event: "agent_denied", error: `send_time_recheck:${sendDeny.join(",")}` });
+    return { request: requests.update(request.pollingId, { state: "denied", reasons: sendDeny, error: "refused by the policy re-check at send time" }), ok: false };
+  }
+
   const hashes: string[] = [];
   for (const [index, call] of sendCalls.entries()) {
     try {
       let tx = prepared[index]!;
       if (call.dependsOnPrevious) {
-        // Same target/value/calldata/chain as approved; only gas is re-estimated,
-        // capped by the approved limit. Compare the intent hash, not the full
-        // approval hash, because the fee data moves between the two prepares.
+        // Same signer/target/value/calldata/chain as approved; gas is
+        // re-estimated now that the previous call is mined. The fresh
+        // transaction is used only when EVERY fee field is within what the
+        // user approved; otherwise the approved transaction goes out as-is, so
+        // a gas spike can never raise the authorised fee.
         const fresh = await wallet.prepareCall({ to: call.to, data: call.data, value: call.value });
         const sameIntent =
+          fresh.from === tx.from &&
           paymentIntentHash(fresh.transactionTo, fresh.transactionValue, fresh.data, fresh.chainId) ===
           paymentIntentHash(tx.transactionTo, tx.transactionValue, tx.data, tx.chainId);
         if (!sameIntent) throw new Error("dependent call changed after approval");
-        if (fresh.gasLimit <= tx.gasLimit) tx = fresh;
+        if (withinApprovedFees(fresh, tx, feeCap)) tx = fresh;
       }
       const hash = await wallet.sendApproved(tx);
       hashes.push(hash);
@@ -357,6 +484,7 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
     }
   }
   if (check.outflowUsd) outflow.record(request.pollingId, check.outflowUsd);
+  outflow.release(reservation);
   return {
     request: requests.update(request.pollingId, { state: "confirmed", txHashes: hashes, ...(batched ? { result: { ...(options.result ?? {}), batched: true } } : {}) }),
     ok: true,

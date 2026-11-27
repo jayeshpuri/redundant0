@@ -5,7 +5,7 @@
  * the request queue.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -192,7 +192,7 @@ test("decode flags unlimited approvals", async () => {
   assert.deepEqual(decoded.risks, ["token_approval", "unlimited_approval"]);
 });
 
-test("beast mode needs approval; then out-of-allowlist sends become warnings; guard applies immediately", async () => {
+test("beast mode needs approval; then out-of-allowlist sends become warnings; guard needs approval too", async () => {
   bridge.decisions.push(false);
   const refused = await call(client, "wallet_set_trading_mode", { mode: "beast" });
   assert.equal(refused.state, "declined");
@@ -207,10 +207,75 @@ test("beast mode needs approval; then out-of-allowlist sends become warnings; gu
   assert.equal(carol.state, "confirmed", JSON.stringify(carol));
   assert.ok((carol.warnings as string[]).some((w) => w.startsWith("beast_mode:address_not_allowlisted")));
 
+  // Switching back also re-signs policy.json, so it needs a human too.
+  const policyBefore = readFileSync(env.WALLET_POLICY_FILE!, "utf8");
+  bridge.decisions.push(false);
+  const notYet = await call(client, "wallet_set_trading_mode", { mode: "guard" });
+  assert.equal(notYet.state, "declined");
+  assert.equal(readFileSync(env.WALLET_POLICY_FILE!, "utf8"), policyBefore, "a declined switch must not rewrite the policy");
+  assert.equal((await call(client, "wallet_trading_mode")).mode, "beast");
+
   const windows = bridge.seen.length;
+  bridge.decisions.push(true);
   const guard = await call(client, "wallet_set_trading_mode", { mode: "guard" });
   assert.equal(guard.state, "applied");
-  assert.equal(bridge.seen.length, windows); // no window for the safer mode
+  assert.equal(bridge.seen.length, windows + 1);
+  assert.match(String(bridge.seen.at(-1)!.actionTitle), /GUARD/);
+});
+
+test("outflow cap: two concurrent sends cannot both fit under the same remaining budget", async () => {
+  const mode = await call(client, "wallet_trading_mode");
+  assert.equal(mode.mode, "guard");
+  const used = (mode.outflow as { usedUsd: number }).usedUsd;
+  const remaining = 100 - used;
+  // Each send is 60% of what is left: either fits alone, both together do not.
+  const value = ((remaining * 0.6) / 2000).toFixed(6);
+  bridge.decisions.push(true, true);
+  const [a, b] = await Promise.all([
+    call(client, "wallet_send_transaction", { to: BOB, value }),
+    call(client, "wallet_send_transaction", { to: BOB, value }),
+  ]);
+  bridge.decisions.length = 0;
+  const states = [a.state, b.state].sort();
+  assert.deepEqual(states, ["confirmed", "denied"], JSON.stringify([a, b]));
+  const denied = a.state === "denied" ? a : b;
+  assert.ok((denied.reasons as string[]).some((r) => r.startsWith("outflow_limit:")), JSON.stringify(denied));
+});
+
+test("blind signing: binary messages are shown in full; typed data too large for the window is refused", async () => {
+  const hex = "0x00" + "ab".repeat(1_000);
+  bridge.decisions.push(true);
+  const signed = await call(client, "wallet_sign_message", { message: hex });
+  assert.equal(signed.state, "signed", JSON.stringify(signed));
+  assert.ok((bridge.seen.at(-1)!.actionLines as string[]).join("").includes(hex), "every byte is shown");
+
+  const before = bridge.seen.length;
+  const typedData = JSON.stringify({
+    domain: { name: "Big", version: "1", chainId: 31337, verifyingContract: "0x" + "11".repeat(20) },
+    types: { Note: [{ name: "text", type: "string" }] },
+    primaryType: "Note",
+    message: { text: "z".repeat(7_500) },
+  });
+  const refused = await call(client, "wallet_sign_typed_data", { typedData });
+  assert.equal(refused.state, "denied");
+  assert.match(String(refused.error), /refused rather than signed unseen/);
+  assert.equal(bridge.seen.length, before, "no truncated window was shown");
+});
+
+test("account switch: a transaction prepared for one account is never signed by another", async () => {
+  const { NormalWallet, SignedFieldMismatchError } = await import("../../src/mcp/wallet.ts");
+  const BOB_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"; // anvil #1
+  const wallet = await NormalWallet.connect(loadConfig(env as NodeJS.ProcessEnv), ANVIL_KEY_0);
+  try {
+    const prepared = await wallet.prepare({ kind: "transfer_eth", to: CAROL, amount: "0.001", tokenSymbol: "ETH", tokenDecimals: 18 });
+    assert.equal(prepared.from, ANVIL_ADDR_0);
+    wallet.useKey(BOB_KEY);
+    await assert.rejects(wallet.sendApproved(prepared), (error: unknown) => error instanceof SignedFieldMismatchError && error.field === "from");
+    // Relabelling the draft does not help: the signer is bound into the approved hash.
+    await assert.rejects(wallet.sendApproved({ ...prepared, from: wallet.address }), (error: unknown) => error instanceof SignedFieldMismatchError && error.field === "payloadHash");
+  } finally {
+    wallet.readProvider().destroy();
+  }
 });
 
 test("request queue lists persisted agent requests", async () => {

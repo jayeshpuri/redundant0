@@ -33,6 +33,8 @@ export interface OutflowItem {
   /** Base units. */
   amount: bigint;
   decimals: number;
+  /** USD value computed by the caller (e.g. an unlisted token priced through its pool); wins over the price table. */
+  usd?: number;
 }
 
 export interface AgentCheckInput {
@@ -46,6 +48,10 @@ export interface AgentCheckInput {
   outflows: OutflowItem[];
   /** Addresses of verified contacts (always allowed). */
   savedContacts: string[];
+  /** Tool-specific findings (e.g. buy-any-token checks): refused in guard, warnings in beast. */
+  extraFindings?: string[];
+  /** Contracts the calling tool already vetted (e.g. the token being sold), treated as allowlisted. */
+  extraAllowed?: string[];
 }
 
 export interface AgentCheckResult {
@@ -66,6 +72,7 @@ const lower = (value: string) => {
 };
 
 export function usdValue(item: OutflowItem, prices: Record<string, string>): number | undefined {
+  if (item.usd !== undefined) return item.usd;
   const price = prices[item.symbol.toUpperCase()] ?? prices[item.symbol];
   if (price === undefined) return undefined;
   return Number(formatUnits(item.amount, item.decimals)) * Number(price);
@@ -73,9 +80,29 @@ export function usdValue(item: OutflowItem, prices: Record<string, string>): num
 
 export class OutflowLedger {
   private readonly file: string;
+  /**
+   * In-flight outflow, keyed by request id: reserved synchronously right after
+   * the policy check passes and released on failure (or turned into a record on
+   * success), so two concurrent actions cannot both fit under the same cap.
+   */
+  private readonly reserved = new Map<string, { ts: number; usd: number }>();
 
   constructor(file: string) {
     this.file = file;
+  }
+
+  reserve(id: string, usd: number, now = Date.now()): void {
+    if (usd > 0) this.reserved.set(id, { ts: now, usd });
+  }
+
+  release(id: string): void {
+    this.reserved.delete(id);
+  }
+
+  reservedUsd(exceptId?: string): number {
+    let sum = 0;
+    for (const [id, entry] of this.reserved) if (id !== exceptId) sum += entry.usd;
+    return sum;
   }
 
   entries(): Array<{ ts: number; usd: number; id: string }> {
@@ -93,14 +120,16 @@ export class OutflowLedger {
       });
   }
 
-  windowUsd(windowHours: number, now = Date.now()): number {
+  /** Recorded outflow in the window plus every in-flight reservation (except `exceptId`). */
+  windowUsd(windowHours: number, now = Date.now(), exceptId?: string): number {
     const since = now - windowHours * 3600_000;
     return this.entries()
       .filter((entry) => entry.ts >= since)
-      .reduce((sum, entry) => sum + entry.usd, 0);
+      .reduce((sum, entry) => sum + entry.usd, 0) + this.reservedUsd(exceptId);
   }
 
   record(id: string, usd: number, now = Date.now()): void {
+    this.reserved.delete(id);
     if (!(usd > 0)) return;
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
     appendFileSync(this.file, `${JSON.stringify({ ts: now, usd, id })}\n`, { mode: 0o600 });
@@ -112,6 +141,8 @@ export function checkAgentPolicy(
   input: AgentCheckInput,
   ledger: OutflowLedger,
   now = Date.now(),
+  /** Request whose own reservation must not count against itself (send-time re-check). */
+  ownReservation?: string,
 ): AgentCheckResult {
   const agent = agentPolicy(policy);
   const findings: string[] = [];
@@ -132,6 +163,7 @@ export function checkAgentPolicy(
       // Signed venues (swap routers, vaults) are allowlisted by definition.
       ...(agent.venues ?? []).filter((v) => v.chainId === input.chainId).map((v) => v.address),
       ...(agent.delegation && agent.delegation.chainId === input.chainId ? [agent.delegation.delegationManager] : []),
+      ...(input.extraAllowed ?? []),
     ].map(lower),
   );
   for (const target of input.targets) {
@@ -156,12 +188,13 @@ export function checkAgentPolicy(
     }
     outflowUsd += usd;
   }
-  const windowUsd = ledger.windowUsd(agent.outflow.windowHours, now);
+  const windowUsd = ledger.windowUsd(agent.outflow.windowHours, now, ownReservation);
   const limitUsd = Number(agent.outflow.limitUsd);
   if (outflowUsd !== undefined && outflowUsd > 0 && windowUsd + outflowUsd > limitUsd) {
     findings.push(`outflow_limit:${(windowUsd + outflowUsd).toFixed(2)}>${limitUsd.toFixed(2)}USD/${agent.outflow.windowHours}h`);
   }
 
+  findings.push(...(input.extraFindings ?? []));
   if (agent.mode === "guard") deny.push(...findings);
   return {
     mode: agent.mode,
@@ -171,4 +204,15 @@ export function checkAgentPolicy(
     windowUsd,
     limitUsd,
   };
+}
+
+/**
+ * Worst-case amount a delegate can move inside one rolling outflow window:
+ * the total for an allowance, or one cap per period that starts inside the
+ * window (bounded by the expiry) for a periodic grant.
+ */
+export function grantWindowExposure(input: { periodic: boolean; amount: number; periodHours: number; windowHours: number; expiresInHours?: number }): number {
+  if (!input.periodic) return input.amount;
+  const horizon = Math.min(input.windowHours, input.expiresInHours ?? Infinity);
+  return input.amount * Math.max(1, Math.ceil(horizon / input.periodHours));
 }

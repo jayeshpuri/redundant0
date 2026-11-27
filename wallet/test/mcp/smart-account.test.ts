@@ -21,6 +21,8 @@ import { ANVIL_ADDR_0, ANVIL_ADDR_1, ANVIL_KEY_0, call, connect, startAnvil, sta
 const BOB_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"; // anvil #1
 const DEPLOYER_KEY = "0x92db14e403b83dfe3df233f83dfa3a0d7096f21ca9b0d6d6b8d88b2b4ec1564e"; // anvil #6
 const CONTRACTS = new URL("../../contracts", import.meta.url).pathname;
+/** Allowlisted payee for redemptions (guard mode checks the inner call's target). */
+const PAYEE = Wallet.createRandom().address;
 
 const temp = mkdtempSync(join(tmpdir(), "agent-smart-"));
 let anvil: Awaited<ReturnType<typeof startAnvil>>;
@@ -65,7 +67,7 @@ function walletEnv(name: string, key: string): Record<string, string | undefined
     tokens: [{ chainId: 31337, address: addr.usdc!, symbol: "USDC", decimals: 6, maxPerTx: "1000000000", maxDaily: "10000000000" }],
     agent: {
       mode: "guard",
-      allowlists: { addresses: [ANVIL_ADDR_1], tokenRecipients: [] },
+      allowlists: { addresses: [ANVIL_ADDR_1, PAYEE], tokenRecipients: [] },
       outflow: { windowHours: 24, limitUsd: "1000" },
       prices: { ETH: "2000", USDC: "1" },
       venues: [{ chainId: 31337, kind: "erc4626", name: "Vault", address: addr.vault! }],
@@ -166,11 +168,42 @@ test("delegation: guard refuses unknown delegates; an allowlisted one gets a sig
   assert.equal((list.delegations as Array<{ revoked: boolean }>)[0]!.revoked, false);
 });
 
+test("delegation create: guard refuses a grant with no expiry or above the remaining outflow budget", async () => {
+  const noExpiry = await call(owner, "wallet_delegation_create", { delegate: ANVIL_ADDR_1, permission: { type: "native-token-periodic", amount: "0.01" } });
+  assert.equal(noExpiry.state, "denied");
+  assert.ok((noExpiry.reasons as string[]).includes("no_expiry"), JSON.stringify(noExpiry));
+
+  // 0.05 ETH per 1h for 24h = 24 periods x $100 = $2,400 worst case, over the $1,000 window.
+  const periodic = await call(owner, "wallet_delegation_create", {
+    delegate: ANVIL_ADDR_1, permission: { type: "native-token-periodic", amount: "0.05", periodHours: 1 }, expiresInHours: 24,
+  });
+  assert.equal(periodic.state, "denied");
+  assert.ok((periodic.reasons as string[]).some((r) => r.startsWith("grant_above_remaining_outflow:2400.00")), JSON.stringify(periodic));
+});
+
+test("redeem refuses forged or tampered delegations and non-allowlisted inner targets", async () => {
+  const parsed = JSON.parse(delegationJson) as Record<string, unknown>;
+  const before = bridge.seen.length;
+  // Same JSON, different salt: the delegator never signed this one.
+  const tampered = await call(bob, "wallet_delegation_redeem", { delegation: JSON.stringify({ ...parsed, salt: "1" }), to: PAYEE, value: "0.001" });
+  assert.equal(tampered.state, "denied");
+  assert.match(String(tampered.error), /not signed by its delegator|does not verify/);
+  // A delegation Bob signed himself, claiming the owner as delegator.
+  const forged = await call(bob, "wallet_delegation_redeem", { delegation: JSON.stringify({ ...parsed, signature: "0x" + "11".repeat(65) }), to: PAYEE, value: "0.001" });
+  assert.equal(forged.state, "denied");
+  // Genuine delegation, but the inner call goes to an address outside Bob's allowlist.
+  const stranger = await call(bob, "wallet_delegation_redeem", { delegation: delegationJson, to: Wallet.createRandom().address, value: "0.001" });
+  assert.equal(stranger.state, "denied");
+  assert.ok((stranger.reasons as string[]).some((r) => r.startsWith("address_not_allowlisted")), JSON.stringify(stranger));
+  assert.equal(bridge.seen.length, before, "no approval window for a refused redemption");
+});
+
 test("delegate redeems within the cap; over the cap the on-chain caveat refuses it", async () => {
-  const payee = Wallet.createRandom().address;
+  const payee = PAYEE;
   bridge.decisions.push(true);
   const ok = await call(bob, "wallet_delegation_redeem", { delegation: delegationJson, to: payee, value: "0.04", intent: "buy a dataset" });
   assert.equal(ok.state, "confirmed", JSON.stringify(ok));
+  assert.ok((bridge.seen.at(-1)!.actionLines as string[]).some((line) => line.includes("Inner call to")));
   assert.equal(await provider.getBalance(payee), parseEther("0.04"));
 
   const over = await call(bob, "wallet_delegation_redeem", { delegation: delegationJson, to: payee, value: "0.02" });
@@ -190,8 +223,9 @@ test("revoke disables the delegation on-chain; reset returns a plain EOA", async
   assert.equal(revoked.state, "confirmed", JSON.stringify(revoked));
   const list = await call(owner, "wallet_delegations");
   assert.equal((list.delegations as Array<{ revoked: boolean }>)[0]!.revoked, true);
-  const after = await call(bob, "wallet_delegation_redeem", { delegation: delegationJson, to: ANVIL_ADDR_1, value: "0.001" });
-  assert.equal(after.state, "failed");
+  const after = await call(bob, "wallet_delegation_redeem", { delegation: delegationJson, to: PAYEE, value: "0.001" });
+  assert.equal(after.state, "denied");
+  assert.match(String(after.error), /revoked on-chain/);
 
   bridge.decisions.push(true);
   const reset = await call(owner, "wallet_smart_account_upgrade", { action: "reset" });

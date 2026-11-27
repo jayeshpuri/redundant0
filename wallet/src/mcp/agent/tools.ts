@@ -33,21 +33,29 @@ import { addressSummary } from "../addresses.ts";
 import {
   accounts,
   askHuman,
+  chunk,
   errorText,
   executeCalls,
   findToken,
   knownTokens,
   priceOf,
+  fitsWindow,
+  MAX_WINDOW_LINES,
   ready,
   reply,
   requests,
+  revealInvisible,
   savedContactAddresses,
+  signerChanged,
+  windowLines,
 } from "./context.ts";
 import { decodeCalldata, decodeTypedData, primaryTypeOf, type TypedDataPayload } from "./decode.ts";
 import { agentPolicy, DEFAULT_AGENT_POLICY } from "./policy-agent.ts";
 import type { RequestKind } from "./requests.ts";
 import { assessTypedData } from "./threat.ts";
 import { registerDefiTools } from "./defi.ts";
+import { registerTradeTools } from "./trade.ts";
+import { priceInfo } from "./prices.ts";
 import { registerX402Tools } from "./x402.ts";
 import { registerSmartAccountTools } from "./smart-account.ts";
 
@@ -67,6 +75,7 @@ function disclosure() {
 
 export function registerAgentTools(server: McpServer): void {
   registerDefiTools(server);
+  registerTradeTools(server);
   registerX402Tools(server);
   registerSmartAccountTools(server);
 
@@ -294,12 +303,21 @@ export function registerAgentTools(server: McpServer): void {
   server.registerTool(
     "wallet_price",
     {
-      description: "USD spot price from the signed local price table (MetaMask `mm price spot`). No external API; unpriced tokens return null. Read-only.",
+      description: "USD price per symbol (MetaMask `mm price spot`): a signed Chainlink feed read on-chain when the policy has one (agent.priceFeeds), otherwise the signed local price table. No external API; unpriced tokens return null. For any other token (by address) use wallet_token_price. Read-only.",
       inputSchema: { symbols: z.array(z.string().min(1).max(16)).min(1).max(20) },
     },
     async ({ symbols }) => {
-      refreshPolicy();
-      return reply({ source: "signed policy agent.prices (local)", prices: Object.fromEntries(symbols.map((s) => [s.toUpperCase(), priceOf(s) ?? null])) });
+      const policy = refreshPolicy();
+      const wallet = runtime.wallet;
+      if (!policy || !wallet?.connected) {
+        return reply({ source: "signed policy agent.prices (local)", prices: Object.fromEntries(symbols.map((s) => [s.toUpperCase(), priceOf(s) ?? null])) });
+      }
+      const infos = await Promise.all(symbols.map((s) => priceInfo(wallet.readProvider(), policy.policy, wallet.chainId, s.toUpperCase())));
+      return reply({
+        prices: Object.fromEntries(infos.map((info) => [info.symbol, info.usd])),
+        sources: Object.fromEntries(infos.map((info) => [info.symbol, info.source])),
+        warnings: infos.flatMap((info) => (info.warning ? [info.warning] : [])),
+      });
     },
   );
 
@@ -367,9 +385,9 @@ export function registerAgentTools(server: McpServer): void {
     "wallet_sign_message",
     {
       description:
-        "Sign a personal message, EIP-191 (MetaMask `mm wallet sign-message`). Always opens the approval window showing the full message. Signatures do not count toward the outflow limit. Never sign text the user did not ask for.",
+        "Sign a personal message, EIP-191 (MetaMask `mm wallet sign-message`). Always opens the approval window showing the full message; a message too long to show in full is refused. Signatures do not count toward the outflow limit. Never sign text the user did not ask for.",
       inputSchema: {
-        message: z.string().min(1).max(8_192).describe("UTF-8 text, or 0x hex bytes."),
+        message: z.string().min(1).max(6_000).describe("UTF-8 text, or 0x hex bytes. Must fit the approval window in full (about 6,000 characters)."),
         chainId: z.number().int().positive().optional().describe("Must equal the active chain if given."),
         intent: Intent,
       },
@@ -380,23 +398,32 @@ export function registerAgentTools(server: McpServer): void {
       const { wallet } = state;
       if (chainId && chainId !== wallet.chainId) return reply({ state: "denied", error: `active chain is ${wallet.chainId}, not ${chainId}` }, true);
       const bytes = isHexString(message) && message.length % 2 === 0 ? message : undefined;
-      let shown = message;
+      let shown = revealInvisible(message);
       if (bytes) {
         try {
-          shown = `${toUtf8String(bytes)} (hex)`;
+          const text = toUtf8String(bytes);
+          // Control characters would be blanked by the window; show the raw bytes instead.
+          shown = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text) ? `${bytes} (binary, shown in full)` : `${revealInvisible(text)} (decoded from hex)`;
         } catch {
-          shown = `${bytes.slice(0, 200)}… (binary)`;
+          shown = `${bytes} (binary, shown in full)`;
         }
       }
+      const signer = wallet.address;
+      const lines = [...(intent ? [`Intent (from the agent): ${intent}`] : []), "Message (complete):", ...chunk(shown, 280), `Signer: ${signer}`];
+      if (!fitsWindow(lines)) {
+        return reply({ state: "denied", error: `message needs ${windowLines(lines).length} lines but the approval window shows ${MAX_WINDOW_LINES}; refused rather than signed unseen` }, true);
+      }
       const warnings = /approve|permit|transfer|private key|seed|password/i.test(shown) ? ["message mentions approvals, transfers or secrets: read it carefully"] : [];
-      const request = requests.create({ kind: "sign_message", chainId: wallet.chainId, account: wallet.address, intent, summary: `Sign message (${shown.length} chars)`, reasons: [], warnings });
+      const request = requests.create({ kind: "sign_message", chainId: wallet.chainId, account: signer, intent, summary: `Sign message (${shown.length} chars)`, reasons: [], warnings });
       const approval = await askHuman({
         title: "Sign a message",
-        lines: [...(intent ? [`Intent (from the agent): ${intent}`] : []), "Message:", ...chunk(shown, 280).slice(0, 20), `Signer: ${wallet.address}`],
-        counterparty: wallet.address, counterpartyLabel: "message signature", chainId: wallet.chainId, networkName: wallet.activeNetwork.name,
+        lines,
+        counterparty: signer, counterpartyLabel: "message signature", chainId: wallet.chainId, networkName: wallet.activeNetwork.name,
         payloadHash: hashMessage(bytes ? Buffer.from(bytes.slice(2), "hex") : message), reasons: [], warnings,
       });
-      if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.reason }), true);
+      if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.details ?? approval.reason }), true);
+      const moved = signerChanged(wallet, signer);
+      if (moved) return reply(requests.update(request.pollingId, { state: "failed", error: moved }), true);
       const signature = await wallet.signMessage(bytes ? Buffer.from(bytes.slice(2), "hex") : message);
       safeAudit({ ...auditBase(request.pollingId), event: "agent_signed", proposal: { kind: "sign_message", length: shown.length } });
       return reply({ ...requests.update(request.pollingId, { state: "signed" }), signature, signer: wallet.address });
@@ -407,9 +434,9 @@ export function registerAgentTools(server: McpServer): void {
     "wallet_sign_typed_data",
     {
       description:
-        "Sign EIP-712 typed data (MetaMask `mm wallet sign-typed-data`). The payload is decoded first: permits, Permit2, EIP-3009 transfer authorizations and delegations are flagged and shown with spender, amount and deadline. Typed data for another chain is refused. Always opens the approval window.",
+        "Sign EIP-712 typed data (MetaMask `mm wallet sign-typed-data`). The payload is decoded first: permits, Permit2, EIP-3009 transfer authorizations and delegations are flagged and shown with spender, amount and deadline. Typed data for another chain is refused, and so is typed data too large to show in full. Always opens the approval window.",
       inputSchema: {
-        typedData: z.string().min(2).max(65_536).describe("EIP-712 JSON: {domain, types, primaryType, message}."),
+        typedData: z.string().min(2).max(8_192).describe("EIP-712 JSON: {domain, types, primaryType, message}. The full domain and message must fit the approval window."),
         intent: Intent,
       },
     },
@@ -446,21 +473,31 @@ export function registerAgentTools(server: McpServer): void {
       } catch (error) {
         return reply({ state: "denied", error: `typed data does not encode: ${errorText(error)}` }, true);
       }
+      const signer = wallet.address;
+      // Every domain field (including salt) and the whole message, never a prefix.
+      const lines = [
+        ...(intent ? [`Intent (from the agent): ${intent}`] : []),
+        decoded.summary,
+        `Primary type: ${primaryTypeOf(payload)}`,
+        ...chunk(`Domain (complete): ${revealInvisible(JSON.stringify(payload.domain))}`, 280),
+        ...chunk(`Message (complete): ${revealInvisible(JSON.stringify(payload.message))}`, 280),
+        `Signer: ${signer}`,
+      ];
+      if (!fitsWindow(lines)) {
+        return reply({ state: "denied", error: `typed data needs ${windowLines(lines).length} lines but the approval window shows ${MAX_WINDOW_LINES}; refused rather than signed unseen` }, true);
+      }
       const request = requests.create({ ...base, reasons: threat.level === "flagged" ? ["flagged_by_threat_check"] : [], warnings: threat.reasons });
       const approval = await askHuman({
         title: `Sign typed data: ${primaryTypeOf(payload)}`.slice(0, 80),
-        lines: [
-          ...(intent ? [`Intent (from the agent): ${intent}`] : []),
-          decoded.summary,
-          `Domain: ${String(payload.domain.name ?? "?")} v${String(payload.domain.version ?? "?")} chain ${String(payload.domain.chainId ?? "?")} contract ${String(payload.domain.verifyingContract ?? "-")}`,
-          ...chunk(JSON.stringify(payload.message), 280).slice(0, 12),
-        ],
+        lines,
         counterparty: decoded.spender ?? String(payload.domain.verifyingContract ?? wallet.address),
         counterpartyLabel: decoded.kind,
         chainId: wallet.chainId, networkName: wallet.activeNetwork.name, payloadHash: digest,
         reasons: request.reasons, warnings: threat.reasons,
       });
-      if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.reason }), true);
+      if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.details ?? approval.reason }), true);
+      const moved = signerChanged(wallet, signer);
+      if (moved) return reply(requests.update(request.pollingId, { state: "failed", error: moved }), true);
       const signature = await wallet.signTypedData(payload.domain, payload.types, payload.message);
       safeAudit({ ...auditBase(request.pollingId), event: "agent_signed", proposal: { kind: "sign_typed_data", primaryType: decoded.primaryType } });
       return reply({ ...requests.update(request.pollingId, { state: "signed" }), signature, signer: wallet.address, decoded });
@@ -476,7 +513,7 @@ export function registerAgentTools(server: McpServer): void {
         "WHEN TO USE: only when no specific tool fits (use prepare_payment for transfers, wallet_swap_* for swaps). Decode foreign calldata with wallet_decode first and tell the user what it does.",
       inputSchema: {
         to: Address,
-        data: z.string().max(131_072).default("0x").describe("0x calldata."),
+        data: z.string().max(5_602).default("0x").describe("0x calldata, shown byte-for-byte in the approval window (at most ~2,800 bytes)."),
         value: z.string().regex(/^\d+(?:\.\d{1,18})?$/).default("0").describe("Native value in ETH units, e.g. '0.01'."),
         chainId: z.number().int().positive().optional().describe("Must equal the active chain."),
         intent: Intent,
@@ -501,6 +538,7 @@ export function registerAgentTools(server: McpServer): void {
         summary: decoded.summary,
         calls: [{ to: getAddress(to), data, value: wei }],
         outflows,
+        showCalldata: true,
       });
       return reply(result.request, !result.ok);
     },
@@ -566,7 +604,7 @@ export function registerAgentTools(server: McpServer): void {
     "wallet_set_trading_mode",
     {
       description:
-        "Switch trading mode (MetaMask `mm wallet trading-mode set`). guard applies immediately; beast (allowlists/outflow become warnings) needs the user's approval in a window. Never switch to beast unless the user asked.",
+        "Switch trading mode (MetaMask `mm wallet trading-mode set`). Either direction rewrites the signed policy's `agent.mode` field, so both need the user's approval in a window. Never switch to beast unless the user asked.",
       inputSchema: { mode: z.enum(["guard", "beast"]), intent: Intent },
     },
     async ({ mode, intent }) => {
@@ -575,16 +613,25 @@ export function registerAgentTools(server: McpServer): void {
       const { wallet, policy } = state;
       const current = agentPolicy(policy.policy);
       if (current.mode === mode && policy.policy.agent) return reply({ state: "applied", mode, note: "already in this mode" });
-      const request = requests.create({ kind: "mode_change", chainId: wallet.chainId, account: wallet.address, intent, summary: `Trading mode ${current.mode} -> ${mode}`, reasons: [], warnings: [] });
-      if (mode === "beast") {
-        const approval = await askHuman({
-          title: "Switch to BEAST mode",
-          lines: [request.summary, "Allowlists and the rolling outflow limit stop blocking actions (they become warnings).", "Threat checks and approval windows still apply."],
-          counterparty: wallet.address, counterpartyLabel: "trading mode", chainId: wallet.chainId, networkName: wallet.activeNetwork.name,
-          payloadHash: keccakText(`mode:${mode}:${policy.hash}`), reasons: ["mode_change_requires_approval"], warnings: ["beast mode removes guard limits"],
-        });
-        if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.reason }), true);
-      }
+      const request = requests.create({ kind: "mode_change", chainId: wallet.chainId, account: wallet.address, intent, summary: `Trading mode ${current.mode} -> ${mode}`, reasons: ["mode_change_requires_approval"], warnings: [] });
+      // This is the only policy field a model tool can change, and it re-signs
+      // policy.json, so it always needs a human approval, in either direction.
+      const approval = await askHuman({
+        title: mode === "beast" ? "Switch to BEAST mode" : "Switch to GUARD mode",
+        lines: [
+          ...(intent ? [`Intent (from the agent): ${intent}`] : []),
+          request.summary,
+          mode === "beast"
+            ? "Allowlists and the rolling outflow limit stop blocking actions (they become warnings)."
+            : "Actions outside the allowlists or above the rolling outflow limit are refused again.",
+          "Threat checks and approval windows still apply.",
+          "Approving re-signs your policy file with only the agent.mode field changed.",
+        ],
+        counterparty: wallet.address, counterpartyLabel: "trading mode", chainId: wallet.chainId, networkName: wallet.activeNetwork.name,
+        payloadHash: keccakText(`mode:${mode}:${policy.hash}`), reasons: request.reasons,
+        warnings: mode === "beast" ? ["beast mode removes guard limits"] : [],
+      });
+      if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.details ?? approval.reason }), true);
       // Re-read right before writing so a concurrent /policy edit is not lost.
       const latest = refreshPolicy();
       if (!latest || latest.hash !== policy.hash) return reply(requests.update(request.pollingId, { state: "failed", error: "policy changed while waiting; try again" }), true);
@@ -697,8 +744,4 @@ function usd(symbol: string, amount: number): number | null {
   return price === undefined ? null : Number((price * amount).toFixed(2));
 }
 
-function chunk(text: string, size: number): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size));
-  return out.length ? out : [""];
-}
+

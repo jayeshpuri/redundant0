@@ -59,6 +59,13 @@ const ABIS: Record<string, string[]> = {
     "function swapExactTokensForETH(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline) returns (uint256[] amounts)",
     "function addLiquidity(address tokenA, address tokenB, uint256 amountADesired, uint256 amountBDesired, uint256 amountAMin, uint256 amountBMin, address to, uint256 deadline) returns (uint256 amountA, uint256 amountB, uint256 liquidity)",
   ],
+  // SwapRouter (v1, deadline in the struct) and SwapRouter02 (no deadline): same names, different selectors.
+  UniswapV3Router: [
+    "function exactInput((bytes path, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum) params) payable returns (uint256 amountOut)",
+    "function exactInput((bytes path, address recipient, uint256 amountIn, uint256 amountOutMinimum) params) payable returns (uint256 amountOut)",
+    "function unwrapWETH9(uint256 amountMinimum, address recipient) payable",
+    "function multicall(bytes[] data) payable returns (bytes[] results)",
+  ],
   ERC4626: [
     "function deposit(uint256 assets, address receiver) returns (uint256 shares)",
     "function withdraw(uint256 assets, address receiver, address owner) returns (uint256 shares)",
@@ -179,6 +186,18 @@ function annotate(decoded: DecodedCall, fn: string, args: Result, depth: number)
     decoded.summary = `Delegation framework: ${fn}`;
   } else if (contract === "UniswapV2Router") {
     decoded.summary = `Swap via router: ${fn} (path ${stringify(args[fn === "swapExactETHForTokens" ? 1 : 2])})`;
+  } else if (contract === "UniswapV3Router" && fn === "exactInput") {
+    const params = args[0] as Result;
+    const fields = [...params];
+    decoded.summary = `Uniswap V3 swap: ${fields[fields.length - 2].toString()} in, at least ${fields[fields.length - 1].toString()} out, path ${describeV3Path(String(params[0]))}, recipient ${getAddress(params[1])}`;
+  } else if (contract === "UniswapV3Router" && fn === "unwrapWETH9") {
+    decoded.summary = `Unwrap at least ${args[0].toString()} WETH to native ETH for ${getAddress(args[1])}`;
+  } else if (contract === "UniswapV3Router" && fn === "multicall" && depth < 2) {
+    // Router self-calls (swap + unwrap) only; anything else stays visible as unknown.
+    decoded.inner = [...(args[0] as string[])].map((data) => decodeCalldata(data, depth + 1));
+    for (const inner of decoded.inner) decoded.risks.push(...inner.risks);
+    decoded.risks = [...new Set(decoded.risks)];
+    decoded.summary = `Router multicall: ${decoded.inner.map((inner) => inner.summary).join("; ")}`;
   } else if (contract === "ERC4626") {
     decoded.summary = `Vault ${fn}: ${args[0].toString()}`;
   } else if (contract === "WETH") {
@@ -194,6 +213,17 @@ function annotate(decoded: DecodedCall, fn: string, args: Result, depth: number)
     decoded.risks = [...new Set(decoded.risks)];
     decoded.summary = `Batch of ${decoded.inner.length} call(s)`;
   }
+}
+
+/** Uniswap V3 path bytes: token (20) | fee (3) | token (20) ... */
+export function describeV3Path(path: string): string {
+  const hex = path.toLowerCase().replace(/^0x/, "");
+  if (hex.length < 40 || (hex.length - 40) % 46 !== 0) return `invalid path ${path.slice(0, 20)}…`;
+  const parts = [getAddress(`0x${hex.slice(0, 40)}`)];
+  for (let i = 40; i < hex.length; i += 46) {
+    parts.push(`(${parseInt(hex.slice(i, i + 6), 16) / 10_000}%)`, getAddress(`0x${hex.slice(i + 6, i + 46)}`));
+  }
+  return parts.join(" -> ");
 }
 
 /** ERC-7821 single-batch mode: executionData = abi.encode(Call[]{to, value, data}). */

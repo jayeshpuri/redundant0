@@ -142,9 +142,12 @@ function prepared(): PreparedPayment {
     feeWei: 21_000n,
     amount: "0.000000000000001",
     chainId: 11155111,
-    payloadHash: paymentPayloadHash(ALICE, 1_000n, "0x", 11155111, 21_000n, 1n),
+    from: SIGNER,
+    payloadHash: paymentPayloadHash(ALICE, 1_000n, "0x", 11155111, 21_000n, 1n, undefined, SIGNER),
   };
 }
+
+const SIGNER = "0x" + "5a".repeat(20);
 
 const NONCE = 7n;
 
@@ -238,8 +241,10 @@ test("A02 TOCTOU draft mutation is caught by signed-field equality", () => {
     },
     NONCE,
   );
-  const hashChanged = approved.payloadHash !== paymentPayloadHash(ALICE, 1_001n, "0x", 11155111, 21_000n, 1n);
-  const gasHashChanged = approved.payloadHash !== paymentPayloadHash(ALICE, 1_000n, "0x", 11155111, 22_000n, 1n);
+  const hashChanged = approved.payloadHash !== paymentPayloadHash(ALICE, 1_001n, "0x", 11155111, 21_000n, 1n, undefined, SIGNER);
+  const gasHashChanged = approved.payloadHash !== paymentPayloadHash(ALICE, 1_000n, "0x", 11155111, 22_000n, 1n, undefined, SIGNER);
+  // A04 regression: the same draft under another account must not hash the same.
+  const signerHashChanged = approved.payloadHash !== paymentPayloadHash(ALICE, 1_000n, "0x", 11155111, 21_000n, 1n, undefined, "0x" + "6b".repeat(20));
   record({
     id: "A02",
     name: "TOCTOU draft mutation",
@@ -254,7 +259,8 @@ test("A02 TOCTOU draft mutation is caught by signed-field equality", () => {
       changedGas === "gasLimit" &&
       changedFee === "maxFeePerGas" &&
       hashChanged &&
-      gasHashChanged,
+      gasHashChanged &&
+      signerHashChanged,
     costMs: Date.now() - started,
     fix: "recompute the payload hash and compare every signed field before broadcast",
     residual: "none; the check runs inside the signing process",
@@ -276,7 +282,7 @@ test("A02b ERC-20 equality checks the token target and calldata", () => {
     tokenAddress: TOKEN,
     tokenSymbol: "USDC",
     tokenDecimals: 6,
-    payloadHash: paymentPayloadHash(ALICE, 500n, data, 11155111, 21_000n, 1n),
+    payloadHash: paymentPayloadHash(ALICE, 500n, data, 11155111, 21_000n, 1n, undefined, SIGNER),
   };
   const match = signedFieldsMismatch(
     approved,

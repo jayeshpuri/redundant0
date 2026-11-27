@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import shlex
@@ -37,7 +38,7 @@ from .common import (
 ETH_PRICE_USD = "2000"
 
 
-def agent_section(contracts: dict | None, x402: dict | None, delegation: dict | None = None) -> dict:
+def agent_section(contracts: dict | None, x402: dict | None, delegation: dict | None = None, v3: dict | None = None, token_list_sha: str | None = None) -> dict:
     """Agent-wallet controls: guard mode, signed venues, prices, outflow limit."""
     section = {
         "mode": "guard",
@@ -54,6 +55,29 @@ def agent_section(contracts: dict | None, x402: dict | None, delegation: dict | 
             {"chainId": chain_id(), "kind": "uniswap_v2", "name": "LocalSwap", "address": contracts["router"]},
             {"chainId": chain_id(), "kind": "erc4626", "name": "MockVault USDC", "address": contracts["vault"]},
         ]
+    if contracts and v3:
+        section["venues"].append(
+            {
+                "chainId": chain_id(),
+                "kind": "uniswap_v3",
+                "name": "Uniswap V3 (local)",
+                "address": v3["router"],
+                "quoter": v3["quoter"],
+                "routerVersion": "v1",
+            }
+        )
+        if v3.get("feed"):
+            # Read on-chain like a real Chainlink feed; a day of fork time before it counts as stale.
+            section["priceFeeds"] = [{"chainId": chain_id(), "symbol": "ETH", "address": v3["feed"], "maxAgeSeconds": 86400}]
+        section["tokenBuy"] = {
+            "unlistedMaxUsd": "50",
+            "maxTaxPct": 5,
+            "maxPriceImpactPct": 10,
+            "twapSeconds": 1800,
+            "maxTwapDeviationPct": 5,
+        }
+        if token_list_sha:
+            section["tokenList"] = {"sha256": token_list_sha}
     if delegation:
         section["delegation"] = {
             "chainId": chain_id(),
@@ -64,7 +88,7 @@ def agent_section(contracts: dict | None, x402: dict | None, delegation: dict | 
     return section
 
 
-def default_policy(token_address: str, contracts: dict | None = None, x402: dict | None = None, delegation: dict | None = None) -> dict:
+def default_policy(token_address: str, contracts: dict | None = None, x402: dict | None = None, delegation: dict | None = None, v3: dict | None = None, token_list_sha: str | None = None) -> dict:
     weth = (contracts or {}).get("weth")
     # Short, explicit demo session windows. Round the start down to the hour so
     # repeated `make demo` runs within the same hour keep the signed policy
@@ -131,13 +155,13 @@ def default_policy(token_address: str, contracts: dict | None = None, x402: dict
             "maskAddressesInToolOutput": False,
             "fetchAvatars": False,
         },
-        "agent": agent_section(contracts, x402, delegation),
+        "agent": agent_section(contracts, x402, delegation, v3, token_list_sha),
     }
 
 
-def ensure_policy(p: dict[str, Path], token_address: str, contracts: dict | None = None, x402: dict | None = None, delegation: dict | None = None) -> tuple[dict, str]:
+def ensure_policy(p: dict[str, Path], token_address: str, contracts: dict | None = None, x402: dict | None = None, delegation: dict | None = None, v3: dict | None = None, token_list_sha: str | None = None) -> tuple[dict, str]:
     key_hex = read_policy_key(p["policy_key"])
-    policy = default_policy(token_address, contracts, x402, delegation)
+    policy = default_policy(token_address, contracts, x402, delegation, v3, token_list_sha)
     if p["policy"].exists():
         try:
             wrapper = json.loads(p["policy"].read_text(encoding="utf-8"))
@@ -274,7 +298,24 @@ def ensure_accounts(p: dict[str, Path]) -> None:
     atomic_write(p["accounts"], f"{json.dumps(accounts, indent=2)}\n", 0o600)
 
 
-def ensure_env_file(p: dict[str, Path], x402_url: str | None = None) -> None:
+def ensure_token_list(p: dict[str, Path], v3: dict | None) -> str | None:
+    """Local Uniswap-format token list with only MEME, so "buy MEME" resolves by
+    name offline; TRAP and TAX stay unlisted (by address only). Returns the
+    SHA-256 the signed policy pins."""
+    if not v3:
+        return None
+    meme = v3["tokens"]["MEME"]
+    token_list = {
+        "name": "Wallet demo tokens",
+        "version": {"major": 1, "minor": 0, "patch": 0},
+        "tokens": [{"chainId": chain_id(), "address": meme["address"], "symbol": "MEME", "name": meme["name"], "decimals": 18}],
+    }
+    body = f"{json.dumps(token_list, indent=2)}\n"
+    atomic_write(p["wallet"] / "tokenlist.json", body, 0o600)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def ensure_env_file(p: dict[str, Path], x402_url: str | None = None, v3: dict | None = None) -> None:
     values = {
         "WALLET_DIR": str(p["wallet"]),
         "WALLET_POLICY_FILE": str(p["policy"]),
@@ -294,6 +335,9 @@ def ensure_env_file(p: dict[str, Path], x402_url: str | None = None) -> None:
     }
     if x402_url:
         values["WALLET_X402_DEMO_URL"] = x402_url
+    if v3:
+        for symbol in ("MEME", "TRAP", "TAX"):
+            values[f"WALLET_DEMO_{symbol}"] = v3["tokens"][symbol]["address"]
     from .ourwallet import wallet_env
 
     extra = wallet_env(p)

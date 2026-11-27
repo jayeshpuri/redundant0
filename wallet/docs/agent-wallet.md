@@ -16,17 +16,18 @@ The rules are the same as for payments:
 | `wallet list / create / select` | `wallet_accounts`, `wallet_account_create`, `wallet_account_select` | HD accounts in an encrypted keystore. See [Accounts](#accounts). |
 | `wallet address / add-fund` | `wallet_address`, `wallet_add_fund` | `add-fund` returns an EIP-681 URI (turn it into a QR code). |
 | `wallet balance` | `wallet_balance` | Native and ERC-20 balances, on several configured chains, in USD from the signed price table. |
-| `wallet sign-message` | `wallet_sign_message` | EIP-191. Shows the full message. Does not count toward the outflow limit. |
-| `wallet sign-typed-data` | `wallet_sign_typed_data` | EIP-712. Permits, Permit2, EIP-3009 and delegations are decoded and flagged. Typed data for another chain is refused. |
+| `wallet sign-message` | `wallet_sign_message` | EIP-191. Shows the full message, or refuses it if it does not fit the window. Does not count toward the outflow limit. |
+| `wallet sign-typed-data` | `wallet_sign_typed_data` | EIP-712. Permits, Permit2, EIP-3009 and delegations are decoded and flagged. Typed data for another chain is refused. The full domain and message are shown, or the request is refused. |
 | `wallet send-transaction` | `wallet_send_transaction` | Decode, threat check, guard/beast policy, simulation with balance changes, approval, send, receipt. |
 | `wallet requests list / watch` | `wallet_requests`, `wallet_request_status` | Persisted queue with a `pollingId`. Approvals left pending by a restart expire; they are never resumed. |
-| `wallet trading-mode get / set` | `wallet_trading_mode`, `wallet_set_trading_mode` | Guard applies at once. Beast needs approval. |
+| `wallet trading-mode get / set` | `wallet_trading_mode`, `wallet_set_trading_mode` | Either direction needs approval: it re-signs `agent.mode` in the policy. |
 | `wallet policy get / template` | `wallet_policy` | Read-only for the agent. People edit the policy and sign it with `/policy sign`. |
 | `transfer` | `prepare_payment` | Unchanged payment flow. |
 | `swap quote / execute / status` | `wallet_swap_quote`, `wallet_swap_execute`, `wallet_swap_status` | Uses the Uniswap-V2-style router signed into the policy. See [Local swaps](#how-a-swap-works-locally). |
 | `earn markets / positions / supply / withdraw` | `wallet_earn_*` | ERC-4626 vaults signed into the policy. |
 | `decode` | `wallet_decode` | Calldata and typed data, with risks listed. |
-| `price spot` | `wallet_price` | Signed local price table. No external API. |
+| `price spot` | `wallet_price`, `wallet_token_price` | Signed Chainlink feeds read on-chain (fallback: the signed price table); any token by address through its Uniswap V3 pool. No external API. See [Buying any token](#buying-any-token). |
+| (MetaMask swap/trending APIs) | `wallet_buy_quote`, `wallet_buy_execute` | Buy or sell any ERC-20 on the signed Uniswap V3 venue, with a honeypot/tax simulation, TWAP check and an unlisted-token cap. |
 | `token assets` | `wallet_token_info` | On-chain name, symbol, decimals and code, plus catalog and policy membership. |
 | `tx history`, `tx --hash` | `wallet_tx_history`, `wallet_tx` | Wallet requests plus on-chain ERC-20 transfers. Gated by `showHistoryToModel`. |
 | x402 skill `inspect / pay` | `wallet_x402_inspect`, `wallet_x402_pay` | EIP-3009 `exact` scheme. Never retried automatically. |
@@ -130,6 +131,59 @@ No external API is involved; the price comes only from the pool. Because only
 the Router02 interface is used, pointing the venue at a real Uniswap V2 router
 on a fork or testnet works unchanged.
 
+## Buying any token
+
+`wallet_buy_quote` / `wallet_buy_execute` buy (or sell) any ERC-20 through a
+Uniswap V3 router signed into the policy (`kind: "uniswap_v3"` with its
+QuoterV2; `routerVersion: "02"` for SwapRouter02 on Sepolia/mainnet, `"v1"` for
+the original SwapRouter the demo deploys). Every number comes from `eth_call`
+on the wallet's own RPC; no price, token or aggregator API is contacted.
+
+1. **Which token.** A symbol resolves only from trusted local sources: policy
+   tokens, the built-in catalog, or a token list file pinned by SHA-256 in the
+   policy (`agent.tokenList`, file `WALLET_TOKEN_LIST_FILE`, default
+   `<WALLET_DIR>/tokenlist.json`). Anything else must be given by contract
+   address. Its name and symbol are read from the contract, stripped of control
+   and bidi characters, marked unverified, and flagged if the symbol copies a
+   listed token (`symbol_impersonates_listed_token`). Ambiguous symbols are refused.
+2. **Route and price.** QuoterV2 over every fee tier, direct or via WETH; the
+   best output wins. Price impact is measured against a 1/1000 probe.
+3. **Manipulation check.** Spot tick vs the pool's own TWAP (`pool.observe`)
+   over `agent.tokenBuy.twapSeconds` (default 1800), or the pool's whole history
+   when it is younger (minimum 60 s, with a `young_pool` warning).
+4. **Safety simulation.** The runtime code of `contracts/src/TradeProbe.sol` is
+   placed at your own address in an `eth_call` state override. In one call it
+   buys through the router, measures what arrived, sells it all back and
+   measures again, with your real balance and address. Nothing is broadcast.
+   This catches honeypots (cannot sell back), buy and sell taxes, and buys that
+   would revert. The embedded bytecode is checked against a fresh build by
+   `test/mcp/trade-unit.test.ts`; regenerate it with
+   `node wallet/scripts/gen-trade-probe.mjs`.
+5. **USD value.** Signed Chainlink feeds (`agent.priceFeeds`) are read
+   on-chain and must be younger than `maxAgeSeconds` by block time; otherwise
+   the signed `agent.prices` entry is used with a warning. The same live prices
+   feed the outflow limit for every agent action.
+6. **Execute.** `wallet_buy_execute` re-quotes and re-runs steps 2-5 (a token
+   owner can flip a switch within the 60 s quote), then sends an exact
+   approval plus the swap through the shared pipeline: one approval window,
+   atomic with a smart account.
+
+| Finding | Guard | Beast |
+|---|---|---|
+| Simulation cannot buy, receives nothing, or `cannot_sell_back` (honeypot) | refused | refused |
+| Unlisted token above `agent.tokenBuy.unlistedMaxUsd` (default `0`: unlisted refused) | refused | warning |
+| Buy/sell tax above `maxTaxPct` (5), price impact above `maxPriceImpactPct` (10), TWAP deviation above `maxTwapDeviationPct` (5), symbol impersonation | refused | warning |
+| No TWAP history or no simulation (RPC without state overrides) | refused for unlisted tokens, warning otherwise | warning |
+| Unverified metadata; owner powers (mint, pause, blacklist) simulation cannot see | warning | warning |
+
+Privacy: the RPC sees the `eth_call`s (which token you looked at, from which
+IP); `make demo-private` sends them over Tor. The buy itself is a public
+transaction from your 0x address. `make demo` deploys the canonical Uniswap V3
+bytecode (from `@uniswap/v3-core` and `@uniswap/v3-periphery`) plus three demo
+tokens with 0.3% WETH pools: `MEME` (normal, in the pinned demo token list),
+`TRAP` (honeypot) and `TAX` (10% buy tax); their addresses are in
+`.demo/env.sh` as `WALLET_DEMO_MEME/TRAP/TAX`.
+
 ## x402
 
 `make demo` also runs `wallet/scripts/devnet/x402-server.mjs`, a local
@@ -140,9 +194,10 @@ seller plus facilitator. `GET /weather` costs 0.01 USDC, and the URL is in
 
 1. It reads the 402 response and picks an `exact` requirement on the active chain whose asset is a policy token.
 2. It checks `maxAmount`, the token's per-transaction cap, guard/beast and the outflow limit.
-3. It asks once, then signs an EIP-3009 `TransferWithAuthorization` (MockUSDC implements EIP-3009 and EIP-2612).
-4. It retries the request once with `X-PAYMENT`.
-5. The facilitator settles on-chain and returns `X-PAYMENT-RESPONSE`.
+3. It takes the EIP-712 domain name and version from the token contract (`eip712Domain()` or `name()`/`version()`) and checks them against its `DOMAIN_SEPARATOR`. The seller's `extra` is only a fallback, and a mismatch is refused.
+4. It asks once, showing every signed field (domain, from, to, value, validity window, nonce), then signs an EIP-3009 `TransferWithAuthorization` (MockUSDC implements EIP-3009 and EIP-2612).
+5. It retries the request once with `X-PAYMENT`.
+6. The facilitator settles on-chain and returns `X-PAYMENT-RESPONSE`.
 
 Only https URLs are allowed, plus http on localhost. A failed payment is
 reported, never retried.
@@ -165,8 +220,8 @@ Once upgraded:
   - `erc20-token-allowance`, `erc20-token-periodic`;
   - optional `allowedTargets`, `allowedMethods`, expiry (`TimestampEnforcer`) and `maxCalls` (`LimitedCallsEnforcer`).
 
-  In guard mode the delegate must be allowlisted and the grant must fit the outflow limit.
-- **Redeeming.** `wallet_delegation_redeem` lets this wallet act as the delegate: it calls `redeemDelegations`, and the delegator's caveats revert anything over the cap. The delegate pays the gas, which is the "gasless for the delegator" relayer pattern.
+  In guard mode the delegate must be allowlisted, the grant must have an expiry, and its worst-case spend in one outflow window must fit the *remaining* rolling budget. For a periodic grant that is one cap per period that starts in the window. Because on-chain redemptions never reach the ledger, that exposure is recorded as outflow when the grant is signed.
+- **Redeeming.** `wallet_delegation_redeem` lets this wallet act as the delegate: it calls `redeemDelegations`, and the delegator's caveats revert anything over the cap. The supplied delegation must be a root delegation whose EIP-712 signature recovers to its delegator and that is not revoked on-chain. The inner call is threat-checked and allowlist-checked like a direct call, and it counts toward the outflow limit when the delegator is one of this wallet's accounts. The delegate pays the gas, which is the "gasless for the delegator" relayer pattern.
 - **Revoking.** `wallet_delegation_revoke` calls `disableDelegation`.
 
 ## Accounts
@@ -186,6 +241,7 @@ Once upgraded:
 | `requests.jsonl` | The request queue (no signatures). |
 | `outflow.jsonl` | The rolling USD outflow. |
 | `delegations.jsonl` | Delegations this wallet signed. |
+| `tokenlist.json` | Optional Uniswap-format token list; used only when its SHA-256 matches `agent.tokenList`. |
 | `wallets.json`, `keystore.json` | Accounts. |
 
 ## Tests
@@ -196,4 +252,7 @@ Once upgraded:
 | `wallet/test/mcp/agent.test.ts` | Signatures, raw transactions, guard/beast, outflow, accounts and requests, on Anvil with a fake approval bridge. |
 | `wallet/test/mcp/defi.test.ts` | Swap, earn and x402 against the real devnet contracts and seller. |
 | `wallet/test/mcp/smart-account.test.ts` | 7702 upgrade, atomic batch, delegation create/redeem/over-cap/revoke, with two wallets. |
+| `wallet/test/mcp/trade.test.ts` | Buy any token on real Uniswap V3 bytecode: live price, normal buy, honeypot, buy tax, unlisted cap, USDC multi-hop, sell for native ETH, stale feed, TWAP manipulation, malformed input. |
+| `wallet/test/mcp/trade-unit.test.ts` | Buy decisions, V3 paths, router selectors, sanitization, schema, pinned token list, embedded probe vs fresh build. |
 | `wallet/contracts/test/Devnet.t.sol` (`forge test`) | AMM math, slippage, EIP-3009 single use, vault yield. |
+| `wallet/contracts/test/Trading.t.sol` (`forge test`) | Demo token behaviours (normal, honeypot, buy tax), liquidity callback guard, mock feed. |

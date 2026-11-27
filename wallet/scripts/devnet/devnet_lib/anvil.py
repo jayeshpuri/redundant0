@@ -208,7 +208,7 @@ def start_fork(p: dict[str, Path], state: dict) -> tuple[dict, bool]:
             block = run(["cast", "block-number", "--rpc-url", rpc_url()], timeout=30, check=False).stdout.strip()
             log(f"Sepolia fork started at block {block or '?'} (pid {process.pid})")
             clear_test_account_code()
-            for key in ("contracts", "token_address", "delegation"):
+            for key in ("contracts", "token_address", "delegation", "v3"):
                 state.pop(key, None)
             return {
                 **state,

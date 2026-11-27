@@ -188,6 +188,8 @@ def start_fork(p: dict[str, Path], state: dict) -> tuple[dict, bool]:
     rotate_chain_logs(p)
     upstream = upstream_rpc()
     via_tor = tor_enabled()
+    if via_tor:
+        assert_anvil_honors_proxy(upstream)
     env = {**os.environ, **fork_proxy_env()} if via_tor else None
     log(
         f"Starting a local fork of Sepolia on {rpc_url()} (upstream {upstream.split('?')[0]}"
@@ -231,6 +233,51 @@ def start_fork(p: dict[str, Path], state: dict) -> tuple[dict, bool]:
     process.kill()
     hint = " (Tor is slower; check the Tor log, or set SEPOLIA_UPSTREAM_RPC to an RPC that accepts Tor exits)" if via_tor else ""
     raise DemoError(f"the Sepolia fork did not become ready in {ready_s}s{hint}; see {p['anvil_log']}")
+
+
+def assert_anvil_honors_proxy(upstream: str) -> None:
+    """demo-private fails closed unless this anvil build really sends its
+    --fork-url traffic through the proxy variables. Probe: point the proxy at a
+    dead port; an anvil that honors it cannot fetch the fork and exits, one
+    that ignores it (no SOCKS support) starts anyway and would leak your IP."""
+    probe_port = free_port(port() + 100, port() + 200)
+    if probe_port is None:
+        raise DemoError("no free port to check that anvil honors the Tor proxy")
+    dead = {
+        **os.environ,
+        "HTTPS_PROXY": "socks5h://127.0.0.1:1",
+        "HTTP_PROXY": "socks5h://127.0.0.1:1",
+        "ALL_PROXY": "socks5h://127.0.0.1:1",
+        "NO_PROXY": "localhost,127.0.0.1,::1",
+    }
+    probe = subprocess.Popen(
+        ["anvil", "--port", str(probe_port), "--fork-url", upstream, "--no-storage-caching"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        env=dead,
+    )
+    leaked = False
+    try:
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if probe.poll() is not None:
+                return  # could not reach the upstream through the dead proxy: honored
+            result = run(["cast", "chain-id", "--rpc-url", f"http://127.0.0.1:{probe_port}"], timeout=5, check=False)
+            if result.returncode == 0 and result.stdout.strip():
+                leaked = True
+                break
+            time.sleep(0.5)
+    finally:
+        if probe.poll() is None:
+            probe.kill()
+            probe.wait(timeout=10)
+    if leaked:
+        raise DemoError(
+            "this anvil build ignores HTTPS_PROXY/ALL_PROXY, so the Sepolia fork would reach "
+            "the upstream RPC directly and reveal your IP. demo-private refuses to start. "
+            "Install a Foundry build with SOCKS proxy support, or use `make demo` (no Tor)."
+        )
 
 
 def fork_proxy_env() -> dict[str, str]:

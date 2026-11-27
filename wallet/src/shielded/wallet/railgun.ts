@@ -867,8 +867,10 @@ export const COMMON_ARTIFACT_VARIANTS = ["1x2", "2x2", "1x3", "2x3"];
 
 /**
  * Downloads proving artifacts ahead of the first proof (the SDK otherwise
- * fetches them just in time, which makes the first send slow). Talks to the
- * SDK's artifact hosts directly, not through Tor; run it on a trusted network.
+ * fetches them just in time, which makes the first send slow). The SDK uses
+ * axios on the default https agent, so the hosts are reached through Tor when
+ * this process has Tor routing on (WALLET_TOR=1 or the signer started Tor);
+ * otherwise they are reached directly and see your IP.
  */
 export async function prefetchArtifacts(
   dir: string,

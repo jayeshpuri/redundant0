@@ -20,7 +20,7 @@ import { randomUUID } from "node:crypto";
 import { Contract, TypedDataEncoder, ZeroAddress, formatEther, formatUnits, getAddress, isHexString, parseEther, parseUnits, verifyTypedData } from "ethers";
 import { z } from "zod";
 
-import { auditBase, maybeMask, runtime, safeAudit } from "../state.ts";
+import { auditBase, maybeMask, refreshPolicy, runtime, safeAudit } from "../state.ts";
 import { setCodeApprovalHash } from "../wallet.ts";
 import { accounts, askHuman, chunk, errorText, executeCalls, findToken, MAX_WINDOW_LINE, outflow, priceOf, ready, reply, requests, savedContactAddresses, signerChanged } from "./context.ts";
 import { decodeCalldata } from "./decode.ts";
@@ -236,27 +236,33 @@ export function registerSmartAccountTools(server: McpServer): void {
         return reply({ state: "denied", error: errorText(error) }, true);
       }
 
-      // Guard mode: the delegate must be allowlisted, the grant must expire, and
-      // its worst-case spend inside one outflow window must fit what is LEFT of
-      // the rolling budget (on-chain redemptions never reach the ledger, so the
-      // grant's exposure is recorded as outflow when it is signed).
-      const findings: string[] = [];
-      const known = new Set([...agent.allowlists.addresses, ...savedContactAddresses()].map((a) => a.toLowerCase()));
-      if (!known.has(delegate.toLowerCase())) findings.push(`delegate_not_allowlisted:${delegate}`);
+      // Guard mode: the delegate must be allowlisted and its worst-case spend
+      // inside one outflow window must fit what is LEFT of the rolling budget
+      // (on-chain redemptions never reach the ledger, so the grant's exposure
+      // is recorded as outflow when it is signed). In every mode the grant must
+      // expire: a never-expiring spending key is refused even in beast mode.
+      // Re-run after approval against the policy and prices of that moment.
       const periodic = permission.type.endsWith("periodic");
-      const price = priceOf(symbol);
-      const usd = price === undefined ? undefined : Number(formatUnits(amount, decimals)) * price;
-      const exposureUsd = usd === undefined
-        ? undefined
-        : grantWindowExposure({ periodic, amount: usd, periodHours: permission.periodHours ?? 24, windowHours: agent.outflow.windowHours, expiresInHours });
+      const assess = (current: typeof agent, exceptReservation?: string) => {
+        const findings: string[] = [];
+        const known = new Set([...current.allowlists.addresses, ...savedContactAddresses()].map((a) => a.toLowerCase()));
+        if (!known.has(delegate.toLowerCase())) findings.push(`delegate_not_allowlisted:${delegate}`);
+        const price = priceOf(symbol);
+        const usd = price === undefined ? undefined : Number(formatUnits(amount, decimals)) * price;
+        const exposureUsd = usd === undefined
+          ? undefined
+          : grantWindowExposure({ periodic, amount: usd, periodHours: permission.periodHours ?? 24, windowHours: current.outflow.windowHours, expiresInHours });
+        const usedUsd = outflow.windowUsd(current.outflow.windowHours, Date.now(), exceptReservation);
+        const remainingUsd = Math.max(0, Number(current.outflow.limitUsd) - usedUsd);
+        if (exposureUsd === undefined) findings.push(`unpriced_grant:${symbol}`);
+        else if (exposureUsd > remainingUsd) findings.push(`grant_above_remaining_outflow:${exposureUsd.toFixed(2)}>${remainingUsd.toFixed(2)}USD/${current.outflow.windowHours}h`);
+        const deny = current.mode === "guard" ? [...findings] : [];
+        if (!expiresInHours) deny.push("no_expiry");
+        const warnings = current.mode === "beast" ? findings.map((f) => `beast_mode:${f}`) : [];
+        return { usd, exposureUsd, usedUsd, deny, warnings };
+      };
       // No await from here to the reservation below.
-      const usedUsd = outflow.windowUsd(agent.outflow.windowHours);
-      const remainingUsd = Math.max(0, Number(agent.outflow.limitUsd) - usedUsd);
-      if (exposureUsd === undefined) findings.push(`unpriced_grant:${symbol}`);
-      else if (exposureUsd > remainingUsd) findings.push(`grant_above_remaining_outflow:${exposureUsd.toFixed(2)}>${remainingUsd.toFixed(2)}USD/${agent.outflow.windowHours}h`);
-      if (!expiresInHours) findings.push("no_expiry");
-      const deny = agent.mode === "guard" ? findings : [];
-      const warnings = agent.mode === "beast" ? findings.map((f) => `beast_mode:${f}`) : [];
+      const { usd, exposureUsd, usedUsd, deny, warnings } = assess(agent);
 
       const periodText = permission.type.endsWith("periodic") ? ` per ${permission.periodHours ?? 24}h` : " in total";
       const summary = `Let ${delegate} spend up to ${permission.amount} ${symbol}${periodText} from ${wallet.address}`;
@@ -293,6 +299,21 @@ export function registerSmartAccountTools(server: McpServer): void {
         if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.details ?? approval.reason }), true);
         const moved = signerChanged(wallet, delegator);
         if (moved) return reply(requests.update(request.pollingId, { state: "failed", error: moved }), true);
+        // The approval window may have been open for minutes: re-check against
+        // the signed policy of this moment before signing anything.
+        const latest = refreshPolicy();
+        if (!latest) return reply(requests.update(request.pollingId, { state: "failed", error: "policy became invalid during approval; nothing was signed" }), true);
+        if (runtime.wallet !== wallet) return reply(requests.update(request.pollingId, { state: "failed", error: "the wallet or network changed after approval; nothing was signed" }), true);
+        const latestAgent = agentPolicy(latest.policy);
+        const latestCfg = latestAgent.delegation;
+        if (!latestCfg || latestCfg.chainId !== wallet.chainId || getAddress(latestCfg.delegationManager) !== getAddress(cfg.delegationManager)) {
+          return reply(requests.update(request.pollingId, { state: "failed", error: "the Delegation Framework in the signed policy changed during approval; nothing was signed" }), true);
+        }
+        const recheck = assess(latestAgent, reservation);
+        if (recheck.deny.length) {
+          safeAudit({ ...auditBase(request.pollingId), event: "agent_denied", error: `post_approval_recheck:${recheck.deny.join(",")}` });
+          return reply(requests.update(request.pollingId, { state: "denied", reasons: recheck.deny, error: "refused by the policy re-check after approval; nothing was signed" }), true);
+        }
         delegation.signature = await wallet.signTypedData(domain, DELEGATION_TYPES, delegationMessage(delegation));
         outflow.record(request.pollingId, exposureUsd ?? 0);
         saveDelegation({ hash, chainId: wallet.chainId, createdAt: Date.now(), summary, delegation: serializeDelegation(delegation) });
@@ -394,6 +415,21 @@ export function registerSmartAccountTools(server: McpServer): void {
       if (revoked === undefined) return reply({ state: "failed", error: "could not read the delegation's revocation state from the DelegationManager" }, true);
       if (revoked) return reply({ state: "denied", error: "this delegation was revoked on-chain" }, true);
 
+      // Caveat `args` are NOT covered by the delegator's signature: whoever
+      // redeems (here, the model) chooses them, and some enforcers read them.
+      // Every non-empty one is shown byte-for-byte and flagged.
+      const argCaveats = delegation.caveats.map((caveat, index) => ({ index, caveat })).filter(({ caveat }) => caveat.args !== "0x" && caveat.args !== "");
+      for (const { caveat } of argCaveats) {
+        if (!isHexString(caveat.args) || caveat.args.length % 2 !== 0) return reply({ state: "denied", error: "caveat args must be 0x-prefixed hex bytes" }, true);
+      }
+      if (argCaveats.reduce((sum, { caveat }) => sum + caveat.args.length, 0) > 2_000) {
+        return reply({ state: "denied", error: "caveat args are too long to show in the approval window" }, true);
+      }
+      const argLines = argCaveats.flatMap(({ index, caveat }) => [
+        `Caveat ${index + 1} (enforcer ${caveat.enforcer}) args, NOT signed by the delegator, chosen by the redeemer:`,
+        ...chunk(caveat.args, MAX_WINDOW_LINE),
+      ]);
+
       const target = getAddress(to);
       const wei = parseEther(value);
       const inner = decodeCalldata(data);
@@ -432,8 +468,12 @@ export function registerSmartAccountTools(server: McpServer): void {
         counterparties: [target, ...(inner.spender ? [inner.spender] : [])],
         tokenRecipients: inner.transfer ? [inner.transfer.to] : [],
         alwaysDeny: threat.level === "malicious" ? threat.reasons.map((r) => `malicious_inner_call:${r}`) : [],
-        warnings: threat.level === "flagged" ? threat.reasons.map((r) => `inner_call:${r}`) : [],
+        warnings: [
+          ...(threat.level === "flagged" ? threat.reasons.map((r) => `inner_call:${r}`) : []),
+          ...argCaveats.map(({ index }) => `unsigned_caveat_args:${index + 1}`),
+        ],
         extraLines: [
+          ...argLines,
           `Funds come from ${delegation.delegator}${ownFunds ? " (one of YOUR accounts: counts toward your outflow limit)" : ""}; its caveats are checked on-chain and revert the call if exceeded.`,
           `Inner call to ${target}, calldata all ${(data.length - 2) / 2} bytes:`,
           ...chunk(data, MAX_WINDOW_LINE),

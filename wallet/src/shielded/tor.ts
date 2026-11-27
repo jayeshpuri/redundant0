@@ -353,6 +353,7 @@ export function createTorAgent(endpoint: string): { httpAgent: http.Agent; https
     const host = options.hostname || options.host || "localhost";
     const port = Number(options.port) || 80;
     if (isLoopbackHost(host)) return connect({ host, port });
+    noteEgress(`http://${host.includes(":") ? `[${host}]` : host}:${port}`, "connect", "tor");
     socksConnect(endpoint, host, port, options.timeout)
       .then((socket) => callback(null, socket))
       .catch((err: Error) => callback(err));
@@ -373,6 +374,7 @@ export function createTorAgent(endpoint: string): { httpAgent: http.Agent; https
       servername,
     };
     if (isLoopbackHost(host)) return tls.connect({ ...tlsOptions, host, port });
+    noteEgress(`https://${host.includes(":") ? `[${host}]` : host}:${port}`, "connect", "tor");
     socksConnect(endpoint, host, port, options.timeout)
       .then((socket) => {
         const tlsSocket = tls.connect({ ...tlsOptions, socket });
@@ -385,6 +387,88 @@ export function createTorAgent(endpoint: string): { httpAgent: http.Agent; https
   (httpsAgent as unknown as { createConnection: typeof httpsConnect }).createConnection = httpsConnect;
 
   return { httpAgent, httpsAgent };
+}
+
+/** Repeats of the same (host, purpose, route) inside this window are folded into one row. */
+const EGRESS_COALESCE_MS = 10_000;
+const lastNoted = new Map<string, number>();
+
+/**
+ * One central egress row per outbound request (loopback is not egress). Every
+ * wallet module's traffic (trades, quotes, prices, balances, x402, 7702,
+ * receipts) goes through global fetch or ethers' getUrl, so it is recorded
+ * here once rather than at each call site.
+ */
+export function noteEgress(rawUrl: string, purpose: string, via: "tor" | "direct", now = Date.now()): void {
+  let host: string;
+  try {
+    const url = new URL(rawUrl);
+    if (isLoopbackHost(url.hostname)) return;
+    host = url.host;
+  } catch {
+    return;
+  }
+  const key = `${host}|${purpose}|${via}`;
+  const last = lastNoted.get(key);
+  if (last !== undefined && now - last < EGRESS_COALESCE_MS) return;
+  if (lastNoted.size > 1_000) lastNoted.clear();
+  lastNoted.set(key, now);
+  recordWalletEgress({ ts: new Date(now).toISOString(), dest: host, purpose, detail: `via ${via}` });
+}
+
+/** "rpc eth_call", "rpc batch(3)", or "http POST" for an ethers request. */
+function rpcPurpose(req: FetchRequest): string {
+  try {
+    const body = req.body;
+    if (body) {
+      const parsed = JSON.parse(Buffer.from(body).toString("utf8")) as unknown;
+      if (Array.isArray(parsed)) return `rpc batch(${parsed.length})`;
+      const method = (parsed as { method?: unknown }).method;
+      if (typeof method === "string" && /^[A-Za-z0-9_]{1,64}$/.test(method)) return `rpc ${method}`;
+    }
+  } catch {
+    // Not JSON-RPC.
+  }
+  return `http ${req.method}`;
+}
+
+function fetchMethod(input: string | URL | Request, init?: RequestInit): string {
+  return (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+}
+
+let directTap: { restore: () => void } | undefined;
+
+/**
+ * With Tor off, still record every fetch / ethers request (route "direct").
+ * Replaced by the Tor hooks when Tor routing is installed later.
+ */
+export function installDirectEgressTap(): void {
+  if (routing || directTap) return;
+  const nativeFetch = globalThis.fetch;
+  globalThis.fetch = async function egressFetch(input: string | URL | Request, init?: RequestInit) {
+    try {
+      noteEgress(requestUrl(input), `http ${fetchMethod(input, init)}`, "direct");
+    } catch {
+      // Recording never blocks a request.
+    }
+    return nativeFetch(input, init);
+  } as typeof fetch;
+  const defaultGetUrl = FetchRequest.createGetUrlFunc();
+  FetchRequest.registerGetUrl(async (req, signal) => {
+    noteEgress(req.url, rpcPurpose(req), "direct");
+    return defaultGetUrl(req, signal);
+  });
+  directTap = {
+    restore: () => {
+      globalThis.fetch = nativeFetch;
+      FetchRequest.registerGetUrl(defaultGetUrl);
+    },
+  };
+}
+
+export function uninstallDirectEgressTap(): void {
+  directTap?.restore();
+  directTap = undefined;
 }
 
 const NULL_BODY_STATUS = new Set([101, 204, 205, 304]);
@@ -507,6 +591,7 @@ export function torRoutingEndpoint(): string | undefined {
  */
 export function installTorProcessRouting(endpoint: string): void {
   if (routing) return;
+  uninstallDirectEgressTap();
   const agents = createTorAgent(endpoint);
   const previous = {
     httpAgent: http.globalAgent,
@@ -529,6 +614,7 @@ export function installTorProcessRouting(endpoint: string): void {
     if (target.protocol !== "http:" && target.protocol !== "https:") {
       throw new TypeError(`fetch refused: ${target.protocol} cannot be routed through Tor`);
     }
+    noteEgress(target.href, `http ${fetchMethod(input, init)}`, "tor");
     return fetchThroughAgents(new Request(input, init), agents);
   } as typeof fetch;
 
@@ -543,6 +629,7 @@ export function installTorProcessRouting(endpoint: string): void {
       return defaultGetUrl(req, signal);
     }
     if (isLoopbackHost(url.hostname)) return defaultGetUrl(req, signal);
+    noteEgress(req.url, rpcPurpose(req), "tor");
     // No try/catch: a Tor failure must surface, never fall back to direct.
     return (url.protocol === "https:" ? torHttpsGetUrl : torHttpGetUrl)(req, signal);
   });
@@ -606,14 +693,17 @@ export function bootProcessTor(env: NodeJS.ProcessEnv = process.env, log = (line
   if (plan.enabled) {
     installTorProcessRouting(plan.socks);
     log(`[pi-wallet] Tor: all non-local traffic goes through SOCKS5 ${plan.socks} (${plan.reason}); no direct fallback`);
+  } else {
+    installDirectEgressTap();
   }
   return plan;
 }
 
-function splitEndpoint(endpoint: string): { host: string; port: number } {
+export function splitEndpoint(endpoint: string): { host: string; port: number } {
   const at = endpoint.lastIndexOf(":");
   if (at <= 0) throw new Error(`invalid SOCKS endpoint "${endpoint}" (use host:port)`);
-  const host = endpoint.slice(0, at);
+  // "[::1]:9050" -> host "::1" (net.connect wants the bare IPv6 address).
+  const host = endpoint.slice(0, at).replace(/^\[(.*)\]$/, "$1");
   const port = Number(endpoint.slice(at + 1));
   if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
     throw new Error(`invalid SOCKS port in "${endpoint}"`);

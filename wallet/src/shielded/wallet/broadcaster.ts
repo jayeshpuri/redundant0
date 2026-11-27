@@ -13,6 +13,10 @@
  * never starts libp2p. Since 10.x the client only accepts fee quotes signed by
  * a trusted fee signer, so WALLET_SIGNER_WAKU_FEE_SIGNER is required: there is
  * no built-in default, and starting without one fails closed.
+ *
+ * Waku is raw libp2p TCP/WebSocket: it does not go through the HTTP agents or
+ * fetch that Tor routing (shielded/tor.ts) wraps, so it would reveal your IP to
+ * Waku peers. While Tor routing is on, starting it is refused (fail closed).
  */
 import {
   BroadcasterConnectionStatus,
@@ -22,6 +26,8 @@ import {
   type SelectedBroadcaster,
   type TXIDVersion,
 } from "@railgun-community/shared-models";
+
+import { torRoutingEndpoint } from "../tor.ts";
 
 export interface BroadcasterQuote {
   railgunAddress: string;
@@ -60,11 +66,13 @@ export class WakuBroadcaster {
   private status: BroadcasterConnectionStatus = BroadcasterConnectionStatus.Disconnected;
   private readonly chain: Chain;
   private readonly opts: { poiActiveListKeys?: string[]; peerDiscoveryTimeoutMs: number; debug: boolean; trustedFeeSigners: string[] };
+  private readonly torActive: () => boolean;
 
   constructor(
     chainId: number,
-    opts: { poiActiveListKeys?: string[]; peerDiscoveryTimeoutMs?: number; debug?: boolean; trustedFeeSigners?: string[] } = {},
+    opts: { poiActiveListKeys?: string[]; peerDiscoveryTimeoutMs?: number; debug?: boolean; trustedFeeSigners?: string[]; torActive?: () => boolean } = {},
   ) {
+    this.torActive = opts.torActive ?? (() => Boolean(torRoutingEndpoint()));
     this.chain = { type: ChainType.EVM, id: chainId };
     this.opts = {
       poiActiveListKeys: opts.poiActiveListKeys,
@@ -79,6 +87,12 @@ export class WakuBroadcaster {
   }
 
   async start(): Promise<void> {
+    if (this.torActive()) {
+      throw new Error(
+        "WALLET_SIGNER_BROADCAST=waku is refused while Tor routing is on: Waku's libp2p connections do not go " +
+          "through Tor and would reveal your IP to Waku peers. Use the default public_wallet broadcast mode with Tor.",
+      );
+    }
     if (!this.opts.trustedFeeSigners.length) {
       throw new Error(
         "WALLET_SIGNER_BROADCAST=waku needs WALLET_SIGNER_WAKU_FEE_SIGNER (the trusted broadcaster fee signer's " +

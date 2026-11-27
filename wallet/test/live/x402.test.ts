@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
-import { readState, sellerRunning, startSeller, stopSeller } from "../../scripts/live/x402.ts";
+import { isOurSeller, readState, sellerRunning, startSeller, stopSeller } from "../../scripts/live/x402.ts";
 import { ANVIL_ADDR_1, startAnvil, stopAnvil } from "../mcp/helpers/devchain.ts";
 
 const hasAnvil = (() => {
@@ -68,6 +68,20 @@ test("a stale state file pointing at someone else's pid is never signalled", { s
   // process.pid is this test runner, not an x402 seller: stop must not kill it.
   assert.equal(stopSeller(stateFile, quiet), true);
   assert.equal(existsSync(stateFile), false);
+});
+
+test("the seller check never trusts a pid it cannot identify (macOS has no /proc)", () => {
+  assert.equal(isOurSeller(process.pid), false, "this test runner is not the seller");
+  assert.equal(isOurSeller(process.pid, () => undefined), false, "an unreadable command line is not ours");
+  assert.equal(isOurSeller(process.pid, () => "node /somewhere/else.mjs"), false);
+  assert.equal(isOurSeller(process.pid, () => `node ${new URL("../../../apis/src/server.mjs", import.meta.url).pathname}`), true);
+});
+
+test("a stale state file with this runner's pid is never signalled, with or without anvil", () => {
+  const file = join(dir, "stale.json");
+  execFileSync("sh", ["-c", `printf '{"pid":${process.pid},"port":1,"url":"x","payTo":"x","chainId":31337}' > '${file}'`]);
+  assert.equal(stopSeller(file, quiet), true);
+  assert.equal(existsSync(file), false);
 });
 
 test("a mainnet chain id is refused before anything starts", async () => {

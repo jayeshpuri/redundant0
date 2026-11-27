@@ -6,6 +6,7 @@ import { DEFAULT_POLICY, type Policy, type PolicyEngine } from "./policy.ts";
 import type { Store } from "./store.ts";
 import { isStaleForkError, rpcNodeError, STALE_FORK_HINT } from "../rpc-error.ts";
 import { assertTestnetChain } from "../testnet.ts";
+import { torRoutingEndpoint } from "./tor.ts";
 import { findToken, formatAmount, parseAmount, policySymbolFor, swapRouterFor } from "./tokens.ts";
 import type { Balance, WalletBackend, WalletInfo } from "./wallet/backend.ts";
 
@@ -61,14 +62,18 @@ export class Signer {
   private readonly policy: PolicyEngine;
   private readonly backend: WalletBackend;
 
+  private readonly torActive: () => boolean;
+
   constructor(
     cfg: SignerConfig,
     store: Store,
     keys: Keystore,
     policy: PolicyEngine,
     backend: WalletBackend,
+    torActive: () => boolean = () => Boolean(torRoutingEndpoint()),
   ) {
     assertTestnetChain(cfg.chainId, "shielded signer");
+    this.torActive = torActive;
     this.cfg = cfg;
     this.store = store;
     this.keys = keys;
@@ -116,9 +121,14 @@ export class Signer {
 
   lock() { this.keys.lock(); }
 
-  /** How this signer reaches its RPC, for the disclosure lines. */
-  private rpcTransport(): "tor" | "direct" {
-    return this.cfg.torBreakglass ? "direct" : "tor";
+  /**
+   * How this signer reaches its RPC, for the disclosure lines. "tor" only when
+   * Tor routing is actually installed in this process: devnet/mock backends
+   * and break-glass never get Tor, so they must never be described as Tor.
+   */
+  private rpcTransport(): RpcTransport {
+    if (this.cfg.torBreakglass) return "breakglass";
+    return this.torActive() ? "tor" : "direct";
   }
 
   async balances(): Promise<Balance[]> {
@@ -693,16 +703,20 @@ function statusMessage(rec: DraftRecord): string {
   }
 }
 
+/** How the signer's RPC traffic leaves the machine. */
+export type RpcTransport = "tor" | "breakglass" | "direct";
+
 /**
  * What leaves the device and who sees it, per action. Shown before approval,
- * logged after. `rpc` is how the signer reaches its RPC: "direct" only under
- * the developer break-glass (WALLET_SIGNER_TOR_BREAKGLASS=1, e.g. `make demo`),
- * which must never be described as Tor.
+ * logged after. `rpc` is how the signer reaches its RPC: "tor" only when Tor
+ * routing is installed; "breakglass" under WALLET_SIGNER_TOR_BREAKGLASS=1
+ * (e.g. `make demo`); "direct" otherwise (devnet/mock). Only "tor" may ever be
+ * described as Tor.
  */
 export function disclosure(
   d: ResolvedDraft,
   via: "broadcaster" | "public_wallet" = "public_wallet",
-  rpc: "tor" | "direct" = "tor",
+  rpc: RpcTransport = "direct",
 ): string[] {
   const out: string[] = [];
   if (d.action === "shield") out.push("Public chain: your 0x address, token and amount");
@@ -713,9 +727,11 @@ export function disclosure(
   }
   out.push(via === "broadcaster" ? "Broadcaster: the proved transaction, fee token and timing" : "Public chain: your 0x address paid the gas");
   out.push(
-    rpc === "direct"
-      ? "RPC (direct, developer break-glass, NO Tor): sees your IP and every read"
-      : "RPC (via Tor): reads only, not your IP",
+    rpc === "tor"
+      ? "RPC (via Tor): reads only, not your IP"
+      : rpc === "breakglass"
+        ? "RPC (direct, developer break-glass, NO Tor): sees your IP and every read"
+        : "RPC (direct, NO Tor): sees your IP and every read",
   );
   return out;
 }

@@ -59,9 +59,11 @@ test("tty approval accepts the wire format approval.ts actually sends", () => {
   assert.equal(ttyValid({ ...JSON.parse(approvalPayload(modernRequest())), chain: "sepolia" }), false);
 });
 
-// End to end through a real pseudo-terminal (util-linux `script`): the child
-// reads the request on stdin and the answer from /dev/tty.
-const hasScript = spawnSync("script", ["--version"], { encoding: "utf8" }).stdout?.includes("util-linux") ?? false;
+// End to end through a real pseudo-terminal (`script`: util-linux on Linux,
+// BSD on macOS): the child reads the request on stdin and the answer from /dev/tty.
+const utilLinuxScript = spawnSync("script", ["--version"], { encoding: "utf8" }).stdout?.includes("util-linux") ?? false;
+const bsdScript = process.platform === "darwin" && spawnSync("sh", ["-c", "command -v script"], { encoding: "utf8" }).status === 0;
+const hasScript = utilLinuxScript || bsdScript;
 
 function runTty(request: ApprovalRequest, answer: string) {
   const dir = mkdtempSync(join(tmpdir(), "pi-tty-"));
@@ -69,13 +71,24 @@ function runTty(request: ApprovalRequest, answer: string) {
     const file = join(dir, "request.json");
     writeFileSync(file, approvalPayload(request));
     const command = `${JSON.stringify(process.execPath)} ${JSON.stringify(TTY_SCRIPT)} < ${JSON.stringify(file)}`;
-    return spawnSync("script", ["-qec", command, "/dev/null"], { input: `${answer}\n`, encoding: "utf8", timeout: 15_000 });
+    const args = utilLinuxScript ? ["-qec", command, "/dev/null"] : ["-q", "/dev/null", "sh", "-c", command];
+    return spawnSync("script", args, { input: `${answer}\n`, encoding: "utf8", timeout: 15_000 });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-test("tty approval prompts for a valid request and returns the typed decision", { skip: !hasScript && "needs util-linux script" }, () => {
+test("tty approval shows a full 127-character 0zk recipient, never clipped", { skip: !hasScript && "needs script(1)" }, () => {
+  const zk = "0zk1q" + "qpzry9x8gf2tvdw0s3jn54khce6mua7l".repeat(4).slice(0, 122);
+  assert.equal(zk.length, 127);
+  const out = runTty(modernRequest({ recipient: zk }), "n");
+  assert.equal(out.status, 0, out.stderr);
+  const printed = out.stdout.replace(/\r/g, "").split("\n").map((line) => line.trim()).join("");
+  assert.ok(printed.includes(zk), out.stdout);
+  assert.match(out.stdout, /\{"allowed":false\}/);
+});
+
+test("tty approval prompts for a valid request and returns the typed decision", { skip: !hasScript && "needs script(1)" }, () => {
   const yes = runTty(modernRequest(), "y");
   assert.equal(yes.status, 0, yes.stderr);
   assert.match(yes.stdout, /Pi wallet approval \(terminal\)/);

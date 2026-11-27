@@ -214,7 +214,19 @@ test("x402 domain: taken from the token and checked against DOMAIN_SEPARATOR; se
   const noGetters = { separator: async () => separator };
   assert.ok((await resolveTokenDomain(noGetters, token, 31337, { name: "Fake", version: "2" })).deny.includes("x402_domain_separator_mismatch"));
 
-  const unverifiable = await resolveTokenDomain({}, token, 31337, undefined);
+  // Neither on-chain getter nor a signed pin: the seller's metadata alone is refused.
+  const unverifiable = await resolveTokenDomain({}, token, 31337, { name: "USD Coin", version: "2" });
   assert.equal(unverifiable.verifiedBy, undefined);
-  assert.ok(unverifiable.warnings.some((w) => w.startsWith("x402_domain_unverified")));
+  assert.ok(unverifiable.deny.includes("x402_domain_unverified"));
+
+  // Pinned in the signed policy: accepted, and the seller must agree with the pin.
+  const pinned = await resolveTokenDomain({}, token, 31337, { name: "USD Coin", version: "2" }, { name: "USD Coin", version: "2" });
+  assert.deepEqual(pinned.deny, []);
+  assert.equal(pinned.verifiedBy, "policy");
+  assert.deepEqual(pinned.domain, real);
+  const sellerDisagrees = await resolveTokenDomain({}, token, 31337, { name: "Other", version: "2" }, { name: "USD Coin", version: "2" });
+  assert.ok(sellerDisagrees.deny.some((d) => d.startsWith("x402_domain_name_mismatch")));
+  // A pin that contradicts the chain is refused too.
+  const wrongPin = await resolveTokenDomain(chain, token, 31337, undefined, { name: "Wrong", version: "2" });
+  assert.ok(wrongPin.deny.includes("x402_domain_policy_mismatch"));
 });

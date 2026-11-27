@@ -18,7 +18,7 @@
  * `make live` reads x402.json: while the seller runs, WALLET_X402_DEMO_URL is set
  * and the payee is signed into the policy's token-recipient allowlist.
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
@@ -79,14 +79,25 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-/** Only signal a pid that is still our seller (pids get reused). */
-function isOurSeller(pid: number): boolean {
+/** The pid's full command line, or undefined when it cannot be read. */
+function commandLine(pid: number): string | undefined {
   try {
-    return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(SERVER);
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
   } catch {
-    // No /proc (macOS): fall back to the liveness check alone.
-    return process.platform !== "linux" && pidAlive(pid);
+    // No /proc (macOS, BSD): ask ps. Never fall back to liveness alone, or a
+    // reused pid (even this process) would be signalled.
+    try {
+      return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    } catch {
+      return undefined;
+    }
   }
+}
+
+/** Only signal a pid that is still our seller (pids get reused). Unknown = not ours. */
+export function isOurSeller(pid: number, readCommand: (pid: number) => string | undefined = commandLine): boolean {
+  const command = readCommand(pid);
+  return typeof command === "string" && command.includes(SERVER);
 }
 
 export function readState(file: string): SellerState | undefined {

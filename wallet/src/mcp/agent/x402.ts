@@ -13,7 +13,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Contract, Signature, TypedDataEncoder, formatUnits, getAddress, hexlify, isAddress, randomBytes } from "ethers";
 import { z } from "zod";
 
-import { auditBase, maybeMask, runtime, safeAudit } from "../state.ts";
+import { auditBase, maybeMask, refreshPolicy, runtime, safeAudit } from "../state.ts";
 import { askHuman, errorText, findToken, outflow, ready, reply, requests, revealInvisible, savedContactAddresses, signerChanged } from "./context.ts";
 import { checkAgentPolicy } from "./policy-agent.ts";
 
@@ -90,8 +90,8 @@ const DOMAIN_READS = [
 
 export interface ResolvedDomain {
   domain: { name: string; version: string; chainId: number; verifyingContract: string };
-  /** How the domain was confirmed against the token contract, if at all. */
-  verifiedBy: "eip712Domain" | "DOMAIN_SEPARATOR" | undefined;
+  /** How the domain was confirmed: against the token contract, or pinned in the signed policy. */
+  verifiedBy: "eip712Domain" | "DOMAIN_SEPARATOR" | "policy" | undefined;
   deny: string[];
   warnings: string[];
 }
@@ -99,21 +99,25 @@ export interface ResolvedDomain {
 /**
  * The EIP-712 domain for the token's TransferWithAuthorization. chainId and
  * verifyingContract are always ours (active chain, policy token). Name and
- * version come from the token contract when it exposes them; the seller's
- * `extra` is only a fallback, and it must agree with the chain when both exist.
+ * version come from the token contract when it exposes them, else from the
+ * signed policy (`tokens[].eip712`); the seller's `extra` must agree with
+ * them. A domain confirmed by none of these is refused (`x402_domain_unverified`):
+ * the seller's metadata alone is never signed.
  */
 export async function resolveTokenDomain(
   read: { name?: () => Promise<string>; version?: () => Promise<string>; separator?: () => Promise<string>; eip712Domain?: () => Promise<{ name: string; version: string; chainId: bigint; verifyingContract: string }> },
   token: { address: string; symbol: string },
   chainId: number,
   extra: PaymentRequirement["extra"],
+  pinned?: { name: string; version: string },
 ): Promise<ResolvedDomain> {
   const deny: string[] = [];
   const warnings: string[] = [];
   const settle = async <T>(run?: () => Promise<T>) => (run ? run().then((value) => value, () => undefined) : undefined);
   const [onName, onVersion, separator, eip5267] = await Promise.all([settle(read.name), settle(read.version), settle(read.separator), settle(read.eip712Domain)]);
-  const chainName = eip5267?.name ?? onName;
-  const chainVersion = eip5267?.version ?? onVersion;
+  const chainName = eip5267?.name ?? onName ?? pinned?.name;
+  const chainVersion = eip5267?.version ?? onVersion ?? pinned?.version;
+  if (pinned && (chainName !== pinned.name || chainVersion !== pinned.version)) deny.push("x402_domain_policy_mismatch");
   if (extra?.name !== undefined && chainName !== undefined && extra.name !== chainName) deny.push(`x402_domain_name_mismatch:${chainName}`);
   if (extra?.version !== undefined && chainVersion !== undefined && extra.version !== chainVersion) deny.push(`x402_domain_version_mismatch:${chainVersion}`);
   const domain = {
@@ -131,7 +135,8 @@ export async function resolveTokenDomain(
     if (separator.toLowerCase() !== TypedDataEncoder.hashDomain(domain).toLowerCase()) deny.push("x402_domain_separator_mismatch");
     else verifiedBy = "DOMAIN_SEPARATOR";
   }
-  if (!verifiedBy) warnings.push("x402_domain_unverified (token exposes neither eip712Domain nor DOMAIN_SEPARATOR)");
+  if (!verifiedBy && pinned) verifiedBy = "policy";
+  if (!verifiedBy) deny.push("x402_domain_unverified");
   return { domain, verifiedBy, deny, warnings };
 }
 
@@ -237,7 +242,21 @@ export function registerX402Tools(server: McpServer): void {
 
       const reasons: string[] = [];
       if (maxAmount && Number(human) > Number(maxAmount)) reasons.push(`price_above_max:${human}>${maxAmount}`);
-      if (policyToken && amount > BigInt(policyToken.maxPerTx)) reasons.push(`token_per_tx_cap:${human}`);
+      if (!policyToken) reasons.push("token_not_in_policy");
+      const tokenCaps = (current: typeof policyToken, ownReservation?: string) => {
+        const deny: string[] = [];
+        if (!current) return ["token_not_in_policy"];
+        if (amount > BigInt(current.maxPerTx)) deny.push(`token_per_tx_cap:${human}`);
+        // Same per-token 24h cap as prepare_payment, shared through the ledger.
+        const reserved = runtime.ledger.reservedFor(token.symbol, wallet.chainId) - (ownReservation ? amount : 0n);
+        if (runtime.ledger.spentToday(Date.now(), token.symbol, wallet.chainId) + reserved + amount > BigInt(current.maxDaily)) deny.push(`token_daily_cap:${token.symbol}`);
+        return deny;
+      };
+      try {
+        if (policyToken) reasons.push(...tokenCaps(policyToken));
+      } catch (error) {
+        reasons.push(`ledger_unreadable:${errorText(error).slice(0, 80)}`);
+      }
       const contract = new Contract(token.address, DOMAIN_READS, wallet.readProvider());
       const resolved = await resolveTokenDomain(
         {
@@ -252,13 +271,15 @@ export function registerX402Tools(server: McpServer): void {
         token,
         wallet.chainId,
         requirement.extra,
+        policyToken?.eip712,
       );
       reasons.push(...resolved.deny);
       // No await between the outflow check and its reservation.
-      const check = checkAgentPolicy(policy.policy, {
+      const checkInput = {
         chainId: wallet.chainId, targets: [], tokenRecipients: [payTo], tokens: [token.address],
         outflows: [{ symbol: token.symbol, amount, decimals: token.decimals }], savedContacts: savedContactAddresses(),
-      }, outflow);
+      };
+      const check = checkAgentPolicy(policy.policy, checkInput, outflow);
       reasons.push(...check.deny);
       const summary = `Pay ${human} ${token.symbol} for ${target.origin}${target.pathname}`;
       const base = { kind: "x402" as const, chainId: wallet.chainId, account: wallet.address, intent, summary, warnings: [...check.warnings, ...resolved.warnings] };
@@ -269,6 +290,20 @@ export function registerX402Tools(server: McpServer): void {
       }
       const reservation = `x402:${randomUUID()}`;
       outflow.reserve(reservation, check.outflowUsd ?? 0);
+      runtime.ledger.reserve(reservation, amount, token.symbol, wallet.chainId);
+      let authorizationNonce = "";
+      // A signed authorization counts against the token's daily cap once it
+      // may settle (paid, or failed in a way that may still settle).
+      const recordSpend = (txHash?: string) => {
+        try {
+          runtime.ledger.record({
+            ts: Date.now(), id: reservation, kind: "transfer_erc20", chainId: wallet.chainId, token: token.symbol,
+            to: payTo, value: amount.toString(), fee: "0", txHash: txHash ?? `x402:${authorizationNonce}`,
+          });
+        } catch {
+          // The outflow ledger above still holds the spend.
+        }
+      };
       try {
 
         const now = Math.floor(Date.now() / 1000);
@@ -280,6 +315,7 @@ export function registerX402Tools(server: McpServer): void {
           validBefore: String(now + Math.min(Math.max(requirement.maxTimeoutSeconds ?? 60, 10), 600)),
           nonce: hexlify(randomBytes(32)),
         };
+        authorizationNonce = authorization.nonce;
         const domain = resolved.domain;
         const types = {
           TransferWithAuthorization: [
@@ -300,7 +336,7 @@ export function registerX402Tools(server: McpServer): void {
             check.outflowUsd !== undefined ? `Outflow: $${check.outflowUsd.toFixed(2)} (24h $${check.windowUsd.toFixed(2)} of $${check.limitUsd.toFixed(2)})` : "Outflow: unpriced",
             "You sign EIP-712 TransferWithAuthorization (EIP-3009), every field:",
             `  domain: name "${revealInvisible(domain.name)}", version "${revealInvisible(domain.version)}", chainId ${domain.chainId}, verifyingContract ${domain.verifyingContract}`,
-            `  domain check: ${resolved.verifiedBy ? `matches the token's on-chain ${resolved.verifiedBy}` : "UNVERIFIED (the token does not expose its domain)"}`,
+            `  domain check: ${resolved.verifiedBy === "policy" ? "pinned in your signed policy (the token does not expose its domain)" : `matches the token's on-chain ${resolved.verifiedBy}`}`,
             `  from ${authorization.from} to ${authorization.to} value ${authorization.value} (base units)`,
             `  validAfter ${authorization.validAfter} validBefore ${authorization.validBefore}`,
             `  nonce ${authorization.nonce}`,
@@ -313,6 +349,25 @@ export function registerX402Tools(server: McpServer): void {
         if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.details ?? approval.reason }), true);
         const moved = signerChanged(wallet, authorization.from);
         if (moved) return reply(requests.update(request.pollingId, { state: "failed", error: moved }), true);
+        // The approval window may have been open for minutes: re-check the
+        // signed policy of this moment (outflow, allowlists, token caps)
+        // before anything is signed.
+        const latest = refreshPolicy();
+        if (!latest) return reply(requests.update(request.pollingId, { state: "failed", error: "policy became invalid during approval; nothing was signed" }), true);
+        if (runtime.wallet !== wallet) return reply(requests.update(request.pollingId, { state: "failed", error: "the wallet or network changed after approval; nothing was signed" }), true);
+        const latestToken = latest.policy.tokens.find((t) => t.chainId === wallet.chainId && t.address.toLowerCase() === token.address.toLowerCase());
+        const recheck = checkAgentPolicy(latest.policy, { ...checkInput, savedContacts: savedContactAddresses() }, outflow, Date.now(), reservation);
+        let latestCaps: string[];
+        try {
+          latestCaps = tokenCaps(latestToken, reservation);
+        } catch (error) {
+          latestCaps = [`ledger_unreadable:${errorText(error).slice(0, 80)}`];
+        }
+        const recheckDeny = [...recheck.deny, ...latestCaps];
+        if (recheckDeny.length) {
+          safeAudit({ ...auditBase(request.pollingId), event: "agent_denied", error: `post_approval_recheck:${recheckDeny.join(",")}` });
+          return reply(requests.update(request.pollingId, { state: "denied", reasons: recheckDeny, error: "refused by the policy re-check after approval; nothing was signed" }), true);
+        }
 
         const signature = await wallet.signTypedData(domain, types, authorization);
         Signature.from(signature); // throws on a malformed signature before it leaves the process
@@ -327,6 +382,7 @@ export function registerX402Tools(server: McpServer): void {
         } catch (error) {
           // The authorization may still be settled until validBefore. Never resend it.
           outflow.record(request.pollingId, check.outflowUsd ?? 0);
+          recordSpend();
           return reply(requests.update(request.pollingId, { state: "failed", error: `paid request failed: ${errorText(error)}; the signed authorization may still settle until it expires` }), true);
         }
         const paidBody = await readBody(second);
@@ -342,16 +398,21 @@ export function registerX402Tools(server: McpServer): void {
         const txHash = typeof settlement?.transaction === "string" ? settlement.transaction : undefined;
         if (second.ok) {
           outflow.record(request.pollingId, check.outflowUsd ?? 0);
+          recordSpend(txHash);
           const updated = requests.update(request.pollingId, {
             state: "confirmed", txHashes: txHash ? [txHash] : [],
             result: { url: `${target.origin}${target.pathname}`, nonce: authorization.nonce, amount: human, symbol: token.symbol, payTo: maybeMask(payTo) },
           });
           return reply({ ...updated, status: second.status, settlement, body: paidBody });
         }
-        if (txHash) outflow.record(request.pollingId, check.outflowUsd ?? 0);
+        if (txHash) {
+          outflow.record(request.pollingId, check.outflowUsd ?? 0);
+          recordSpend(txHash);
+        }
         return reply({ ...requests.update(request.pollingId, { state: "failed", txHashes: txHash ? [txHash] : [], error: `server answered ${second.status} after payment` }), status: second.status, settlement, body: paidBody.slice(0, 2000) }, true);
       } finally {
         outflow.release(reservation);
+        runtime.ledger.release(reservation);
       }
     },
   );

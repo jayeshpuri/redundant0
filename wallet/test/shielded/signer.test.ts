@@ -174,9 +174,21 @@ test("audit log has proposed / authorised / signed / disclosed for a send", asyn
   assert.match(sent.signed, /20 USDC/);
   // Default mode self-signs: the disclosure must say the 0x paid gas.
   assert.match(sent.disclosed, /your 0x address paid the gas/);
-  // Tor transport (no break-glass): the RPC line says Tor.
-  assert.match(sent.disclosed, /RPC \(via Tor\)/);
-  assert.ok(signer.describe(r.id!)!.becomesPublic.includes("RPC (via Tor): reads only, not your IP"));
+  // Mock backend, no Tor routing installed: the RPC line must not claim Tor.
+  assert.doesNotMatch(sent.disclosed, /via Tor/);
+  assert.match(sent.disclosed, /RPC \(direct, NO Tor\)/);
+});
+
+test("the disclosure says Tor only when Tor routing is really installed", async () => {
+  const torStore = new Store(":memory:");
+  const torKeys = new Keystore(torStore, 0);
+  let routed = true;
+  const viaTor = new Signer((signer as unknown as { cfg: SignerConfig }).cfg, torStore, torKeys, new PolicyEngine(torStore, torKeys), new MockBackend(), () => routed);
+  await viaTor.createWallet(PASS);
+  const r = await viaTor.submit({ action: "private_transfer", token: "USDC", amount: "20", recipient: ALICE, chainId: CHAIN });
+  assert.ok(viaTor.describe(r.id!)!.becomesPublic.includes("RPC (via Tor): reads only, not your IP"));
+  routed = false;
+  assert.ok(!viaTor.describe(r.id!)!.becomesPublic.some((line) => line.includes("via Tor")));
 });
 
 test("break-glass (direct RPC): the disclosure never claims Tor, before approval or in the audit", async () => {

@@ -29,6 +29,8 @@ let seller: ChildProcess | undefined;
 let sellerUrl = "";
 let blogsUrl = "";
 const addr: Record<string, string> = {};
+let walletConfig: ReturnType<typeof loadConfig>;
+let walletPolicy: Parameters<typeof savePolicy>[1];
 const ERC20 = ["function balanceOf(address) view returns (uint256)", "function approve(address,uint256) returns (bool)", "function mint(address,uint256)", "function deposit() payable"];
 
 function forgeCreate(contract: string, ...args: string[]): string {
@@ -124,7 +126,8 @@ before(async () => {
   writeFileSync(config.networksFile, JSON.stringify({ networks: [{ name: "Local Anvil", chainId: 31337, rpcUrl: anvil.url, nativeSymbol: "ETH" }] }));
   writeFileSync(env.CONTACTBOOK_FILE, "[]");
   const base = initPolicy(config, { force: true }).policy;
-  savePolicy(config, {
+  walletConfig = config;
+  walletPolicy = {
     ...base,
     perTxCapWei: parseEther("1").toString(),
     tokens: [
@@ -141,7 +144,8 @@ before(async () => {
         { chainId: 31337, kind: "erc4626", name: "MockVault USDC", address: addr.vault },
       ],
     },
-  });
+  };
+  savePolicy(config, walletPolicy);
   client = await connect(env);
 });
 
@@ -193,6 +197,30 @@ test("swap ETH -> USDC needs no approval; a declined swap sends nothing", async 
   const declined = await call(client, "wallet_swap_execute", { quoteId: declinedQuote.quoteId });
   assert.equal(declined.state, "declined");
   assert.equal(await usdcOf(ANVIL_ADDR_0), mid);
+});
+
+test("a batch that fails after its first call was mined keeps that outflow counted", async () => {
+  const usedUsd = async () => ((await call(client, "wallet_trading_mode", {})).outflow as { usedUsd: number }).usedUsd;
+  const before = await usedUsd();
+  const quote = await call(client, "wallet_swap_quote", { from: "USDC", to: "ETH", amount: "30", slippagePct: 0.5 });
+  assert.equal(quote.__isError, false, JSON.stringify(quote));
+  // While the approval window is open, someone dumps USDC into the pool, so the
+  // approved swap's minOut can no longer be met: the exact approve (call 1)
+  // goes through, the swap (call 2) fails.
+  bridge.beforeDecision = async () => {
+    const lp = new Wallet(LP_KEY, provider);
+    const usdc = new Contract(addr.usdc, ERC20, lp);
+    await (await usdc.mint(lp.address, 200_000n * 10n ** 6n)).wait();
+    await (await usdc.approve(addr.router, 200_000n * 10n ** 6n)).wait();
+    const router = new Contract(addr.router, ["function swapExactTokensForTokens(uint256,uint256,address[],address,uint256)"], lp);
+    await (await router.swapExactTokensForTokens(200_000n * 10n ** 6n, 0, [addr.usdc, addr.weth], lp.address, 99_999_999_999n)).wait();
+  };
+  bridge.decisions.push(true);
+  const executed = await call(client, "wallet_swap_execute", { quoteId: quote.quoteId });
+  assert.equal(executed.state, "failed", JSON.stringify(executed));
+  assert.equal((executed.txHashes as string[]).length, 1, "only the approve went out");
+  const after = await usedUsd();
+  assert.ok(after - before >= 29.99, `outflow must stay counted after a partial batch (before ${before}, after ${after})`);
 });
 
 test("malformed swaps: unknown token, zero amount, unknown quote", async () => {
@@ -270,4 +298,40 @@ test("x402 blogs: same paywall on /blogs; malformed X-PAYMENT never settles; unk
   // Unknown path stays a plain 404, no payment requirement advertised.
   const missing = await fetch(`${new URL(blogsUrl).origin}/nope`);
   assert.equal(missing.status, 404);
+});
+
+/** The policy with USDC's 24h cap set to `maxDaily` base units. */
+const withUsdcDailyCap = (maxDaily: string) => ({
+  ...walletPolicy,
+  tokens: walletPolicy.tokens.map((t) => (t.symbol === "USDC" ? { ...t, maxDaily } : t)),
+});
+
+test("x402 pay counts against the token's signed 24h cap (shared with prepare_payment)", async () => {
+  const merchantBefore = await usdcOf(MERCHANT);
+  savePolicy(walletConfig, withUsdcDailyCap("1"));
+  try {
+    const capped = await call(client, "wallet_x402_pay", { url: sellerUrl, maxAmount: "0.05" });
+    assert.equal(capped.state, "denied", JSON.stringify(capped));
+    assert.ok((capped.reasons as string[]).includes("token_daily_cap:USDC"), JSON.stringify(capped));
+  } finally {
+    savePolicy(walletConfig, walletPolicy);
+  }
+  assert.equal(await usdcOf(MERCHANT), merchantBefore);
+});
+
+test("x402 pay re-checks the policy after approval: a cap lowered meanwhile means nothing is signed", async () => {
+  const merchantBefore = await usdcOf(MERCHANT);
+  bridge.beforeDecision = () => {
+    savePolicy(walletConfig, withUsdcDailyCap("1"));
+  };
+  bridge.decisions.push(true);
+  try {
+    const paid = await call(client, "wallet_x402_pay", { url: sellerUrl, maxAmount: "0.05" });
+    assert.equal(paid.state, "denied", JSON.stringify(paid));
+    assert.match(String(paid.error), /re-check after approval; nothing was signed/);
+    assert.ok((paid.reasons as string[]).includes("token_daily_cap:USDC"));
+  } finally {
+    savePolicy(walletConfig, walletPolicy);
+  }
+  assert.equal(await usdcOf(MERCHANT), merchantBefore, "the seller was never paid");
 });

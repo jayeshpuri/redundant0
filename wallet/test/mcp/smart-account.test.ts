@@ -32,6 +32,7 @@ let bob: Client;
 let provider: JsonRpcProvider;
 let fw: { delegationManager: string; statelessDeleGator: string; enforcers: Record<string, string> };
 const addr: Record<string, string> = {};
+const policies: Record<string, { config: ReturnType<typeof loadConfig>; policy: Parameters<typeof savePolicy>[1] }> = {};
 
 function forgeCreate(contract: string, ...args: string[]): string {
   const output = execFileSync("forge", ["create", contract, "--root", CONTRACTS, "--broadcast", "--rpc-url", anvil.url, "--private-key", DEPLOYER_KEY, ...(args.length ? ["--constructor-args", ...args] : [])], { cwd: CONTRACTS, encoding: "utf8", timeout: 300_000 });
@@ -61,7 +62,7 @@ function walletEnv(name: string, key: string): Record<string, string | undefined
   writeFileSync(config.keyFile, `${key}\n`, { mode: 0o600 });
   writeFileSync(config.networksFile, JSON.stringify({ networks: [{ name: "Local Anvil", chainId: 31337, rpcUrl: anvil.url, nativeSymbol: "ETH" }] }));
   const base = initPolicy(config, { force: true }).policy;
-  savePolicy(config, {
+  const policy: Parameters<typeof savePolicy>[1] = {
     ...base,
     perTxCapWei: parseEther("1").toString(),
     tokens: [{ chainId: 31337, address: addr.usdc!, symbol: "USDC", decimals: 6, maxPerTx: "1000000000", maxDaily: "10000000000" }],
@@ -73,7 +74,9 @@ function walletEnv(name: string, key: string): Record<string, string | undefined
       venues: [{ chainId: 31337, kind: "erc4626", name: "Vault", address: addr.vault! }],
       delegation: { chainId: 31337, ...fw },
     },
-  });
+  };
+  savePolicy(config, policy);
+  policies[name] = { config, policy };
   return env;
 }
 
@@ -181,6 +184,36 @@ test("delegation create: guard refuses a grant with no expiry or above the remai
   assert.ok((periodic.reasons as string[]).some((r) => r.startsWith("grant_above_remaining_outflow:2400.00")), JSON.stringify(periodic));
 });
 
+test("delegation create: beast mode still refuses a grant that never expires", async () => {
+  const { config, policy } = policies.owner!;
+  savePolicy(config, { ...policy, agent: { ...policy.agent!, mode: "beast" } });
+  try {
+    const noExpiry = await call(owner, "wallet_delegation_create", { delegate: Wallet.createRandom().address, permission: { type: "native-token-periodic", amount: "0.01" } });
+    assert.equal(noExpiry.state, "denied", JSON.stringify(noExpiry));
+    assert.deepEqual(noExpiry.reasons, ["no_expiry"]);
+  } finally {
+    savePolicy(config, policy);
+  }
+});
+
+test("delegation create: a policy tightened while the approval window is open is enforced before signing", async () => {
+  const { config, policy } = policies.owner!;
+  bridge.beforeDecision = () => {
+    savePolicy(config, { ...policy, agent: { ...policy.agent!, allowlists: { addresses: [PAYEE], tokenRecipients: [] } } });
+  };
+  bridge.decisions.push(true);
+  try {
+    const created = await call(owner, "wallet_delegation_create", {
+      delegate: ANVIL_ADDR_1, permission: { type: "native-token-periodic", amount: "0.01" }, expiresInHours: 1,
+    });
+    assert.equal(created.state, "denied", JSON.stringify(created));
+    assert.ok((created.reasons as string[]).some((r) => r.startsWith("delegate_not_allowlisted")), JSON.stringify(created));
+    assert.match(String(created.error), /re-check after approval; nothing was signed/);
+  } finally {
+    savePolicy(config, policy);
+  }
+});
+
 test("redeem refuses forged or tampered delegations and non-allowlisted inner targets", async () => {
   const parsed = JSON.parse(delegationJson) as Record<string, unknown>;
   const before = bridge.seen.length;
@@ -215,6 +248,24 @@ test("delegate redeems within the cap; over the cap the on-chain caveat refuses 
   assert.match(String(notMine.error), /is for 0x7099/);
   const malformed = await call(bob, "wallet_delegation_redeem", { delegation: "{bad", to: payee });
   assert.match(String(malformed.error), /malformed delegation/);
+});
+
+test("redeem shows unsigned caveat args byte-for-byte and flags them", async () => {
+  const parsed = JSON.parse(delegationJson) as { caveats: Array<{ args: string }> };
+  parsed.caveats[0]!.args = "0xdeadbeef";
+  bridge.decisions.push(false);
+  const declined = await call(bob, "wallet_delegation_redeem", { delegation: JSON.stringify(parsed), to: PAYEE, value: "0.001" });
+  assert.equal(declined.state, "declined", JSON.stringify(declined));
+  const seen = bridge.seen.at(-1)!;
+  const lines = seen.actionLines as string[];
+  assert.ok(lines.some((line) => line.includes("args, NOT signed by the delegator")), lines.join("\n"));
+  assert.ok(lines.some((line) => line.includes("0xdeadbeef")), lines.join("\n"));
+  assert.ok((seen.warnings as string[]).includes("unsigned_caveat_args:1"), JSON.stringify(seen.warnings));
+
+  parsed.caveats[0]!.args = "0xnothex";
+  const bad = await call(bob, "wallet_delegation_redeem", { delegation: JSON.stringify(parsed), to: PAYEE, value: "0.001" });
+  assert.equal(bad.state, "denied");
+  assert.match(String(bad.error), /caveat args must be/);
 });
 
 test("revoke disables the delegation on-chain; reset returns a plain EOA", async () => {

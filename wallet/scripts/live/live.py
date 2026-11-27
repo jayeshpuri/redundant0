@@ -30,6 +30,7 @@ import re
 import secrets
 import shlex
 import socket
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -115,12 +116,20 @@ def read_json(path: Path) -> dict:
 
 def is_our_seller(pid: int) -> bool:
     """The pid is still x402.ts's seller, not a reused pid (mirrors isOurSeller in x402.ts)."""
+    script = {str(SELLER_SCRIPT), os.path.realpath(SELLER_SCRIPT)}
     try:
-        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        argv = [arg.decode(errors="replace") for arg in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")]
     except OSError:
-        # No /proc (macOS): fall back to the liveness check alone.
-        return sys.platform != "linux"
-    script = {str(SELLER_SCRIPT).encode(), os.path.realpath(SELLER_SCRIPT).encode()}
+        # No /proc (macOS, BSD): ask ps. Unknown means "not ours", never just
+        # "alive", or a reused pid would be trusted and signalled.
+        try:
+            command = subprocess.run(
+                ["ps", "-o", "command=", "-p", str(pid)],
+                capture_output=True, text=True, check=True, timeout=5,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return any(path in command for path in script)
     return any(arg in script for arg in argv)
 
 

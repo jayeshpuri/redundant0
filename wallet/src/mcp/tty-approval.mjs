@@ -80,7 +80,15 @@ if (request) {
     }
     write(`Amount:  ${clean(request.amount, 40)} ${clean(request.tokenSymbol, 16)}\n`);
     if (request.tokenAddress) write(`Contract: ${clean(request.tokenAddress, 44)}\n`);
-    write(`To:      ${clean(request.contactName, 80)}${request.recipientSource ? ` (${clean(request.recipientSource, 40)})` : ""} <${clean(request.address, 44)}>\n`);
+    // Full address, never clipped: a 0zk Railgun address is ~127 characters.
+    // Long ones are printed in 64-character rows so the terminal cannot hide a tail.
+    const address = clean(request.address, 200);
+    if (address.length <= 44) {
+      write(`To:      ${clean(request.contactName, 80)}${request.recipientSource ? ` (${clean(request.recipientSource, 40)})` : ""} <${address}>\n`);
+    } else {
+      write(`To:      ${clean(request.contactName, 80)}${request.recipientSource ? ` (${clean(request.recipientSource, 40)})` : ""}\n`);
+      for (let at = 0; at < address.length; at += 64) write(`         ${address.slice(at, at + 64)}\n`);
+    }
     if (request.recipientSource) write("Note:    the wallet does not verify this name; the address is authoritative\n");
     write(`Network: ${clean(request.networkName ?? request.chain, 60)}\n`);
     if (request.requestedAt) {

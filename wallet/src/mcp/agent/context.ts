@@ -472,6 +472,11 @@ async function sendApprovedCalls(
   outflow.reserve(reservation, recheck.outflowUsd ?? 0);
 
   const hashes: string[] = [];
+  // True once any call was mined successfully or may still be mined (timeout):
+  // from then on value may have moved, so the outflow must stay counted even
+  // if a later call fails (the finally in executeAgentCalls releases only the
+  // reservation, never a recorded outflow).
+  let committed = false;
   for (const [index, call] of sendCalls.entries()) {
     try {
       let tx = prepared[index]!;
@@ -494,10 +499,12 @@ async function sendApprovedCalls(
       requests.update(request.pollingId, { state: "submitted", txHashes: [...hashes] });
       safeAudit({ ...auditBase(request.pollingId), event: "agent_broadcast", txHash: hash, signedCheck: "match" });
       const receipt = await wallet.waitForReceipt(hash, runtime.config.approvalTimeoutMs);
+      if (receipt.status !== "reverted") committed = true;
       if (receipt.status === "reverted") throw new Error(`call ${index + 1} reverted in block ${receipt.blockNumber}`);
       if (receipt.status === "timeout" && index < sendCalls.length - 1) throw new Error(`call ${index + 1} not mined in time; later calls were not sent`);
     } catch (error) {
       safeAudit({ ...auditBase(request.pollingId), event: "failure", error: errorText(error) });
+      if (committed && recheck.outflowUsd) outflow.record(request.pollingId, recheck.outflowUsd);
       return { request: requests.update(request.pollingId, { state: "failed", txHashes: hashes, error: errorText(error) }), ok: false };
     }
   }

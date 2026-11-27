@@ -12,6 +12,7 @@ import {
   isLoopbackHost,
   processTorPlan,
   torRoutingEndpoint,
+  uninstallDirectEgressTap,
   uninstallTorProcessRouting,
 } from "../../src/shielded/tor.ts";
 
@@ -121,8 +122,14 @@ function lanAddress(): string | undefined {
   return undefined;
 }
 
-afterEach(() => uninstallTorProcessRouting());
-after(() => uninstallTorProcessRouting());
+afterEach(() => {
+  uninstallTorProcessRouting();
+  uninstallDirectEgressTap();
+});
+after(() => {
+  uninstallTorProcessRouting();
+  uninstallDirectEgressTap();
+});
 
 test("processTorPlan: explicit opt-in, Railgun signer auto-on, and the off cases", () => {
   assert.deepEqual(processTorPlan({ WALLET_TOR: "1" }), { enabled: true, socks: "127.0.0.1:9050", reason: "WALLET_TOR=1" });
@@ -161,11 +168,15 @@ test("bootProcessTor installs routing only when the plan is on", () => {
   const lines: string[] = [];
   assert.equal(bootProcessTor({}, (l) => lines.push(l)).enabled, false);
   assert.equal(torRoutingEndpoint(), undefined);
-  assert.equal(globalThis.fetch, nativeFetch);
+  // Tor off: fetch is only wrapped to record egress (route "direct").
+  assert.equal(globalThis.fetch.name, "egressFetch");
 
   assert.equal(bootProcessTor({ WALLET_TOR: "1", WALLET_TOR_SOCKS: "127.0.0.1:1" }, (l) => lines.push(l)).enabled, true);
   assert.equal(torRoutingEndpoint(), "127.0.0.1:1");
+  assert.equal(globalThis.fetch.name, "torFetch", "Tor replaces the direct tap");
   assert.match(lines.join("\n"), /SOCKS5 127\.0\.0\.1:1.*no direct fallback/);
+  uninstallTorProcessRouting();
+  assert.equal(globalThis.fetch, nativeFetch, "uninstall goes back to the native fetch, not the tap");
 });
 
 test("installTorProcessRouting refuses a malformed SOCKS endpoint", () => {
@@ -295,4 +306,16 @@ test("uninstall restores the native fetch and agents; install is idempotent", ()
   assert.equal(torRoutingEndpoint(), undefined);
   assert.equal(globalThis.fetch, nativeFetch);
   assert.equal(http.globalAgent, nativeHttpAgent);
+});
+
+test("the Waku broadcaster refuses to start while Tor routing is on (libp2p would bypass Tor)", async () => {
+  const { WakuBroadcaster } = await import("../../src/shielded/wallet/broadcaster.ts");
+  const waku = new WakuBroadcaster(11155111, { trustedFeeSigners: ["0zk1q"], torActive: () => true });
+  await assert.rejects(waku.start(), /refused while Tor routing is on/);
+});
+
+test("a bracketed IPv6 SOCKS endpoint parses to the bare address", async () => {
+  const { splitEndpoint } = await import("../../src/shielded/tor.ts");
+  assert.deepEqual(splitEndpoint("[::1]:9050"), { host: "::1", port: 9050 });
+  assert.deepEqual(splitEndpoint("127.0.0.1:9150"), { host: "127.0.0.1", port: 9150 });
 });

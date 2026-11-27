@@ -11,6 +11,12 @@ const TokenSchema = z
     decimals: z.number().int().min(0).max(36),
     maxPerTx: Wei,
     maxDaily: Wei,
+    /**
+     * Signed EIP-712 domain name/version for tokens that expose neither
+     * eip712Domain() nor DOMAIN_SEPARATOR(): without it, x402 payments in this
+     * token are refused (the seller's domain metadata is never trusted alone).
+     */
+    eip712: z.object({ name: z.string().min(1).max(64), version: z.string().min(1).max(16) }).strict().optional(),
   })
   .strict();
 

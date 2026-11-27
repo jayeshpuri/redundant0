@@ -1,9 +1,9 @@
 /**
  * Opt-in end-to-end test of the REAL Railgun backend on a local Sepolia fork.
  *
- *   bash wallet/scripts/chain.sh up            # Anvil fork of Sepolia on :8545
+ *   bash wallet/scripts/chain.sh up            # Anvil fork of Sepolia on :8555
  *   npx tsx wallet/scripts/dev-poi.ts &        # fake POI node on :8547
- *   RAILGUN_FORK_TEST=1 npx tsx --test wallet/test/shielded/railgun-fork.test.ts
+ *   RAILGUN_FORK_TEST=1 RAILGUN_FORK_RPC=http://127.0.0.1:8555 npx tsx --test wallet/test/shielded/railgun-fork.test.ts
  *
  * Covers: engine start, wallet create, shield native ETH, scan until
  * spendable, private transfer to a second wallet (ZK proof), recipient scan,
@@ -60,9 +60,11 @@ test(
     const backend = await createRailgunBackend(cfg);
     await backend.start();
     const provider = new JsonRpcProvider(RPC);
+    const stores: Store[] = [];
     try {
       const makeSigner = async (name: string) => {
         const store = new Store(join(dir, `${name}.db`));
+        stores.push(store);
         const keys = new Keystore(store, 0);
         const signer = new Signer(cfg, store, keys, new PolicyEngine(store, keys), backend);
         const { info } = await signer.createWallet(PASS);
@@ -108,7 +110,12 @@ test(
       const received = await provider.getBalance(payee);
       assert.ok(received > 0n && received <= 2_000_000_000_000_000n, `payee received ${received}`);
     } finally {
+      // Release everything so the runner exits by itself and prints its TAP
+      // totals (#20): backend.stop() also frees the SDK providers and the
+      // prover's worker threads.
       await backend.stop();
+      provider.destroy();
+      for (const store of stores) store.db.close();
       rmSync(dir, { recursive: true, force: true });
     }
   },

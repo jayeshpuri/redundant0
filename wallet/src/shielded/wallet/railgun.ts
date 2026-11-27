@@ -25,7 +25,7 @@ import {
   type ContractTransaction,
 } from "ethers";
 import {
-  startRailgunEngine, stopRailgunEngine, loadProvider, createRailgunWallet, loadWalletByID,
+  startRailgunEngine, stopRailgunEngine, loadProvider, unloadProvider, createRailgunWallet, loadWalletByID,
   gasEstimateForUnprovenTransfer, generateTransferProof, populateProvedTransfer,
   gasEstimateForUnprovenUnshield, generateUnshieldProof, populateProvedUnshield,
   gasEstimateForUnprovenUnshieldBaseToken, generateUnshieldBaseTokenProof, populateProvedUnshieldBaseToken,
@@ -118,6 +118,19 @@ export interface RailgunBackendOptions {
   debug: boolean;
   /** Demo only: private-swap router on a local Anvil fork (refused on any other RPC). */
   swapRouter?: string;
+}
+
+/**
+ * snarkjs proves on a multi-threaded bn128 curve that ffjavascript caches on
+ * globalThis.curve_bn128 (one worker thread per CPU) and never terminates.
+ * Those workers are not unref'd, so after the first proof the process can
+ * never exit by itself (#20). Terminating the cached curve is safe once no
+ * proof is in flight; the next proof simply builds a fresh one.
+ */
+export async function releaseProverThreads(): Promise<void> {
+  const holder = globalThis as { curve_bn128?: { terminate?: () => Promise<void> } | null };
+  const curve = holder.curve_bn128;
+  if (curve && typeof curve.terminate === "function") await curve.terminate().catch(() => undefined);
 }
 
 export class RailgunBackend implements WalletBackend {
@@ -217,12 +230,23 @@ export class RailgunBackend implements WalletBackend {
     }
   }
 
+  /**
+   * Release everything start() and the proofs created, so a process that only
+   * used this backend can exit on its own (#20):
+   * - the SDK's fallback and polling providers for this network. Engine
+   *   unload does not destroy them (its unloadNetwork even returns early for
+   *   a loaded chain), and the polling provider's timer keeps the loop alive;
+   * - the engine itself (merkletrees, wallets, LevelDB);
+   * - the prover's worker threads (releaseProverThreads).
+   */
   async stop() {
     await this.broadcaster?.stop().catch(() => undefined);
     if (this.started) {
       this.started = false;
+      await unloadProvider(this.network).catch(() => undefined);
       await stopRailgunEngine().catch(() => undefined);
     }
+    await releaseProverThreads();
   }
 
   async createWallet(encKeyHex: string) {

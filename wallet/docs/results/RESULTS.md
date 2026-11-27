@@ -11,19 +11,19 @@ Foundry 1.5.1-stable). CI repeats it on Ubuntu and macOS for every push
 |---|---|---|
 | Typecheck (root, pii, wallet, cybertron, optimus) | `npm run typecheck` | 0 errors |
 | PII guard integration | `npm run test:pii` | pass |
-| Audit (egress / PII / Jev blocks) | `npm run test:audit` | 14 / 14 |
+| Audit (egress / PII / Jev blocks) | `npm run test:audit` | 17 / 17 |
 | Contact book + approval card | `npm run test:contactbook` | 16 / 16 |
 | Notifications | `npm run test:notifications` | 1 / 1 |
 | x402 paid APIs | `npm run test:apis` | 12 / 12 |
 | Legacy prefix check | `npm run check:legacy-prefix` | pass |
-| Wallet MCP (Anvil) | `npm run test:wallet` (mcp) | 209 / 209 |
+| Wallet MCP (Anvil) | `npm run test:wallet` (mcp) | 211 / 211 |
 | Wallet shielded + CLI + live | `npm run test:wallet` (tsx) | 132 / 133, 1 skipped (`railgun-fork.test.ts` needs `RAILGUN_FORK_TEST=1`) |
 | Cybertron sandbox | `npm run test:cybertron` | 51 / 51 |
 | Optimus guard (fetch mocked) | `npm run test:optimus` | 54 / 54 |
 | Whole plugin composed (root `index.ts`) | `npm run test:integration` | 5 / 5 |
 | Solidity (devnet + trading contracts) | `npm run test:contracts` | 11 / 11 |
 
-Total: 507 tests, 506 pass, 0 fail, 1 skipped (after merging origin/master).
+Total: 512 tests, 511 pass, 0 fail, 1 skipped (after merging origin/master).
 
 ## Attack corpus
 

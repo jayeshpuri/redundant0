@@ -291,6 +291,13 @@ test("Anvil: a session payment broadcasts, and a restart cannot reset the cap", 
     assert.ok(denied.reasons?.includes("session_cap"), denied.reasons?.join(","));
     assert.equal(denied.txHash, undefined);
 
+    const needsApproval = await call(second, "prepare_payment", { to: RECIPIENT, amount: "0.15" });
+    assert.equal(needsApproval.status, "declined");
+    const prompt = denyBridge.seen.at(-1);
+    assert.equal(prompt?.contactName, "Alice");
+    assert.equal(prompt?.recipientSource, "contact book");
+    assert.equal(prompt?.recipient, RECIPIENT);
+
     const ledger = readFileSync(env.WALLET_LEDGER_FILE!, "utf8")
       .trim()
       .split("\n")

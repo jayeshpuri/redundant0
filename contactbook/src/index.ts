@@ -8,7 +8,7 @@
  * Run: pi -e ./contactbook-alerts.ts
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -356,6 +356,13 @@ function ping(): void {
 export interface PermissionRequest {
   title: string;
   description: string;
+  payment?: {
+    amount: string;
+    recipient: string;
+    address: string;
+    checkAddress: boolean;
+  };
+  approvalReasons?: string[];
   /** Context and risk information for the user's decision. */
   details?: string;
 }
@@ -380,6 +387,9 @@ export async function requestPermission(
       (tui: any, _theme: any, keybindings: any, done: (value: boolean) => void) => {
         // Always start with Deny selected.
         let allowSelected = false;
+        let page = 0;
+        let pageCount = 1;
+        let canDisplay = false;
         // Follow the active Pi theme (the slot reserves _theme for that purpose).
         const fg = (token: string, text: string) =>
           typeof _theme?.fg === "function" ? _theme.fg(token, text) : text;
@@ -389,7 +399,10 @@ export async function requestPermission(
           typeof _theme?.bold === "function" ? _theme.bold(text) : text;
         return {
           render(width: number): string[] {
-            const cardW = Math.max(56, Math.min(width - 2, 120));
+            const height = (tui.terminal?.rows ?? Infinity) - 4;
+            canDisplay = width >= 30 && height >= 10;
+            if (!canDisplay) return wrapTextWithAnsi("Resize the terminal to review, or press Esc to deny.", Math.max(1, width));
+            const cardW = Math.min(width, 120);
             const innerW = cardW - 2;
             const leftMargin = Math.max(0, Math.floor((width - cardW) / 2));
             const border = (text: string) => fg("borderAccent", text);
@@ -413,82 +426,22 @@ export async function requestPermission(
               );
             }
 
-            function wrapText(text: string, maxLen: number): string[] {
-              if (text.length <= maxLen) return [text];
-              const words = text.split(" ");
-              const lines: string[] = [];
-              let cur = "";
-              for (const w of words) {
-                if (!cur) {
-                  if (w.length > maxLen) {
-                    for (let i = 0; i < w.length; i += maxLen) lines.push(w.slice(i, i + maxLen));
-                  } else {
-                    cur = w;
-                  }
-                } else if (cur.length + 1 + w.length <= maxLen) {
-                  cur += " " + w;
-                } else {
-                  lines.push(cur);
-                  if (w.length > maxLen) {
-                    for (let i = 0; i < w.length; i += maxLen) {
-                      if (i + maxLen < w.length) lines.push(w.slice(i, i + maxLen));
-                      else cur = w.slice(i);
-                    }
-                  } else {
-                    cur = w;
-                  }
-                }
-              }
-              if (cur) lines.push(cur);
-              return lines;
-            }
-
-            // Parse details line by line. Each line is capped on its own (never
-            // the whole block), so a long simulation or action list can no
-            // longer push Warnings or the approval code out of the card.
             const rawLines = request.details
-              ? request.details.split("\n").map((s) => printable(s, 600).trim()).filter(Boolean).slice(0, 80)
+              ? printable(request.details, 32_768).split("\n").map(s => s.trim()).filter(Boolean)
               : [];
-
-            let amount = "";
-            let recipient = "";
             let ref = "";
-
-            const descMatch = (request.description || "").match(/^([\d.]+\s+[A-Za-z0-9]+)\s+to\s+(.+)$/i);
-            if (descMatch) {
-              amount = descMatch[1];
-            }
-
             const tableRows: Array<{ key: string; val: string }> = [];
-            const warningRows: Array<{ key: string; val: string }> = [];
-            /** Caveats ("the wallet does not verify this name", ...) shown as a footer, never dropped. */
-            const caveats: string[] = [];
-            let fullAddress = "";
 
             for (const line of rawLines) {
               const colon = line.indexOf(":");
               if (colon <= 0 || colon >= 25) {
-                if (/The model cannot approve|The wallet does not verify/i.test(line)) caveats.push(line);
-                else tableRows.push({ key: "Details", val: line });
+                if (line !== "The model cannot approve this. Deny on Esc or close.") {
+                  tableRows.push({ key: "Details", val: line });
+                }
                 continue;
               }
               const rawKey = line.slice(0, colon).trim();
               let val = line.slice(colon + 1).trim();
-
-              if (/^Recipient$/i.test(rawKey)) {
-                const addrMatch = val.match(/<([^>]+)>/);
-                const nameMatch = val.match(/^([^(<]+)/);
-                const name = nameMatch ? nameMatch[1].trim() : "";
-                if (addrMatch) {
-                  // The full address is shown on its own row below: the hero
-                  // line names the contact, the address row is authoritative.
-                  fullAddress = addrMatch[1];
-                  recipient = name || fullAddress;
-                } else {
-                  recipient = val;
-                }
-                continue;
-              }
 
               if (/^(Approval code|Payload hash|Digest)$/i.test(rawKey)) {
                 ref = val.length > 16 ? `${val.slice(0, 6)}…${val.slice(-4)}` : val;
@@ -497,16 +450,6 @@ export async function requestPermission(
 
               if (/^Gas, at most$/i.test(rawKey)) {
                 tableRows.push({ key: "Max Fee (Gas)", val });
-                continue;
-              }
-
-              if (/^Why you are asked$/i.test(rawKey)) {
-                tableRows.push({ key: "Why asked", val });
-                continue;
-              }
-
-              if (/^Warnings?$/i.test(rawKey)) {
-                warningRows.push({ key: "⚠ Warning", val });
                 continue;
               }
 
@@ -524,18 +467,21 @@ export async function requestPermission(
               tableRows.push({ key: rawKey, val });
             }
 
-            const isHero = Boolean(amount && recipient);
-
-            if (fullAddress) tableRows.unshift({ key: "Address", val: fullAddress });
-            if (!isHero) {
+            const payment = request.payment;
+            if (!payment) {
               if (request.title) tableRows.unshift({ key: "Action", val: printable(request.title, 100) });
               if (request.description) tableRows.splice(1, 0, { key: "Summary", val: printable(request.description, 200) });
             }
-            // Warnings are pinned first: they are what the user most needs to see.
-            tableRows.unshift(...warningRows);
+            // Warnings first: they are what the user most needs to see, and the
+            // first rows are the ones visible without paging.
+            const warningRows = tableRows.filter((r) => /^Warnings?$/i.test(r.key));
+            if (warningRows.length) {
+              const rest = tableRows.filter((r) => !/^Warnings?$/i.test(r.key));
+              tableRows.splice(0, tableRows.length, ...warningRows.map((r) => ({ key: "⚠ Warning", val: r.val })), ...rest);
+            }
 
             const lines: string[] = [];
-            const title = isHero ? "Approve payment" : "Permission required";
+            const title = payment ? "Approve payment" : "Permission required";
             const titleText = ` ${bold(title)} `;
             const fill = Math.max(0, innerW - visibleWidth(titleText));
             lines.push(
@@ -543,42 +489,39 @@ export async function requestPermission(
             );
             lines.push(row(""));
 
-            if (isHero) {
-              lines.push(row("  " + bold(amount) + fg("muted", "  →  ") + bold(recipient)));
+            const fullWidth = (text: string, color: string) => {
+              for (const chunk of wrapTextWithAnsi(printable(text), innerW - 4)) {
+                lines.push(row("  " + fg(color, chunk)));
+              }
+            };
+            if (payment) {
+              fullWidth(`${payment.amount} → ${payment.recipient}`, "text");
+              fullWidth("Destination address", "muted");
+              fullWidth(payment.address, "text");
+              if (payment.checkAddress) {
+                fullWidth("Check the destination address before accepting.", "muted");
+              }
+              lines.push(row(""));
+            }
+            if (request.approvalReasons?.length) {
+              fullWidth("Why approval is needed", "muted");
+              for (const reason of request.approvalReasons) fullWidth(reason, "text");
               lines.push(row(""));
             }
 
-            // Warnings, the full address and anything wide get a full-width
-            // row; the rest may share two columns.
             const visibleRows = tableRows;
-            const fullWidth = (r: { key: string; val: string }) =>
-              /^(⚠ Warning|Address)$/.test(r.key) || r.val.length > 60;
             if (visibleRows.length > 0) {
               const fit = (text: string, width: number) =>
                 text + " ".repeat(Math.max(0, width - visibleWidth(text)));
-              const keyW = Math.min(16, Math.max(8, ...visibleRows.map((r) => visibleWidth(r.key))));
-              const single = (r: { key: string; val: string }) => {
-                const chunks = wrapText(r.val, Math.max(8, innerW - keyW - 6));
-                chunks.forEach((chunk, chunkIndex) => {
-                  const key = chunkIndex === 0 ? fg(/Warning/.test(r.key) ? "warning" : "muted", r.key.padEnd(keyW)) : " ".repeat(keyW);
-                  lines.push(row(`  ${key}    ${fg(/Warning/.test(r.key) ? "warning" : "text", chunk)}`));
-                });
-              };
               if (visibleRows.length > 1 && innerW >= 76) {
                 // Two columns so a wide dialog is not half empty.
                 const colW = Math.floor((innerW - 6) / 2);
-                for (let index = 0; index < visibleRows.length; ) {
-                  if (fullWidth(visibleRows[index]!)) {
-                    single(visibleRows[index]!);
-                    index += 1;
-                    continue;
-                  }
-                  const next = visibleRows[index + 1];
-                  const pair = next && !fullWidth(next) ? [visibleRows[index]!, next] : [visibleRows[index]!];
-                  index += pair.length;
-                  const cells = pair
+                const keyW = Math.min(16, Math.max(8, ...visibleRows.map((r) => visibleWidth(r.key))));
+                for (let index = 0; index < visibleRows.length; index += 2) {
+                  const cells = [visibleRows[index], visibleRows[index + 1]]
+                    .filter((row): row is { key: string; val: string } => row !== undefined)
                     .map((row) => {
-                      const chunks = wrapText(row.val, Math.max(8, colW - keyW - 2));
+                      const chunks = wrapTextWithAnsi(row.val, Math.max(8, colW - keyW - 2));
                       return chunks.map((chunk, chunkIndex) =>
                         `${chunkIndex === 0 ? fg("muted", row.key.padEnd(keyW)) : " ".repeat(keyW)}  ${fg("text", chunk)}`,
                       );
@@ -591,24 +534,39 @@ export async function requestPermission(
                   }
                 }
               } else {
-                for (const r of visibleRows) single(r);
+                const keyW = Math.min(16, Math.max(8, ...visibleRows.map((r) => visibleWidth(r.key))));
+                for (const r of visibleRows) {
+                  const chunks = wrapTextWithAnsi(r.val, Math.max(8, innerW - keyW - 6));
+                  chunks.forEach((chunk, chunkIndex) => {
+                    const key = chunkIndex === 0 ? fg("muted", r.key.padEnd(keyW)) : " ".repeat(keyW);
+                    lines.push(row(`  ${key}    ${fg("text", chunk)}`));
+                  });
+                }
               }
               lines.push(row(""));
             }
-            for (const caveat of caveats) {
-              for (const chunk of wrapText(caveat, Math.max(8, innerW - 4))) lines.push(row(`  ${fg("dim", chunk)}`));
-            }
-            if (caveats.length) lines.push(row(""));
 
-            lines.push(row(""));
+            if (lines.length + 5 + Number(Boolean(ref)) > height) {
+              // Keep the decision controls visible while the user pages through the details.
+              const pageSize = height - 7 - Number(Boolean(ref));
+              const body = lines.splice(1);
+              pageCount = Math.ceil(body.length / pageSize);
+              page = Math.min(page, pageCount - 1);
+              lines.push(...body.slice(page * pageSize, (page + 1) * pageSize));
+              lines.push(center(fg("muted", `PgUp/PgDn · ${page + 1}/${pageCount}`)));
+            } else {
+              page = 0;
+              pageCount = 1;
+            }
             const pill = (label: string, selected: boolean, color: "error" | "success") =>
               selected
                 ? bg("selectedBg", bold(` ▸ ${label} `))
                 : fg(color, `   ${label}   `);
-            lines.push(
-              center(`${pill("Deny", !allowSelected, "error")}       ${pill("Accept", allowSelected, "success")}`),
-            );
-            lines.push(center(fg("dim", "←/→ choose · Enter confirm · Esc deny")));
+            const buttonGap = innerW < 36 ? "   " : "       ";
+            lines.push(center(`${pill("Deny", !allowSelected, "error")}${buttonGap}${pill("Accept", allowSelected, "success")}`));
+            lines.push(center(fg("dim", innerW < 36 ? "←/→ · Enter · Esc deny" : "←/→ choose · Enter confirm · Esc deny")));
+            // Said on the card itself, so the user knows the agent cannot answer it.
+            lines.push(center(fg("dim", innerW < 44 ? "Only you can approve" : "The model cannot approve this")));
             if (ref) lines.push(center(fg("dim", `Ref ${ref}`)));
             lines.push(row(""));
             lines.push(" ".repeat(leftMargin) + border("╰" + "─".repeat(innerW) + "╯"));
@@ -619,7 +577,11 @@ export async function requestPermission(
             if (data === "\x1b" || keybindings.matches(data, "tui.select.cancel")) {
               done(false);
             } else if (data === "\r" || keybindings.matches(data, "tui.select.confirm")) {
-              done(allowSelected);
+              done(canDisplay && allowSelected);
+            } else if (keybindings.matches(data, "tui.select.pageUp") || keybindings.matches(data, "tui.select.pageDown")) {
+              const change = keybindings.matches(data, "tui.select.pageUp") ? -1 : 1;
+              page = Math.max(0, Math.min(pageCount - 1, page + change));
+              tui.requestRender();
             } else if (data === "\t" || data === "\x1b[D" || data === "\x1b[C" ||
               keybindings.matches(data, "tui.select.up") || keybindings.matches(data, "tui.select.down")) {
               allowSelected = !allowSelected;

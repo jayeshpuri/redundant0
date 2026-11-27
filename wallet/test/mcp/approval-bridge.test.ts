@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { visibleWidth } from "@earendil-works/pi-tui";
 
 import walletApprovalBridge from "../../approval-bridge.ts";
 import { formatStatusRow } from "../../status-footer.ts";
@@ -19,7 +20,15 @@ interface Bridge {
   source: () => WalletStatusSource | undefined;
 }
 
-async function withBridge(run: (bridge: Bridge) => Promise<void>): Promise<void> {
+interface ApprovalCard {
+  render(width: number): string[];
+  handleInput(data: string): void;
+}
+
+async function withBridge(
+  run: (bridge: Bridge) => Promise<void>,
+  review?: (card: ApprovalCard) => void,
+): Promise<void> {
   const temp = mkdtempSync(join(tmpdir(), "pi-bridge-"));
   const file = join(temp, "approval.json");
   const previous = process.env.WALLET_APPROVAL_BRIDGE;
@@ -31,9 +40,15 @@ async function withBridge(run: (bridge: Bridge) => Promise<void>): Promise<void>
     mode: "tui",
     hasUI: true,
     ui: {
-      custom: async () => {
+      custom: async (factory: (...args: unknown[]) => ApprovalCard) => {
         prompts += 1;
-        return true;
+        if (!review) return true;
+        let decision: boolean | undefined;
+        const card = factory({ terminal: { rows: 18 }, requestRender() {} }, {}, {
+          matches: (data: string, key: string) => data === "pageDown" && key === "tui.select.pageDown",
+        }, (value: boolean) => { decision = value; });
+        review(card);
+        return decision;
       },
       notify: () => {},
     },
@@ -218,6 +233,53 @@ test("Pi approval bridge rejects an oversized recipient without prompting", asyn
     assert.equal(response.status, 400);
     assert.equal(prompts(), 0);
   });
+});
+
+test("payment card shows the full destination and review guidance on a small terminal", async () => {
+  const address = "0zk1" + "q".repeat(123);
+  const rendered: string[] = [];
+  await withBridge(async ({ post, prompts }) => {
+    const response = await post(transferRequest({ recipient: address, recipientSource: "contact book" }));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json() as { allowed: boolean }).allowed, false);
+    assert.equal(prompts(), 1);
+  }, (card) => {
+    for (let i = 0; i < 10; i++) {
+      const lines = card.render(38);
+      assert.ok(lines.length <= 14, "card fits inside the overlay margins");
+      assert.ok(lines.every((line) => visibleWidth(line) <= 38));
+      assert.ok(lines.some((line) => line.includes("▸ Deny")));
+      const caption = lines.findIndex((line) => line.includes("PgUp/PgDn"));
+      assert.ok(caption > 0, "the small terminal needs paging");
+      rendered.push(...lines.slice(1, caption));
+      if (/PgUp\/PgDn · (\d+)\/\1\b/.test(lines[caption])) break;
+      card.handleInput("pageDown");
+    }
+    card.handleInput("\r");
+  });
+  const text = rendered.map((line) => line.replaceAll("│", "").trim()).join(" ");
+  assert.ok(text.replace(/\s/g, "").includes(address));
+  assert.match(text, /Check the destination address before accepting\./);
+  assert.doesNotMatch(text, /\b(?:verified|unverified)\b/i);
+  assert.match(text, /Why approval is needed This payment exceeds your auto-approval limit\./);
+});
+
+test("agent action card shows the policy reason without a payment destination", async () => {
+  let text = "";
+  await withBridge(async ({ post }) => {
+    const response = await post(transferRequest({
+      kind: "agent_action",
+      actionTitle: "Grant spending permission",
+      actionLines: ["Limit: 20 USDC"],
+      policyReasons: ["delegation_grants_spending"],
+    }));
+    assert.equal(response.status, 200);
+  }, (card) => {
+    text = card.render(90).join("\n");
+    card.handleInput("\x1b");
+  });
+  assert.match(text, /This action grants another account permission to spend\./);
+  assert.doesNotMatch(text, /Destination address/);
 });
 
 test("bridge validation accepts the shielded requests the wallet sends (0zk recipients, swap warnings)", async () => {

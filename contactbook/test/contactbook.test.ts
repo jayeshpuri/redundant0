@@ -266,7 +266,7 @@ test("requestPermission fails closed without a TUI", async () => {
 });
 
 /** Render the permission card once (fake TUI) and return its plain text. */
-async function renderCard(request: { title: string; description: string; details?: string }, width = 110): Promise<string> {
+async function renderCard(request: Parameters<typeof requestPermission>[1], width = 110): Promise<string> {
   let text = "";
   await requestPermission(
     {
@@ -274,7 +274,7 @@ async function renderCard(request: { title: string; description: string; details
       hasUI: true,
       ui: {
         custom: async (factory: (tui: unknown, theme: unknown, keys: unknown, done: (v: boolean) => void) => { render(w: number): string[] }) => {
-          const component = factory({ requestRender() {} }, undefined, {}, () => {});
+          const component = factory({ requestRender() {}, terminal: { rows: 200 } }, undefined, {}, () => {});
           text = component.render(width).join("\n");
           return false;
         },
@@ -285,7 +285,7 @@ async function renderCard(request: { title: string; description: string; details
   return text;
 }
 
-test("approval card: warnings stay visible after a long details block, and are listed first", async () => {
+test("approval card: warnings come first even after a long action list, and the card says the model cannot approve", async () => {
   const { detailsFor } = await import("../../wallet/approval-bridge.ts");
   const details = detailsFor({
     kind: "agent_action", amount: "0", tokenSymbol: "ETH", contactName: "Uniswap", recipient: "0x" + "ab".repeat(20),
@@ -295,28 +295,23 @@ test("approval card: warnings stay visible after a long details block, and are l
   } as never);
   assert.ok(details.length > 1500, "the details block is long");
   assert.ok(details.startsWith("Warnings: honeypot_suspected:MEME"));
-  const card = await renderCard({ title: "Swap", description: "Uniswap", details });
+  const card = await renderCard({ title: "Swap", description: "Uniswap", details, approvalReasons: ["This payment exceeds your auto-approval limit."] });
   assert.match(card, /Warning\s+honeypot_suspected:MEME/);
-  assert.match(card, /Why asked\s+above_auto_approve/);
+  assert.ok(card.indexOf("honeypot_suspected") < card.indexOf("Step 0"), "the warning is above the action list");
+  assert.match(card, /This payment exceeds your auto-approval limit/);
   assert.match(card, /The model cannot approve this/);
 });
 
-test("approval card: the full recipient address and the unverified-name caveat are shown", async () => {
+test("approval card: the full destination address and the check-address caveat are shown", async () => {
   const address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
   const card = await renderCard({
     title: "Confirm token transfer",
     description: "20 USDC to Alice",
-    details: [
-      `Recipient: Alice (ENS) <${address}>`,
-      "Network: Sepolia (eip155:11155111)",
-      "The wallet does not verify this name; the address is authoritative.",
-      "Why you are asked: human_approval_required",
-      "The model cannot approve this. Deny on Esc or close.",
-    ].join("\n"),
+    payment: { amount: "20 USDC", recipient: "Alice", address, checkAddress: true },
+    details: "Network: Sepolia (eip155:11155111)",
   });
   assert.ok(card.includes(address), card);
-  assert.match(card, /The wallet does not verify this name/);
-  assert.match(card, /Why asked\s+human_approval_required/);
+  assert.match(card, /Check the destination address before accepting/);
 });
 
 // ---------- issue #17: a save never destroys malformed records ----------

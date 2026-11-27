@@ -73,9 +73,14 @@ $(STAMP): package.json $(wildcard package-lock.json)
 # setup and for Pi, so the wallet MCP server Pi spawns gets the right node too.
 WITH_NODE = bash "$(CURDIR)/wallet/scripts/with-node22.sh"
 DEMO_SETUP = DEMO_WALLET=$(WALLET) DEMO_WALLET_PHRASE_FILE="$(WALLET_PHRASE)" DEMO_SHIELDED=$(SHIELDED) $(WITH_NODE) $(PYTHON) wallet/scripts/devnet/devnet.py start
+# The env file devnet.py writes: $DEMO_DIR/env.sh, else .demo/env.sh. The
+# recipe shell resolves it (always inside double quotes) the same way devnet.py
+# resolves DEMO_DIR, so setup and Pi agree even for a path with spaces, and a
+# stale default .demo/env.sh is never picked up instead.
+DEMO_ENV = $${DEMO_DIR:-$(CURDIR)/.demo}/env.sh
 # Opens Pi on the demo env written by devnet.py (START_PI_ENV: any env file).
 define START_PI
-$(call START_PI_ENV,$(CURDIR)/.demo/env.sh,$(1))
+$(call START_PI_ENV,$(DEMO_ENV),$(1))
 endef
 define START_PI_ENV
 	@set -a; . "$(1)"; set +a; \
@@ -112,17 +117,17 @@ SIMPLE_MODEL ?= $(if $(strip $(TEST_MODEL)),$(TEST_MODEL),opencode/hy4-flash-fre
 # Fast UI iteration: reuse the last demo env and start Pi only. No fork,
 # contracts, POI, Tor or wallet setup; run `make demo` once first.
 simple: deps
-	@if [ ! -f "$(CURDIR)/.demo/env.sh" ]; then \
+	@if [ ! -f "$(DEMO_ENV)" ]; then \
 		echo "[simple] no demo env yet; setting one up..."; \
 		$(MAKE) --no-print-directory demo-start || exit 1; \
 	fi
-	@set -a; . "$(CURDIR)/.demo/env.sh"; set +a; \
+	@set -a; . "$(DEMO_ENV)"; set +a; \
 		if ! curl -sf -m 1 -X POST "$$EVM_RPC_URL" -H 'content-type: application/json' \
 			-d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' >/dev/null; then \
 			echo "[simple] demo RPC is down; starting it (this takes a little longer)..."; \
 			$(MAKE) --no-print-directory demo-start || exit 1; \
 		fi
-	@set -a; . "$(CURDIR)/.demo/env.sh"; set +a; \
+	@set -a; . "$(DEMO_ENV)"; set +a; \
 		node wallet/scripts/mcp/probe.mjs 2>/dev/null \
 		| node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{process.exit(JSON.parse(d).status?.policy?.available?0:1)}catch{process.exit(1)}})' \
 		|| echo "warning: the demo policy is invalid or stale; run 'make demo-start' to re-sign it."

@@ -25,9 +25,9 @@ let anvil: Awaited<ReturnType<typeof startAnvil>>;
 let bridge: FakeBridge;
 let client: Client;
 let provider: JsonRpcProvider;
-let seller: ChildProcess | undefined;
 let sellerUrl = "";
 let blogsUrl = "";
+const sellers: ChildProcess[] = [];
 const addr: Record<string, string> = {};
 const ERC20 = ["function balanceOf(address) view returns (uint256)", "function approve(address,uint256) returns (bool)", "function mint(address,uint256)", "function deposit() payable"];
 
@@ -62,8 +62,7 @@ before(async () => {
   const router = new Contract(addr.router, ["function addLiquidity(address,address,uint256,uint256,uint256,uint256,address,uint256)"], lp);
   await (await router.addLiquidity(addr.usdc, addr.weth, 200_000n * 10n ** 6n, parseEther("100"), 0, 0, lp.address, 99_999_999_999n)).wait();
 
-  // x402 seller/facilitator (apis/: /weather + /blogs, HN served from a fixture).
-  const port = await freePort();
+  // x402 seller/facilitator (apis/): one process and one port per API.
   const hnFixture = join(temp, "hn_front_page.json");
   writeFileSync(
     hnFixture,
@@ -74,31 +73,40 @@ before(async () => {
       ],
     }),
   );
-  seller = spawn(process.execPath, [new URL("../../../apis/src/server.mjs", import.meta.url).pathname], {
-    env: {
-      ...process.env,
-      X402_RPC_URL: anvil.url,
-      X402_USDC: addr.usdc,
-      X402_PAY_TO: MERCHANT,
-      X402_FACILITATOR_KEY: FACILITATOR_KEY,
-      X402_PORT: String(port),
-      X402_PRICE: "10000",
-      X402_PRICE_BLOGS: "10000",
-      X402_HN_FIXTURE: hnFixture,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  sellerUrl = `http://127.0.0.1:${port}/weather`;
-  blogsUrl = `http://127.0.0.1:${port}/blogs`;
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("x402 seller did not start")), 15_000);
-    seller!.stdout!.on("data", (chunk) => {
-      if (String(chunk).includes("demo seller on")) {
-        clearTimeout(timer);
-        resolve();
-      }
+  const startSeller = async (name: string, port: number) => {
+    const child = spawn(process.execPath, [new URL("../../../apis/src/server.mjs", import.meta.url).pathname], {
+      env: {
+        ...process.env,
+        X402_RPC_URL: anvil.url,
+        X402_USDC: addr.usdc,
+        X402_PAY_TO: MERCHANT,
+        X402_FACILITATOR_KEY: FACILITATOR_KEY,
+        X402_ENDPOINT: name,
+        X402_PORT: String(port),
+        X402_PRICE: "10000",
+        X402_PRICE_BLOGS: "10000",
+        X402_HN_FIXTURE: hnFixture,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
     });
-  });
+    sellers.push(child);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`x402 ${name} seller did not start`)), 15_000);
+      child!.stdout!.on("data", (chunk) => {
+        if (String(chunk).includes(`${name} seller on`)) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    });
+  };
+  const weatherPort = await freePort();
+  let blogsPort = await freePort();
+  while (blogsPort === weatherPort) blogsPort = await freePort();
+  await startSeller("weather", weatherPort);
+  await startSeller("blogs", blogsPort);
+  sellerUrl = `http://127.0.0.1:${weatherPort}/`;
+  blogsUrl = `http://127.0.0.1:${blogsPort}/`;
 
   bridge = await startFakeBridge(temp);
   const walletDir = join(temp, "wallet");
@@ -147,7 +155,7 @@ before(async () => {
 
 after(async () => {
   await client?.close().catch(() => undefined);
-  seller?.kill("SIGTERM");
+  for (const child of sellers) child.kill("SIGTERM");
   await bridge?.close();
   if (anvil) await stopAnvil(anvil.child);
   rmSync(temp, { recursive: true, force: true });
@@ -244,11 +252,14 @@ test("x402: inspect shows the price; pay settles on-chain once; declined pays no
   assert.match(String(remote.error), /https/);
 });
 
-test("x402 blogs: same paywall on /blogs; malformed X-PAYMENT never settles; unknown paths 404", async () => {
+test("x402 blogs: same paywall on its own port; malformed X-PAYMENT never settles; unknown paths 404", async () => {
   const inspect = await call(client, "wallet_x402_inspect", { url: blogsUrl });
   assert.equal(inspect.paymentRequired, true);
   const accept = (inspect.accepts as Array<{ amount: string; supported: boolean }>)[0]!;
   assert.deepEqual([accept.amount, accept.supported], ["0.01", true]);
+  // The legacy /blogs path still answers on the same port.
+  const legacy = await fetch(`${new URL(blogsUrl).origin}/blogs`);
+  assert.equal(legacy.status, 402);
 
   const merchantBefore = await usdcOf(MERCHANT);
   bridge.decisions.push(true);

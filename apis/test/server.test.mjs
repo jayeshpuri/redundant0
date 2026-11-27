@@ -5,6 +5,7 @@
  * wallet/test/mcp/defi.test.ts.
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 
 import { endpoints } from "../src/registry.mjs";
@@ -18,13 +19,21 @@ const DUMMY = {
   X402_NETWORK: "anvil",
 };
 
-test("registry: paths are unique, sorted surface includes /weather and /blogs, every entry is servable", () => {
+test("registry: unique names, legacy paths and ports, every entry is servable", () => {
+  const names = endpoints.map((endpoint) => endpoint.name);
   const paths = endpoints.map((endpoint) => endpoint.path);
-  assert.ok(paths.includes("/weather"), "weather must stay on /weather (user-facing identifier)");
+  const ports = endpoints.map((endpoint) => endpoint.port);
+  assert.ok(names.includes("weather"));
+  assert.ok(names.includes("blogs"));
+  assert.equal(new Set(names).size, names.length, "endpoint names must be unique");
+  assert.ok(paths.includes("/weather"), "weather keeps its legacy path");
   assert.ok(paths.includes("/blogs"));
   assert.equal(new Set(paths).size, paths.length);
+  assert.equal(new Set(ports).size, ports.length, "each endpoint gets its own port");
   for (const endpoint of endpoints) {
     assert.match(endpoint.path, /^\/[a-z0-9-]+$/);
+    assert.match(endpoint.name, /^[a-z0-9-]+$/);
+    assert.ok(Number.isInteger(endpoint.port) && endpoint.port >= 4021 && endpoint.port < 4121);
     assert.ok(endpoint.description.length > 0);
     assert.match(endpoint.price.env, /^X402_PRICE(_[A-Z0-9]+)?$/);
     assert.ok(/^\d+$/.test(endpoint.price.default), `${endpoint.path} needs a numeric default price`);
@@ -32,10 +41,23 @@ test("registry: paths are unique, sorted surface includes /weather and /blogs, e
   }
 });
 
+test("list.mjs exposes the same manifest the devnet reads", () => {
+  const output = execFileSync(
+    process.execPath,
+    [new URL("../src/list.mjs", import.meta.url).pathname],
+    { encoding: "utf8" },
+  );
+  const manifest = JSON.parse(output);
+  assert.deepEqual(
+    manifest.map((entry) => [entry.name, entry.path, entry.port]),
+    endpoints.map((endpoint) => [endpoint.name, endpoint.path, endpoint.port]),
+  );
+});
+
 test("facilitator: the 402 requirement carries the exact x402 v1 shape the wallet expects", () => {
   const facilitator = createFacilitator(DUMMY);
   const requirement = facilitator.requirement({
-    resource: "http://127.0.0.1:4021/blogs",
+    resource: "http://127.0.0.1:4022/",
     description: "Top Hacker News stories (Algolia front page)",
     price: "10000",
   });

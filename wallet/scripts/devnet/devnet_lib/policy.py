@@ -274,7 +274,7 @@ def ensure_accounts(p: dict[str, Path]) -> None:
     atomic_write(p["accounts"], f"{json.dumps(accounts, indent=2)}\n", 0o600)
 
 
-def ensure_env_file(p: dict[str, Path], x402_url: str | None = None) -> None:
+def ensure_env_file(p: dict[str, Path], x402: dict | None = None) -> None:
     values = {
         "WALLET_DIR": str(p["wallet"]),
         "WALLET_POLICY_FILE": str(p["policy"]),
@@ -292,8 +292,17 @@ def ensure_env_file(p: dict[str, Path], x402_url: str | None = None) -> None:
         "EGRESS_ENABLED": "1",
         "EGRESS_LOG_FILE": str(p["base"] / "egress.jsonl"),
     }
-    if x402_url:
-        values["WALLET_X402_DEMO_URL"] = x402_url
+    if x402:
+        if x402.get("url"):
+            values["WALLET_X402_DEMO_URL"] = x402["url"]
+        if x402.get("blogs_url"):
+            values["WALLET_X402_BLOGS_URL"] = x402["blogs_url"]
+        endpoints = x402.get("endpoints") or []
+        if endpoints:
+            values["WALLET_X402_ENDPOINTS"] = json.dumps(
+                {entry["name"]: entry["url"] for entry in endpoints},
+                separators=(",", ":"),
+            )
     from .ourwallet import wallet_env
 
     extra = wallet_env(p)

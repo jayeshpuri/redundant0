@@ -183,13 +183,21 @@ def _pid_alive(pid: int | None) -> bool:
         return False
 
 
-def _free_port(start: int = 4021, end: int = 4121) -> int:
+X402_RANGE_START = 4021
+X402_RANGE_END = 4121
+
+
+def _port_free(candidate: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.2)
+        return sock.connect_ex(("127.0.0.1", candidate)) != 0
+
+
+def _free_port(start: int = X402_RANGE_START, end: int = X402_RANGE_END) -> int:
     for candidate in range(start, end):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.settimeout(0.2)
-            if sock.connect_ex(("127.0.0.1", candidate)) != 0:
-                return candidate
-    raise DemoError("no free port for the x402 demo seller in 4021-4120")
+        if _port_free(candidate):
+            return candidate
+    raise DemoError(f"no free port for the x402 APIs in {start}-{end - 1}")
 
 
 def _healthy(port: int) -> bool:
@@ -200,54 +208,137 @@ def _healthy(port: int) -> bool:
         return False
 
 
+def _port_env(name: str) -> str:
+    return f"X402_PORT_{re.sub(r'[^A-Za-z0-9]', '_', name).upper()}"
+
+
+def x402_manifest() -> list[dict]:
+    """The endpoint list from apis/src/registry.mjs (one source of truth)."""
+    result = run(["node", str(ROOT / "apis" / "src" / "list.mjs")], timeout=15, check=False)
+    if result.returncode != 0:
+        raise DemoError(f"cannot read the x402 endpoint list: {result.stderr.strip()}")
+    try:
+        endpoints = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise DemoError(f"x402 endpoint list was not JSON: {result.stdout}") from error
+    if not isinstance(endpoints, list) or not endpoints:
+        raise DemoError("x402 endpoint list is empty")
+    return endpoints
+
+
+def _kill(pid: int | None) -> None:
+    if _pid_alive(pid):
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+        except OSError:
+            pass
+
+
 def ensure_x402(state: dict, contracts: dict, log_file: Path) -> dict:
-    """Start (or keep) the local x402 seller/facilitator; returns its state."""
+    """Start (or keep) one seller per paid API, each on its own port."""
+    manifest = x402_manifest()
     current = state.get("x402") or {}
-    if (
-        _pid_alive(current.get("pid"))
-        and current.get("usdc") == contracts["usdc"]
-        and current.get("rpc_url") == rpc_url()
-        and _healthy(int(current.get("port", 0)))
-    ):
-        log(f"Reusing x402 demo seller on {current['url']}")
-        return current
-    stop_x402(state)
-    port = _free_port()
-    env = {
-        **os.environ,
-        "X402_RPC_URL": rpc_url(),
-        "X402_USDC": contracts["usdc"],
-        "X402_PAY_TO": MERCHANT_ADDRESS,
-        "X402_FACILITATOR_KEY": FACILITATOR_KEY,
-        "X402_PORT": str(port),
-        "X402_PRICE": str(X402_PRICE),
-        "X402_NETWORK": "sepolia",
+    cached = {
+        entry.get("name"): entry
+        for entry in current.get("endpoints", [])
+        if isinstance(entry, dict)
     }
-    handle = log_file.open("a", encoding="utf-8")
-    process = subprocess.Popen(
-        ["node", str(ROOT / "apis" / "src" / "server.mjs")],
-        cwd=str(ROOT), env=env, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True,
-    )
-    handle.close()
-    deadline = time.time() + 15
-    while time.time() < deadline:
-        if process.poll() is not None:
-            raise DemoError(f"x402 demo seller exited with code {process.returncode}; see {log_file}")
-        if _healthy(port):
-            url = f"http://127.0.0.1:{port}/weather"
-            blogs_url = f"http://127.0.0.1:{port}/blogs"
-            log(f"x402 paid APIs on http://127.0.0.1:{port} (/weather, /blogs; 0.01 USDC per request)")
-            return {"pid": process.pid, "port": port, "url": url, "blogs_url": blogs_url, "usdc": contracts["usdc"], "rpc_url": rpc_url(), "pay_to": MERCHANT_ADDRESS}
-        time.sleep(0.2)
-    process.kill()
-    raise DemoError(f"x402 demo seller did not start; see {log_file}")
+    if (
+        current.get("usdc") == contracts["usdc"]
+        and current.get("rpc_url") == rpc_url()
+        and len(cached) == len(manifest)
+        and all(
+            _pid_alive(cached.get(entry["name"], {}).get("pid"))
+            and _healthy(int(cached.get(entry["name"], {}).get("port", 0)))
+            for entry in manifest
+        )
+    ):
+        log(
+            "Reusing x402 sellers: "
+            + ", ".join(f"{entry['name']} {cached[entry['name']]['url']}" for entry in manifest)
+        )
+        return current
+
+    stop_x402(state)
+    started: list[dict] = []
+    try:
+        for entry in manifest:
+            name = str(entry["name"])
+            preferred = int(
+                os.environ.get(_port_env(name)) or entry.get("port") or X402_RANGE_START
+            )
+            port = preferred if _port_free(preferred) else _free_port(preferred)
+            env = {
+                **os.environ,
+                "X402_RPC_URL": rpc_url(),
+                "X402_USDC": contracts["usdc"],
+                "X402_PAY_TO": MERCHANT_ADDRESS,
+                "X402_FACILITATOR_KEY": FACILITATOR_KEY,
+                "X402_ENDPOINT": name,
+                "X402_PORT": str(port),
+                "X402_NETWORK": "sepolia",
+            }
+            handle = log_file.open("a", encoding="utf-8")
+            process = subprocess.Popen(
+                ["node", str(ROOT / "apis" / "src" / "server.mjs")],
+                cwd=str(ROOT), env=env, stdout=handle, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            handle.close()
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                if process.poll() is not None:
+                    raise DemoError(
+                        f"x402 {name} exited with code {process.returncode}; see {log_file}"
+                    )
+                if _healthy(port):
+                    break
+                time.sleep(0.2)
+            else:
+                process.kill()
+                raise DemoError(f"x402 {name} did not start; see {log_file}")
+            url = f"http://127.0.0.1:{port}/"
+            started.append(
+                {
+                    "name": name,
+                    "path": entry.get("path"),
+                    "port": port,
+                    "url": url,
+                    "pid": process.pid,
+                }
+            )
+            log(
+                f"x402 {name}: {url} "
+                f"({entry.get('price', {}).get('default', '?')} base units; "
+                f"legacy {entry.get('path')})"
+            )
+    except Exception:
+        for entry in started:
+            _kill(entry.get("pid"))
+        raise
+
+    by_name = {entry["name"]: entry for entry in started}
+    primary = by_name.get("weather") or started[0]
+    blogs = by_name.get("blogs")
+    return {
+        "endpoints": started,
+        "pids": [entry["pid"] for entry in started],
+        # Backward-compatible fields (the weather API used to be the only one).
+        "pid": primary["pid"],
+        "port": primary["port"],
+        "url": primary["url"],
+        "blogs_url": blogs["url"] if blogs else None,
+        "usdc": contracts["usdc"],
+        "rpc_url": rpc_url(),
+        "pay_to": MERCHANT_ADDRESS,
+    }
 
 
 def stop_x402(state: dict) -> None:
-    pid = (state.get("x402") or {}).get("pid")
-    if _pid_alive(pid):
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
+    current = state.get("x402") or {}
+    pids = current.get("pids")
+    if not isinstance(pids, list):
+        pids = [current.get("pid")]
+    for pid in pids:
+        _kill(pid)
     state.pop("x402", None)

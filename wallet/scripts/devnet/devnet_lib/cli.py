@@ -113,7 +113,7 @@ def cmd_start(_args: argparse.Namespace) -> None:
     ensure_contacts(p)
     ensure_accounts(p)
     _policy, hash_value = ensure_policy(p, token_address, contracts, state["x402"], state["delegation"])
-    ensure_env_file(p, state["x402"]["url"])
+    ensure_env_file(p, state["x402"])
     ensure_mcp(p)
 
     state.update(
@@ -146,8 +146,16 @@ def cmd_start(_args: argparse.Namespace) -> None:
     log(f"Swap:    LocalSwap router {contracts['router']} (USDC/WETH pool, ~$2,000/ETH)")
     log(f"Earn:    MockVault {contracts['vault']}")
     x402 = state["x402"]
-    blogs_url = x402.get("blogs_url") or x402["url"].replace("/weather", "/blogs")
-    log(f"x402:    {x402['url']} + {blogs_url} (0.01 USDC per request)")
+    endpoints = x402.get("endpoints") or []
+    if endpoints:
+        for entry in endpoints:
+            log(
+                f"x402:    {entry['name']}: {entry['url']} "
+                f"(legacy {entry['path']}, 0.01 USDC per request)"
+            )
+    else:
+        blogs_url = x402.get("blogs_url") or x402["url"].replace("/weather", "/blogs")
+        log(f"x402:    {x402['url']} + {blogs_url} (0.01 USDC per request)")
     log(f"7702:    EIP7702StatelessDeleGator {state['delegation']['statelessDeleGator']} (DelegationManager {state['delegation']['delegationManager']})")
     log(f"Policy:  {p['policy']} ({hash_value[:16]}...)")
     log(

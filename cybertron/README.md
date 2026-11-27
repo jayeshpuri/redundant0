@@ -13,8 +13,12 @@ There is no wallet, RPC or signing functionality.
 be read or written; the OS runtime governs bash. Bash is the only place where a
 missed path is a runtime failure, not a policy bypass.
 
-The project and configured allow paths are readable; only `allowWrite` paths
-are writable. Reads and writes outside the allowlist prompt.
+For **bash**, the project folder and configured allow paths are readable
+(builds, tests and git need the project, and the OS runtime cannot prompt per
+file); only `allowWrite` paths are writable. For the **file tools**
+(`read`, `write`, `edit`, ...), reads and writes outside the allowlist prompt.
+In both, the built-in secret patterns (and your `denyRead`/`denyWrite`) are
+hard-denied: inside the project they are masked by exact path for bash.
 
 ## Requirements
 
@@ -327,7 +331,7 @@ printf 'SECRET=1\n' > .env
 printf 'hello\n' > secret.txt
 
 # Load the whole plugin (contact book, notifications, approval window, Optimus,
-# audit, wallet bridge, sandbox; the PII guard in pii/ is currently disabled).
+# audit, PII guard, wallet bridge, sandbox).
 # To load only the sandbox, use "$SANDBOX_DIR/index.ts".
 pi -e "$REPO_DIR/index.ts"
 ```
@@ -338,12 +342,16 @@ been run.
 
 **What the default policy allows.** Only `.pi/skills/ethereum-access-layer` is
 in `allowRead` and `allowWrite`, so the skill and its source map are readable
-without asking. Every other path — including `notes.txt`, `secret.txt`, the
-rest of `.pi/`, and the rest of the project — prompts the human for a
-session-only grant. Since write paths imply read access, project writes prompt
+by the file tools without asking. Every other path the file tools touch,
+including `notes.txt`, `secret.txt`, the rest of `.pi/`, and the rest of the
+project, prompts the human for a session-only grant. Bash can read the project
+(see above), except the hard-denied files. Since write paths imply read access, project writes prompt
 too. Only the built-in patterns are hard-denied and can never be granted:
 `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`,
-`id_ed25519`, `id_ecdsa`, `.secret`, `credentials`, and the credential
+`id_ed25519`, `id_ecdsa`, `.secret`, `credentials`, the wallet's files
+(`policy.key`, `ledger.jsonl`, `audit.jsonl`, `keystore.json`,
+`RECOVERY-PHRASE.txt`, `signer.db`, `.demo/accounts.json`, the `.demo` and
+`.demo.bak.*` wallet and signer folders, `~/.pi/wallet*`), and the credential
 directories under your home. The runtime masks them (for example `.env`
 appears as `/dev/null`), so reading one returns no content.
 

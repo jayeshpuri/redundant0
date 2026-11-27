@@ -149,6 +149,9 @@ export function buildRuntimeConfig(
     ...forbidden,
   ]);
 
+  // Bash reads the whole project (builds, tests and git need it; it cannot
+  // prompt per file like the read tool). Every hard-denied secret inside it is
+  // masked by exact path through `forbidden`, which wins over this allow.
   const allowRead = unique([
     ...mapEntries(config.filesystem.allowRead),
     cwd,

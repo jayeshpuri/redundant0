@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
@@ -174,6 +174,25 @@ test("an archived demo (.demo.bak.<stamp> from make demo-reset) keeps its secret
   assert.equal(isBuiltinDeniedPath(join(archive, "anvil.log")), false, "archived demo logs stay readable");
 });
 
+test("demo test accounts, recovery phrases, keystores and signer DBs are denied anywhere", () => {
+  const cwd = process.cwd();
+  const home = homedir();
+  for (const secret of [
+    join(cwd, ".demo", "accounts.json"),
+    join(cwd, ".demo.bak.20261127-101500", "accounts.json"),
+    join(cwd, "some", "dir", "RECOVERY-PHRASE.txt"),
+    join(home, "backup", "keystore.json"),
+    join("/srv", "signer", "signer.db"),
+    join("/srv", "signer", "signer.db-wal"),
+    join(home, ".pi", "wallet-sepolia", "policy.json"),
+    join(home, ".pi", "wallet-signer-sepolia", "anything"),
+  ]) {
+    assert.equal(isBuiltinDeniedPath(secret), true, secret);
+  }
+  assert.equal(isBuiltinDeniedPath(join(cwd, "package.json")), false);
+  assert.equal(isBuiltinDeniedPath(join(cwd, ".demo", "anvil.log")), false);
+});
+
 test("paths outside the allowlist prompt rather than silently allow", () => {
   const decision = decideRead("/srv/other/file", {
     allowRead: ["/a"],
@@ -278,7 +297,9 @@ test("deny-glob scan warns when its budget trips", () => {
 });
 
 test("the default allow list opens only the ethereum-access-layer skill", () => {
-  const cwd = process.cwd();
+  // A fixed project path: the checkout may live under /tmp, which the default
+  // allowWrite (and so read) covers, and that must not change this test.
+  const cwd = "/srv/re0";
   const fs = DEFAULT_CONFIG.filesystem;
   const decide = (file: string) =>
     decideRead(file, { ...fs, baseCwd: cwd });

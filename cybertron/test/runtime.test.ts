@@ -117,6 +117,37 @@ test("filesystem policy denies home roots and secrets but allows the project", (
   );
 });
 
+test("bash can read the project, but every hard-denied demo secret in it is masked", () => {
+  const project = join(temp, "mapping-demo");
+  mkdirSync(join(project, ".demo", "wallet"), { recursive: true });
+  mkdirSync(join(project, ".demo.bak.20261127-101500"), { recursive: true });
+  for (const file of [
+    join(project, ".demo", "accounts.json"),
+    join(project, ".demo.bak.20261127-101500", "accounts.json"),
+    join(project, ".demo", "wallet", "RECOVERY-PHRASE.txt"),
+    join(project, ".demo", "wallet", "keystore.json"),
+    join(project, ".demo", "wallet", "key"),
+    join(project, "README.md"),
+  ]) writeFileSync(file, "x", "utf8");
+  // No allowRead entry for the project: bash reads it because it is the cwd.
+  const config = { ...makeConfig(project), filesystem: { ...makeConfig(project).filesystem, allowRead: [] } };
+  const runtimeConfig = buildRuntimeConfig(config, project);
+  const denyRead = runtimeConfig.filesystem?.denyRead ?? [];
+  assert.ok(runtimeConfig.filesystem?.allowRead?.includes(canonicalizePath(project)), "bash reads the project (builds, tests, git)");
+  for (const secret of [
+    join(project, ".demo", "accounts.json"),
+    join(project, ".demo.bak.20261127-101500", "accounts.json"),
+    join(project, ".demo", "wallet", "RECOVERY-PHRASE.txt"),
+    join(project, ".demo", "wallet", "keystore.json"),
+    // A multi-segment glob ("**/.demo/wallet/**") below the project root: the
+    // scan used to match it against the file's own folder and miss it.
+    join(project, ".demo", "wallet", "key"),
+  ]) {
+    assert.ok(denyRead.includes(canonicalizePath(secret)), `bash must not read ${secret}`);
+  }
+  assert.ok(!denyRead.includes(canonicalizePath(join(project, "README.md"))));
+});
+
 test("windows mapping relies on ACL isolation instead of denying home roots", () => {
   const project = join(temp, "mapping-win");
   mkdirSync(project, { recursive: true });

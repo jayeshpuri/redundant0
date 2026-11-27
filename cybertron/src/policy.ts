@@ -65,6 +65,9 @@ export function builtinDenyReadPaths(): string[] {
     // runs outside the sandbox; model tool calls must never read or write them.
     join(home, ".pi", "wallet"),
     join(home, ".pi", "wallet-signer"),
+    // `make live-setup` keeps the live Sepolia wallet and signer here.
+    join(home, ".pi", "wallet-sepolia"),
+    join(home, ".pi", "wallet-signer-sepolia"),
     join(home, ".pi", "contactbook"),
     join(home, ".pi", "wallet", "key"),
     join(home, ".pi", "wallet", "policy.key"),
@@ -131,6 +134,15 @@ export const BUILTIN_DENY_READ_GLOBS = [
   "**/.demo.bak.*/signer/**",
   "**/.demo.bak.*/signer.*/**",
   "**/.demo.bak.*/private/**",
+  // The demo's funded test accounts (private keys) and the wallet's own
+  // recovery phrase, keystore and signer database, wherever they end up.
+  "**/.demo/accounts.json",
+  "**/.demo.bak.*/accounts.json",
+  // Bare file names match in any directory, inside or outside the project.
+  "RECOVERY-PHRASE.txt",
+  "keystore.json",
+  "signer.db",
+  "signer.db-*",
 ];
 
 /** True when a path is part of the built-in, non-overridable deny set. */
@@ -454,7 +466,10 @@ export function collectDeniedFiles(
   let visited = 0;
   let truncated = false;
 
-  const visit = (dir: string, depth: number): void => {
+  // Project-relative globs ("**/.demo/wallet/**") are matched against the
+  // scan root, the same base the file tools use. Matching against each file's
+  // own directory made every multi-segment glob miss files below the root.
+  const visit = (dir: string, depth: number, root: string): void => {
     if (visited >= maxFiles || found.size >= maxFiles || depth > maxDepth) {
       truncated = true;
       return;
@@ -478,9 +493,9 @@ export function collectDeniedFiles(
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
         if (skipNames.has(entry.name)) continue;
-        visit(full, depth + 1);
+        visit(full, depth + 1, root);
       } else if (entry.isFile()) {
-        if (matchesPattern(full, patterns, dir)) found.add(canonicalizePath(full));
+        if (matchesPattern(full, patterns, root)) found.add(canonicalizePath(full));
       }
     }
   };
@@ -497,7 +512,7 @@ export function collectDeniedFiles(
     // allow paths unchecked.
     visited = 0;
     truncated = false;
-    visit(absoluteRoot, 0);
+    visit(absoluteRoot, 0, absoluteRoot);
     if (truncated) {
       options.onWarning?.(
         `Deny-glob scan under "${absoluteRoot}" stopped at the ${maxFiles}-entry/` +

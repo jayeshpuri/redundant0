@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { Contract, JsonRpcProvider, Wallet, parseEther } from "ethers";
+import { Contract, JsonRpcProvider, NonceManager, Wallet, parseEther } from "ethers";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 import { loadConfig } from "../../src/mcp/config.ts";
@@ -41,19 +41,24 @@ function forgeCreate(contract: string, ...args: string[]): string {
 
 before(async () => {
   anvil = await startAnvil(31337);
-  provider = new JsonRpcProvider(anvil.url, 31337);
+  // No response cache (#13): forge create bumps the deployer's nonce outside
+  // ethers, and a cached eth_getTransactionCount from before the last block
+  // handed out a spent nonce (NONCE_EXPIRED) on a fast automining Anvil.
+  provider = new JsonRpcProvider(anvil.url, 31337, { staticNetwork: true, cacheTimeout: -1 });
   addr.usdc = forgeCreate("src/MockUSDC.sol:MockUSDC", "1000000");
   addr.weth = forgeCreate("src/WETH9.sol:WETH9");
   addr.factory = forgeCreate("src/LocalSwap.sol:LocalSwapFactory");
   addr.router = forgeCreate("src/LocalSwap.sol:LocalSwapRouter", addr.factory, addr.weth);
-  const deployer = new Wallet(ANVIL_KEY_0, provider);
+  // ...and one NonceManager for the seeding sequence, created after the last
+  // forge deploy, so each seed transaction gets the next nonce deterministically.
+  const deployer = new NonceManager(new Wallet(ANVIL_KEY_0, provider));
   const usdc = new Contract(addr.usdc, ERC20, deployer);
   const weth = new Contract(addr.weth, ERC20, deployer);
   await (await weth.deposit({ value: parseEther("100") })).wait();
   await (await usdc.approve(addr.router, 200_000n * 10n ** 6n)).wait();
   await (await weth.approve(addr.router, parseEther("100"))).wait();
   const router = new Contract(addr.router, ["function addLiquidity(address,address,uint256,uint256,uint256,uint256,address,uint256)"], deployer);
-  await (await router.addLiquidity(addr.usdc, addr.weth, 200_000n * 10n ** 6n, parseEther("100"), 0, 0, deployer.address, 99_999_999_999n)).wait();
+  await (await router.addLiquidity(addr.usdc, addr.weth, 200_000n * 10n ** 6n, parseEther("100"), 0, 0, await deployer.getAddress(), 99_999_999_999n)).wait();
 
   bridge = await startFakeBridge(temp);
   const walletDir = join(temp, "wallet");

@@ -75,26 +75,10 @@ export const MCP_WALLET_TOOLS = new Set([
   "private_draft_status",
 ]);
 /**
- * Read-only Slack tools that may receive restored PII placeholders. The demo
- * server exposes list/search/read/summarize only; write and posting tools are
- * deliberately absent, so a placeholder in a write call is blocked before it
- * leaves the process.
- */
-export const SLACK_READONLY_TOOLS = new Set([
-  "slack_list_emails",
-  "slack_search_emails",
-  "slack_read_email",
-  "slack_summarize_inbox",
-]);
-
-/**
  * Tool names whose arguments may receive restored placeholders inside a
- * codemode script: the wallet tools plus read-only Slack tools.
+ * codemode script: the wallet MCP tools only.
  */
-export const CODEMODE_PII_TOOLS = new Set([
-  ...MCP_WALLET_TOOLS,
-  ...SLACK_READONLY_TOOLS,
-]);
+export const CODEMODE_PII_TOOLS = new Set([...MCP_WALLET_TOOLS]);
 
 export const EXTRA_RESTORE_TOOLS = new Set(envList("PI_PII_RESTORE_TOOLS").map(normalizeToolName));
 export const NEVER_RESTORE_TOOLS = new Set([
@@ -142,7 +126,6 @@ export function isRestoreTool(tool: string): boolean {
     tool === "edit" ||
     tool === "write" ||
     DEFAULT_RESTORE_TOOLS.has(tool) ||
-    EXTRA_RESTORE_TOOLS.has(tool) ||
-    SLACK_READONLY_TOOLS.has(tool)
+    EXTRA_RESTORE_TOOLS.has(tool)
   );
 }

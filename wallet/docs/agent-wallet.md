@@ -136,7 +136,10 @@ on a fork or testnet works unchanged.
 `wallet_buy_quote` / `wallet_buy_execute` buy (or sell) any ERC-20 through a
 Uniswap V3 router signed into the policy (`kind: "uniswap_v3"` with its
 QuoterV2; `routerVersion: "02"` for SwapRouter02 on Sepolia/mainnet, `"v1"` for
-the original SwapRouter the demo deploys). Every number comes from `eth_call`
+the original SwapRouter the demo deploys). SwapRouter02 has no deadline in its
+swap parameters, so the wallet always sends it `multicall(deadline, [swap, unwrap?])`
+with a 20-minute deadline by chain time; native ETH in is sent as value to that
+payable call and wrapped by the router. Every number comes from `eth_call`
 on the wallet's own RPC; no price, token or aggregator API is contacted.
 
 1. **Which token.** A symbol resolves only from trusted local sources: policy
@@ -156,17 +159,31 @@ on the wallet's own RPC; no price, token or aggregator API is contacted.
    buys through the router, measures what arrived, sells it all back and
    measures again, with your real balance and address. Nothing is broadcast.
    This catches honeypots (cannot sell back), buy and sell taxes, and buys that
-   would revert. The embedded bytecode is checked against a fresh build by
+   would revert.
+   **Limits.** It is one `eth_call` at the latest block: the buy and the
+   sell-back run in the same block, from the same caller, with no other
+   transactions in between. Traps that only fire later pass it: sells blocked
+   after a delay or a number of blocks, sell limits that start after N holders,
+   an owner who blacklists or pauses after your buy, or logic keyed to
+   `tx.origin`/a specific caller. That is why unlisted tokens are refused unless
+   the signed policy sets `agent.tokenBuy.unlistedMaxUsd` (default `0`; the
+   demo and live policies sign `$50` so the flow can be tried), and why owner
+   powers stay a warning. A multi-block fork simulation from a fresh address would
+   catch more; see [`mcp-residual-risk.md`](./mcp-residual-risk.md).
+   The embedded bytecode is checked against a fresh build by
    `test/mcp/trade-unit.test.ts`; regenerate it with
    `node wallet/scripts/gen-trade-probe.mjs`.
 5. **USD value.** Signed Chainlink feeds (`agent.priceFeeds`) are read
    on-chain and must be younger than `maxAgeSeconds` by block time; otherwise
    the signed `agent.prices` entry is used with a warning. The same live prices
    feed the outflow limit for every agent action.
-6. **Execute.** `wallet_buy_execute` re-quotes and re-runs steps 2-5 (a token
-   owner can flip a switch within the 60 s quote), then sends an exact
-   approval plus the swap through the shared pipeline: one approval window,
-   atomic with a smart account.
+6. **Execute.** `wallet_buy_execute` re-quotes and re-runs steps 2-5, reading
+   the feeds again (a token owner can flip a switch, or the price can move,
+   within the 60 s quote), then sends an exact approval plus the swap through
+   the shared pipeline: one approval window, atomic with a smart account. When
+   the human approves, the feeds are read a third time: the outflow limit and
+   the unlisted-token cap are re-checked at those prices before anything is
+   sent, and the outflow ledger records the value at send time.
 
 | Finding | Guard | Beast |
 |---|---|---|
@@ -254,7 +271,8 @@ Once upgraded:
 | `wallet/test/mcp/agent.test.ts` | Signatures, raw transactions, guard/beast, outflow, accounts and requests, on Anvil with a fake approval bridge. |
 | `wallet/test/mcp/defi.test.ts` | Swap, earn and x402 against the real devnet contracts and seller. |
 | `wallet/test/mcp/smart-account.test.ts` | 7702 upgrade, atomic batch, delegation create/redeem/over-cap/revoke, with two wallets. |
-| `wallet/test/mcp/trade.test.ts` | Buy any token on real Uniswap V3 bytecode: live price, normal buy, honeypot, buy tax, unlisted cap, USDC multi-hop, sell for native ETH, stale feed, TWAP manipulation, malformed input. |
+| `wallet/test/mcp/trade.test.ts` | Buy any token on real Uniswap V3 bytecode: live price, normal buy, honeypot, buy tax, unlisted cap, USDC multi-hop, sell for native ETH, feed moves between quote and execute and while the window is open, send-time ledger value, stale feed, TWAP manipulation, malformed input. |
+| `wallet/test/mcp/trade-router02.test.ts` | The same on canonical SwapRouter02 bytecode (`routerVersion: "02"`, as live Sepolia pins): native ETH in and out, USDC multi-hop, honeypot, and the multicall deadline actually enforced. |
 | `wallet/test/mcp/trade-unit.test.ts` | Buy decisions, V3 paths, router selectors, sanitization, schema, pinned token list, embedded probe vs fresh build. |
 | `wallet/contracts/test/Devnet.t.sol` (`forge test`) | AMM math, slippage, EIP-3009 single use, vault yield. |
 | `wallet/contracts/test/Trading.t.sol` (`forge test`) | Demo token behaviours (normal, honeypot, buy tax), liquidity callback guard, mock feed. |

@@ -41,7 +41,6 @@ import {
   PLACEHOLDER_GUIDELINE,
   READY_WAIT_MS,
   SANITIZE_TIMEOUT_MS,
-  SLACK_READONLY_TOOLS,
   isRestoreTool,
   normalizeToolName,
   type PiiGuardApi,
@@ -217,16 +216,14 @@ export default function (pi: ExtensionAPI) {
     if (
       !isFileTool &&
       walletKeys.length > 0 &&
-      !MCP_WALLET_TOOLS.has(tool) &&
-      !SLACK_READONLY_TOOLS.has(tool)
+      !MCP_WALLET_TOOLS.has(tool)
     ) {
       return {
         block: true,
         reason:
           `PII placeholders are not released to ${event.toolName}. ` +
           "Payments may only run through the wallet MCP tools " +
-          "(prepare_payment or prepare_transfer). Read-only Slack tools " +
-          "may receive placeholders; Slack write tools may not.",
+          "(prepare_payment or prepare_transfer).",
       };
     }
 

@@ -55,4 +55,4 @@ if (hits.length) {
   console.error(`legacy prefix found:\n${hits.join("\n")}`);
   process.exit(1);
 }
-console.log("pi-integration: no legacy prefix");
+console.log("legacy prefix check: none found");

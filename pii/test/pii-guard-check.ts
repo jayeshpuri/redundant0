@@ -229,70 +229,48 @@ updateMapping({
   "[CRYPTO_WALLET_ADDRESS_7]": wallet,
 });
 
-const slackRead = {
+// Only the wallet MCP tools may receive restored values; any other MCP server
+// (a mail or chat integration, say) gets nothing, read-only or not.
+const otherRead = {
   type: "tool_call",
   toolName: "codemode",
   toolCallId: "t5s1",
   input: {
-    code: 'tools.mcp__slack__slack_search_emails({ query: "[PERSON_7]" });',
+    code: 'tools.mcp__mail__search_emails({ query: "[PERSON_7]" });',
   },
 };
-blocked = await call("tool_call", slackRead);
-assert.equal(blocked, undefined, "read-only Slack tools may receive placeholders");
-assert.ok(slackRead.input.code.includes('"Alice"'));
-assert.ok(!slackRead.input.code.includes("[PERSON_7]"));
+blocked = await call("tool_call", otherRead);
+assert.equal(blocked?.block, true, "non-wallet MCP tools never receive restored placeholders in codemode");
+assert.match(blocked.reason, /only released inside wallet MCP tool arguments/);
+assert.ok(!otherRead.input.code.includes("Alice"), "the raw name is not written into the script");
 
-const slackReadAddress = {
+const otherReadAddress = {
   type: "tool_call",
   toolName: "codemode",
   toolCallId: "t5s2",
   input: {
-    code:
-      'tools.mcp__slack__slack_search_emails({ query: "[CRYPTO_WALLET_ADDRESS_7]" });',
+    code: 'tools.mcp__mail__search_emails({ query: "[CRYPTO_WALLET_ADDRESS_7]" });',
   },
 };
-blocked = await call("tool_call", slackReadAddress);
-assert.equal(blocked, undefined, "wallet addresses may reach read-only Slack tools");
-assert.ok(slackReadAddress.input.code.includes(wallet));
+blocked = await call("tool_call", otherReadAddress);
+assert.equal(blocked?.block, true, "wallet addresses never reach non-wallet MCP tools");
+assert.ok(!otherReadAddress.input.code.includes(wallet));
 
-const slackWrite = {
+const otherDirect = {
   type: "tool_call",
-  toolName: "codemode",
-  toolCallId: "t5s3",
-  input: {
-    code: 'tools.mcp__slack__slack_send_message({ text: "[PERSON_7]" });',
-  },
-};
-blocked = await call("tool_call", slackWrite);
-assert.equal(blocked?.block, true, "Slack write tools must not receive placeholders");
-assert.match(blocked.reason, /read-only Slack/);
-
-const slackDirect = {
-  type: "tool_call",
-  toolName: "mcp__slack__slack_read_email",
+  toolName: "mcp__mail__read_email",
   toolCallId: "t5s4",
   input: { id: "eml_1042", query: "[PERSON_7]" },
 };
-blocked = await call("tool_call", slackDirect);
-assert.equal(blocked, undefined, "direct read-only Slack tools may receive placeholders");
-assert.equal(slackDirect.input.query, "Alice");
+blocked = await call("tool_call", otherDirect);
+assert.equal(blocked?.block, true, "direct non-wallet MCP tools are not on the restore allowlist");
+assert.match(blocked.reason, /not on the PII restore allowlist/);
+assert.equal(otherDirect.input.query, "[PERSON_7]");
 
-const slackDirectWrite = {
-  type: "tool_call",
-  toolName: "mcp__slack__slack_send_message",
-  toolCallId: "t5s5",
-  input: { text: "[PERSON_7]" },
-};
-blocked = await call("tool_call", slackDirectWrite);
-assert.equal(blocked?.block, true, "direct Slack write tools must not receive placeholders");
-
-const { SLACK_READONLY_TOOLS } = await import("../src/config.ts");
-for (const name of SLACK_READONLY_TOOLS) {
-  assert.doesNotMatch(
-    name,
-    /(send|post|create|update|delete|upload|schedule|draft|write|add|remove|set|join|leave|invite|kick)/,
-    `${name} looks like a write tool, not a read-only Slack tool`,
-  );
+const configModule = await import("../src/config.ts");
+assert.equal("SLACK_READONLY_TOOLS" in configModule, false, "no Slack allowlist remains");
+for (const name of configModule.CODEMODE_PII_TOOLS) {
+  assert.ok(configModule.MCP_WALLET_TOOLS.has(name), `${name} is a wallet tool`);
 }
 
 updateMapping({

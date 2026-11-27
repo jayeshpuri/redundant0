@@ -32,11 +32,11 @@ wallet/
 
 ## Commands
 
-Run from `pi-integration/`:
+Run from the repository root:
 
 ```bash
-make demo        # Anvil + MockUSDC + policy + contacts + Pi
-make demo-stop   # stop the Anvil process
+make demo        # Sepolia fork + real Railgun ZK + your own new wallet + Pi (no Tor)
+make demo-stop   # stop the fork, POI node, x402 seller and Tor
 ```
 
 For a manual pass over every locally testable tool, follow

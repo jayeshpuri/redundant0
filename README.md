@@ -220,7 +220,11 @@ a weather report and a Hacker News digest) and a Uniswap V3 market (canonical
 bytecode; MEME, a TRAP honeypot and a 10%-tax TAX token, plus a mock Chainlink
 ETH/USD feed) onto the fork, all signed into the demo policy. Buying any token
 is checked on-chain only (pool quote, TWAP, buy-then-sell-back simulation as
-you), with no price or token API. Try "swap 50 USDC to ETH", "deposit
+you), with no price or token API. The simulation runs in one block from one
+caller, so a token that only traps later (delayed sell block, owner blacklist
+after your buy) can pass it; unlisted buys are therefore capped by the signed
+policy (`$50` in the demo, `0` = refused by default; see
+`wallet/docs/mcp-residual-risk.md`). Try "swap 50 USDC to ETH", "deposit
 100 USDC into the vault" or "buy the weather from the x402 demo"; see
 [`wallet/docs/agent-wallet.md`](./wallet/docs/agent-wallet.md).
 
@@ -309,15 +313,19 @@ disabled in `index.ts`, the `[pii]` block is explicitly labeled a preview.
 
 [`.pi/skills/ethereum-access-layer/`](./.pi/skills/ethereum-access-layer/SKILL.md)
 is a project skill that documents the harness inventory: built-in Pi tools,
-sandbox tools, wallet MCP tools, user-only slash commands, and the PII/payment guardrails
+sandbox tools, wallet MCP tools, user-only slash commands, and the payment guardrails
 that constrain them. It provides an explicit guide for the agent to distinguish
 model-executable tools from human-only slash commands (such as `/policy sign`, `/contactbook`,
-`/sandbox-allow`, and `/pii-clear`). Load it with
+and `/sandbox-allow`). Load it with
 `/skill:ethereum-access-layer` or let Pi pick it when a task asks what the harness can do.
 Update it when tools or commands change; [`references/source-map.md`](./.pi/skills/ethereum-access-layer/references/source-map.md)
 maps each surface to its implementation.
 
 ## Tests
+
+Needs Node 22.13+ and Foundry (`forge`, `anvil`); `npm test` checks both first
+and says how to fix a missing one. `bash wallet/scripts/with-node22.sh npm test`
+uses nvm's Node 22 and `~/.foundry/bin` when your shell defaults differ.
 
 ```bash
 npm test                  # all feature tests

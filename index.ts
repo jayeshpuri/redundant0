@@ -8,7 +8,7 @@
  *
  * Run the whole plugin with:
  *
- *   pi -e /path/to/pi-integration/index.ts
+ *   pi -e /path/to/this/repo/index.ts
  *
  * or install the package and let `pi.extensions` load this file.
  */

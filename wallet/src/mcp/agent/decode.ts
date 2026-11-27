@@ -59,12 +59,14 @@ const ABIS: Record<string, string[]> = {
     "function swapExactTokensForETH(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline) returns (uint256[] amounts)",
     "function addLiquidity(address tokenA, address tokenB, uint256 amountADesired, uint256 amountBDesired, uint256 amountAMin, uint256 amountBMin, address to, uint256 deadline) returns (uint256 amountA, uint256 amountB, uint256 liquidity)",
   ],
-  // SwapRouter (v1, deadline in the struct) and SwapRouter02 (no deadline): same names, different selectors.
+  // SwapRouter (v1, deadline in the struct) and SwapRouter02 (no deadline in the
+  // struct; deadline via multicall(deadline, data)): same names, different selectors.
   UniswapV3Router: [
     "function exactInput((bytes path, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum) params) payable returns (uint256 amountOut)",
     "function exactInput((bytes path, address recipient, uint256 amountIn, uint256 amountOutMinimum) params) payable returns (uint256 amountOut)",
     "function unwrapWETH9(uint256 amountMinimum, address recipient) payable",
     "function multicall(bytes[] data) payable returns (bytes[] results)",
+    "function multicall(uint256 deadline, bytes[] data) payable returns (bytes[] results)",
   ],
   ERC4626: [
     "function deposit(uint256 assets, address receiver) returns (uint256 shares)",
@@ -194,10 +196,14 @@ function annotate(decoded: DecodedCall, fn: string, args: Result, depth: number)
     decoded.summary = `Unwrap at least ${args[0].toString()} WETH to native ETH for ${getAddress(args[1])}`;
   } else if (contract === "UniswapV3Router" && fn === "multicall" && depth < 2) {
     // Router self-calls (swap + unwrap) only; anything else stays visible as unknown.
-    decoded.inner = [...(args[0] as string[])].map((data) => decodeCalldata(data, depth + 1));
+    // multicall(bytes[]) or SwapRouter02's multicall(uint256 deadline, bytes[]).
+    const withDeadline = args.length === 2;
+    decoded.inner = [...(args[withDeadline ? 1 : 0] as string[])].map((data) => decodeCalldata(data, depth + 1));
     for (const inner of decoded.inner) decoded.risks.push(...inner.risks);
     decoded.risks = [...new Set(decoded.risks)];
-    decoded.summary = `Router multicall: ${decoded.inner.map((inner) => inner.summary).join("; ")}`;
+    // Raw unix seconds: calldata can be model-supplied, so never assume a sane date.
+    const deadline = withDeadline ? ` (deadline ${(args[0] as bigint).toString()} unix s)` : "";
+    decoded.summary = `Router multicall${deadline}: ${decoded.inner.map((inner) => inner.summary).join("; ")}`;
   } else if (contract === "ERC4626") {
     decoded.summary = `Vault ${fn}: ${args[0].toString()}`;
   } else if (contract === "WETH") {

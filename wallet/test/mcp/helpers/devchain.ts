@@ -88,6 +88,8 @@ export interface FakeBridge {
   decisions: boolean[];
   /** Requests the real Pi bridge would reject as malformed (answered 400, no decision used). */
   rejected: Array<Record<string, unknown>>;
+  /** Runs (once, then cleared) while the window is "open", before the decision is returned. */
+  beforeDecision?: () => Promise<void> | void;
   close(): Promise<void>;
 }
 
@@ -118,7 +120,14 @@ export async function startFakeBridge(dir: string): Promise<FakeBridge> {
         res.end(JSON.stringify({ error: "invalid approval request" }));
         return;
       }
-      res.end(JSON.stringify({ allowed: ok && (bridge.decisions.shift() ?? false) }));
+      const hook = bridge.beforeDecision;
+      bridge.beforeDecision = undefined;
+      Promise.resolve(hook?.())
+        .then(() => res.end(JSON.stringify({ allowed: ok && (bridge.decisions.shift() ?? false) })))
+        .catch((error: unknown) => {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: `beforeDecision failed: ${String(error)}` }));
+        });
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

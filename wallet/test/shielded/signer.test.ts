@@ -174,6 +174,33 @@ test("audit log has proposed / authorised / signed / disclosed for a send", asyn
   assert.match(sent.signed, /20 USDC/);
   // Default mode self-signs: the disclosure must say the 0x paid gas.
   assert.match(sent.disclosed, /your 0x address paid the gas/);
+  // Tor transport (no break-glass): the RPC line says Tor.
+  assert.match(sent.disclosed, /RPC \(via Tor\)/);
+  assert.ok(signer.describe(r.id!)!.becomesPublic.includes("RPC (via Tor): reads only, not your IP"));
+});
+
+test("break-glass (direct RPC): the disclosure never claims Tor, before approval or in the audit", async () => {
+  const glassStore = new Store(":memory:");
+  const glassKeys = new Keystore(glassStore, 0);
+  const glass = new Signer(
+    {
+      dir: ":memory:", chainId: CHAIN, idleLockMs: 0, approvalTimeoutMs: 60_000,
+      rpcUrls: ["http://127.0.0.1:8545"], simRpc: "http://127.0.0.1:8546", poiNodes: [], poiMode: "dev",
+      broadcastMode: "public_wallet", wakuFeeSigners: [], confirmations: 1, receiptTimeoutMs: 1_000,
+      torMode: "docker", torSocks: "127.0.0.1:9050", torBreakglass: true, release: false, railgunDebug: false,
+    },
+    glassStore, glassKeys, new PolicyEngine(glassStore, glassKeys), new MockBackend(),
+  );
+  await glass.createWallet(PASS);
+  const r = await glass.submit({ action: "private_transfer", token: "USDC", amount: "20", recipient: ALICE, chainId: CHAIN });
+  assert.equal(r.status, "pending_approval");
+  const shown = glass.describe(r.id!)!;
+  assert.ok(!shown.becomesPublic.some((line) => line.includes("via Tor")), shown.becomesPublic.join(" | "));
+  assert.ok(shown.becomesPublic.some((line) => /direct, developer break-glass, NO Tor/.test(line) && /sees your IP/.test(line)));
+  await glass.approve(r.id!, shown.hash);
+  const sent = glassStore.auditFor(r.id!).find((x) => x.event === "signed_and_sent")!;
+  assert.doesNotMatch(sent.disclosed, /via Tor/);
+  assert.match(sent.disclosed, /developer break-glass, NO Tor/);
 });
 
 test("shield resolves 'self' to the wallet's own 0zk and waits for approval", async () => {

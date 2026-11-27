@@ -52,6 +52,8 @@ export const ROUTER_V3 = new Interface([
 ]);
 export const ROUTER_02 = new Interface([
   "function exactInput((bytes path, address recipient, uint256 amountIn, uint256 amountOutMinimum) params) payable returns (uint256 amountOut)",
+  // MulticallExtended: the only way SwapRouter02 enforces a deadline.
+  "function multicall(uint256 deadline, bytes[] data) payable returns (bytes[] results)",
 ]);
 const QUOTER = new Interface([
   "function factory() view returns (address)",

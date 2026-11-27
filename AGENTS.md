@@ -15,7 +15,9 @@ configured in Pi (or `OPENROUTER_API_KEY`), otherwise prompts to connect one,
 and fails closed until it has a key. `wallet/` contains the public EVM MCP
 server, human CLI, Railgun signer, deployment helpers, documentation, and
 wallet tests. `pii/` is the deterministic rules-based PII guard (placeholder
-restore policy). `notifications/` delivers native desktop notifications.
+restore policy); it is currently not loaded by `index.ts` (disabled), so its
+`/pii-*` commands and `PI_PII_*` variables have no effect until it is
+re-enabled there. `notifications/` delivers native desktop notifications.
 `apis/` is the cumulative folder of local x402 paywalled HTTP APIs (weather,
 Hacker News blogs, future AI services) that `make demo` serves to exercise the
 wallet's approval and payment layer; a new paid API is one file in
@@ -46,7 +48,10 @@ make demo                   # Sepolia fork + real Railgun ZK wallet demo and Pi 
 make demo-stop              # stop its Anvil process
 ```
 
-Node 22.13 or newer is required (`.nvmrc`). `package-lock.json` is committed;
+Node 22.13 or newer is required (`.nvmrc`), and the tests need Foundry (`forge`,
+`anvil`) on PATH; `npm test` checks both first (`wallet/scripts/check-env.mjs`),
+and `bash wallet/scripts/with-node22.sh npm test` picks them up from nvm and
+`~/.foundry/bin`. `package-lock.json` is committed;
 change dependencies with `npm install <pkg>` and commit both files. Use the narrower test command while iterating,
 then run the full affected suite before handing off changes.
 

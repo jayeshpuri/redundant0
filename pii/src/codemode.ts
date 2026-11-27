@@ -1,7 +1,7 @@
 /**
  * Codemode is a single tool call whose `code` string can contain placeholders.
- * Restore placeholders only inside arguments to wallet MCP or read-only Slack
- * tool calls, then refuse the whole script if a placeholder remains elsewhere.
+ * Restore placeholders only inside arguments to wallet MCP tool calls, then
+ * refuse the whole script if a placeholder remains elsewhere.
  */
 import {
   CODEMODE_PII_TOOLS,
@@ -30,7 +30,7 @@ export function restoreCodemodePlaceholders(
   }
 
   // A tool name may itself have been redacted in an earlier result. Restore
-  // only placeholders that map to a known wallet or read-only Slack tool, never
+  // only placeholders that map to a known wallet tool, never
   // user PII.
   let restored = restoreToolNames(code);
   const spans = findToolCallSpans(restored)
@@ -59,8 +59,8 @@ export function restoreCodemodePlaceholders(
     return {
       block:
         `PII placeholders${listed} are only released inside wallet MCP tool ` +
-        "or read-only Slack tool arguments (prepare_payment, resolve_recipient, " +
-        "slack_read_email, ...). Inline the placeholder directly in one of those " +
+        "arguments (prepare_payment, resolve_recipient, ...). Inline the " +
+        "placeholder directly in one of those " +
         "calls instead of using a variable, string concatenation, or text(). " +
         "Tool names are not PII: write the canonical name literally, for example " +
         "`tools.mcp__pi_wallet__draft_status({ id: \"...\" })`. If the " +

@@ -26,7 +26,7 @@ has no tool that writes policy or calldata.
 
 | Boundary | What crosses | Enforced by |
 | --- | --- | --- |
-| Model ↔ Pi host | user text, placeholder-bearing tool args, sanitized results | PII guard, sandbox |
+| Model ↔ Pi host | user text, tool args, tool results | sandbox, Optimus guard (the PII guard in `pii/` is currently disabled in `index.ts`, so text is not redacted) |
 | Model ↔ wallet | MCP tool calls, draft results, disclosure view | MCP schema, policy, address masking |
 | wallet ↔ key material | signing only; the key never leaves the process | separate process, 0600 key file |
 | wallet ↔ Pi | full address, amount, fee, payload hash, memo | local token bridge to Pi modal, default deny |
@@ -126,22 +126,22 @@ stderr.
 
 ### Local devnet
 
-From the `pi-integration` root:
+From the repository root:
 
 ```bash
-make demo          # public wallet only, no shielded tools
-make demo-private  # shielded signer over live Tor; fails closed without Tor
-make demo-stop     # stop the Anvil process
+make demo          # Sepolia fork + real Railgun ZK + your own new wallet + Pi (no Tor)
+make demo-private  # the same demo with Tor (fails closed without Tor)
+make demo-stop     # stop the fork, POI node, x402 seller and Tor
 ```
 
 Advanced commands:
 `python3 wallet/scripts/devnet/devnet.py {status|reset|logs|token|accounts}`.
 
-`make demo` writes a disposable wallet to `.demo/`, deploys MockUSDC, adds it
+`make demo` writes a disposable wallet to `.demo/`, mints Sepolia's USDC to it on the fork, adds it
 to the signed policy with 100 USDC/tx and 1000 USDC/day caps, creates the demo
 contact book (Alice, Bob, Carol, and Dave, all scoped to the local Anvil chain),
 runs the MCP probe, and starts Pi with the generated `.demo/env.sh`. It sets
-`WALLET_SIGNER_ENABLED=0`, requires the approval modal for every payment
+`WALLET_SIGNER_ENABLED=1` (`0` with `WALLET=anvil` or `SHIELDED=off`), requires the approval modal for every payment
 (`autoApproveBelowWei: "0"`), and gives sessions a two-hour expiry. The Pi
 host, `/policy`, the contact book, and the wallet MCP server then use the same
 demo files. For a manual start: `source .demo/env.sh && pi -e index.ts`.

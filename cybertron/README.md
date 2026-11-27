@@ -309,25 +309,26 @@ Alternatively, keep the project root scoped instead of starting Pi at `~`.
 
 ## Try it locally
 
-The sandbox is part of the `pi-integration` plugin. No build step is needed:
-`pi -e` loads the TypeScript extension directly. Run `npm install` once at the
-plugin root for `@carderne/sandbox-runtime`.
+The sandbox is part of this repository's single Pi plugin. No build step is
+needed: `pi -e` loads the TypeScript extension directly. Run `make setup` (or
+`npm ci`) once at the repository root for `@carderne/sandbox-runtime`.
 
 ```bash
-# Point this at your pi-integration checkout.
-REPO_DIR=/path/to/pi-integration
-SANDBOX_DIR="$REPO_DIR/sandbox"
+# Point this at your checkout of this repository.
+REPO_DIR=/path/to/this/repo
+SANDBOX_DIR="$REPO_DIR/cybertron"
 
-# One-time dependency install.
-cd "$REPO_DIR" && npm install
+# One-time dependency install (from the lockfile).
+cd "$REPO_DIR" && npm ci
 
 # Use a scratch project so the default policy is easy to observe.
 mkdir -p /tmp/sandbox-demo && cd /tmp/sandbox-demo
 printf 'SECRET=1\n' > .env
 printf 'hello\n' > secret.txt
 
-# Load the whole plugin (contact book, notifications, window, PII guard,
-# sandbox). To load only the sandbox, use "$SANDBOX_DIR/index.ts".
+# Load the whole plugin (contact book, notifications, approval window, Optimus,
+# audit, wallet bridge, sandbox; the PII guard in pii/ is currently disabled).
+# To load only the sandbox, use "$SANDBOX_DIR/index.ts".
 pi -e "$REPO_DIR/index.ts"
 ```
 

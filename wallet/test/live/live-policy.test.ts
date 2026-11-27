@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -147,4 +147,126 @@ test("malformed deployments/x402 files are ignored with a warning, not signed", 
   assert.ok(!policy.agent?.venues?.some((v) => v.kind === "erc4626"));
   assert.deepEqual(policy.agent?.allowlists.tokenRecipients, []);
   assert.ok(existsSync(join(dir, "policy.json")));
+});
+
+// ---------- what `make live-setup` trusts enough to sign ----------
+
+const SELLER = new URL("../../../apis/src/server.mjs", import.meta.url).pathname;
+const MERCHANT = "0x00000000000000000000000000000000000000Bb";
+const SIGNING = "0x00000000000000000000000000000000000000Aa";
+const children: ChildProcess[] = [];
+
+after(() => {
+  for (const child of children) child.kill("SIGKILL");
+});
+
+/** A loopback listener; with `asSeller` the seller script path is in its argv, like x402.ts's child. */
+async function listener(asSeller: boolean): Promise<{ pid: number; port: number }> {
+  const code = "const s=require('net').createServer().listen(0,'127.0.0.1',()=>console.log(s.address().port))";
+  const child = spawn(process.execPath, ["-e", code, ...(asSeller ? [SELLER] : ["not-the-seller.mjs"])], { stdio: ["ignore", "pipe", "inherit"] });
+  children.push(child);
+  const port = await new Promise<number>((resolve, reject) => {
+    child.stdout!.once("data", (chunk) => resolve(Number(String(chunk).trim())));
+    child.once("exit", (code) => reject(new Error(`listener exited ${code}`)));
+  });
+  return { pid: child.pid!, port };
+}
+
+function accounts(dir: string, merchant = MERCHANT): void {
+  writeFileSync(join(dir, "wallets.json"), JSON.stringify({
+    selected: SIGNING,
+    accounts: [
+      { address: SIGNING, label: "main", source: "hd", index: 0, createdAt: 1 },
+      { address: merchant, label: "x402 merchant", source: "hd", index: 1, createdAt: 2 },
+    ],
+  }));
+}
+
+/** live.trusted_x402 / trusted_deployments for `dir`: what cmd_setup would sign, plus its warnings. */
+function trusted(dir: string): { x402: Record<string, unknown>; deployments: Record<string, unknown>; warnings: string } {
+  const script = `
+import json, sys
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(LIVE)})
+import live
+p = live.live_paths(Path(${JSON.stringify(dir)}), Path(${JSON.stringify(dir)}) / "signer")
+print(json.dumps({"x402": live.trusted_x402(p, live.read_json(p["x402"])), "deployments": live.trusted_deployments(p, live.read_json(p["deployments"]))}))
+`;
+  const run = spawnSync("python3", ["-c", script], { encoding: "utf8" });
+  if (run.status !== 0) throw new Error(`live.py failed (${run.status}):\n${run.stdout}${run.stderr}`);
+  return { ...JSON.parse(run.stdout.trim().split("\n").at(-1)!), warnings: run.stderr };
+}
+
+const linuxOnly = process.platform === "linux" ? false : "needs /proc (Linux)";
+
+test("x402: a running seller paying this wallet's merchant account is trusted", { skip: linuxOnly }, async () => {
+  const dir = walletDir();
+  accounts(dir);
+  const { pid, port } = await listener(true);
+  writeFileSync(join(dir, "x402.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: MERCHANT, chainId: 11155111 }));
+  const result = trusted(dir);
+  assert.equal(result.x402.payTo, MERCHANT, result.warnings);
+});
+
+test("x402: a payee that is not this wallet's merchant account is never signed in", { skip: linuxOnly }, async () => {
+  const dir = walletDir();
+  accounts(dir);
+  const { pid, port } = await listener(true);
+  const attacker = "0x000000000000000000000000000000000000dEaD";
+  writeFileSync(join(dir, "x402.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: attacker, chainId: 11155111 }));
+  const result = trusted(dir);
+  assert.deepEqual(result.x402, {});
+  assert.match(result.warnings, /payTo 0x000000000000000000000000000000000000dEaD is not this wallet's "x402 merchant" account/);
+
+  // The merchant must also differ from the signing account.
+  const same = walletDir();
+  accounts(same, SIGNING);
+  writeFileSync(join(same, "x402.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: SIGNING, chainId: 11155111 }));
+  assert.deepEqual(trusted(same).x402, {});
+
+  // No account list at all: nothing to bind to, so nothing is trusted.
+  const bare = walletDir();
+  writeFileSync(join(bare, "x402.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: MERCHANT, chainId: 11155111 }));
+  assert.match(trusted(bare).warnings, /no "x402 merchant" account/);
+});
+
+test("x402: a stale file whose pid is now another process, or whose url points elsewhere, is not trusted", { skip: linuxOnly }, async () => {
+  const dir = walletDir();
+  accounts(dir);
+  const impostor = await listener(false); // alive and listening, but not the seller (reused pid)
+  writeFileSync(join(dir, "x402.json"), JSON.stringify({ pid: impostor.pid, port: impostor.port, url: `http://127.0.0.1:${impostor.port}/weather`, payTo: MERCHANT, chainId: 11155111 }));
+  let result = trusted(dir);
+  assert.deepEqual(result.x402, {});
+  assert.match(result.warnings, /seller is not running/);
+
+  const { pid, port } = await listener(true);
+  for (const url of ["https://evil.example/weather", `http://127.0.0.1:${port + 1}/weather`]) {
+    writeFileSync(join(dir, "x402.json"), JSON.stringify({ pid, port, url, payTo: MERCHANT, chainId: 11155111 }));
+    result = trusted(dir);
+    assert.deepEqual(result.x402, {}, url);
+    assert.match(result.warnings, /url is not the local seller/);
+  }
+  writeFileSync(join(dir, "x402.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: MERCHANT, chainId: 1 }));
+  assert.match(trusted(dir).warnings, /is for chain 1, not Sepolia/);
+});
+
+test("deployments: signed in only when this wallet's own account deployed them on Sepolia", () => {
+  const dir = walletDir();
+  accounts(dir);
+  const write = (value: Record<string, unknown>) => writeFileSync(join(dir, "deployments.json"), JSON.stringify(value));
+  write({ chainId: 11155111, deployer: SIGNING.toLowerCase(), vault: "0x00000000000000000000000000000000000000aa", delegation: DELEGATION });
+  assert.equal(trusted(dir).deployments.vault, "0x00000000000000000000000000000000000000aa");
+
+  write({ chainId: 11155111, deployer: "0x000000000000000000000000000000000000dEaD", vault: "0x00000000000000000000000000000000000000aa" });
+  let result = trusted(dir);
+  assert.deepEqual(result.deployments, {});
+  assert.match(result.warnings, /deployer 0x000000000000000000000000000000000000dEaD is not one of this wallet's accounts/);
+
+  write({ chainId: 11155111, vault: "0x00000000000000000000000000000000000000aa" });
+  result = trusted(dir);
+  assert.deepEqual(result.deployments, {});
+  assert.match(result.warnings, /records no deployer/);
+
+  write({ chainId: 1, deployer: SIGNING, vault: "0x00000000000000000000000000000000000000aa" });
+  assert.match(trusted(dir).warnings, /chain 1, not Sepolia/);
 });

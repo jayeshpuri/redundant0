@@ -32,11 +32,11 @@ wallet/
 
 ## Commands
 
-Run from `pi-integration/`:
+Run from the repository root:
 
 ```bash
-make demo        # Anvil + MockUSDC + policy + contacts + Pi
-make demo-stop   # stop the Anvil process
+make demo        # Sepolia fork + real Railgun ZK + your own new wallet + Pi (no Tor)
+make demo-stop   # stop the fork, POI node, x402 seller and Tor
 ```
 
 For a manual pass over every locally testable tool, follow
@@ -144,6 +144,8 @@ MetaMask Delegation Framework permissions. See
 | `WALLET_SIGNER_TOR_MODE` | `system` | `system`, `external`, or `docker` (legacy) |
 | `WALLET_SIGNER_TOR_SOCKS` | `127.0.0.1:9050` | SOCKS5 endpoint |
 | `WALLET_SIGNER_TOR_BREAKGLASS` | unset | developer-only direct RPC; refused in release |
+| `WALLET_TOR` | auto | `1`: route **all** wallet traffic through Tor from startup (public RPC, Uniswap quotes/swaps, x402 paid APIs, Railgun POI/artifacts/quick-sync). Auto-on when the Railgun signer is enabled without break-glass. Loopback stays direct; no direct fallback when Tor is down. `wallet_status.transport` shows it |
+| `WALLET_TOR_SOCKS` | `WALLET_SIGNER_TOR_SOCKS` | SOCKS5 endpoint for `WALLET_TOR` |
 | `TOR_BOOTSTRAP_TIMEOUT` | `300` | seconds `tor.sh up` waits for a confirmed Tor exit |
 | `TOR_BRIDGES_FILE` | unset | bridge lines for networks that block Tor; `tor.sh` then runs its own tor on `127.0.0.1:9150` |
 | `WALLET_SIGNER_RELEASE` | unset | `1` refuses the break-glass |
@@ -201,8 +203,13 @@ Implemented but **disabled by default** (switch on for real wallets):
   server as a separate user/container for a stronger boundary.
 - The Railgun SDK takes the encryption key as a JS hex string, which cannot be
   wiped from memory.
-- Tor covers the chain RPC. Proving-artifact downloads and POI node requests
-  use the SDK's own HTTP clients and do not go through Tor.
+- Tor routing is process-wide (`installTorProcessRouting`): ethers JSON-RPC,
+  global `fetch`, and the default `http`/`https` agents (the Railgun SDK's
+  axios and `@whatwg-node/fetch` clients for POI nodes, artifact downloads and
+  quick-sync). Not covered: the Waku broadcaster (libp2p TCP to Waku peers;
+  off by default), and Pi's own LLM traffic.
+- Tor hides your IP from the RPC, APIs and POI nodes. Public 0x trades and
+  sends remain public on-chain and in the mempool.
 - Chain 31337 has no Railgun deployment: the real backend checks for code at
   the Railgun proxy and refuses. Both demos therefore fork Sepolia.
 - The Waku broadcaster path has not been run against the live Waku network
@@ -238,7 +245,8 @@ transaction there), create a key, copy the Ethereum Sepolia HTTPS URL. Or run
 your own node (Geth/Reth + Lighthouse with `--network sepolia`, checkpoint
 sync) and use `http://127.0.0.1:8545`.
 
-**2. Tor** for the signer's RPC traffic (it fails closed without it):
+**2. Tor** for all wallet traffic: the signer's RPC and, with `WALLET_TOR=1`,
+the public RPC, Uniswap, x402 and POI requests (it fails closed without it):
 `sudo apt install tor && sudo systemctl start tor` (macOS:
 `brew install tor && brew services start tor`). `NO_TOR=1` is a developer
 break-glass that shows your IP to the RPC provider.

@@ -124,6 +124,13 @@ export const BUILTIN_DENY_READ_GLOBS = [
   "**/.demo/signer/**",
   "**/.demo/signer.*/**",
   "**/.demo/private/**",
+  // `make demo-reset` archives .demo to .demo.bak.<stamp> with the same layout;
+  // the archived wallet key, passphrases and signer state are just as secret.
+  "**/.demo.bak.*/wallet/**",
+  "**/.demo.bak.*/**/passphrase",
+  "**/.demo.bak.*/signer/**",
+  "**/.demo.bak.*/signer.*/**",
+  "**/.demo.bak.*/private/**",
 ];
 
 /** True when a path is part of the built-in, non-overridable deny set. */

@@ -158,6 +158,22 @@ test("the demo signer passphrase and signer state are denied even without env", 
   assert.equal(isBuiltinDeniedPath(join(demo, "anvil.log")), false, "demo logs stay readable");
 });
 
+test("an archived demo (.demo.bak.<stamp> from make demo-reset) keeps its secrets denied", () => {
+  const archive = join(process.cwd(), ".demo.bak.20261127-101500");
+  for (const secret of [
+    join(archive, "wallet", "key"),
+    join(archive, "wallet", "keystore.json"),
+    join(archive, "wallet", "policy.key"),
+    join(archive, "signer.passphrase"),
+    join(archive, "private", "passphrase"),
+    join(archive, "signer", "signer.db"),
+    join(archive, "signer.old-fork.20261126-142842", "signer.db"),
+  ]) {
+    assert.equal(isBuiltinDeniedPath(secret), true, secret);
+  }
+  assert.equal(isBuiltinDeniedPath(join(archive, "anvil.log")), false, "archived demo logs stay readable");
+});
+
 test("paths outside the allowlist prompt rather than silently allow", () => {
   const decision = decideRead("/srv/other/file", {
     allowRead: ["/a"],

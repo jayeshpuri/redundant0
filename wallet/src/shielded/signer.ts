@@ -116,6 +116,11 @@ export class Signer {
 
   lock() { this.keys.lock(); }
 
+  /** How this signer reaches its RPC, for the disclosure lines. */
+  private rpcTransport(): "tor" | "direct" {
+    return this.cfg.torBreakglass ? "direct" : "tor";
+  }
+
   async balances(): Promise<Balance[]> {
     if (!this.wallet) throw new Error("wallet locked");
     return this.backend.balances(this.wallet.walletId, this.keys.encryptionKeyHex());
@@ -333,7 +338,7 @@ export class Signer {
       recipientDisplaySource: d.recipientDisplaySource,
       recipientAddress: d.recipientAddress, // FULL address, never shortened (address poisoning)
       recipientWarning: recipientWarning(d.recipientDisplaySource),
-      becomesPublic: disclosure(d, this.backend.broadcastMode),
+      becomesPublic: disclosure(d, this.backend.broadcastMode, this.rpcTransport()),
       expiresAt: d.expiresAt,
     };
   }
@@ -446,7 +451,7 @@ export class Signer {
         this.save(rec);
         this.audit(rec, "signed_and_sent", {
           signed: `${titleFor(d.action, native)} ${formatAmount(e.amountBase, d.decimals)} ${d.tokenSymbol} to ${e.recipientAddress}, fee ${formatAmount(e.feeBase, d.decimals)}, gas ${formatAmount(e.gasWei, 18)} ETH, tx ${sent.txHash} via ${sent.via}`,
-          disclosed: disclosure(d, sent.via).join(" | "),
+          disclosed: disclosure(d, sent.via, this.rpcTransport()).join(" | "),
         });
       } catch (error) {
         console.error(`[signer] post-send persistence failed for ${d.id}: ${errorText(error)}`);
@@ -688,8 +693,17 @@ function statusMessage(rec: DraftRecord): string {
   }
 }
 
-/** What leaves the device and who sees it, per action. Shown before approval, logged after. */
-export function disclosure(d: ResolvedDraft, via: "broadcaster" | "public_wallet" = "public_wallet"): string[] {
+/**
+ * What leaves the device and who sees it, per action. Shown before approval,
+ * logged after. `rpc` is how the signer reaches its RPC: "direct" only under
+ * the developer break-glass (WALLET_SIGNER_TOR_BREAKGLASS=1, e.g. `make demo`),
+ * which must never be described as Tor.
+ */
+export function disclosure(
+  d: ResolvedDraft,
+  via: "broadcaster" | "public_wallet" = "public_wallet",
+  rpc: "tor" | "direct" = "tor",
+): string[] {
   const out: string[] = [];
   if (d.action === "shield") out.push("Public chain: your 0x address, token and amount");
   if (d.action === "unshield") out.push("Public chain: recipient address, token and amount");
@@ -698,6 +712,10 @@ export function disclosure(d: ResolvedDraft, via: "broadcaster" | "public_wallet
     out.push(`Public chain: a Railgun RelayAdapt swap on ${d.swap?.routerName ?? "the router"} (tokens and amounts are visible, not whose notes)`);
   }
   out.push(via === "broadcaster" ? "Broadcaster: the proved transaction, fee token and timing" : "Public chain: your 0x address paid the gas");
-  out.push("RPC (via Tor): reads only, not your IP");
+  out.push(
+    rpc === "direct"
+      ? "RPC (direct, developer break-glass, NO Tor): sees your IP and every read"
+      : "RPC (via Tor): reads only, not your IP",
+  );
   return out;
 }

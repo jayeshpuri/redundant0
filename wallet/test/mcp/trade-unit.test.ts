@@ -97,6 +97,16 @@ test("router ABIs: SwapRouter (v1) and SwapRouter02 exactInput have their canoni
   const multi = decodeCalldata(ROUTER_V3.encodeFunctionData("multicall", [[v1, ROUTER_V3.encodeFunctionData("unwrapWETH9", [4n, W])]]));
   assert.deepEqual(multi.risks, [], "router self-multicall is not flagged as an arbitrary batch");
   assert.match(multi.summary, /^Router multicall: Uniswap V3 swap.*; Unwrap at least 4 WETH/);
+
+  // SwapRouter02 enforces a deadline only through multicall(uint256 deadline, bytes[] data).
+  const multi02 = ROUTER_02.encodeFunctionData("multicall", [1_900_000_000n, [v2, ROUTER_V3.encodeFunctionData("unwrapWETH9", [4n, W])]]);
+  assert.equal(multi02.slice(0, 10), "0x5ae401dc");
+  const decoded02 = decodeCalldata(multi02);
+  assert.equal(decoded02.name, "UniswapV3Router.multicall");
+  assert.deepEqual(decoded02.risks, []);
+  assert.match(decoded02.summary, /^Router multicall \(deadline 1900000000 unix s\): Uniswap V3 swap: 5 in, at least 4 out.*; Unwrap at least 4 WETH/);
+  // A model-supplied absurd deadline still decodes (no date parsing that could throw).
+  assert.match(decodeCalldata(ROUTER_02.encodeFunctionData("multicall", [2n ** 256n - 1n, [v2]])).summary, /deadline 1157920892/);
 });
 
 test("TWAP deviation and revert decoding", () => {
@@ -114,10 +124,14 @@ test("sanitizeLabel strips control, zero-width and bidi characters from attacker
   assert.equal(sanitizeLabel("ＭＥＭＥ"), "MEME", "NFKC folds full-width look-alikes");
 });
 
-test("unlisted outflows: an explicit USD value wins and an attacker symbol never hits the price table", () => {
+test("unlisted outflows: valued as the listed token received, from the live table; an attacker symbol never hits it", () => {
   assert.equal(usdValue({ symbol: "USDC", amount: 5n * 10n ** 18n, decimals: 18 }, { USDC: "1" }), 5);
   assert.equal(usdValue({ symbol: "USDC*", amount: 5n * 10n ** 18n, decimals: 18 }, { USDC: "1" }), undefined);
-  assert.equal(usdValue({ symbol: "USDC*", amount: 5n * 10n ** 18n, decimals: 18, usd: 0.25 }, { USDC: "1" }), 0.25);
+  const sale = { symbol: "MEME*", amount: 5000n * 10n ** 18n, decimals: 18, valueAs: { symbol: "ETH", amount: 5n * 10n ** 15n, decimals: 18 } };
+  assert.equal(usdValue(sale, { ETH: "2000" }), 10);
+  // The same item re-priced after a feed move: the value follows the table, it is never a stale number.
+  assert.equal(usdValue(sale, { ETH: "3000" }), 15);
+  assert.equal(usdValue(sale, {}), undefined, "an unpriced valueAs symbol stays unpriced");
 });
 
 test("checkAgentPolicy: tool findings deny in guard, warn in beast; extraAllowed lifts token_not_in_policy", () => {

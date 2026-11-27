@@ -23,6 +23,8 @@ from .common import (
     rpc_url,
     run,
     state_dir,
+    tor_enabled,
+    tor_socks,
     upstream_rpc,
     use_port,
     warn,
@@ -185,7 +187,12 @@ def start_fork(p: dict[str, Path], state: dict) -> tuple[dict, bool]:
     state_dir().mkdir(parents=True, exist_ok=True)
     rotate_chain_logs(p)
     upstream = upstream_rpc()
-    log(f"Starting a local fork of Sepolia on {rpc_url()} (upstream {upstream.split('?')[0]})...")
+    via_tor = tor_enabled()
+    env = {**os.environ, **fork_proxy_env()} if via_tor else None
+    log(
+        f"Starting a local fork of Sepolia on {rpc_url()} (upstream {upstream.split('?')[0]}"
+        f"{', through Tor ' + tor_socks() if via_tor else ''})..."
+    )
     log_file = p["anvil_log"].open("a", encoding="utf-8")
     process = subprocess.Popen(
         # prague: EIP-7702 smart accounts and ERC-7821 batching.
@@ -197,10 +204,12 @@ def start_fork(p: dict[str, Path], state: dict) -> tuple[dict, bool]:
         stderr=subprocess.STDOUT,
         start_new_session=True,
         text=True,
+        env=env,
     )
     log_file.close()
 
-    deadline = time.time() + 90
+    ready_s = 240 if via_tor else 90
+    deadline = time.time() + ready_s
     while time.time() < deadline:
         if process.poll() is not None:
             raise DemoError(f"anvil exited with code {process.returncode}; see {p['anvil_log']}")
@@ -214,12 +223,26 @@ def start_fork(p: dict[str, Path], state: dict) -> tuple[dict, bool]:
                 **state,
                 "anvil_pid": process.pid,
                 "anvil_managed": True,
+                "anvil_tor": via_tor,
                 "started_at": now(),
                 "fork_block": int(block) if block.isdigit() else None,
             }, True
         time.sleep(0.5)
     process.kill()
-    raise DemoError(f"the Sepolia fork did not become ready in 90s; see {p['anvil_log']}")
+    hint = " (Tor is slower; check the Tor log, or set SEPOLIA_UPSTREAM_RPC to an RPC that accepts Tor exits)" if via_tor else ""
+    raise DemoError(f"the Sepolia fork did not become ready in {ready_s}s{hint}; see {p['anvil_log']}")
+
+
+def fork_proxy_env() -> dict[str, str]:
+    """demo-private: Anvil reads Sepolia state through Tor (its HTTP client
+    honors these; socks5h resolves the upstream hostname inside Tor too)."""
+    proxy = f"socks5h://{tor_socks()}"
+    return {
+        "HTTPS_PROXY": proxy,
+        "HTTP_PROXY": proxy,
+        "ALL_PROXY": proxy,
+        "NO_PROXY": "localhost,127.0.0.1,::1",
+    }
 
 
 def ensure_anvil(p: dict[str, Path]) -> tuple[dict, bool]:
@@ -258,6 +281,12 @@ def ensure_anvil(p: dict[str, Path]) -> tuple[dict, bool]:
             warn(f"the Sepolia fork is stale ({stale}); starting a fresh one (demo state on the old fork is lost)")
             kill_pid(pid)
             return start_fork(p, state)
+        if tor_enabled() and not state.get("anvil_tor"):
+            if ours:
+                warn("the running Sepolia fork reads Sepolia without Tor; restarting it through Tor (demo state on the old fork is lost)")
+                kill_pid(pid)
+                return start_fork(p, state)
+            warn(f"the Sepolia fork on {rpc_url()} was not started by this demo and may read Sepolia without Tor")
         log(f"Reusing the Sepolia fork at {rpc_url()} (block {state.get('fork_block') or '?'})")
         return {**state, "anvil_pid": pid, "anvil_managed": ours}, False
 

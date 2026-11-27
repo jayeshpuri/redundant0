@@ -211,10 +211,16 @@ test("help lists every CLI command, every Pi slash command, and every make targe
     if (name !== "help") assert.match(all, new RegExp(`(^|\\s|\\|)${name}(\\s|$)`, "m"), `no topic row for "${name}"`);
   }
 
-  // Pi: every registerCommand("x") in the plugin's feature sources is listed under the pi topic.
+  // Pi: every registerCommand("x") in the feature sources index.ts actually loads
+  // is listed under the pi topic. A feature whose import is commented out there
+  // (the PII guard today) registers nothing, so /help must not advertise it.
   const pi = renderHelp("pi").text;
+  const entry = readFileSync(join(root, "index.ts"), "utf8");
+  const loaded = (dir: string) => new RegExp(`^import \\w+ from "\\./${dir.split("/")[0]}/`, "m").test(entry);
   const sources = ["policy-command.ts", "wallet/help-command.ts"];
-  for (const dir of ["contactbook/src", "cybertron/src", "notifications/src", "optimus/src", "pii/src", "audit"]) {
+  const features = ["contactbook/src", "cybertron/src", "notifications/src", "optimus/src", "pii/src", "audit"].filter(loaded);
+  assert.ok(features.length >= 5, `loaded features parse: ${features.join(",")}`);
+  for (const dir of features) {
     for (const file of readdirSync(join(root, dir))) if (file.endsWith(".ts")) sources.push(join(dir, file));
   }
   const slash = new Set<string>();

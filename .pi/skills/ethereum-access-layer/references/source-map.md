@@ -36,7 +36,7 @@ after `optimus` so Jev sees placeholders, not restored raw values.
 | `/help` text (also `npm run wallet -- help`) | `wallet/src/help.ts`, `wallet/help-command.ts` |
 | Optimus commands (`/optimus`, `/optimus-reset`, `/optimus-connect`) | `optimus/src/index.ts` |
 | Approval bridge (3 s prompt gap) | `wallet/approval-bridge.ts`, `wallet/src/mcp/approval.ts` |
-| PII guard and slash commands (`/pii-status`, `/pii-clear`), placeholder release | `pii/src/index.ts`, `pii/src/engine/` |
+| PII guard and slash commands (`/pii-status`, `/pii-clear`), placeholder release — currently disabled in `index.ts` | `pii/src/index.ts`, `pii/src/engine/` |
 | `[egress]` / `[pii]` / `[optimus]` audit blocks, context filter, wallet JSONL tail | `audit/index.ts`, `audit/format.ts`, `audit/tail.ts`, `wallet/src/mcp/egress.ts` |
 | Jev decision subscription and outbound fetch egress | `optimus/src/state.ts` (`onDecision`), `optimus/src/client.ts` (`setOptimusEgressSink`) |
 | Contact book command (`/contactbook` with Manage → add/edit), `/permission-test`, permission UI | `contactbook/src/index.ts` |
@@ -56,9 +56,9 @@ Default MCP exposure is `codemode`. For this server the model reaches tools as
 the server is configured as `deferred`. Set `exposure` in `.pi/mcp.json` or a
 user-level MCP config to change it for a session.
 
-`SLACK_READONLY_TOOLS` and `CODEMODE_PII_TOOLS` in `pii/src/config.ts` decide
-which Slack MCP calls may receive restored placeholders; `pii/src/codemode.ts`
-enforces it for codemode scripts.
+`CODEMODE_PII_TOOLS` in `pii/src/config.ts` (the wallet MCP tools only) decides
+which calls may receive restored placeholders; `pii/src/codemode.ts` enforces it
+for codemode scripts.
 
 ## Relevant environment variables
 
@@ -82,6 +82,7 @@ enforces it for codemode scripts.
 | `WALLET_SIGNER_TOR_MODE` | `docker`, `system`, or `external`. |
 | `WALLET_SIGNER_TOR_SOCKS` | SOCKS5 endpoint. |
 | `WALLET_SIGNER_TOR_BREAKGLASS` | Developer-only direct RPC; refused in release. |
+| `WALLET_TOR` / `WALLET_TOR_SOCKS` | `1` routes all wallet traffic (public RPC, Uniswap, x402, Railgun POI) through Tor; auto-on with the Railgun signer. `wallet_status.transport` reports it. |
 | `WALLET_SIGNER_RELEASE` | `1` refuses the break-glass path. |
 | `WALLET_SHIELDED_BACKEND` | `mock` for tests only. |
 | `WALLET_SIGNER_DEMO` | `1` allows the demo passphrase and test auto-unlock. |

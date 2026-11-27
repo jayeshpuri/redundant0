@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
-import * as http from "node:http";
-import * as https from "node:https";
+import http from "node:http";
+import https from "node:https";
 import { connect, isIPv4, isIPv6, type Socket } from "node:net";
 import * as tls from "node:tls";
+import { Readable } from "node:stream";
 import { promisify } from "node:util";
+import zlib from "node:zlib";
 import { FetchRequest } from "ethers";
 
 import type { SignerConfig, TorMode } from "./config.ts";
@@ -204,8 +206,8 @@ export async function assertTransport(
         "The only bypass is WALLET_SIGNER_TOR_BREAKGLASS=1 and it is refused in release builds.",
     );
   }
-  // Ensure ethers JSON-RPC requests to .onion endpoints or over Tor are routed through SOCKS5
-  installTorEthersGateway(cfg.torSocks);
+  // Route the whole process (ethers, fetch, http agents) through SOCKS5 from here on.
+  installTorProcessRouting(cfg.torSocks);
   return status;
 }
 
@@ -321,66 +323,291 @@ export function socksConnect(
   });
 }
 
-export function createTorAgent(endpoint: string): { httpAgent: http.Agent; httpsAgent: https.Agent } {
-  const httpAgent = new http.Agent({
-    keepAlive: true,
-    // @ts-expect-error createConnection override
-    createConnection(options: http.ClientRequestArgs, callback: (err: Error | null, stream?: Socket) => void) {
-      const host = options.host || "localhost";
-      const port = Number(options.port) || 80;
-      socksConnect(endpoint, host, port, options.timeout)
-        .then((socket) => callback(null, socket))
-        .catch((err) => callback(err));
-    },
-  });
+/**
+ * True for hosts that never leave the machine (localhost, 127.0.0.0/8, ::1).
+ * Tor exits refuse loopback anyway, and local services (the demo's Anvil fork,
+ * the approval bridge, the paid-API server) must keep working with Tor on.
+ */
+export function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (isIPv4(host)) return host.startsWith("127.");
+  if (isIPv6(host)) return host === "::1" || host === "0:0:0:0:0:0:0:1";
+  return false;
+}
 
-  const httpsAgent = new https.Agent({
-    keepAlive: true,
-    // @ts-expect-error createConnection override
-    createConnection(options: https.RequestOptions, callback: (err: Error | null, stream?: tls.TLSSocket) => void) {
-      const host = options.host || "localhost";
-      const port = Number(options.port) || 443;
-      socksConnect(endpoint, host, port, options.timeout)
-        .then((socket) => {
-          const tlsSocket = tls.connect({
-            socket,
-            servername: options.servername || host,
-          });
-          tlsSocket.on("error", (err) => callback(err));
-          tlsSocket.on("secureConnect", () => callback(null, tlsSocket));
-        })
-        .catch((err) => callback(err));
-    },
-  });
+/**
+ * http/https agents that open every non-loopback connection through the SOCKS5
+ * proxy (hostnames resolve inside Tor). A dead proxy is a connection error:
+ * there is no direct fallback.
+ */
+export function createTorAgent(endpoint: string): { httpAgent: http.Agent; httpsAgent: https.Agent } {
+  splitEndpoint(endpoint);
+  type Callback<T> = (err: Error | null, stream?: T) => void;
+  type Connector<O, T> = (options: O, callback: Callback<T>) => T | undefined;
+  // Node's Agent ignores a `createConnection` passed in its constructor
+  // options (that is a ClientRequest option): it must be set on the instance,
+  // otherwise every request silently connects directly.
+  const httpAgent = new http.Agent({ keepAlive: true });
+  const httpConnect: Connector<http.ClientRequestArgs, Socket> = (options, callback) => {
+    const host = options.hostname || options.host || "localhost";
+    const port = Number(options.port) || 80;
+    if (isLoopbackHost(host)) return connect({ host, port });
+    socksConnect(endpoint, host, port, options.timeout)
+      .then((socket) => callback(null, socket))
+      .catch((err: Error) => callback(err));
+    return undefined;
+  };
+  (httpAgent as unknown as { createConnection: typeof httpConnect }).createConnection = httpConnect;
+
+  const httpsAgent = new https.Agent({ keepAlive: true });
+  const httpsConnect: Connector<https.RequestOptions, tls.TLSSocket> = (options, callback) => {
+    const host = options.hostname || options.host || "localhost";
+    const port = Number(options.port) || 443;
+    const servername = options.servername || (isIPv4(host) || isIPv6(host) ? undefined : host);
+    const tlsOptions: tls.ConnectionOptions = {
+      ca: options.ca,
+      cert: options.cert,
+      key: options.key,
+      rejectUnauthorized: options.rejectUnauthorized,
+      servername,
+    };
+    if (isLoopbackHost(host)) return tls.connect({ ...tlsOptions, host, port });
+    socksConnect(endpoint, host, port, options.timeout)
+      .then((socket) => {
+        const tlsSocket = tls.connect({ ...tlsOptions, socket });
+        tlsSocket.once("error", (err) => callback(err));
+        tlsSocket.once("secureConnect", () => callback(null, tlsSocket));
+      })
+      .catch((err: Error) => callback(err));
+    return undefined;
+  };
+  (httpsAgent as unknown as { createConnection: typeof httpsConnect }).createConnection = httpsConnect;
 
   return { httpAgent, httpsAgent };
 }
 
-let ethersTorGatewayInstalled = false;
+const NULL_BODY_STATUS = new Set([101, 204, 205, 304]);
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 
-/** Configures ethers.FetchRequest to tunnel .onion RPC calls through the Tor SOCKS proxy. */
-export function installTorEthersGateway(torSocksEndpoint: string): void {
-  if (ethersTorGatewayInstalled) return;
-  ethersTorGatewayInstalled = true;
+function requestUrl(input: string | URL | Request): string {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+}
 
-  const { httpAgent, httpsAgent } = createTorAgent(torSocksEndpoint);
-  const defaultGetUrl = FetchRequest.createGetUrlFunc();
-  const torHttpGetUrl = FetchRequest.createGetUrlFunc({ agent: httpAgent });
-  const torHttpsGetUrl = FetchRequest.createGetUrlFunc({ agent: httpsAgent });
-
-  FetchRequest.registerGetUrl(async (req, signal) => {
-    try {
-      const url = new URL(req.url);
-      const isLocal = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "::1";
-      if (url.hostname.endsWith(".onion") || !isLocal) {
-        const fn = url.protocol === "https:" ? torHttpsGetUrl : torHttpGetUrl;
-        return await fn(req, signal);
-      }
-    } catch {
-      // Pass-through if URL parsing fails
-    }
-    return defaultGetUrl(req, signal);
+/** Minimal WHATWG fetch over node:http(s) with the Tor agents (no undici dependency). */
+async function fetchThroughAgents(
+  request: Request,
+  agents: { httpAgent: http.Agent; httpsAgent: https.Agent },
+  redirects = 0,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const secure = url.protocol === "https:";
+  const body = request.body ? Buffer.from(await request.arrayBuffer()) : undefined;
+  const headers: Record<string, string> = {};
+  request.headers.forEach((value, key) => {
+    headers[key] = value;
   });
+  headers["accept-encoding"] ??= "gzip, deflate, br";
+  if (body) headers["content-length"] = String(body.length);
+
+  return new Promise<Response>((resolve, reject) => {
+    const req = (secure ? https : http).request(
+      url,
+      { method: request.method, headers, agent: secure ? agents.httpsAgent : agents.httpAgent, signal: request.signal },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const location = res.headers.location;
+        if (REDIRECT_STATUS.has(status) && location && request.redirect !== "manual") {
+          res.resume();
+          if (request.redirect === "error") {
+            reject(new TypeError(`fetch failed: redirect to ${location} refused (redirect: "error")`));
+            return;
+          }
+          if (redirects >= 20) {
+            reject(new TypeError("fetch failed: too many redirects"));
+            return;
+          }
+          const toGet = status === 303 || ((status === 301 || status === 302) && request.method === "POST");
+          const method = toGet ? "GET" : request.method;
+          const nextHeaders = new Headers(request.headers);
+          if (toGet) for (const name of ["content-type", "content-length"]) nextHeaders.delete(name);
+          const next = new URL(location, url);
+          if (next.origin !== url.origin) {
+            for (const name of ["authorization", "cookie", "proxy-authorization"]) nextHeaders.delete(name);
+          }
+          const nextRequest = new Request(next, {
+            method,
+            headers: nextHeaders,
+            body: toGet || method === "HEAD" ? undefined : body,
+            redirect: request.redirect,
+            signal: request.signal,
+          });
+          fetchThroughAgents(nextRequest, agents, redirects + 1).then(resolve, reject);
+          return;
+        }
+
+        const responseHeaders = new Headers();
+        for (const [name, value] of Object.entries(res.headers)) {
+          if (Array.isArray(value)) for (const item of value) responseHeaders.append(name, item);
+          else if (value !== undefined) responseHeaders.set(name, value);
+        }
+        let stream: Readable = res;
+        const encoding = String(res.headers["content-encoding"] ?? "").trim().toLowerCase();
+        const decoder =
+          encoding === "gzip" || encoding === "x-gzip" ? zlib.createGunzip()
+          : encoding === "deflate" ? zlib.createInflate()
+          : encoding === "br" ? zlib.createBrotliDecompress()
+          : undefined;
+        if (decoder) {
+          stream = res.pipe(decoder);
+          res.once("error", (err) => decoder.destroy(err));
+          responseHeaders.delete("content-encoding");
+          responseHeaders.delete("content-length");
+        }
+        const empty = request.method === "HEAD" || NULL_BODY_STATUS.has(status);
+        if (empty) res.resume();
+        const response = new Response(empty ? null : (Readable.toWeb(stream) as ReadableStream<Uint8Array>), {
+          status,
+          statusText: res.statusMessage,
+          headers: responseHeaders,
+        });
+        Object.defineProperty(response, "url", { value: url.href });
+        if (redirects > 0) Object.defineProperty(response, "redirected", { value: true });
+        resolve(response);
+      },
+    );
+    req.once("error", (err) => reject(new TypeError("fetch failed", { cause: err })));
+    req.end(body);
+  });
+}
+
+interface TorRouting {
+  endpoint: string;
+  restore: () => void;
+}
+
+let routing: TorRouting | undefined;
+
+/** The SOCKS endpoint the whole process is routed through, if routing is on. */
+export function torRoutingEndpoint(): string | undefined {
+  return routing?.endpoint;
+}
+
+/**
+ * Route every outbound HTTP(S) request this process makes through Tor:
+ * ethers JSON-RPC (wallet, Uniswap quotes/swaps, Railgun engine), global
+ * fetch (x402 paid APIs, POI checks) and the default http/https agents
+ * (axios and @whatwg-node fetch inside the Railgun SDK: POI node, quick-sync,
+ * artifact downloads). Loopback stays direct. Fails closed: when the proxy is
+ * down requests error, they are never retried without Tor.
+ *
+ * Idempotent; the first endpoint wins for the life of the process.
+ */
+export function installTorProcessRouting(endpoint: string): void {
+  if (routing) return;
+  const agents = createTorAgent(endpoint);
+  const previous = {
+    httpAgent: http.globalAgent,
+    httpsAgent: https.globalAgent,
+    fetch: globalThis.fetch,
+  };
+
+  http.globalAgent = agents.httpAgent;
+  https.globalAgent = agents.httpsAgent;
+
+  const nativeFetch = previous.fetch;
+  globalThis.fetch = async function torFetch(input: string | URL | Request, init?: RequestInit) {
+    let target: URL;
+    try {
+      target = new URL(requestUrl(input));
+    } catch {
+      return nativeFetch(input, init);
+    }
+    if (isLoopbackHost(target.hostname)) return nativeFetch(input, init);
+    if (target.protocol !== "http:" && target.protocol !== "https:") {
+      throw new TypeError(`fetch refused: ${target.protocol} cannot be routed through Tor`);
+    }
+    return fetchThroughAgents(new Request(input, init), agents);
+  } as typeof fetch;
+
+  const defaultGetUrl = FetchRequest.createGetUrlFunc();
+  const torHttpGetUrl = FetchRequest.createGetUrlFunc({ agent: agents.httpAgent });
+  const torHttpsGetUrl = FetchRequest.createGetUrlFunc({ agent: agents.httpsAgent });
+  FetchRequest.registerGetUrl(async (req, signal) => {
+    let url: URL;
+    try {
+      url = new URL(req.url);
+    } catch {
+      return defaultGetUrl(req, signal);
+    }
+    if (isLoopbackHost(url.hostname)) return defaultGetUrl(req, signal);
+    // No try/catch: a Tor failure must surface, never fall back to direct.
+    return (url.protocol === "https:" ? torHttpsGetUrl : torHttpGetUrl)(req, signal);
+  });
+
+  routing = {
+    endpoint,
+    restore: () => {
+      http.globalAgent = previous.httpAgent;
+      https.globalAgent = previous.httpsAgent;
+      globalThis.fetch = previous.fetch;
+      FetchRequest.registerGetUrl(defaultGetUrl);
+      agents.httpAgent.destroy();
+      agents.httpsAgent.destroy();
+    },
+  };
+}
+
+/** Test helper: undo installTorProcessRouting. */
+export function uninstallTorProcessRouting(): void {
+  routing?.restore();
+  routing = undefined;
+}
+
+/** @deprecated Use installTorProcessRouting (it covers fetch and http agents too). */
+export const installTorEthersGateway = installTorProcessRouting;
+
+/** Who asked for whole-process Tor routing, and through which proxy. */
+export interface ProcessTorPlan {
+  enabled: boolean;
+  socks: string;
+  reason: string;
+}
+
+/**
+ * Whole-process Tor for the wallet (public 0x tools too, not just the signer).
+ * On when WALLET_TOR=1, or when the real Railgun signer is enabled without
+ * break-glass (that signer requires Tor anyway; routing from startup keeps
+ * the public RPC, Uniswap and x402 traffic from leaking before it boots).
+ * WALLET_TOR=0 turns off the public opt-in only; the Railgun signer still
+ * installs routing when it starts.
+ */
+export function processTorPlan(env: NodeJS.ProcessEnv = process.env): ProcessTorPlan {
+  const socks = env.WALLET_TOR_SOCKS?.trim() || env.WALLET_SIGNER_TOR_SOCKS?.trim() || "127.0.0.1:9050";
+  if (env.WALLET_TOR === "1") return { enabled: true, socks, reason: "WALLET_TOR=1" };
+  if (env.WALLET_TOR === "0") return { enabled: false, socks, reason: "WALLET_TOR=0" };
+  const backend = env.WALLET_SHIELDED_BACKEND ?? "railgun";
+  if (
+    env.WALLET_SIGNER_ENABLED === "1" &&
+    backend !== "mock" &&
+    backend !== "devnet" &&
+    env.WALLET_SIGNER_TOR_BREAKGLASS !== "1"
+  ) {
+    return { enabled: true, socks, reason: "Railgun signer requires Tor" };
+  }
+  return { enabled: false, socks, reason: "off (set WALLET_TOR=1 to route public wallet traffic through Tor)" };
+}
+
+/** Apply processTorPlan at process start, before any network client is created. */
+export function bootProcessTor(env: NodeJS.ProcessEnv = process.env, log = (line: string) => console.error(line)): ProcessTorPlan {
+  const plan = processTorPlan(env);
+  if (plan.enabled) {
+    installTorProcessRouting(plan.socks);
+    log(`[pi-wallet] Tor: all non-local traffic goes through SOCKS5 ${plan.socks} (${plan.reason}); no direct fallback`);
+  }
+  return plan;
 }
 
 function splitEndpoint(endpoint: string): { host: string; port: number } {

@@ -26,6 +26,7 @@ import getpass
 import hmac
 import json
 import os
+import re
 import secrets
 import shlex
 import socket
@@ -67,6 +68,10 @@ ETH_PRICE_USD = "2000"
 # Policies this script generated in earlier versions. A signed policy with one
 # of these hashes was never edited by hand, so `live-setup` may replace it.
 GENERATED_POLICY_HASHES_V1 = {"c160c85f0188366f93c023bfcc92110095768a2bb57e1f37fec8f0cfa1f87452"}
+# The seller x402.ts spawns, and the account it pays (MERCHANT_LABEL in x402.ts).
+SELLER_SCRIPT = ROOT / "apis" / "src" / "server.mjs"
+MERCHANT_LABEL = "x402 merchant"
+ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 
 
 def live_paths(wallet_dir: Path, signer_dir: Path) -> dict[str, Path]:
@@ -88,6 +93,8 @@ def live_paths(wallet_dir: Path, signer_dir: Path) -> dict[str, Path]:
         # Written by deploy.ts (vault, Delegation Framework) and x402.ts (local seller).
         "deployments": wallet_dir / "deployments.json",
         "x402": wallet_dir / "x402.json",
+        # The wallet's public account list (wallet/src/mcp/agent/accounts.ts).
+        "accounts": wallet_dir / "wallets.json",
     }
 
 
@@ -106,8 +113,19 @@ def read_json(path: Path) -> dict:
     return value
 
 
+def is_our_seller(pid: int) -> bool:
+    """The pid is still x402.ts's seller, not a reused pid (mirrors isOurSeller in x402.ts)."""
+    try:
+        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        # No /proc (macOS): fall back to the liveness check alone.
+        return sys.platform != "linux"
+    script = {str(SELLER_SCRIPT).encode(), os.path.realpath(SELLER_SCRIPT).encode()}
+    return any(arg in script for arg in argv)
+
+
 def x402_running(state: dict) -> bool:
-    """The seller x402.ts started is still alive (pid check + port answers)."""
+    """The seller x402.ts started is still alive: pid alive, pid is the seller, port answers."""
     pid, port = state.get("pid"), state.get("port")
     if not isinstance(pid, int) or not isinstance(port, int):
         return False
@@ -115,11 +133,79 @@ def x402_running(state: dict) -> bool:
         os.kill(pid, 0)
     except OSError:
         return False
+    if not is_our_seller(pid):
+        return False
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=1):
             return True
     except OSError:
         return False
+
+
+def wallet_accounts(p: dict[str, Path]) -> tuple[list[dict], str | None]:
+    """The wallet's own public accounts (address, label, source) and the selected address."""
+    data = read_json(p["accounts"])
+    accounts = data.get("accounts")
+    if not isinstance(accounts, list):
+        return [], None
+    valid = [a for a in accounts if isinstance(a, dict) and isinstance(a.get("address"), str) and ADDRESS_RE.match(a["address"])]
+    selected = data.get("selected")
+    return valid, selected if isinstance(selected, str) else None
+
+
+def trusted_x402(p: dict[str, Path], state: dict) -> dict:
+    """x402.json, only if it is provably this machine's live seller paying this wallet.
+
+    Its payTo is signed into the policy's token-recipient allowlist and its url
+    is exported to the agent, so a stale or planted file must not be trusted:
+    the pid must still be the seller (cmdline), the url must be that seller's
+    loopback port, and payTo must be this wallet's own "x402 merchant" account.
+    """
+    if not state:
+        return {}
+
+    def reject(reason: str) -> dict:
+        warn(f"x402 stays off for this session: {reason}")
+        return {}
+
+    if not x402_running(state):
+        return reject("the live x402 seller is not running (make live-x402 starts it)")
+    if state.get("chainId") != CHAIN_ID:
+        return reject(f"{p['x402']} is for chain {state.get('chainId')}, not Sepolia ({CHAIN_ID})")
+    pay_to, url = state.get("payTo"), state.get("url")
+    if not isinstance(pay_to, str) or not ADDRESS_RE.match(pay_to):
+        return reject(f"{p['x402']} has no valid payTo address")
+    if not isinstance(url, str) or not url.startswith(f"http://127.0.0.1:{state['port']}/"):
+        return reject(f"{p['x402']} url is not the local seller on port {state['port']}")
+    accounts, selected = wallet_accounts(p)
+    merchant = next((a for a in accounts if a.get("label") == MERCHANT_LABEL and a.get("source") == "hd"), None)
+    if merchant is None:
+        return reject(f'no "{MERCHANT_LABEL}" account in {p["accounts"]} (make live-x402 creates it)')
+    if merchant["address"].lower() != pay_to.lower():
+        return reject(f'payTo {pay_to} is not this wallet\'s "{MERCHANT_LABEL}" account {merchant["address"]}')
+    if selected and selected.lower() == pay_to.lower():
+        return reject("payTo is the signing account; payer and payee must differ")
+    return state
+
+
+def trusted_deployments(p: dict[str, Path], deployments: dict) -> dict:
+    """deployments.json, only if this wallet deployed it on Sepolia (deploy.ts records the deployer)."""
+    if not deployments:
+        return {}
+
+    def reject(reason: str) -> dict:
+        warn(f"ignoring {p['deployments']}: {reason}; the vault and Delegation Framework stay out of the policy")
+        return {}
+
+    if deployments.get("chainId") != CHAIN_ID:
+        return reject(f"it is for chain {deployments.get('chainId')}, not Sepolia ({CHAIN_ID})")
+    deployer = deployments.get("deployer")
+    if not isinstance(deployer, str) or not ADDRESS_RE.match(deployer):
+        return reject("it records no deployer address")
+    accounts, _ = wallet_accounts(p)
+    if deployer.lower() not in {a["address"].lower() for a in accounts}:
+        return reject(f"deployer {deployer} is not one of this wallet's accounts")
+    return deployments
 
 
 def redact(url: str) -> str:
@@ -336,7 +422,13 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
         "WALLET_SIGNER_POI": "real",  # real POI nodes; the fake dev node is refused off Anvil
     }
     if tor:
-        values.update({"WALLET_SIGNER_TOR_MODE": "system", "WALLET_SIGNER_TOR_SOCKS": socks})
+        values.update({
+            "WALLET_SIGNER_TOR_MODE": "system",
+            "WALLET_SIGNER_TOR_SOCKS": socks,
+            # Public RPC, Uniswap, x402 and POI requests go through Tor too.
+            "WALLET_TOR": "1",
+            "WALLET_TOR_SOCKS": socks,
+        })
     else:
         values["WALLET_SIGNER_TOR_BREAKGLASS"] = "1"
     return values
@@ -421,12 +513,10 @@ def cmd_setup(args: argparse.Namespace) -> None:
     atomic_write(p["networks"], f"{json.dumps(networks, indent=2)}\n", 0o600)
     if not p["contacts"].exists():
         atomic_write(p["contacts"], "[]\n", 0o600)
-    deployments = read_json(p["deployments"])
-    x402 = read_json(p["x402"])
-    seller = x402_running(x402)
-    if x402 and not seller:
-        warn("the live x402 seller is not running (make live-x402 starts it); x402 stays off for this session")
-    policy_id = write_policy(p, live_policy(deployments, x402 if seller else {}), refresh=args.refresh_policy)
+    deployments = trusted_deployments(p, read_json(p["deployments"]))
+    x402 = trusted_x402(p, read_json(p["x402"]))
+    seller = bool(x402)
+    policy_id = write_policy(p, live_policy(deployments, x402), refresh=args.refresh_policy)
     values = env_values(p, rpc, tor, args.tor_socks)
     if seller and isinstance(x402.get("url"), str):
         values["WALLET_X402_DEMO_URL"] = x402["url"]

@@ -33,8 +33,13 @@ export interface OutflowItem {
   /** Base units. */
   amount: bigint;
   decimals: number;
-  /** USD value computed by the caller (e.g. an unlisted token priced through its pool); wins over the price table. */
-  usd?: number;
+  /**
+   * Value this outflow as another (priced) amount instead, e.g. selling an
+   * unpriced token is valued by the listed token received. Priced from the
+   * same live table as everything else, so the send-time re-check sees a feed
+   * move; never a fixed USD number captured earlier.
+   */
+  valueAs?: { symbol: string; amount: bigint; decimals: number };
 }
 
 export interface AgentCheckInput {
@@ -72,10 +77,10 @@ const lower = (value: string) => {
 };
 
 export function usdValue(item: OutflowItem, prices: Record<string, string>): number | undefined {
-  if (item.usd !== undefined) return item.usd;
-  const price = prices[item.symbol.toUpperCase()] ?? prices[item.symbol];
+  const priced = item.valueAs ?? item;
+  const price = prices[priced.symbol.toUpperCase()] ?? prices[priced.symbol];
   if (price === undefined) return undefined;
-  return Number(formatUnits(item.amount, item.decimals)) * Number(price);
+  return Number(formatUnits(priced.amount, priced.decimals)) * Number(price);
 }
 
 export class OutflowLedger {

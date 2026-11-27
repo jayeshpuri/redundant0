@@ -37,6 +37,7 @@ export interface SignerConfig {
   poiNodes: string[];       // self-hosted or user-chosen POI nodes
   poiMode: PoiMode;
   broadcastMode: BroadcastMode;
+  wakuFeeSigners: string[]; // trusted broadcaster fee signer(s), required by broadcastMode "waku"
   confirmations: number;    // receipts to wait for before a draft is "confirmed"
   receiptTimeoutMs: number; // stop waiting (draft stays "submitted") after this
   torMode: TorMode;
@@ -79,6 +80,10 @@ export function loadConfig(env = process.env): SignerConfig {
             .filter(Boolean),
     poiMode,
     broadcastMode,
+    wakuFeeSigners: (env.WALLET_SIGNER_WAKU_FEE_SIGNER ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
     confirmations: Math.max(0, Number(env.WALLET_SIGNER_CONFIRMATIONS ?? 1) || 0),
     receiptTimeoutMs: Number(env.WALLET_SIGNER_RECEIPT_TIMEOUT_MS ?? 120_000),
     torMode,

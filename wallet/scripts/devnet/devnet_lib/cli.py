@@ -48,7 +48,7 @@ from .common import (
     upstream_rpc,
     write_state,
 )
-from .contracts import ensure_contracts, ensure_delegation, ensure_v3_market, ensure_x402, seed, stop_x402
+from .contracts import ensure_contracts, ensure_delegation, ensure_v3_market, ensure_x402, format_price, seed, stop_x402
 from .mcp import ensure_mcp, probe, remove_mcp_entry
 from .ourwallet import ensure_our_wallet, shielded_mode, wallet_mode, wallet_paths
 from .policy import ensure_accounts, ensure_contacts, ensure_env_file, ensure_networks, ensure_policy, ensure_token_list
@@ -94,6 +94,10 @@ def cmd_start(_args: argparse.Namespace) -> None:
     state["v3"] = ensure_v3_market(state, contracts)
     write_state(p, state)
     state["x402"] = ensure_x402(state, contracts, p["base"] / "x402.log")
+    # Record the sellers before the next fallible step (#16): otherwise a
+    # failed delegation setup leaves them running with no pid on disk, so
+    # demo-stop cannot find them and a retry starts a second pair.
+    write_state(p, state)
     state["delegation"] = ensure_delegation(state)
     write_state(p, state)
 
@@ -158,7 +162,7 @@ def cmd_start(_args: argparse.Namespace) -> None:
         for entry in endpoints:
             log(
                 f"x402:    {entry['name']}: {entry['url']} "
-                f"(legacy {entry['path']}, 0.01 USDC per request)"
+                f"(legacy {entry['path']}, {format_price(entry.get('price'))} per request)"
             )
     else:
         blogs_url = x402.get("blogs_url") or x402["url"].replace("/weather", "/blogs")

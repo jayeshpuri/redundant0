@@ -269,8 +269,20 @@ def _port_free(candidate: int) -> bool:
         return sock.connect_ex(("127.0.0.1", candidate)) != 0
 
 
-def _free_port(start: int = X402_RANGE_START, end: int = X402_RANGE_END) -> int:
-    for candidate in range(start, end):
+def _free_port(preferred: int = X402_RANGE_START) -> int:
+    """A free port in the documented fallback range X402_RANGE_START..END-1.
+
+    The scan starts at `preferred` and wraps around to the start of the range,
+    so a busy preference near the top (or above it) still finds a free
+    lower-numbered port; exhaustion is reported only when the whole range is
+    taken (#6).
+    """
+    start, end = X402_RANGE_START, X402_RANGE_END
+    if start <= preferred < end:
+        candidates = [*range(preferred, end), *range(start, preferred)]
+    else:
+        candidates = list(range(start, end))
+    for candidate in candidates:
         if _port_free(candidate):
             return candidate
     raise DemoError(f"no free port for the x402 APIs in {start}-{end - 1}")
@@ -302,6 +314,40 @@ def x402_manifest() -> list[dict]:
     return endpoints
 
 
+def _preferred_port(entry: dict) -> int:
+    """X402_PORT_<NAME> if set, else the registry's default port."""
+    return int(os.environ.get(_port_env(str(entry["name"]))) or entry.get("port") or X402_RANGE_START)
+
+
+def _price(entry: dict) -> str:
+    """The price the seller will charge: its env override (X402_PRICE_<NAME>) or the registry default."""
+    price = entry.get("price") or {}
+    env_name = price.get("env")
+    return str((os.environ.get(env_name) if env_name else None) or price.get("default") or "")
+
+
+def format_price(base_units: str | int | None) -> str:
+    """USDC base units (6 decimals) as a human amount, e.g. 10000 -> '0.01 USDC'."""
+    try:
+        value = int(str(base_units))
+    except (TypeError, ValueError):
+        return "? USDC"
+    whole, frac = divmod(value, 10**6)
+    text = f"{whole}.{frac:06d}".rstrip("0").rstrip(".")
+    return f"{text} USDC"
+
+
+def _reusable(cached: dict, entry: dict) -> bool:
+    """A running seller is kept only if it is ours, answers, and was started
+    with the port preference and price that are configured now (#11)."""
+    return (
+        _is_our_seller(cached.get("pid"))
+        and _healthy(int(cached.get("port", 0) or 0))
+        and cached.get("preferred_port") == _preferred_port(entry)
+        and cached.get("price") == _price(entry)
+    )
+
+
 def ensure_x402(state: dict, contracts: dict, log_file: Path) -> dict:
     """Start (or keep) one seller per paid API, each on its own port."""
     manifest = x402_manifest()
@@ -315,11 +361,7 @@ def ensure_x402(state: dict, contracts: dict, log_file: Path) -> dict:
         current.get("usdc") == contracts["usdc"]
         and current.get("rpc_url") == rpc_url()
         and len(cached) == len(manifest)
-        and all(
-            _is_our_seller(cached.get(entry["name"], {}).get("pid"))
-            and _healthy(int(cached.get(entry["name"], {}).get("port", 0)))
-            for entry in manifest
-        )
+        and all(_reusable(cached.get(entry["name"], {}), entry) for entry in manifest)
     ):
         log(
             "Reusing x402 sellers: "
@@ -332,9 +374,8 @@ def ensure_x402(state: dict, contracts: dict, log_file: Path) -> dict:
     try:
         for entry in manifest:
             name = str(entry["name"])
-            preferred = int(
-                os.environ.get(_port_env(name)) or entry.get("port") or X402_RANGE_START
-            )
+            preferred = _preferred_port(entry)
+            price = _price(entry)
             port = preferred if _port_free(preferred) else _free_port(preferred)
             env = {
                 **os.environ,
@@ -346,6 +387,9 @@ def ensure_x402(state: dict, contracts: dict, log_file: Path) -> dict:
                 "X402_PORT": str(port),
                 "X402_NETWORK": "sepolia",
             }
+            price_env = (entry.get("price") or {}).get("env")
+            if price_env and price:
+                env[price_env] = price
             handle = log_file.open("a", encoding="utf-8")
             process = subprocess.Popen(
                 ["node", str(ROOT / "apis" / "src" / "server.mjs")],
@@ -373,11 +417,15 @@ def ensure_x402(state: dict, contracts: dict, log_file: Path) -> dict:
                     "port": port,
                     "url": url,
                     "pid": process.pid,
+                    # What this seller was started with, so a later setup
+                    # notices a changed port preference or price (#11).
+                    "preferred_port": preferred,
+                    "price": price,
                 }
             )
             log(
                 f"x402 {name}: {url} "
-                f"({entry.get('price', {}).get('default', '?')} base units; "
+                f"({format_price(price)} per request = {price} base units; "
                 f"legacy {entry.get('path')})"
             )
     except Exception:

@@ -57,48 +57,60 @@ def mcp_entry(p: dict[str, Path]) -> dict:
     }
 
 
+def _read_project_mcp() -> dict | None:
+    """The project MCP config as a dict, {} if absent, None (after a backup) if unusable."""
+    if not PROJECT_MCP.exists():
+        return {}
+    try:
+        existing = json.loads(PROJECT_MCP.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        backup(PROJECT_MCP, "invalid-mcp")
+        return None
+    if not isinstance(existing, dict) or (
+        "mcpServers" in existing and not isinstance(existing["mcpServers"], dict)
+    ):
+        backup(PROJECT_MCP, "invalid-mcp")
+        return None
+    return existing
+
+
 def ensure_mcp(p: dict[str, Path]) -> None:
     entry = mcp_entry(p)
     snippet = {"mcpServers": {"pi-wallet": entry}}
     atomic_write(p["mcp"], f"{json.dumps(snippet, indent=2)}\n", 0o600)
 
     ensure_dir(PROJECT_MCP.parent)
-    servers: dict = {}
-    if PROJECT_MCP.exists():
-        try:
-            existing = json.loads(PROJECT_MCP.read_text(encoding="utf-8"))
-            if isinstance(existing, dict) and isinstance(existing.get("mcpServers"), dict):
-                servers = dict(existing["mcpServers"])
-            else:
-                backup(PROJECT_MCP, "invalid-mcp")
-        except json.JSONDecodeError:
-            backup(PROJECT_MCP, "invalid-mcp")
+    # Change only mcpServers["pi-wallet"]; every other top-level key and
+    # server entry the user has in this file is kept as is (#15).
+    config = _read_project_mcp() or {}
+    servers = dict(config.get("mcpServers") or {})
     servers["pi-wallet"] = entry
-    atomic_write(
-        PROJECT_MCP,
-        f"{json.dumps({'mcpServers': servers}, indent=2)}\n",
-        0o600,
-    )
+    config["mcpServers"] = servers
+    atomic_write(PROJECT_MCP, f"{json.dumps(config, indent=2)}\n", 0o600)
 
 
 def remove_mcp_entry() -> None:
     if not PROJECT_MCP.exists():
         return
+    config = _read_project_mcp()
+    if not config:
+        return
+    servers = config.get("mcpServers")
+    if not isinstance(servers, dict) or "pi-wallet" not in servers:
+        return
+    servers = {name: value for name, value in servers.items() if name != "pi-wallet"}
+    if servers:
+        config["mcpServers"] = servers
+    else:
+        config.pop("mcpServers", None)
     try:
-        existing = json.loads(PROJECT_MCP.read_text(encoding="utf-8"))
-        servers = existing.get("mcpServers") if isinstance(existing, dict) else None
-        if not isinstance(servers, dict):
-            return
-        servers.pop("pi-wallet", None)
-        if servers:
-            atomic_write(
-                PROJECT_MCP,
-                f"{json.dumps({'mcpServers': servers}, indent=2)}\n",
-                0o600,
-            )
+        if config:
+            # Unrelated content remains: keep the file, minus our entry (#15).
+            atomic_write(PROJECT_MCP, f"{json.dumps(config, indent=2)}\n", 0o600)
         else:
+            # Nothing but the generated pi-wallet entry was in it.
             PROJECT_MCP.unlink()
-    except (OSError, json.JSONDecodeError):
+    except OSError:
         backup(PROJECT_MCP, "invalid-mcp")
 
 

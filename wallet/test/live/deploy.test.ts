@@ -8,6 +8,7 @@ import { Contract, ContractFactory, JsonRpcProvider, Wallet } from "ethers";
 
 import { runLiveDeploy, readDeployments } from "../../scripts/live/deploy.ts";
 import { ANVIL_KEY_0, startAnvil, stopAnvil } from "../mcp/helpers/devchain.ts";
+import { startFakeChainRpc } from "../mcp/helpers/fake-chain-rpc.ts";
 
 const hasAnvil = (() => {
   try {
@@ -142,4 +143,34 @@ test("resume is bound to the deployer: a file written by another account is refu
     runLiveDeploy({ signer, chainId: 31337, deploymentsFile: anonymous, usdc, confirm: async () => true, log: () => {} }),
     /written by an unknown deployer/,
   );
+});
+
+test("an RPC on another chain is refused before anything is deployed or written (#14)", async () => {
+  // The CLI wiring: a staticNetwork provider pinned to the configured chain,
+  // whose getNetwork() would echo 31337 back whatever the RPC really is.
+  const stub = await startFakeChainRpc(11155111);
+  const wrongFile = join(dir, "wrong-chain.json");
+  const provider = new JsonRpcProvider(stub.url, 31337, { staticNetwork: true, cacheTimeout: -1 });
+  let asked = false;
+  try {
+    await assert.rejects(
+      runLiveDeploy({
+        signer: new Wallet(ANVIL_KEY_0, provider),
+        chainId: 31337,
+        deploymentsFile: wrongFile,
+        confirm: async () => {
+          asked = true;
+          return true;
+        },
+        log: () => {},
+      }),
+      /RPC is chain 11155111, but the live wallet is pinned to 31337/,
+    );
+    assert.equal(asked, false, "refused before the confirmation prompt");
+    assert.equal(readDeployments(wrongFile), undefined, "no deployments file written");
+    assert.deepEqual(stub.methods, ["eth_chainId"], "nothing but the chain ID was asked");
+  } finally {
+    provider.destroy();
+    await stub.close();
+  }
 });

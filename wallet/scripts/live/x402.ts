@@ -29,6 +29,7 @@ import { JsonRpcProvider, formatEther, parseEther } from "ethers";
 
 import { endpoints, type PaidEndpoint } from "../../../apis/src/registry.mjs";
 import { assertTestnetChain } from "../../src/testnet.ts";
+import { assertRpcChainId } from "../../src/rpc-chain.ts";
 
 export const MERCHANT_LABEL = "x402 merchant";
 const SEPOLIA_USDC = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
@@ -140,6 +141,11 @@ export async function sellerRunning(state: SellerState | undefined): Promise<boo
   return Boolean(state && pidAlive(state.pid) && isOurSeller(state.pid) && (await portAnswers(state.port)));
 }
 
+async function waitForExit(pid: number, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (pidAlive(pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
 export function stopSeller(file: string, log: (message: string) => void = console.log): boolean {
   const state = readState(file);
   if (!state) {
@@ -174,15 +180,24 @@ export async function startSeller(options: StartOptions): Promise<SellerState> {
   assertTestnetChain(options.chainId, "live x402 seller");
   const endpoint = resolveEndpoint(options.endpoint ?? DEFAULT_ENDPOINT);
   const existing = readState(options.stateFile);
-  if (await sellerRunning(existing)) {
-    log(`The live x402 seller is already running on ${existing!.url}`);
+  const running = await sellerRunning(existing);
+  // State written before the per-endpoint split has no endpoint: it was weather.
+  const runningEndpoint = existing?.endpoint ?? DEFAULT_ENDPOINT;
+  if (running && runningEndpoint === endpoint.name) {
+    log(`The live x402 "${endpoint.name}" seller is already running on ${existing!.url}`);
     return existing!;
   }
-  const provider = new JsonRpcProvider(options.rpcUrl, options.chainId, { staticNetwork: true });
-  const network = await provider.getNetwork();
-  if (Number(network.chainId) !== options.chainId) {
-    throw new Error(`RPC is chain ${network.chainId}, expected ${options.chainId}`);
+  // Ask the wire before stopping, spawning or writing anything: a
+  // staticNetwork provider's getNetwork() only echoes the configured chain (#14).
+  await assertRpcChainId(options.rpcUrl, options.chainId, "the live x402 seller");
+  if (running) {
+    // One state file, one seller: a different endpoint replaces the running
+    // one rather than being reported as started on the wrong API (#28).
+    log(`Replacing the running live x402 "${runningEndpoint}" seller with "${endpoint.name}".`);
+    stopSeller(options.stateFile, log);
+    await waitForExit(existing!.pid);
   }
+  const provider = new JsonRpcProvider(options.rpcUrl, options.chainId, { staticNetwork: true });
   const gas = await provider.getBalance(options.payTo);
   if (gas < MIN_GAS_ETH) {
     log(

@@ -7,6 +7,7 @@ import { after, before, test } from "node:test";
 
 import { isOurSeller, readState, sellerRunning, startSeller, stopSeller } from "../../scripts/live/x402.ts";
 import { ANVIL_ADDR_1, startAnvil, stopAnvil } from "../mcp/helpers/devchain.ts";
+import { startFakeChainRpc } from "../mcp/helpers/fake-chain-rpc.ts";
 
 const hasAnvil = (() => {
   try {
@@ -90,4 +91,46 @@ test("a mainnet chain id is refused before anything starts", async () => {
     /not a test network/,
   );
   assert.equal(existsSync(join(dir, "m.json")), false);
+});
+
+test("a different endpoint replaces the running seller instead of reporting it (#28)", { skip }, async () => {
+  const opts = { rpcUrl: anvil!.url, chainId: 31337, payTo: ANVIL_ADDR_1, facilitatorKey: FACILITATOR_KEY, stateFile, logFile, usdc: USDC, log: quiet };
+  const healthOf = async (state: { url: string; port: number }) =>
+    ((await (await fetch(`http://127.0.0.1:${state.port}/health`)).json()) as { endpoint: string }).endpoint;
+  try {
+    const weather = await startSeller({ ...opts, endpoint: "weather" });
+    assert.equal(await healthOf(weather), "weather");
+
+    const blogs = await startSeller({ ...opts, endpoint: "blogs" });
+    assert.notEqual(blogs.pid, weather.pid, "weather -> blogs started a new seller");
+    assert.equal(blogs.endpoint, "blogs");
+    assert.match(blogs.url, /\/blogs$/);
+    assert.equal(await healthOf(blogs), "blogs", "the returned URL really serves blogs");
+    assert.equal(await sellerRunning(weather), false, "the weather seller was stopped, not leaked");
+
+    const blogsAgain = await startSeller({ ...opts, endpoint: "blogs" });
+    assert.equal(blogsAgain.pid, blogs.pid, "the same endpoint is still reused");
+
+    const weatherAgain = await startSeller({ ...opts, endpoint: "weather" });
+    assert.notEqual(weatherAgain.pid, blogs.pid, "blogs -> weather started a new seller");
+    assert.equal(await healthOf(weatherAgain), "weather");
+    assert.equal(readState(stateFile)?.endpoint, "weather");
+  } finally {
+    stopSeller(stateFile, quiet);
+  }
+});
+
+test("an RPC on another chain is refused before any seller starts or state is written (#14)", async () => {
+  const stub = await startFakeChainRpc(11155111);
+  const file = join(dir, "wrong-chain.json");
+  try {
+    await assert.rejects(
+      startSeller({ rpcUrl: stub.url, chainId: 31337, payTo: ANVIL_ADDR_1, facilitatorKey: FACILITATOR_KEY, stateFile: file, logFile, usdc: USDC, log: quiet }),
+      /reports chain 11155111.*configured for 31337/s,
+    );
+    assert.equal(existsSync(file), false, "no state written");
+    assert.deepEqual(stub.methods, ["eth_chainId"], "only the chain was asked; no balance read, no spawn");
+  } finally {
+    await stub.close();
+  }
 });

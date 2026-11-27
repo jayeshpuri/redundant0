@@ -20,7 +20,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { Contract, ContractFactory, JsonRpcProvider, NonceManager, Wallet, formatEther, formatUnits, getAddress, isAddress, type Signer } from "ethers";
+import { Contract, ContractFactory, JsonRpcApiProvider, JsonRpcProvider, NonceManager, Wallet, formatEther, formatUnits, getAddress, isAddress, type Signer } from "ethers";
 
 import { assertTestnetChain } from "../../src/testnet.ts";
 // @ts-expect-error -- plain ESM script without type declarations
@@ -103,10 +103,16 @@ export async function runLiveDeploy(options: LiveDeployOptions): Promise<Deploym
   const log = options.log ?? ((message: string) => console.log(message));
   const provider = options.signer.provider;
   if (!provider) throw new Error("the deployer signer has no provider");
-  const network = await provider.getNetwork();
-  assertTestnetChain(network.chainId, "live deploy");
-  if (Number(network.chainId) !== options.chainId) {
-    throw new Error(`RPC is chain ${network.chainId}, but the live wallet is pinned to ${options.chainId}`);
+  // Ask the wire, not getNetwork(): the CLI's provider is pinned with
+  // staticNetwork, which echoes the configured chain back even for an RPC on
+  // another network or a closed port (#14). Nothing is read or sent before this.
+  if (!(provider instanceof JsonRpcApiProvider)) {
+    throw new Error("live deploy needs a JSON-RPC provider so it can verify the RPC's chain ID");
+  }
+  const rpcChainId = Number(BigInt(await provider.send("eth_chainId", [])));
+  assertTestnetChain(rpcChainId, "live deploy");
+  if (rpcChainId !== options.chainId) {
+    throw new Error(`RPC is chain ${rpcChainId}, but the live wallet is pinned to ${options.chainId}`);
   }
   const deployer = await options.signer.getAddress();
   const usdcAddress = options.usdc ?? SEPOLIA_USDC;

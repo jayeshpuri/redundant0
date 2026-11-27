@@ -25,20 +25,33 @@ export function resetCache() {
   cache = undefined;
 }
 
-/** Map an Algolia search payload to the served digest (pure, offline-testable). */
+/**
+ * Map an Algolia search payload to the served digest (pure, offline-testable).
+ * Only usable stories survive: an object with a non-empty title and a link
+ * (its own URL or the HN item page). `null`, `{}` and title-less entries are
+ * dropped rather than served as an "Untitled" placeholder, so a payload of
+ * nothing but junk normalizes to [] and is refused like an empty one.
+ */
 export function normalizeHits(hits) {
   const list = Array.isArray(hits) ? hits : [];
-  const stories = list.map((hit, index) => {
-    const id = String(hit?.objectID ?? "");
-    return {
-      rank: index + 1,
-      title: String(hit?.title ?? "Untitled"),
-      url: hit?.url ? String(hit.url) : (id ? `https://news.ycombinator.com/item?id=${id}` : ""),
-      points: Number(hit?.points ?? 0),
-      comments: Number(hit?.num_comments ?? 0),
-      author: String(hit?.author ?? ""),
-    };
-  });
+  const stories = [];
+  for (const hit of list) {
+    if (!hit || typeof hit !== "object" || Array.isArray(hit)) continue;
+    const title = typeof hit.title === "string" ? hit.title.trim() : "";
+    const id = hit.objectID === undefined || hit.objectID === null ? "" : String(hit.objectID).trim();
+    const url = typeof hit.url === "string" && hit.url.trim()
+      ? hit.url.trim()
+      : (id ? `https://news.ycombinator.com/item?id=${encodeURIComponent(id)}` : "");
+    if (!title || !url) continue;
+    stories.push({
+      rank: stories.length + 1,
+      title,
+      url,
+      points: Number(hit.points ?? 0) || 0,
+      comments: Number(hit.num_comments ?? 0) || 0,
+      author: String(hit.author ?? ""),
+    });
+  }
   return stories;
 }
 

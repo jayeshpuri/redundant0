@@ -17,7 +17,7 @@ after(() => rmSync(temp, { recursive: true, force: true }));
 const hits = [
   { objectID: "101", title: "First story", url: "https://example.com/1", points: 42, num_comments: 7, author: "alice" },
   { objectID: "102", title: "Ask HN: no url", url: null, points: 5, num_comments: 2, author: "bob" },
-  { title: "hit without fields" },
+  { objectID: "103", title: "hit without other fields" },
 ];
 
 const unreachableFetch = () => Promise.reject(new Error("network unreachable"));
@@ -34,6 +34,43 @@ test("normalizeHits maps Algolia hits to the served digest with ranks and item f
 test("normalizeHits tolerates non-array input", () => {
   assert.deepEqual(normalizeHits(undefined), []);
 });
+
+test("normalizeHits drops unusable entries instead of inventing an Untitled placeholder (#5)", () => {
+  assert.deepEqual(normalizeHits([null]), []);
+  assert.deepEqual(normalizeHits([{}]), []);
+  assert.deepEqual(normalizeHits([{ objectID: "1" }]), [], "no title");
+  assert.deepEqual(normalizeHits([{ title: "   ", url: "https://x" }]), [], "blank title");
+  assert.deepEqual(normalizeHits([{ title: "no link" }]), [], "no url and no item id");
+  assert.deepEqual(normalizeHits(["str", 7, []]), []);
+  const mixed = normalizeHits([null, {}, hits[0]]);
+  assert.equal(mixed.length, 1);
+  assert.equal(mixed[0].rank, 1, "ranks count only the served stories");
+});
+
+const jsonFetch = (body) => async () => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+
+for (const [label, body] of [
+  ["missing hits", {}],
+  ["empty hits", { hits: [] }],
+  ["null hit", { hits: [null] }],
+  ["empty-object hit", { hits: [{}] }],
+]) {
+  test(`${label} with no cache is refused before settlement (#5)`, async () => {
+    resetCache();
+    await assert.rejects(() => hackernews.handler({ X402_HN_TTL_MS: "0" }, jsonFetch(body)), UnavailableError);
+    // ...and nothing was cached by the refusal.
+    await assert.rejects(() => hackernews.handler({ X402_HN_TTL_MS: "0" }, unreachableFetch), UnavailableError);
+  });
+
+  test(`${label} with a usable cache serves the last usable digest as stale (#5)`, async () => {
+    resetCache();
+    const good = await hackernews.handler({ X402_HN_TTL_MS: "0" }, jsonFetch({ hits }));
+    assert.equal(good.stale, false);
+    const stale = await hackernews.handler({ X402_HN_TTL_MS: "0" }, jsonFetch(body));
+    assert.equal(stale.stale, true);
+    assert.deepEqual(stale.stories, good.stories, "the unusable response did not replace the cache");
+  });
+}
 
 test("upstream down with no cache refuses to serve instead of charging for nothing", async () => {
   resetCache();

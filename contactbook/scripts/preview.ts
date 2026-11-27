@@ -9,8 +9,14 @@ async function main() {
   const request = {
     title: "Confirm ETH transfer",
     description: "0.05 ETH to Alice",
+    payment: {
+      amount: "0.05 ETH",
+      recipient: "Alice",
+      address: "0x1111111111111111111111111111111111111111",
+      checkAddress: true,
+    },
+    approvalReasons: ["This payment exceeds your auto-approval limit."],
     details: [
-      "Recipient: Alice (contact book) <0x1111111111111111111111111111111111111111>",
       "Network: Local Anvil (eip155:31337)",
       "Gas, at most: 0.0001 ETH",
       "Approval code: 0xa1b2c3d4e5f67890123456789abcdef0",
@@ -37,12 +43,15 @@ async function main() {
               if (action === "tui.select.confirm" && data === "\r") return true;
               if (action === "tui.select.up" && data === "\x1b[A") return true;
               if (action === "tui.select.down" && data === "\x1b[B") return true;
+              if (action === "tui.select.pageUp" && data === "\x1b[5~") return true;
+              if (action === "tui.select.pageDown" && data === "\x1b[6~") return true;
               return false;
             },
           };
 
           const tui = {
             requestRender: () => draw(),
+            terminal: { get rows() { return process.stdout.rows || 24; } },
           };
 
           component = factory(tui, {}, keybindings, done);

@@ -54,6 +54,13 @@ export default function walletApprovalBridge(
         title: titleFor(request),
         description: descriptionFor(request),
         details: detailsFor(request),
+        payment: request.kind === "agent_action" ? undefined : {
+          amount: `${request.amount} ${printable(request.tokenSymbol, 16)}`,
+          recipient: printable(request.contactName, 120),
+          address: printable(request.recipient, 200),
+          checkAddress: Boolean(request.recipientSource),
+        },
+        approvalReasons: request.policyReasons.map(approvalReason),
       });
     });
     queue = result.then(
@@ -213,6 +220,21 @@ function printable(value: string, max: number): string {
   return value.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, max);
 }
 
+const APPROVAL_REASONS = new Map([
+  ["above_auto_approve", "This payment exceeds your auto-approval limit."],
+  ["human_approval_required", "Your wallet policy requires you to approve this payment."],
+  ["recipient_requires_review", "Your wallet policy requires you to review this recipient."],
+  ["recipient_requires_window", "Your wallet policy requires you to review this recipient."],
+  ["public_onchain_data", "This action exposes transaction details on-chain."],
+  ["account_code_change_requires_approval", "This action changes the code assigned to your wallet account."],
+  ["delegation_grants_spending", "This action grants another account permission to spend."],
+  ["mode_change_requires_approval", "This action changes the wallet's trading mode."],
+]);
+
+function approvalReason(reason: string): string {
+  return APPROVAL_REASONS.get(reason) ?? printable(reason, 300).replaceAll("_", " ");
+}
+
 function descriptionFor(request: ApprovalRequest): string {
   if (request.kind === "agent_action") {
     return request.amount !== "0"
@@ -230,7 +252,6 @@ export function detailsFor(request: ApprovalRequest): string {
       request.feeEth !== "0" ? `Gas, at most: ${request.feeEth} ${request.feeSymbol}` : "",
       request.simulation ? `Simulation: ${request.simulation}` : "",
       `Approval code: ${request.payloadHash}`,
-      request.policyReasons.length ? `Why you are asked: ${request.policyReasons.join(", ")}` : "",
       request.warnings.length ? `Warnings: ${request.warnings.join("; ")}` : "",
       "",
       "The model cannot approve this. Deny on Esc or close.",
@@ -239,18 +260,11 @@ export function detailsFor(request: ApprovalRequest): string {
       .join("\n");
   }
   return [
-    `Recipient: ${request.contactName}${
-      request.recipientSource ? ` (${request.recipientSource})` : ""
-    } <${request.recipient}>`,
     `Network: ${request.networkName} (eip155:${request.chainId})`,
     `Gas, at most: ${request.feeEth} ${request.feeSymbol}`,
     request.tokenFee ? `Token fee, at most: ${request.tokenFee}` : "",
     request.simulation ? `Simulation: ${request.simulation}` : "",
     `Approval code: ${request.payloadHash}`,
-    request.recipientSource
-      ? "The wallet does not verify this name; the address is authoritative."
-      : "",
-    request.policyReasons.length ? `Why you are asked: ${request.policyReasons.join(", ")}` : "",
     request.warnings.length ? `Warnings: ${request.warnings.join("; ")}` : "",
     request.memo ? `Memo (stays local): ${request.memo}` : "",
     "",

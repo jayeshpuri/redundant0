@@ -323,6 +323,8 @@ async function runApproval(
     requestedAt: draft.createdAt,
     recipient: draft.recipient,
     contactName: draft.contactName,
+    recipientSource: draft.contactName === "Unknown recipient" ? undefined :
+      draft.resolution?.source === "ens" ? "ENS" : "contact book",
     chainId: prepared.chainId,
     networkName: draft.networkName,
     feeEth: formatEther(prepared.feeWei),

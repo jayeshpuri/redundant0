@@ -8,7 +8,7 @@
  * Run: pi -e ./contactbook-alerts.ts
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -356,6 +356,13 @@ function ping(): void {
 export interface PermissionRequest {
   title: string;
   description: string;
+  payment?: {
+    amount: string;
+    recipient: string;
+    address: string;
+    checkAddress: boolean;
+  };
+  approvalReasons?: string[];
   /** Context and risk information for the user's decision. */
   details?: string;
 }
@@ -380,6 +387,9 @@ export async function requestPermission(
       (tui: any, _theme: any, keybindings: any, done: (value: boolean) => void) => {
         // Always start with Deny selected.
         let allowSelected = false;
+        let page = 0;
+        let pageCount = 1;
+        let canDisplay = false;
         // Follow the active Pi theme (the slot reserves _theme for that purpose).
         const fg = (token: string, text: string) =>
           typeof _theme?.fg === "function" ? _theme.fg(token, text) : text;
@@ -389,7 +399,10 @@ export async function requestPermission(
           typeof _theme?.bold === "function" ? _theme.bold(text) : text;
         return {
           render(width: number): string[] {
-            const cardW = Math.max(56, Math.min(width - 2, 120));
+            const height = (tui.terminal?.rows ?? Infinity) - 4;
+            canDisplay = width >= 30 && height >= 10;
+            if (!canDisplay) return wrapTextWithAnsi("Resize the terminal to review, or press Esc to deny.", Math.max(1, width));
+            const cardW = Math.min(width, 120);
             const innerW = cardW - 2;
             const leftMargin = Math.max(0, Math.floor((width - cardW) / 2));
             const border = (text: string) => fg("borderAccent", text);
@@ -413,77 +426,22 @@ export async function requestPermission(
               );
             }
 
-            function wrapText(text: string, maxLen: number): string[] {
-              if (text.length <= maxLen) return [text];
-              const words = text.split(" ");
-              const lines: string[] = [];
-              let cur = "";
-              for (const w of words) {
-                if (!cur) {
-                  if (w.length > maxLen) {
-                    for (let i = 0; i < w.length; i += maxLen) lines.push(w.slice(i, i + maxLen));
-                  } else {
-                    cur = w;
-                  }
-                } else if (cur.length + 1 + w.length <= maxLen) {
-                  cur += " " + w;
-                } else {
-                  lines.push(cur);
-                  if (w.length > maxLen) {
-                    for (let i = 0; i < w.length; i += maxLen) {
-                      if (i + maxLen < w.length) lines.push(w.slice(i, i + maxLen));
-                      else cur = w.slice(i);
-                    }
-                  } else {
-                    cur = w;
-                  }
-                }
-              }
-              if (cur) lines.push(cur);
-              return lines;
-            }
-
-            // Parse details and extract hero fields if this is a transfer/payment request
             const rawLines = request.details
-              ? printable(request.details).split("\n").map(s => s.trim()).filter(Boolean)
+              ? printable(request.details, 32_768).split("\n").map(s => s.trim()).filter(Boolean)
               : [];
-
-            let amount = "";
-            let recipient = "";
             let ref = "";
-
-            const descMatch = (request.description || "").match(/^([\d.]+\s+[A-Za-z0-9]+)\s+to\s+(.+)$/i);
-            if (descMatch) {
-              amount = descMatch[1];
-            }
-
             const tableRows: Array<{ key: string; val: string }> = [];
 
             for (const line of rawLines) {
               const colon = line.indexOf(":");
               if (colon <= 0 || colon >= 25) {
-                // Ignore boilerplate legal/technical notes
-                if (!line.includes("The model cannot approve") && !line.includes("The wallet does not verify")) {
+                if (line !== "The model cannot approve this. Deny on Esc or close.") {
                   tableRows.push({ key: "Details", val: line });
                 }
                 continue;
               }
               const rawKey = line.slice(0, colon).trim();
               let val = line.slice(colon + 1).trim();
-
-              if (/^Recipient$/i.test(rawKey)) {
-                const addrMatch = val.match(/<([^>]+)>/);
-                const nameMatch = val.match(/^([^(<]+)/);
-                const name = nameMatch ? nameMatch[1].trim() : "";
-                if (addrMatch) {
-                  const addr = addrMatch[1];
-                  const shortAddr = addr.length > 14 ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr;
-                  recipient = name ? `${name} (${shortAddr})` : shortAddr;
-                } else {
-                  recipient = val;
-                }
-                continue;
-              }
 
               if (/^(Approval code|Payload hash|Digest)$/i.test(rawKey)) {
                 ref = val.length > 16 ? `${val.slice(0, 6)}…${val.slice(-4)}` : val;
@@ -492,11 +450,6 @@ export async function requestPermission(
 
               if (/^Gas, at most$/i.test(rawKey)) {
                 tableRows.push({ key: "Max Fee (Gas)", val });
-                continue;
-              }
-
-              if (/^Why you are asked$/i.test(rawKey)) {
-                tableRows.push({ key: "Trigger", val });
                 continue;
               }
 
@@ -514,15 +467,14 @@ export async function requestPermission(
               tableRows.push({ key: rawKey, val });
             }
 
-            const isHero = Boolean(amount && recipient);
-
-            if (!isHero) {
+            const payment = request.payment;
+            if (!payment) {
               if (request.title) tableRows.unshift({ key: "Action", val: printable(request.title, 100) });
               if (request.description) tableRows.splice(1, 0, { key: "Summary", val: printable(request.description, 200) });
             }
 
             const lines: string[] = [];
-            const title = isHero ? "Approve payment" : "Permission required";
+            const title = payment ? "Approve payment" : "Permission required";
             const titleText = ` ${bold(title)} `;
             const fill = Math.max(0, innerW - visibleWidth(titleText));
             lines.push(
@@ -530,14 +482,27 @@ export async function requestPermission(
             );
             lines.push(row(""));
 
-            if (isHero) {
-              lines.push(row("  " + bold(amount) + fg("muted", "  →  ") + bold(recipient)));
+            const fullWidth = (text: string, color: string) => {
+              for (const chunk of wrapTextWithAnsi(printable(text), innerW - 4)) {
+                lines.push(row("  " + fg(color, chunk)));
+              }
+            };
+            if (payment) {
+              fullWidth(`${payment.amount} → ${payment.recipient}`, "text");
+              fullWidth("Destination address", "muted");
+              fullWidth(payment.address, "text");
+              if (payment.checkAddress) {
+                fullWidth("Check the destination address before accepting.", "muted");
+              }
+              lines.push(row(""));
+            }
+            if (request.approvalReasons?.length) {
+              fullWidth("Why approval is needed", "muted");
+              for (const reason of request.approvalReasons) fullWidth(reason, "text");
               lines.push(row(""));
             }
 
-            // Human-readable rows only; tool reasons ("human_approval_required")
-            // and empty filler are noise in a confirmation dialog.
-            const visibleRows = tableRows.filter((r) => !/^Trigger$/i.test(r.key));
+            const visibleRows = tableRows;
             if (visibleRows.length > 0) {
               const fit = (text: string, width: number) =>
                 text + " ".repeat(Math.max(0, width - visibleWidth(text)));
@@ -549,7 +514,7 @@ export async function requestPermission(
                   const cells = [visibleRows[index], visibleRows[index + 1]]
                     .filter((row): row is { key: string; val: string } => row !== undefined)
                     .map((row) => {
-                      const chunks = wrapText(row.val, Math.max(8, colW - keyW - 2));
+                      const chunks = wrapTextWithAnsi(row.val, Math.max(8, colW - keyW - 2));
                       return chunks.map((chunk, chunkIndex) =>
                         `${chunkIndex === 0 ? fg("muted", row.key.padEnd(keyW)) : " ".repeat(keyW)}  ${fg("text", chunk)}`,
                       );
@@ -564,7 +529,7 @@ export async function requestPermission(
               } else {
                 const keyW = Math.min(16, Math.max(8, ...visibleRows.map((r) => visibleWidth(r.key))));
                 for (const r of visibleRows) {
-                  const chunks = wrapText(r.val, Math.max(8, innerW - keyW - 6));
+                  const chunks = wrapTextWithAnsi(r.val, Math.max(8, innerW - keyW - 6));
                   chunks.forEach((chunk, chunkIndex) => {
                     const key = chunkIndex === 0 ? fg("muted", r.key.padEnd(keyW)) : " ".repeat(keyW);
                     lines.push(row(`  ${key}    ${fg("text", chunk)}`));
@@ -574,15 +539,25 @@ export async function requestPermission(
               lines.push(row(""));
             }
 
-            lines.push(row(""));
+            if (lines.length + 4 + Number(Boolean(ref)) > height) {
+              // Keep the decision controls visible while the user pages through the details.
+              const pageSize = height - 6 - Number(Boolean(ref));
+              const body = lines.splice(1);
+              pageCount = Math.ceil(body.length / pageSize);
+              page = Math.min(page, pageCount - 1);
+              lines.push(...body.slice(page * pageSize, (page + 1) * pageSize));
+              lines.push(center(fg("muted", `PgUp/PgDn · ${page + 1}/${pageCount}`)));
+            } else {
+              page = 0;
+              pageCount = 1;
+            }
             const pill = (label: string, selected: boolean, color: "error" | "success") =>
               selected
                 ? bg("selectedBg", bold(` ▸ ${label} `))
                 : fg(color, `   ${label}   `);
-            lines.push(
-              center(`${pill("Deny", !allowSelected, "error")}       ${pill("Accept", allowSelected, "success")}`),
-            );
-            lines.push(center(fg("dim", "←/→ choose · Enter confirm · Esc deny")));
+            const buttonGap = innerW < 36 ? "   " : "       ";
+            lines.push(center(`${pill("Deny", !allowSelected, "error")}${buttonGap}${pill("Accept", allowSelected, "success")}`));
+            lines.push(center(fg("dim", innerW < 36 ? "←/→ · Enter · Esc deny" : "←/→ choose · Enter confirm · Esc deny")));
             if (ref) lines.push(center(fg("dim", `Ref ${ref}`)));
             lines.push(row(""));
             lines.push(" ".repeat(leftMargin) + border("╰" + "─".repeat(innerW) + "╯"));
@@ -593,7 +568,11 @@ export async function requestPermission(
             if (data === "\x1b" || keybindings.matches(data, "tui.select.cancel")) {
               done(false);
             } else if (data === "\r" || keybindings.matches(data, "tui.select.confirm")) {
-              done(allowSelected);
+              done(canDisplay && allowSelected);
+            } else if (keybindings.matches(data, "tui.select.pageUp") || keybindings.matches(data, "tui.select.pageDown")) {
+              const change = keybindings.matches(data, "tui.select.pageUp") ? -1 : 1;
+              page = Math.max(0, Math.min(pageCount - 1, page + change));
+              tui.requestRender();
             } else if (data === "\t" || data === "\x1b[D" || data === "\x1b[C" ||
               keybindings.matches(data, "tui.select.up") || keybindings.matches(data, "tui.select.down")) {
               allowSelected = !allowSelected;

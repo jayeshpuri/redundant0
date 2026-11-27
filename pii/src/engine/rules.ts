@@ -48,8 +48,9 @@ export function detectRules(text: string): DetectedSpan[] {
     push(out, text, match, "CRYPTO_WALLET_ADDRESS");
   }
 
-  // Railgun 0zk addresses are base58 and ~127 characters long.
-  for (const match of text.matchAll(/\b0zk[1-9A-HJ-NP-Za-km-z]{80,140}\b/g)) {
+  // Railgun 0zk addresses are Bech32m ("0zk" + separator "1" + data in the
+  // bech32 charset, which includes "0"), 127 characters for a v1 address.
+  for (const match of text.matchAll(/\b0zk1[02-9ac-hj-np-z]{98,123}\b/gi)) {
     push(out, text, match, "CRYPTO_WALLET_ADDRESS");
   }
 

@@ -11,6 +11,23 @@ assert.ok(
   detectRules(`pay ${zk}`).some((span) => span.category === "CRYPTO_WALLET_ADDRESS"),
   "0zk addresses must be detected",
 );
+// Real Railgun addresses are Bech32m and contain "0" (encoded with
+// @railgun-community/engine encodeAddress); the old Base58 rule missed them.
+for (const real of [
+  "0zk1q8xfcemjc9pawyd9736wts2mnpwx49zw2ujkm2ghyn2ura8qr0aqlrv7j6fe3z53l7s9gx0n9a7kwet0ex6nkyrvc9auy4rel65hw5sz85hu62s4ty5zvsv4uw8",
+  "0zk1q8qtqate8nvwjvgzhjzjzm7rv8je806fn4vp2xjktlg9y8pjwqlr8rv7j6fe3z53laytqg3722kjg87fde8px20366pt94kmxftenqmdkww3tf8xhsqzzhtqvn9",
+]) {
+  const spans = detectRules(`send to ${real} now`);
+  assert.ok(
+    spans.some((span) => span.category === "CRYPTO_WALLET_ADDRESS" && span.end - span.start === real.length),
+    `a real Bech32m 0zk address must be detected in full: ${real.slice(0, 16)}…`,
+  );
+}
+assert.equal(
+  detectRules("0zk1" + "b".repeat(120)).length,
+  0,
+  "characters outside the bech32 charset are not a 0zk address",
+);
 assert.ok(
   detectRules("mail alice@example.com").some((span) => span.category === "EMAIL_ADDRESS"),
   "emails must be detected",

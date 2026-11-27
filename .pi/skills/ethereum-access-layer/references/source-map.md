@@ -9,14 +9,17 @@ code, or when changing one.
 
 1. `audit/index.ts` — `[egress]`/`[pii]`/`[optimus]` audit blocks and the context filter
 2. `optimus/src/index.ts` — Jev guardrail
-3. `cybertron/index.ts` — replaces bash and registers sandbox tools
-4. `contactbook/src/index.ts` — permission prompts and contact commands
-5. `wallet/approval-bridge.ts` — exposes the wallet approval prompt to the MCP server
-6. `notifications/src/index.ts` — desktop notifications
-7. `policy-command.ts` — `/policy`
+3. `pii/src/index.ts` — PII placeholders and restore policy
+4. `cybertron/index.ts` — replaces bash and registers sandbox tools
+5. `contactbook/src/index.ts` — permission prompts and contact commands
+6. `wallet/approval-bridge.ts` — exposes the wallet approval prompt to the MCP server
+7. `notifications/src/index.ts` — desktop notifications
+8. `policy-command.ts` — `/policy`
+9. `wallet/help-command.ts` — `/wallet-help`
 
-`pii/src/index.ts` is currently disabled in `index.ts`; enabling it must come
-after `optimus` so Jev sees placeholders, not restored raw values.
+`pii/src/index.ts` (PII guard) is registered right after `optimus`, so Jev
+sees placeholders, not restored raw values, and before `cybertron`, so the
+sandbox inspects the restored arguments.
 
 ## Where each surface is defined
 
@@ -36,7 +39,7 @@ after `optimus` so Jev sees placeholders, not restored raw values.
 | `/help` text (also `npm run wallet -- help`) | `wallet/src/help.ts`, `wallet/help-command.ts` |
 | Optimus commands (`/optimus`, `/optimus-reset`, `/optimus-connect`) | `optimus/src/index.ts` |
 | Approval bridge (3 s prompt gap) | `wallet/approval-bridge.ts`, `wallet/src/mcp/approval.ts` |
-| PII guard and slash commands (`/pii-status`, `/pii-clear`), placeholder release — currently disabled in `index.ts` | `pii/src/index.ts`, `pii/src/engine/` |
+| PII guard and slash commands (`/pii-status`, `/pii-clear`), placeholder release | `pii/src/index.ts`, `pii/src/engine/` |
 | `[egress]` / `[pii]` / `[optimus]` audit blocks, context filter, wallet JSONL tail | `audit/index.ts`, `audit/format.ts`, `audit/tail.ts`, `wallet/src/mcp/egress.ts` |
 | Jev decision subscription and outbound fetch egress | `optimus/src/state.ts` (`onDecision`), `optimus/src/client.ts` (`setOptimusEgressSink`) |
 | Contact book command (`/contactbook` with Manage → add/edit), `/permission-test`, permission UI | `contactbook/src/index.ts` |

@@ -15,9 +15,8 @@ configured in Pi (or `OPENROUTER_API_KEY`), otherwise prompts to connect one,
 and fails closed until it has a key. `wallet/` contains the public EVM MCP
 server, human CLI, Railgun signer, deployment helpers, documentation, and
 wallet tests. `pii/` is the deterministic rules-based PII guard (placeholder
-restore policy); it is currently not loaded by `index.ts` (disabled), so its
-`/pii-*` commands and `PI_PII_*` variables have no effect until it is
-re-enabled there. `notifications/` delivers native desktop notifications.
+restore policy), loaded by `index.ts` after Optimus and before Cybertron;
+`PI_PII_ENABLED=0` turns it off. `notifications/` delivers native desktop notifications.
 `apis/` is the cumulative folder of local x402 paywalled HTTP APIs (weather,
 Hacker News blogs, future AI services) that `make demo` serves to exercise the
 wallet's approval and payment layer; a new paid API is one file in
@@ -41,6 +40,7 @@ npm run test:wallet         # run public and shielded wallet tests
 npm run test:audit          # run the egress/PII/Jev audit tests
 npm run test:cybertron      # run Cybertron sandbox tests
 npm run test:optimus        # run Optimus guard tests (fetch mocked, no API key needed)
+npm run test:integration    # whole plugin (root index.ts) composed on one fake Pi
 npm run test:pii            # run PII guard tests (rules mode, no model needed)
 npm run test:notifications  # run notification tests
 npm run test:apis          # run the x402 paid-APIs tests (offline, no RPC needed)

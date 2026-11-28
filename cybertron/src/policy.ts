@@ -63,9 +63,10 @@ export function builtinDenyReadPaths(): string[] {
     join(home, ".vault-token"),
     // Wallet signing material and append-only records. The wallet MCP server
     // runs outside the sandbox; model tool calls must never read or write them.
+    // Everything, signer data included (~/.pi/wallet/signer), is under here.
     join(home, ".pi", "wallet"),
+    // Older layouts, still denied in case they were not migrated (--no-migrate).
     join(home, ".pi", "wallet-signer"),
-    // `make demo` keeps the Sepolia wallet and signer here.
     join(home, ".pi", "wallet-sepolia"),
     join(home, ".pi", "wallet-signer-sepolia"),
     join(home, ".pi", "contactbook"),

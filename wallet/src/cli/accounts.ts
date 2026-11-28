@@ -39,7 +39,7 @@ export async function openPublicStore(create: boolean): Promise<PublicStore> {
       throw new CliError(
         EXIT.usage,
         `No wallet password file at ${passwordFile}. Run \`pi-wallet init\` or \`pi-wallet import\` first ` +
-          "(or `source ~/.pi/wallet-sepolia/env.sh` to use the demo wallet).",
+          "(or `source ~/.pi/wallet/env.sh` to use the demo's settings).",
       );
     }
     requireTty();

@@ -95,8 +95,8 @@ function formatHuman(value: unknown): string {
   return String(value);
 }
 
-export async function ask(question: string): Promise<string> {
-  const rl = createInterface({ input: stdin, output: stdout });
+export async function ask(question: string, output: NodeJS.WriteStream = stdout): Promise<string> {
+  const rl = createInterface({ input: stdin, output });
   try {
     return (await rl.question(question)).trim();
   } finally {
@@ -104,9 +104,9 @@ export async function ask(question: string): Promise<string> {
   }
 }
 
-/** Hide passphrase input using the terminal's own raw mode. */
-export async function askSecret(question: string): Promise<string> {
-  if (!stdin.isTTY || !stdout.isTTY) {
+/** Hide passphrase input using the terminal's own raw mode. Prompts go to `output` (stdout by default). */
+export async function askSecret(question: string, output: NodeJS.WriteStream = stdout): Promise<string> {
+  if (!stdin.isTTY || !output.isTTY) {
     throw new CliError(EXIT.usage, "Passphrase input needs an interactive terminal.");
   }
   return new Promise<string>((resolve, reject) => {
@@ -125,14 +125,14 @@ export async function askSecret(question: string): Promise<string> {
       for (const char of chunk) {
         if (char === "\r" || char === "\n") {
           finish(() => {
-            stdout.write("\n");
+            output.write("\n");
             resolve(value);
           });
           return;
         }
         if (char === "\u0003" || char === "\u0004") {
           finish(() => {
-            stdout.write("\n");
+            output.write("\n");
             reject(new CliError(EXIT.locked, "Cancelled."));
           });
           return;
@@ -140,20 +140,20 @@ export async function askSecret(question: string): Promise<string> {
         if (char === "\u007f" || char === "\b") {
           if (value) {
             value = value.slice(0, -1);
-            stdout.write("\b \b");
+            output.write("\b \b");
           }
           continue;
         }
         if (char >= " ") {
           value += char;
-          stdout.write("*");
+          output.write("*");
         }
       }
     };
     const onEnd = () => {
       finish(() => reject(new CliError(EXIT.locked, "Input closed before a passphrase was entered.")));
     };
-    stdout.write(question);
+    output.write(question);
     stdin.setRawMode(true);
     stdin.resume();
     stdin.setEncoding("utf8");

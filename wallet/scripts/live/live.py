@@ -5,13 +5,18 @@
     make demo-private    # the same with the signer and wallet traffic behind Tor
     make demo-start      # this setup without opening Pi
 
-Everything lives outside the repo:
-    ~/.pi/wallet-sepolia/          public wallet, signed policy, networks, contacts, env.sh
-    ~/.pi/wallet-signer-sepolia/   shielded (Railgun) signer data
+Everything lives outside the repo, in one directory:
+    ~/.pi/wallet/          public wallet, signed policy, networks, contacts, env.sh
+    ~/.pi/wallet/signer/   shielded (Railgun) signer data
+Older layouts (~/.pi/wallet-sepolia, ~/.pi/wallet-signer-sepolia,
+~/.pi/wallet-signer) are moved into it on the next run; nothing is deleted
+(see migrate_legacy).
 
 The RPC is DEFAULT_SEPOLIA_RPC_URL unless you change it: RPC=<url> on `make
 demo`, or /networks in Pi ("edit RPC"), which this setup keeps on later runs.
-On the first run it creates the wallet (wallet.ts), then starts the x402
+On a terminal it first asks about the wallet (wallet.ts + onboarding.ts):
+create a new one or import your recovery phrase, or later continue, switch
+the signing account, add an account or import a different wallet. Then it starts the x402
 paid-API sellers (x402.ts) and signs a policy with Uniswap V2/V3, the
 Chainlink ETH/USD feed, the vault and 7702 Delegation Framework once `make
 deploy` put them on Sepolia (deployments.json), and the running sellers' payee.
@@ -32,6 +37,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -98,6 +104,74 @@ def live_paths(wallet_dir: Path, signer_dir: Path) -> dict[str, Path]:
         # The wallet's public account list (wallet/src/mcp/agent/accounts.ts).
         "accounts": wallet_dir / "wallets.json",
     }
+
+
+def lock_holder(directory: Path) -> int | None:
+    """The live pid in `directory`/wallet.lock (Pi's wallet server or pi-wallet), else None."""
+    pid = read_json(directory / "wallet.lock").get("pid") if (directory / "wallet.lock").exists() else None
+    if not isinstance(pid, int) or pid <= 0 or pid == os.getpid():
+        return None
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return pid
+    except OSError:
+        return None
+    return pid
+
+
+def migrate_legacy(pi_home: Path, p: dict[str, Path]) -> list[str]:
+    """Fold the older ~/.pi/wallet-* directories into the one wallet directory.
+
+    - ~/.pi/wallet-sepolia + ~/.pi/wallet-signer-sepolia (the Sepolia demo
+      before this layout) become ~/.pi/wallet + ~/.pi/wallet/signer. Whatever
+      ~/.pi/wallet held before (an older wallet, with ~/.pi/wallet-signer) is
+      archived in ~/.pi/wallet/legacy/<time>/.
+    - Without a Sepolia demo directory, ~/.pi/wallet-signer belonged to
+      ~/.pi/wallet, so it becomes ~/.pi/wallet/signer.
+    Only renames: nothing is deleted or overwritten. Refuses while a wallet
+    server or pi-wallet holds a signer lock. Returns "src -> dst" lines.
+    """
+    old_wallet, old_signer = pi_home / "wallet-sepolia", pi_home / "wallet-signer-sepolia"
+    pre_signer = pi_home / "wallet-signer"
+    if not any(path.exists() for path in (old_wallet, old_signer, pre_signer)):
+        return []
+    for directory in (old_signer, pre_signer, p["signer"]):
+        pid = lock_holder(directory)
+        if pid is not None:
+            raise DemoError(
+                f"{directory} is open in pid {pid} (Pi or pi-wallet). Quit it, then run this again: the wallet "
+                f"directories are being merged into {p['wallet']} and must not change underneath a running wallet."
+            )
+    ensure_dir(p["wallet"])
+    os.chmod(p["wallet"], 0o700)
+    archive = p["wallet"] / "legacy" / time.strftime("%Y%m%d-%H%M%S")
+    moves: list[str] = []
+
+    def move(src: Path, dst: Path) -> None:
+        if dst.exists():
+            raise DemoError(f"cannot move {src} to {dst}: it already exists (nothing was overwritten)")
+        dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        src.rename(dst)
+        moves.append(f"{src} -> {dst}")
+
+    if old_wallet.exists():
+        # approval.json is the running Pi's bridge address, rewritten every start.
+        for entry in sorted(p["wallet"].iterdir()):
+            if entry.name not in ("legacy", "approval.json"):
+                move(entry, archive / "wallet" / entry.name)
+        if pre_signer.exists():
+            move(pre_signer, archive / "wallet-signer")
+        for entry in sorted(old_wallet.iterdir()):
+            move(entry, p["wallet"] / entry.name)
+        old_wallet.rmdir()
+    elif pre_signer.exists():
+        move(pre_signer, archive / "wallet-signer" if p["signer"].exists() else p["signer"])
+    if old_signer.exists():
+        if p["signer"].exists():
+            move(p["signer"], archive / "signer")
+        move(old_signer, p["signer"])
+    return moves
 
 
 def read_json(path: Path) -> dict:
@@ -317,7 +391,8 @@ def agent_section(deployments: dict, x402: dict) -> dict:
     section: dict = {
         "mode": "guard",
         "allowlists": {"addresses": [], "tokenRecipients": [pay_to] if isinstance(pay_to, str) else []},
-        "outflow": {"windowHours": 24, "limitUsd": "500"},
+        # Covers the daily caps below (5 ETH + 5 WETH at $2000, 50k USDC).
+        "outflow": {"windowHours": 24, "limitUsd": "70000"},
         "prices": {"ETH": ETH_PRICE_USD, "WETH": ETH_PRICE_USD, "USDC": "1"},
         "venues": venues,
         # Sepolia's feed updates about hourly; older than 2h falls back to `prices`.
@@ -325,7 +400,7 @@ def agent_section(deployments: dict, x402: dict) -> dict:
         # Testnet pools are not priced like the feed, so the impact/TWAP checks
         # may refuse trades: that is the guard working.
         "tokenBuy": {
-            "unlistedMaxUsd": "50",
+            "unlistedMaxUsd": "1000",
             "maxTaxPct": 5,
             "maxPriceImpactPct": 10,
             "twapSeconds": 1800,
@@ -346,29 +421,30 @@ def agent_section(deployments: dict, x402: dict) -> dict:
 
 
 def live_policy(deployments: dict | None = None, x402: dict | None = None) -> dict:
-    """Small caps for live test funds; every payment asks for approval."""
+    """Roomy caps for live Sepolia test funds (they bound a mistake, not normal use);
+    every payment still asks for human approval (autoApproveBelowWei is 0)."""
     return {
         "version": 1,
         "chains": [CHAIN_ID],
-        "perTxCapWei": str(5 * 10**16),  # 0.05 ETH
-        "dailyCapWei": str(2 * 10**17),  # 0.2 ETH
-        "feeCapWei": str(5 * 10**15),  # 0.005 ETH
+        "perTxCapWei": str(10**18),  # 1 ETH (the wallet's built-in default)
+        "dailyCapWei": str(5 * 10**18),  # 5 ETH
+        "feeCapWei": str(5 * 10**16),  # 0.05 ETH: Sepolia gas spikes, Railgun shield/unshield
         "tokens": [
             {
                 "chainId": CHAIN_ID,
                 "address": SEPOLIA_USDC,
                 "symbol": "USDC",
                 "decimals": 6,
-                "maxPerTx": str(100 * 10**6),
-                "maxDaily": str(500 * 10**6),
+                "maxPerTx": str(10_000 * 10**6),  # 10,000 USDC
+                "maxDaily": str(50_000 * 10**6),  # 50,000 USDC
             },
             {
                 "chainId": CHAIN_ID,
                 "address": SEPOLIA_WETH,
                 "symbol": "WETH",
                 "decimals": 18,
-                "maxPerTx": str(5 * 10**16),
-                "maxDaily": str(2 * 10**17),
+                "maxPerTx": str(10**18),  # 1 WETH
+                "maxDaily": str(5 * 10**18),  # 5 WETH
             },
         ],
         "autoApproveBelowWei": "0",
@@ -448,6 +524,8 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
         "WALLET_NOTIFICATIONS": "0",
         "EGRESS_ENABLED": "1",
         "EGRESS_LOG_FILE": str(p["egress"]),
+        # Pi writes the approval bridge address here and the wallet server reads it.
+        "WALLET_APPROVAL_BRIDGE": str(p["wallet"] / "approval.json"),
         # Shielded signer on the real Railgun deployment on Sepolia.
         "WALLET_SIGNER_ENABLED": "1",
         "WALLET_SHIELDED_BACKEND": "railgun",
@@ -567,27 +645,30 @@ def write_networks(p: dict[str, Path], rpc: str) -> None:
     atomic_write(p["networks"], f"{json.dumps({'activeChainId': active, 'networks': entries}, indent=2)}\n", 0o600)
 
 
-def run_node_script(script: str, args: list[str], env: dict[str, str], timeout: int) -> subprocess.CompletedProcess[str]:
+def run_node_script(
+    script: str, args: list[str], env: dict[str, str], timeout: int, terminal: bool = False
+) -> subprocess.CompletedProcess[str]:
+    """Runs a live script; stdout is captured. `terminal`: stderr (and stdin) stay
+    on this terminal, so the script can ask questions."""
     tsx = ROOT / "node_modules" / ".bin" / "tsx"
     if not tsx.exists():
         raise DemoError("node_modules is missing; run `make setup` first")
     try:
         return subprocess.run(
             [str(tsx), str(ROOT / "wallet" / "scripts" / "live" / script), *args],
-            cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=timeout, check=False,
+            cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=None if terminal else subprocess.PIPE,
+            text=True, timeout=timeout, check=False,
         )
     except subprocess.TimeoutExpired as error:
         raise DemoError(f"{script} timed out after {timeout}s") from error
 
 
 def ensure_wallet(values: dict[str, str], phrase_file: str | None) -> dict:
-    """Create the wallet on the first run (wallet.ts); reuse it afterwards."""
+    """Create, import or reuse the wallet (wallet.ts; on a terminal it asks which)."""
     env = {**os.environ, **values}
     if phrase_file:
         env["WALLET_PHRASE_FILE"] = phrase_file
-    result = run_node_script("wallet.ts", [], env, timeout=1800)
-    if result.stderr.strip():
-        print(result.stderr.strip(), file=sys.stderr, flush=True)
+    result = run_node_script("wallet.ts", [], env, timeout=1800, terminal=True)
     if result.returncode != 0:
         raise DemoError(f"creating the wallet failed (exit {result.returncode})")
     try:
@@ -621,7 +702,8 @@ def balances(rpc: str, address: str) -> tuple[int | None, int | None]:
 
 
 def cmd_setup(args: argparse.Namespace) -> None:
-    p = live_paths(Path(args.wallet_dir).expanduser(), Path(args.signer_dir).expanduser())
+    wallet_dir = Path(args.wallet_dir).expanduser()
+    p = live_paths(wallet_dir, Path(args.signer_dir).expanduser() if args.signer_dir else wallet_dir / "signer")
     rpc, source = resolve_rpc(p, args.rpc)
     check_rpc(rpc)
 
@@ -633,6 +715,13 @@ def cmd_setup(args: argparse.Namespace) -> None:
             "sudo systemctl start tor; macOS: brew install tor && brew services start tor), or use `make demo`."
         )
 
+    # Only the default layout has older siblings to fold in; a custom --wallet-dir is left alone.
+    if args.migrate and p["wallet"] == Path.home() / ".pi" / "wallet":
+        moves = migrate_legacy(p["wallet"].parent, p)
+        if moves:
+            log(f"Moved the older wallet directories into {p['wallet']} (nothing deleted):")
+            for line in moves:
+                log(f"  {line}")
     ensure_dir(p["wallet"])
     os.chmod(p["wallet"], 0o700)
     secret_file(p["password"])
@@ -663,13 +752,14 @@ def cmd_setup(args: argparse.Namespace) -> None:
     write_env(p, values)
     write_mcp(values)
 
-    address = wallet.get("address", "")
+    address = wallet.get("signing") or wallet.get("address", "")
     eth, usdc = balances(rpc, address) if address else (None, None)
     log("")
     log(f"=== Sepolia wallet ({'Tor ON' if tor else 'no Tor'}) ===")
     log(f"RPC:      {redact(rpc)} (chain {CHAIN_ID}; from {source}; change it with /networks in Pi)")
     log(f"Tor:      {'on, ' + args.tor_socks if tor else 'off (direct RPC; make demo-private uses Tor)'}")
-    log(f"Wallet:   {address}{' (new)' if wallet.get('created') else ''}")
+    state = " (imported)" if wallet.get("imported") else " (new)" if wallet.get("created") else ""
+    log(f"Wallet:   {address}{state} (signing; switch it with /wallets in Pi or on the next make demo)")
     if wallet.get("railgunAddress"):
         log(f"Private:  {wallet['railgunAddress'][:24]}... (Railgun, real ZK proofs)")
     if wallet.get("created") and not wallet.get("imported"):
@@ -711,8 +801,12 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     setup = sub.add_parser("setup", help="create the wallet, start x402, write the env, networks, signed policy and Pi MCP entry")
     setup.add_argument("--rpc", help="Sepolia RPC URL (default: the networks.json Sepolia entry, else the built-in default)")
-    setup.add_argument("--wallet-dir", default="~/.pi/wallet-sepolia")
-    setup.add_argument("--signer-dir", default="~/.pi/wallet-signer-sepolia")
+    setup.add_argument("--wallet-dir", default="~/.pi/wallet")
+    setup.add_argument("--signer-dir", help="shielded signer data (default: <wallet-dir>/signer)")
+    setup.add_argument(
+        "--no-migrate", dest="migrate", action="store_false",
+        help="leave older ~/.pi/wallet-sepolia, wallet-signer-sepolia and wallet-signer directories alone",
+    )
     setup.add_argument("--no-tor", action="store_true", help="direct RPC (make demo); without it Tor is required (make demo-private)")
     setup.add_argument("--tor-socks", default="127.0.0.1:9050")
     setup.add_argument("--wallet-phrase", help="first run only: import this recovery phrase (0600 file) instead of generating one")

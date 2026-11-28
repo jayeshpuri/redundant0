@@ -124,6 +124,14 @@ test("the first live.py version's policy is recognised as generated and upgraded
   // Reproduce the v1 policy exactly (its hash is in GENERATED_POLICY_HASHES_V1).
   generate(dir);
   resign(dir, (policy) => {
+    // The v1 caps (later versions raised them).
+    policy.perTxCapWei = String(5n * 10n ** 16n);
+    policy.dailyCapWei = String(2n * 10n ** 17n);
+    policy.feeCapWei = String(5n * 10n ** 15n);
+    policy.tokens = [
+      { ...policy.tokens[0], maxPerTx: String(100n * 10n ** 6n), maxDaily: String(500n * 10n ** 6n) },
+      { ...policy.tokens[1], maxPerTx: String(5n * 10n ** 16n), maxDaily: String(2n * 10n ** 17n) },
+    ];
     policy.agent = {
       mode: "guard",
       allowlists: { addresses: [], tokenRecipients: [] },
@@ -289,4 +297,20 @@ test("deployments: signed in only when this wallet's own account deployed them o
 
   write({ chainId: 1, deployer: SIGNING, vault: "0x00000000000000000000000000000000000000aa" });
   assert.match(trusted(dir).warnings, /chain 1, not Sepolia/);
+});
+
+test("live caps are roomy for test funds, still signed, and every payment still needs approval", () => {
+  const dir = walletDir();
+  generate(dir);
+  const policy = load(dir);
+  assert.equal(policy.perTxCapWei, String(10n ** 18n), "1 ETH per transaction");
+  assert.equal(policy.dailyCapWei, String(5n * 10n ** 18n), "5 ETH per day");
+  assert.equal(policy.feeCapWei, String(5n * 10n ** 16n), "0.05 ETH fee cap");
+  const usdc = policy.tokens.find((token) => token.symbol === "USDC")!;
+  assert.equal(usdc.maxPerTx, String(10_000n * 10n ** 6n));
+  assert.equal(usdc.maxDaily, String(50_000n * 10n ** 6n));
+  const weth = policy.tokens.find((token) => token.symbol === "WETH")!;
+  assert.equal(weth.maxPerTx, String(10n ** 18n));
+  assert.equal(policy.agent?.outflow.limitUsd, "70000");
+  assert.equal(policy.autoApproveBelowWei, "0", "caps were raised, approval was not removed");
 });

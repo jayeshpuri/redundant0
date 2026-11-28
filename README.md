@@ -29,20 +29,22 @@ npm run wallet -- import      # restore from a recovery phrase
 npm run wallet -- import-key  # public account only, from a private key
 ```
 
-Type phrases and keys into the terminal, never into the Pi chat. State lives in
-`~/.pi/wallet/` (public) and `~/.pi/wallet-signer/` (shielded), outside the
-sandbox-readable project.
+Type phrases and keys into the terminal, never into the Pi chat. All wallet
+state lives in one directory, `~/.pi/wallet/` (shielded signer data in
+`~/.pi/wallet/signer/`), outside the sandbox-readable project.
 
 For a test wallet on live Sepolia with real Railgun ZK proofs:
 
 ```bash
-make demo            # create (first run) or reuse the wallet, start the x402 APIs, open Pi
+make demo            # asks: create/import a wallet (or continue/switch), start the x402 APIs, open Pi
 make demo-private    # same, with Tor (fails closed without it)
 make help            # all options, including RPC=... and WALLET_PHRASE=...
 ```
 
-The first run writes a new recovery phrase to
-`~/.pi/wallet-sepolia/RECOVERY-PHRASE.txt` and prints the address; fund it from
+The first run asks whether to create a new wallet or import your recovery
+phrase (hidden input). A new phrase is written to
+`~/.pi/wallet/RECOVERY-PHRASE.txt`. Later runs offer to continue (Enter), switch
+the signing account, add an account, or import a different wallet. Fund the address from
 a Sepolia faucet (ETH) and faucet.circle.com (USDC). The default RPC is built in;
 change it with `/networks` in Pi or `make demo RPC=<url>`.
 

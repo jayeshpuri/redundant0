@@ -13,7 +13,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-STATE="${TOR_STATE_DIR:-$HOME/.pi/wallet-sepolia/tor}"
+STATE="${TOR_STATE_DIR:-$HOME/.pi/wallet/tor}"
 TORRC="$STATE/torrc"
 DATA="$STATE/data"
 PIDFILE="$STATE/tor.pid"

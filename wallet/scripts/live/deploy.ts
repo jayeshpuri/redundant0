@@ -14,7 +14,7 @@
  * vault venue and the delegation section into the policy.
  *
  *   npx tsx wallet/scripts/live/deploy.ts [--seed-vault]
- *   (with the env sourced: ~/.pi/wallet-sepolia/env.sh)
+ *   (with the env sourced: ~/.pi/wallet/env.sh)
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

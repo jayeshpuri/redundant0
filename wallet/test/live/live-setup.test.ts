@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -191,4 +191,91 @@ test("x402: every running seller paying the merchant is trusted, by endpoint; mi
   state("blogs", blogs, SIGNING); // a seller paying the signing account is refused on its own
   ({ value } = py(dir, "print(json.dumps(live.trusted_sellers(p)))"));
   assert.deepEqual(Object.keys(value), ["weather"]);
+});
+
+/** A fake ~/.pi with `files` (path -> content) under it; returns its path. */
+function piHome(files: Record<string, string>): string {
+  const home = walletDir();
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(home, path, ".."), { recursive: true });
+    writeFileSync(join(home, path), text);
+  }
+  return home;
+}
+
+function migrate(home: string): { moves: string[]; stderr: string } {
+  const script = `
+import json, sys
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(LIVE)})
+import live
+home = Path(${JSON.stringify(home)})
+p = live.live_paths(home / "wallet", home / "wallet" / "signer")
+try:
+    print(json.dumps(live.migrate_legacy(home, p)))
+except live.DemoError as error:
+    print(json.dumps({"error": str(error)}))
+`;
+  const run = spawnSync("python3", ["-c", script], { encoding: "utf8" });
+  if (run.status !== 0) throw new Error(`migrate failed (${run.status}):\n${run.stdout}${run.stderr}`);
+  const value = JSON.parse(run.stdout.trim().split("\n").at(-1)!);
+  if (!Array.isArray(value)) throw new Error(value.error);
+  return { moves: value, stderr: run.stderr };
+}
+
+test("one directory: the Sepolia demo dirs become ~/.pi/wallet; an older wallet there is archived, nothing deleted", () => {
+  const home = piHome({
+    "wallet/keystore.json": "older wallet",
+    "wallet/wallets.json": "older accounts",
+    "wallet/approval.json": "running Pi bridge",
+    "wallet-signer/signer.db": "older signer",
+    "wallet-sepolia/keystore.json": "demo wallet",
+    "wallet-sepolia/policy.json": "demo policy",
+    "wallet-signer-sepolia/signer.db": "demo signer",
+    "wallet-signer-sepolia/railgun-db/000001.log": "railgun",
+  });
+  const { moves } = migrate(home);
+  assert.ok(moves.length >= 6);
+  assert.deepEqual(readdirSync(home).sort(), ["wallet"], "exactly one wallet directory is left in ~/.pi");
+  const read = (path: string) => readFileSync(join(home, path), "utf8");
+  assert.equal(read("wallet/keystore.json"), "demo wallet");
+  assert.equal(read("wallet/policy.json"), "demo policy");
+  assert.equal(read("wallet/signer/signer.db"), "demo signer");
+  assert.equal(read("wallet/signer/railgun-db/000001.log"), "railgun");
+  assert.equal(read("wallet/approval.json"), "running Pi bridge", "the running Pi's bridge file stays put");
+  const [stamp] = readdirSync(join(home, "wallet", "legacy"));
+  assert.equal(read(`wallet/legacy/${stamp}/wallet/keystore.json`), "older wallet");
+  assert.equal(read(`wallet/legacy/${stamp}/wallet/wallets.json`), "older accounts");
+  assert.equal(read(`wallet/legacy/${stamp}/wallet-signer/signer.db`), "older signer");
+  assert.deepEqual(migrate(home).moves, [], "a second run has nothing to do");
+});
+
+test("one directory: without a Sepolia demo dir, ~/.pi/wallet-signer belongs to ~/.pi/wallet and moves into it", () => {
+  const home = piHome({ "wallet/keystore.json": "my wallet", "wallet-signer/signer.db": "my signer" });
+  migrate(home);
+  assert.deepEqual(readdirSync(home), ["wallet"]);
+  assert.equal(readFileSync(join(home, "wallet", "keystore.json"), "utf8"), "my wallet");
+  assert.equal(readFileSync(join(home, "wallet", "signer", "signer.db"), "utf8"), "my signer");
+  assert.ok(!existsSync(join(home, "wallet", "legacy")));
+});
+
+test("one directory: nothing to migrate is a no-op; a running wallet server blocks the move", () => {
+  const empty = piHome({ "wallet/keystore.json": "w" });
+  assert.deepEqual(migrate(empty).moves, []);
+
+  const busy = piHome({
+    "wallet-sepolia/keystore.json": "demo wallet",
+    // This test process is alive and is not the Python process.
+    "wallet-signer-sepolia/wallet.lock": JSON.stringify({ pid: process.pid, command: "mcp" }),
+  });
+  assert.throws(() => migrate(busy), /is open in pid .*Quit it/);
+  assert.ok(existsSync(join(busy, "wallet-sepolia", "keystore.json")), "nothing moved");
+  assert.ok(!existsSync(join(busy, "wallet")));
+});
+
+test("env file points Pi's approval bridge into the wallet directory", () => {
+  const dir = walletDir();
+  const { value } = py(dir, `print(json.dumps(live.env_values(p, "https://rpc.example/key", False, "127.0.0.1:9050")))`);
+  assert.equal(value.WALLET_APPROVAL_BRIDGE, join(dir, "approval.json"));
+  assert.equal(value.WALLET_SIGNER_DIR, join(dir, "signer"));
 });

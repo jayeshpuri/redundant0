@@ -4,8 +4,8 @@
 (`wallet/scripts/live/x402.ts`), each on its own port, settling real Sepolia
 USDC through the wallet's "x402 merchant" account (it needs a little Sepolia ETH
 for gas). The setup prints each URL; they are also in
-`~/.pi/wallet-sepolia/x402-<endpoint>.json` and in
-`~/.pi/wallet-sepolia/env.sh` (`WALLET_X402_DEMO_URL`, `WALLET_X402_BLOGS_URL`,
+`~/.pi/wallet/x402-<endpoint>.json` and in
+`~/.pi/wallet/env.sh` (`WALLET_X402_DEMO_URL`, `WALLET_X402_BLOGS_URL`,
 `WALLET_X402_ENDPOINTS`). `make demo-stop` stops them.
 
 | Endpoint | Port | Serves at | Legacy path | Returns | Price |

@@ -58,7 +58,7 @@ make demo-stop
 There is no web setup page. Use the terminal CLI:
 
 ```bash
-export WALLET_SIGNER_DIR="$HOME/.pi/wallet-signer"
+export WALLET_SIGNER_DIR="$HOME/.pi/wallet/signer"
 npm run wallet -- init --shielded-only
 npm run wallet -- status
 ```
@@ -127,7 +127,7 @@ MetaMask Delegation Framework permissions. From a terminal:
 | Variable | Default | Meaning |
 |---|---|---|
 | `WALLET_SIGNER_ENABLED` | unset | expose the shielded tools |
-| `WALLET_SIGNER_DIR` | `~/.pi/wallet-signer` | keystore, SQLite, artifacts |
+| `WALLET_SIGNER_DIR` | `<WALLET_DIR>/signer` (`~/.pi/wallet/signer`) | keystore, SQLite, artifacts |
 | `WALLET_SIGNER_PASSPHRASE_FILE` | unset | 0600 passphrase for auto-unlock |
 | `WALLET_SIGNER_CHAIN_ID` | `11155111` | pinned chain |
 | `WALLET_SIGNER_RPC_URLS` | built-in Sepolia RPC | chain RPC (through Tor unless break-glass) |
@@ -189,7 +189,7 @@ off (notes that need POI then stay unspendable).
   propose/approve boundary is logical, not procedural; split it into its own
   process before holding real funds.
 - The passphrase file is demo-only (`WALLET_SIGNER_DEMO=1`), test funds only,
-  kept in `~/.pi/wallet-sepolia/signer.passphrase`.
+  kept in `~/.pi/wallet/signer.passphrase`.
 - Same OS user can read the encrypted files and passphrase file; run the MCP
   server as a separate user/container for a stronger boundary.
 - The Railgun SDK takes the encryption key as a JS hex string, which cannot be
@@ -218,9 +218,11 @@ npm run test:sepolia       # live Sepolia: pinned contracts, prices, quotes; spe
 ## Sepolia (11155111)
 
 `make demo` runs everything on the real test network. State lives outside the
-repo in `~/.pi/wallet-sepolia/` (env, signed policy, networks, contacts,
-recovery phrase, `deployments.json`, `x402-<endpoint>.json`) and
-`~/.pi/wallet-signer-sepolia/` (Railgun data). The shielded signer stays
+repo in one directory, `~/.pi/wallet/` (env, signed policy, networks, contacts,
+recovery phrase, `deployments.json`, `x402-<endpoint>.json`, and `signer/` for the
+Railgun data). Older `~/.pi/wallet-sepolia/`, `~/.pi/wallet-signer-sepolia/`
+and `~/.pi/wallet-signer/` directories are moved into it on the next run
+(nothing deleted; anything that clashes goes to `~/.pi/wallet/legacy/<time>/`). The shielded signer stays
 testnet only. The public wallet also supports other testnet and mainnet RPCs
 through `/networks`, subject to the signed wallet policy.
 
@@ -233,12 +235,16 @@ through `/networks`, subject to the signed wallet policy.
 ```bash
 make demo                     # no Tor
 make demo-private             # signer + wallet traffic through Tor (fails closed without it)
-make demo WALLET_PHRASE=<file> # first run only: import your recovery phrase (0600 file)
+make demo WALLET_PHRASE=<file> # first run only: import your recovery phrase (0600 file), no prompt
 ```
 
-The first run creates the wallet (0x + 0zk from one recovery phrase, written to
-`~/.pi/wallet-sepolia/RECOVERY-PHRASE.txt`), starts the x402 sellers, signs the
-policy, writes Pi's MCP entry and opens Pi. Later runs reuse all of it. Fund the
+On a terminal, setup asks about the wallet first. On the first run: create a new
+wallet (0x + 0zk from one new recovery phrase, written to
+`~/.pi/wallet/RECOVERY-PHRASE.txt`) or import your own phrase (hidden input).
+Later runs: continue (Enter), switch the signing account, create another account
+from the phrase, or import a different wallet (the old keystore, `signer/` and
+recovery file are kept as `*.replaced-<time>` backups). Then it starts the x402
+sellers, signs the policy, writes Pi's MCP entry and opens Pi. Fund the
 0x: Sepolia ETH (Google Cloud Web3 faucet), USDC (faucet.circle.com, Ethereum
 Sepolia). For Tor: `sudo apt install tor && sudo systemctl start tor` (macOS:
 `brew install tor && brew services start tor`).

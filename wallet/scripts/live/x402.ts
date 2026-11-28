@@ -3,7 +3,7 @@
  * Sepolia. `make demo` starts them; `make demo-stop` stops them.
  *
  *   npx tsx wallet/scripts/live/x402.ts start [endpoint] | stop | status
- *   (with the env sourced: ~/.pi/wallet-sepolia/env.sh)
+ *   (with the env sourced: ~/.pi/wallet/env.sh)
  *
  * Each seller (apis/src/server.mjs) listens on 127.0.0.1 only and serves one
  * registry entry, selected by `X402_ENDPOINT`. `start` with no name starts
@@ -31,8 +31,9 @@ import { JsonRpcProvider, formatEther, parseEther } from "ethers";
 import { endpoints, type PaidEndpoint } from "../../../apis/src/registry.mjs";
 import { assertTestnetChain } from "../../src/testnet.ts";
 import { assertRpcChainId } from "../../src/rpc-chain.ts";
+import { MERCHANT_LABEL } from "./onboarding.ts";
 
-export const MERCHANT_LABEL = "x402 merchant";
+export { MERCHANT_LABEL };
 const SEPOLIA_USDC = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
 const SERVER = fileURLToPath(new URL("../../../apis/src/server.mjs", import.meta.url));
 const MIN_GAS_ETH = parseEther("0.002");

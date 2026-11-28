@@ -50,8 +50,12 @@ make deploy                 # vault + 7702 Delegation Framework on Sepolia (asks
 Everything runs on live Sepolia (11155111); there is no local fork or Anvil.
 The default RPC is `DEFAULT_SEPOLIA_RPC_URL` in `wallet/src/chains.ts` (mirrored
 in `wallet/scripts/live/live_lib.py` and `apis/src/facilitator.mjs`); users change
-it with `/networks` in Pi or `make demo RPC=<url>`. Demo state lives in
-`~/.pi/wallet-sepolia/` and `~/.pi/wallet-signer-sepolia/`.
+it with `/networks` in Pi or `make demo RPC=<url>`. All wallet state lives in
+one directory, `~/.pi/wallet/` (Railgun signer data in `~/.pi/wallet/signer/`);
+`live.py` moves older `~/.pi/wallet-sepolia/`, `wallet-signer-sepolia/` and
+`wallet-signer/` directories into it without deleting anything. On a terminal,
+`make demo` first asks to create or import a wallet (or continue, switch the
+signing account, add an account, or import a different wallet).
 
 Node 22.18 or newer is required (`.nvmrc`), and the contract tests and
 `make deploy` need Foundry's `forge` on PATH; `npm test` checks both first

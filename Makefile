@@ -12,7 +12,10 @@ PI_FLAGS ?=
 # run, fund it from a faucet), the real Railgun engine and POI nodes, and the
 # x402 paid-API sellers on this machine. The only difference: demo-private
 # routes the signer and wallet traffic through Tor and fails closed without it.
-# State: ~/.pi/wallet-sepolia and ~/.pi/wallet-signer-sepolia.
+# State: one directory, ~/.pi/wallet (Railgun signer data in ~/.pi/wallet/signer);
+# older ~/.pi/wallet-sepolia / wallet-signer(-sepolia) directories are moved in.
+# On a terminal, setup first asks: create or import a wallet (first run), or
+# continue / switch the signing account / add an account / import another.
 # RPC=<url>: use this Sepolia RPC (saved to networks.json). Without it: the RPC
 # set with /networks in Pi, else the built-in default.
 RPC ?=
@@ -21,7 +24,7 @@ RPC ?=
 WALLET_PHRASE ?=
 # REFRESH_POLICY=1 replaces a hand-edited policy with the generated one (backup kept).
 REFRESH_POLICY ?= 0
-DEMO_WALLET_DIR ?= $(HOME)/.pi/wallet-sepolia
+DEMO_WALLET_DIR ?= $(HOME)/.pi/wallet
 DEMO_ENV = $(DEMO_WALLET_DIR)/env.sh
 
 # Re-installs whenever package.json or package-lock.json changes, so a fresh
@@ -37,7 +40,8 @@ setup: deps
 help:
 	@echo "make targets:"
 	@echo "  make setup                    install dependencies"
-	@echo "  make demo                     live Sepolia: your wallet + real Railgun ZK + x402 sellers + Pi (no Tor)"
+	@echo "  make demo                     live Sepolia: your wallet + real Railgun ZK + x402 sellers + Pi (no Tor);"
+	@echo "                               asks first: create / import a wallet, or continue / switch account"
 	@echo "  make demo RPC=URL             same, with your own Sepolia RPC (also settable with /networks in Pi)"
 	@echo "  make demo WALLET_PHRASE=FILE  same, but import your recovery phrase (0600 file) on the first run"
 	@echo "  make demo-private             the same demo with Tor (fails closed without Tor)"

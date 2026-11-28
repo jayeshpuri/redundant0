@@ -13,7 +13,7 @@ export interface ApprovalBridgeInfo {
 export function approvalBridgeFile(env: NodeJS.ProcessEnv = process.env): string {
   return (
     env.WALLET_APPROVAL_BRIDGE ??
-    join(homedir(), ".pi", "wallet", "approval.json")
+    join(env.WALLET_DIR ?? join(homedir(), ".pi", "wallet"), "approval.json")
   );
 }
 

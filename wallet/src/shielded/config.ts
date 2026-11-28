@@ -56,7 +56,8 @@ export function loadConfig(env = process.env): SignerConfig {
   const torMode: TorMode =
     mode === "docker" || mode === "external" ? mode : "system";
   return {
-    dir: env.WALLET_SIGNER_DIR ?? join(homedir(), ".pi", "wallet-signer"),
+    // One wallet directory: the signer lives in <WALLET_DIR>/signer.
+    dir: env.WALLET_SIGNER_DIR ?? join(env.WALLET_DIR ?? join(homedir(), ".pi", "wallet"), "signer"),
     chainId: Number(env.WALLET_SIGNER_CHAIN_ID ?? SEPOLIA_CHAIN_ID),
     idleLockMs: Number(env.WALLET_SIGNER_IDLE_LOCK_MS ?? 15 * 60_000),
     approvalTimeoutMs: Number(env.WALLET_SIGNER_APPROVAL_TIMEOUT_MS ?? 120_000),

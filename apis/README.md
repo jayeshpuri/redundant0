@@ -1,6 +1,6 @@
 # apis/ — local x402 paid test APIs
 
-`make demo` / `make demo-private` start one seller process **per endpoint**
+`make demo` starts one seller process **per endpoint**
 (`wallet/scripts/live/x402.ts`), each on its own port, settling real Sepolia
 USDC through the wallet's "x402 merchant" account (it needs a little Sepolia ETH
 for gas). The setup prints each URL; they are also in

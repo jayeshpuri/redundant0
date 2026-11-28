@@ -1,17 +1,17 @@
 PYTHON ?= python3
 PI ?= pi
 NPM ?= npm
-# Pi model for demo and demo-private. Empty = Pi's own default (whatever
+# Pi model for the demo. Empty = Pi's own default (whatever
 # provider you are logged in to; set it in Pi with /model). To pin one, pass
-# TEST_MODEL=provider/model, e.g. make demo-private TEST_MODEL=opencode/hy4-flash-free.
+# TEST_MODEL=provider/model, e.g. make demo TEST_MODEL=opencode/hy4-flash-free.
 # Use provider/model: a bare name is ambiguous when several providers serve it.
 TEST_MODEL ?=
 MODEL_FLAG = $(if $(strip $(TEST_MODEL)),--model $(TEST_MODEL))
 PI_FLAGS ?=
-# Both demos run on live Sepolia (11155111): the wallet (created on the first
+# The demo runs on live Sepolia (11155111): the wallet (created on the first
 # run, fund it from a faucet), the real Railgun engine and POI nodes, and the
-# x402 paid-API sellers on this machine. The only difference: demo-private
-# routes the signer and wallet traffic through Tor and fails closed without it.
+# x402 paid-API sellers on this machine. Wallet traffic is routed through Tor
+# and fails closed without it.
 # State: one directory, ~/.pi/wallet (Railgun signer data in ~/.pi/wallet/signer);
 # older ~/.pi/wallet-sepolia / wallet-signer(-sepolia) directories are moved in.
 # On a terminal, setup first asks: create or import a wallet (first run), or
@@ -31,30 +31,9 @@ DEMO_ENV = $(DEMO_WALLET_DIR)/env.sh
 # clone (or a dependency bump) never needs a manual `npm install`.
 STAMP := node_modules/.install-stamp
 
-.PHONY: help setup deps demo-start demo demo-private demo-stop deploy
+.PHONY: setup demo demo-stop
 
-setup: deps
-
-# Every command at every level: make targets here, then the wallet CLI guide
-# (also available under Wallet help in Pi's `/wallets` menu).
-help:
-	@echo "make targets:"
-	@echo "  make setup                    install dependencies"
-	@echo "  make demo                     live Sepolia: your wallet + real Railgun ZK + x402 sellers + Pi (no Tor);"
-	@echo "                               asks first: create / import a wallet, or continue / switch account"
-	@echo "  make demo RPC=URL             same, with your own Sepolia RPC (also settable with /networks in Pi)"
-	@echo "  make demo WALLET_PHRASE=FILE  same, but import your recovery phrase (0600 file) on the first run"
-	@echo "  make demo-private             the same demo with Tor (fails closed without Tor)"
-	@echo "  make demo-start [TOR=1]       set the demo up without opening Pi"
-	@echo "  make demo-stop                stop the x402 sellers"
-	@echo "  make deploy [SEED_VAULT=1]    vault + 7702 Delegation Framework on Sepolia from your wallet (asks first)"
-	@echo "  make help                     this list"
-	@echo ""
-	@if [ -d node_modules ]; then $(NPM) run -s wallet -- help 2>/dev/null || \
-		echo "Wallet commands: npm run wallet -- help (needs Node 22.18+, see .nvmrc)"; \
-		else echo "Run 'make setup', then 'npm run wallet -- help' for wallet commands."; fi
-
-deps: $(STAMP)
+setup: $(STAMP)
 
 $(STAMP): package.json $(wildcard package-lock.json)
 	@command -v $(NPM) >/dev/null 2>&1 || { echo "error: '$(NPM)' was not found on PATH; install Node 22.18+"; exit 1; }
@@ -78,34 +57,13 @@ define START_PI
 			exit 1; }; exec "$$0" "$$@"' $(PI) $(PI_FLAGS) $(1) -e "$(CURDIR)/index.ts"
 endef
 
-TOR ?= 0
-demo-start: deps
-	$(DEMO_SETUP) $(if $(filter 1,$(TOR)),,--no-tor)
-
-# Live Sepolia: wallet + real Railgun ZK + x402 sellers + signed policy +
-# project MCP config, then start Pi. No Tor.
-demo: deps
-	$(DEMO_SETUP) --no-tor
-	$(call START_PI,$(MODEL_FLAG))
-
-# The same demo with the signer and wallet traffic behind Tor. Fails closed
-# when Tor is not reachable.
-demo-private: deps
+# Live Sepolia: wallet + real Railgun ZK + x402 sellers + signed policy and Pi.
+# Wallet traffic goes through Tor and fails closed when Tor is unavailable.
+demo: setup
 	$(DEMO_SETUP)
 	$(call START_PI,$(MODEL_FLAG))
 
-# Stop the x402 sellers started by `make demo` or `make demo-private`.
-demo-stop: deps
+# Stop the x402 sellers started by `make demo`.
+demo-stop: setup
 	@test -f "$(DEMO_ENV)" || { echo "nothing to stop: no demo setup yet."; exit 0; }
 	@set -a; . "$(DEMO_ENV)"; set +a; $(WITH_NODE) npx tsx wallet/scripts/live/x402.ts stop
-
-# Deploys the vault and the 7702 Delegation Framework to Sepolia from the wallet's
-# selected account, after a y/N on the terminal. SEED_VAULT=1 also deposits 5 USDC
-# + 1 USDC yield. Resumable; a second run deploys nothing. The next `make demo`
-# signs them into the policy.
-SEED_VAULT ?= 0
-deploy: deps
-	@test -f "$(DEMO_ENV)" || { echo "error: run 'make demo' (or make demo-start) first."; exit 1; }
-	@test -f wallet/contracts/out/MockVault.sol/MockVault.json || $(WITH_NODE) forge build --root wallet/contracts
-	@set -a; . "$(DEMO_ENV)"; set +a; \
-		$(WITH_NODE) npx tsx wallet/scripts/live/deploy.ts $(if $(filter 1,$(SEED_VAULT)),--seed-vault)

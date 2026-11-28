@@ -58,7 +58,7 @@ if (!depsOnly) {
   });
   if (absent.length) {
     problems.push(
-      `${absent.join(" and ")} (Foundry) not on PATH: the contract tests and \`make deploy\` need it.\n` +
+      `${absent.join(" and ")} (Foundry) not on PATH: the contract tests need it.\n` +
         "    fix: curl -L https://foundry.paradigm.xyz | bash && foundryup   (or: bash wallet/scripts/with-node22.sh npm test)",
     );
   }

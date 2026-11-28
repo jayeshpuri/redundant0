@@ -32,20 +32,16 @@ export const TOPICS: Topic[] = [
     id: "start",
     title: "1. Start and stop (terminal, repo root)",
     intro:
-      "Run these first. Everything runs on live Sepolia with real Railgun ZK proofs; demo-private only adds Tor. " +
+      "Run these first. Everything runs on live Sepolia with real Railgun ZK proofs and Tor. " +
       "`make demo` creates your wallet on the first run (fund it from a Sepolia faucet) and opens Pi.",
     rows: [
       ["nvm use", "Switch this terminal to Node 22 (.nvmrc); `nvm alias default 22` makes it permanent"],
       ["npm link", `Once: put \`${CLI}\` on your PATH (otherwise: npx ${CLI} ... or npm run wallet -- ...)`],
       ["make setup", "Install dependencies (also run automatically by make demo)"],
-      ["make demo", "Live Sepolia: your wallet + real Railgun ZK + x402 paid APIs + Pi; no Tor. Asks first: create, import or switch your wallet"],
+      ["make demo", "Live Sepolia through Tor: your wallet + real Railgun ZK + x402 paid APIs + Pi. Asks first: create, import or switch your wallet"],
       ["make demo RPC=<url>", "Use your own Sepolia RPC (saved to networks.json; /networks in Pi edits it too)"],
       ["make demo WALLET_PHRASE=<file>", "First run: import your own recovery phrase (0600 file) instead of a new one"],
-      ["make demo-private", "The same demo with the signer and wallet traffic behind Tor (fails closed without Tor)"],
-      ["make demo-start [TOR=1]", "Set the demo up without opening Pi"],
       ["make demo-stop", "Stop the x402 paid-API sellers"],
-      ["make deploy [SEED_VAULT=1]", "Deploy the vault and 7702 Delegation Framework to Sepolia from your wallet (asks first)"],
-      ["make help", "Make targets plus this guide"],
       ["source ~/.pi/wallet/env.sh", `Give ${CLI} the demo's settings (RPC, Tor, signer); the wallet itself is always ~/.pi/wallet`],
       ["bash wallet/scripts/tor.sh status", "The Tor client (TOR_BRIDGES_FILE for blocked networks)"],
       ["npm test", "Run the full offline test suite"],

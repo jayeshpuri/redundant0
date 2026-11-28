@@ -24,7 +24,7 @@ wallet/
   src/mcp/          public wallet + MCP tools + Pi approval bridge
   src/shielded/     Railgun signer + Tor transport
   src/cli/          human CLI (lock, runtime, approval, commands, shell)
-  scripts/live/     make demo setup, wallet bootstrap, x402 sellers, make deploy
+  scripts/live/     make demo setup, wallet bootstrap, x402 sellers, deployment helper
   test/mcp/         public wallet and MCP tests
   test/shielded/    policy/approval/tamper/Tor tests
   test/live/        setup, policy, x402 launcher, deploy tests
@@ -37,7 +37,7 @@ wallet/
 Run from the repository root:
 
 ```bash
-make demo        # live Sepolia: your wallet + real Railgun ZK + x402 sellers + Pi (no Tor)
+make demo        # live Sepolia through Tor: wallet + real Railgun ZK + x402 sellers + Pi
 make demo-stop   # stop the x402 sellers
 ```
 
@@ -49,7 +49,6 @@ npm run test:wallet                 # both suites
 npm run typecheck:wallet
 npm run test:sepolia                # live Sepolia checks (SEPOLIA_TEST_KEY_FILE adds spends)
 bash wallet/scripts/tor.sh up       # public Tor network, SOCKS on 9050
-make demo-start TOR=1               # the Sepolia setup with Tor, without opening Pi
 make demo-stop
 ```
 
@@ -233,8 +232,7 @@ through `/networks`, subject to the signed wallet policy.
 **2. Start.**
 
 ```bash
-make demo                     # no Tor
-make demo-private             # signer + wallet traffic through Tor (fails closed without it)
+make demo                     # signer + wallet traffic through Tor (fails closed without it)
 make demo WALLET_PHRASE=<file> # first run only: import your recovery phrase (0600 file), no prompt
 ```
 
@@ -249,11 +247,12 @@ sellers, signs the policy, writes Pi's MCP entry and opens Pi. Fund the
 Sepolia). For Tor: `sudo apt install tor && sudo systemctl start tor` (macOS:
 `brew install tor && brew services start tor`).
 
-**3. Optional: deploy the demo contracts.**
+**3. Optional: deploy the demo contracts directly.**
 
 ```bash
-make deploy                   # MockVault + 7702 Delegation Framework from your selected account (y/N first)
-make deploy SEED_VAULT=1      # also deposit 5 USDC + 1 USDC yield into the vault
+set -a; source ~/.pi/wallet/env.sh; set +a
+npx tsx wallet/scripts/live/deploy.ts        # MockVault + 7702 Delegation Framework (y/N first)
+npx tsx wallet/scripts/live/deploy.ts --seed-vault # also deposit 5 USDC + 1 USDC yield
 ```
 
 Deploys cost well under 0.01 Sepolia ETH at normal testnet gas; the script
@@ -269,7 +268,7 @@ phrase, never selected) pays settlement gas: fund it with
 | Swaps: Uniswap V2 + V3 (official Sepolia deployments), Chainlink ETH/USD prices | yes; testnet pools are not priced like the feed, so the price-impact/TWAP guards may refuse trades |
 | Shield | yes |
 | Private send / unshield | yes with Railgun wallet SDK 11.x (10.4.0 shipped outdated circuit keys: `Invalid Snark Proof`) |
-| Vault (ERC-4626), 7702 delegation | after `make deploy` |
+| Vault (ERC-4626), 7702 delegation | after running `wallet/scripts/live/deploy.ts` |
 | x402 paid APIs (weather, blogs) | while the sellers `make demo` started run (local machine only) |
 | Waku broadcaster (unlinkable private sends) | off: untested live, needs `WALLET_SIGNER_WAKU_FEE_SIGNER` |
 

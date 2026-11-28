@@ -6,8 +6,8 @@ The model proposes drafts; it never holds keys or approval tokens.
 
 ## Install
 
-Requires Node 22.18+ (`.nvmrc`), and Foundry's `forge` for the contract tests
-and `make deploy`. Everything runs on live Sepolia; there is no local chain.
+Requires Node 22.18+ (`.nvmrc`) and Foundry's `forge` for the contract tests.
+Everything runs on live Sepolia; there is no local chain.
 
 ```bash
 make setup
@@ -36,9 +36,7 @@ state lives in one directory, `~/.pi/wallet/` (shielded signer data in
 For a test wallet on live Sepolia with real Railgun ZK proofs:
 
 ```bash
-make demo            # asks: create/import a wallet (or continue/switch), start the x402 APIs, open Pi
-make demo-private    # same, with Tor (fails closed without it)
-make help            # all options, including RPC=... and WALLET_PHRASE=...
+make demo  # asks about the wallet, starts the x402 APIs, then opens Pi through Tor
 ```
 
 The first run asks whether to create a new wallet or import your recovery
@@ -63,8 +61,7 @@ pi-wallet networks use <chainId>     # switch; mainnets ask for confirmation
 
 In Pi, `/networks` is the interactive picker and `/wallets` manages accounts,
 balances, and Wallet help. Sepolia is the default network; the public wallet
-also supports other testnet and mainnet RPCs, subject to the signed policy. Run
-`make help` for the full list of targets.
+also supports other testnet and mainnet RPCs, subject to the signed policy.
 
 ## 3. First approved action
 

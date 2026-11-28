@@ -133,8 +133,7 @@ if (process.env.WALLET_SIGNER_ENABLED === "1" && process.env.WALLET_SHIELDED_BAC
       writeFileSync(recovery, `TEST FUNDS ONLY (Sepolia). Keep this phrase private.\n${phrase}\n`, { mode: 0o600 });
     }
     const generated = existsSync(recovery) && readFileSync(recovery, "utf8").includes(phrase);
-    // Fails closed: with Tor on (make demo-private) this needs a confirmed Tor exit;
-    // without it (make demo) the env sets the developer break-glass.
+    // Fails closed: make demo needs a confirmed Tor exit.
     await assertTransport(signerConfig);
     const backend = await createRailgunBackend(signerConfig);
     await backend.start();

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run a command with Node 22.18+ (runs .ts natively; node:sqlite) and Foundry on PATH.
 # If the active node is older and nvm is installed, switch to the .nvmrc
-# version for this command only. Used by `make demo` / `make demo-private`, so
+# version for this command only. Used by `make demo`, so
 # Pi and the wallet MCP server it spawns get the right node too.
 set -euo pipefail
 

@@ -1,5 +1,5 @@
 /**
- * `make deploy`: put the demo's vault and MetaMask's Delegation Framework
+ * Put the demo's vault and MetaMask's Delegation Framework
  * on Sepolia, deployed from the wallet's own selected account.
  *
  *   MockVault (ERC-4626 over Sepolia USDC)       wallet/contracts/out (forge build)

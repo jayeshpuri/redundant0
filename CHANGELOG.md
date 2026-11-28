@@ -4,10 +4,9 @@ This file records notable changes to the standalone repository.
 
 ## 2026-11-28
 
-- Everything runs on live Sepolia. `make demo` / `make demo-private` set up the
+- Everything runs on live Sepolia. `make demo` sets up the
   wallet in `~/.pi/wallet-sepolia` (created on the first run), start the x402
-  paid APIs, sign the policy and open Pi; `make deploy` replaces
-  `make live-deploy`. The default RPC is built in and editable from
+  paid APIs, signs the policy and opens Pi through Tor. The default RPC is built in and editable from
   `/networks`. The Anvil fork, fake POI node, devnet shielded backend, demo swap
   router and stale-fork hints are gone; real POI is the default. Tests run
   offline on an in-process fake Sepolia chain, and `npm run test:sepolia` checks
@@ -28,7 +27,7 @@ This file records notable changes to the standalone repository.
   delegations always expire, are re-checked after approval and show unsigned
   caveat args; x402 refuses unverified token domains, enforces the per-token
   daily cap and re-checks the policy after approval; the terminal approval
-  shows full 0zk addresses; `make demo-private` checks Anvil really uses Tor
+  shows full 0zk addresses; the private demo checks Anvil really uses Tor
   and gives the sandbox the Tor endpoint.
 - Optimus: real truncation, `structuredContent`/`details` screened,
   project-rooted trusted paths, `wallet_switch_network` and attacker-reachable

@@ -42,9 +42,8 @@ npm run test:integration    # whole plugin (root index.ts) composed on one fake 
 npm run test:notifications  # run notification tests
 npm run test:apis          # run the x402 paid-APIs tests (offline, no RPC needed)
 npm run test:sepolia        # live Sepolia checks (SEPOLIA_TEST_KEY_FILE=<funded key> adds spends)
-make demo                   # live Sepolia wallet + real Railgun ZK + x402 APIs + Pi (demo-private: + Tor)
+make demo                   # live Sepolia wallet + real Railgun ZK + x402 APIs + Pi through Tor
 make demo-stop              # stop the x402 sellers
-make deploy                 # vault + 7702 Delegation Framework on Sepolia (asks first)
 ```
 
 Everything runs on live Sepolia (11155111); there is no local fork or Anvil.
@@ -57,8 +56,8 @@ one directory, `~/.pi/wallet/` (Railgun signer data in `~/.pi/wallet/signer/`);
 `make demo` first asks to create or import a wallet (or continue, switch the
 signing account, add an account, or import a different wallet).
 
-Node 22.18 or newer is required (`.nvmrc`), and the contract tests and
-`make deploy` need Foundry's `forge` on PATH; `npm test` checks both first
+Node 22.18 or newer is required (`.nvmrc`), and the contract tests need
+Foundry's `forge` on PATH; `npm test` checks both first
 (`wallet/scripts/check-env.mjs`), and `bash wallet/scripts/with-node22.sh npm test`
 picks them up from nvm and `~/.foundry/bin`. `package-lock.json` is committed;
 change dependencies with `npm install <pkg>` and commit both files. Use the narrower test command while iterating,

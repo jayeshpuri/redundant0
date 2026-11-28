@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Sepolia (11155111) setup for `make demo`: the wallet on the real test network.
 
-    make demo            # this setup (no Tor), then Pi
-    make demo-private    # the same with the signer and wallet traffic behind Tor
-    make demo-start      # this setup without opening Pi
+    make demo            # setup through Tor, then Pi
 
 Everything lives outside the repo, in one directory:
     ~/.pi/wallet/          public wallet, signed policy, networks, contacts, env.sh
@@ -464,7 +462,7 @@ def write_policy(p: dict[str, Path], policy: dict, refresh: bool = False) -> str
 
     A policy this script generated (its hash is in policy.generated.sha256, or in
     GENERATED_POLICY_HASHES_V1) is replaced when the generated content changes, e.g.
-    after `make deploy`. A validly signed policy with any other hash was edited
+    after running the deployment helper. A validly signed policy with any other hash was edited
     by the user and is kept, with a warning, unless `refresh` (REFRESH_POLICY=1):
     then it is backed up and replaced.
     """
@@ -710,9 +708,9 @@ def cmd_setup(args: argparse.Namespace) -> None:
     tor = not args.no_tor
     if tor and not tor_up(args.tor_socks):
         raise DemoError(
-            f"Tor is not listening on {args.tor_socks}. `make demo-private` sends the signer's and the wallet's "
+            f"Tor is not listening on {args.tor_socks}. `make demo` sends the signer's and the wallet's "
             "traffic through Tor and fails closed without it. Start it (Linux: sudo apt install tor && "
-            "sudo systemctl start tor; macOS: brew install tor && brew services start tor), or use `make demo`."
+            "sudo systemctl start tor; macOS: brew install tor && brew services start tor)."
         )
 
     # Only the default layout has older siblings to fold in; a custom --wallet-dir is left alone.
@@ -757,7 +755,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     log("")
     log(f"=== Sepolia wallet ({'Tor ON' if tor else 'no Tor'}) ===")
     log(f"RPC:      {redact(rpc)} (chain {CHAIN_ID}; from {source}; change it with /networks in Pi)")
-    log(f"Tor:      {'on, ' + args.tor_socks if tor else 'off (direct RPC; make demo-private uses Tor)'}")
+    log(f"Tor:      {'on, ' + args.tor_socks if tor else 'off (direct script invocation only)'}")
     state = " (imported)" if wallet.get("imported") else " (new)" if wallet.get("created") else ""
     log(f"Wallet:   {address}{state} (signing; switch it with /wallets in Pi or on the next make demo)")
     if wallet.get("railgunAddress"):
@@ -769,7 +767,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     log(f"Venues:   Uniswap V2 + V3{', MockVault' if deployments.get('vault') else ''}; Chainlink ETH/USD feed")
     delegation = deployments.get("delegation")
     manager = delegation.get("delegationManager") if isinstance(delegation, dict) else None
-    log(f"7702:     {'Delegation Framework ' + manager if isinstance(manager, str) else 'not deployed (make deploy)'}")
+    log(f"7702:     {'Delegation Framework ' + manager if isinstance(manager, str) else 'not deployed (optional deployment helper)'}")
     if sellers:
         for name, state in sellers.items():
             log(f"x402:     {name}: {state['url']} (0.01 USDC per request, paid to {state['payTo']})")
@@ -785,7 +783,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
         if not usdc:
             log(f"  USDC: https://faucet.circle.com (Ethereum Sepolia) -> {address}")
     log("")
-    log("Next: make deploy (optional: vault + 7702 Delegation Framework on Sepolia, asks first)")
+    log("Optional: npx tsx wallet/scripts/live/deploy.ts (vault + 7702 Delegation Framework, asks first)")
 
 
 def format_units(value: int | None, decimals: int) -> str:
@@ -807,7 +805,7 @@ def main() -> None:
         "--no-migrate", dest="migrate", action="store_false",
         help="leave older ~/.pi/wallet-sepolia, wallet-signer-sepolia and wallet-signer directories alone",
     )
-    setup.add_argument("--no-tor", action="store_true", help="direct RPC (make demo); without it Tor is required (make demo-private)")
+    setup.add_argument("--no-tor", action="store_true", help="direct RPC for internal testing; without it Tor is required")
     setup.add_argument("--tor-socks", default="127.0.0.1:9050")
     setup.add_argument("--wallet-phrase", help="first run only: import this recovery phrase (0600 file) instead of generating one")
     setup.add_argument("--no-x402", action="store_true", help="do not start the x402 paid-API sellers")

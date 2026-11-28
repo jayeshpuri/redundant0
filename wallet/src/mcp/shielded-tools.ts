@@ -264,7 +264,7 @@ function getShielded(): Promise<ShieldedRuntime> {
   if (process.env.WALLET_SIGNER_ENABLED !== "1") {
     return Promise.reject(
       new Error(
-        "Shielded signer is disabled. Start the wallet with `make demo` (or `make demo-private` for Tor), " +
+        "Shielded signer is disabled. Start the wallet with `make demo`, " +
           "or set WALLET_SIGNER_ENABLED=1 with a Sepolia RPC.",
       ),
     );

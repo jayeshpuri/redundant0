@@ -2,7 +2,7 @@
  * Buy (or sell) any ERC-20 through a signed Uniswap V3 venue, with live
  * on-chain prices and pre-trade safety checks. No external API: every number
  * comes from eth_call on the wallet's own RPC. With WALLET_TOR=1 (set by
- * `make demo-private` and live setup) or the Railgun signer on, that RPC goes
+ * `make demo` and live setup) or the Railgun signer on, that RPC goes
  * through Tor (shielded/tor.ts installTorProcessRouting) and fails closed.
  *
  *   wallet_token_price  live price of any token: Uniswap V3 quote + pool TWAP + Chainlink USD

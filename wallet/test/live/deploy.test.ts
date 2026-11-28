@@ -12,7 +12,7 @@ import { startFakeChainRpc } from "../mcp/helpers/fake-chain-rpc.ts";
 
 // Offline: an in-process fake Sepolia chain. It records deployments (code at
 // the CREATE address) but runs no contract code, so vault seeding, which needs
-// the vault to execute, is covered against live Sepolia by `make deploy`.
+// the vault to execute, is covered against live Sepolia by the deployment helper.
 let chain: FakeChain;
 let signer: Wallet;
 const usdc = SEPOLIA_USDC;

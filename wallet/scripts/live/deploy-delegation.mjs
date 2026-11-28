@@ -4,7 +4,7 @@
  * DelegationManager, EIP7702StatelessDeleGator and the caveat enforcers the
  * wallet uses.
  *
- * Module only (wallet/scripts/live/deploy.ts, `make deploy`):
+ * Module only (wallet/scripts/live/deploy.ts):
  * `deployDelegation(signer, options)`.
  */
 import * as abis from "@metamask/delegation-abis";

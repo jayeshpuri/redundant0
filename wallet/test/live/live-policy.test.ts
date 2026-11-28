@@ -80,7 +80,7 @@ test("generated live policy verifies in the wallet: V2 + V3 venues, Chainlink fe
   assert.equal(venues[1]!.routerVersion, "02");
   assert.equal(policy.agent?.priceFeeds?.[0]?.address, "0x694AA1769357215DE4FAC081bf1f309aDC325306");
   assert.ok(policy.agent?.tokenBuy);
-  assert.equal(policy.agent?.delegation, undefined, "no delegation before make deploy");
+  assert.equal(policy.agent?.delegation, undefined, "no delegation before deployment");
   assert.deepEqual(policy.agent?.allowlists.tokenRecipients, []);
 });
 

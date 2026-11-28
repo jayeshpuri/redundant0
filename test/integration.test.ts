@@ -152,8 +152,11 @@ const userRun = (prompt: string) => ({
 
 test("every extension registers on the one plugin, in the documented order", async () => {
   const { commands, handlers } = await startSession();
-  for (const command of ["help", "wallet-help", "policy", "optimus", "optimus-reset", "pii-status", "pii-clear", "contactbook"]) {
+  for (const command of ["contacts", "networks", "wallets", "policy", "optimus", "optimus-reset", "pii-status", "pii-clear"]) {
     assert.ok(commands.has(command), `missing /${command}`);
+  }
+  for (const command of ["help", "wallet-help", "contactbook"]) {
+    assert.ok(!commands.has(command), `unexpected /${command}`);
   }
   // audit (context filter) + PII guard (context scrub) both see every LLM context.
   assert.ok((handlers.get("context") ?? []).length >= 2);

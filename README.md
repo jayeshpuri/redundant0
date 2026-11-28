@@ -212,7 +212,7 @@ start. A fork that has gone stale (within about an hour on the public RPC) is
 replaced automatically on the next `make demo`, which starts the shielded
 wallet's data over on the new fork.
 
-Inside Pi, `/help` shows the same guide. To bring an existing wallet, run
+Inside Pi, choose **Wallet help** from `/wallets`. To bring an existing wallet, run
 `npm run wallet -- import` (recovery phrase) or `npm run wallet -- import-key`
 (private key) in a terminal after `source .demo/env.sh`, then restart Pi.
 `WALLET_PHRASE` only applies when `.demo` has no wallet yet; a different phrase
@@ -354,7 +354,7 @@ The `[pii]` block never stores the raw prompt: detected values are masked.
 is a project skill that documents the harness inventory: built-in Pi tools,
 sandbox tools, wallet MCP tools, user-only slash commands, and the payment guardrails
 that constrain them. It provides an explicit guide for the agent to distinguish
-model-executable tools from human-only slash commands (such as `/policy sign`, `/contactbook`,
+model-executable tools from human-only slash commands (such as `/policy sign`, `/contacts`,
 and `/sandbox-allow`). Load it with
 `/skill:ethereum-access-layer` or let Pi pick it when a task asks what the harness can do.
 Update it when tools or commands change; [`references/source-map.md`](./.pi/skills/ethereum-access-layer/references/source-map.md)

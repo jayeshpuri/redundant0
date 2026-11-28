@@ -84,7 +84,7 @@ npm run wallet -- shell
 ```
 
 See `docs/cli.md` for commands, exit codes, the lock file, and approval rules.
-`npm run wallet -- help` (or `/help` in Pi) lists every command at every level.
+`npm run wallet -- help` lists every command. In Pi, choose **Wallet help** from `/wallets`.
 
 ### Create or import a wallet
 
@@ -236,8 +236,9 @@ make demo           # fork + dev POI + funded wallet + Pi (make demo-private: + 
 The same wallet on the real test network: no fork, no funding cheats. State
 lives outside the repo in `~/.pi/wallet-sepolia/` (env, signed policy,
 networks, contacts, `deployments.json`, `x402.json`) and
-`~/.pi/wallet-signer-sepolia/` (Railgun data). The code is locked to testnets
-(`src/testnet.ts`); mainnet is refused everywhere.
+`~/.pi/wallet-signer-sepolia/` (Railgun data). The shielded signer and demo
+remain testnet only. The public wallet supports local, testnet, and mainnet
+RPCs through `/networks`, subject to the signed wallet policy.
 
 **1. An RPC with your own key.** dRPC or Alchemy: sign in with Google, GitHub
 or email (a wallet sign-in only signs a login message; never approve a

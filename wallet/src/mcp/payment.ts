@@ -64,6 +64,12 @@ export async function handlePreparePayment(args: {
       true,
     );
   }
+  // /networks switches and RPC edits reach this server through networks.json.
+  // Adopt them (wire-verified) BEFORE building a draft: a payment always
+  // targets the chain the user chose, never a provider the server happens
+  // to still hold from before the edit. Execution additionally refuses any
+  // drift between the prepared draft and the active chain.
+  await wallet.syncFromDisk();
   if (!wallet.connected) {
     return reply(
       {

@@ -14,7 +14,7 @@
  *
  * The mnemonic never leaves this module through MCP.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { HDNodeWallet, Mnemonic, Wallet, encryptKeystoreJson, getAddress, randomBytes } from "ethers";
 
@@ -46,7 +46,9 @@ export class AccountsError extends Error {
     | "keystore_exists"
     | "bad_phrase"
     | "bad_key"
-    | "duplicate";
+    | "duplicate"
+    | "selected_account"
+    | "last_account";
 
   constructor(code: AccountsError["code"], message: string) {
     super(message);
@@ -277,9 +279,34 @@ export class AccountStore {
     return entry;
   }
 
+  /**
+   * Remove an account from the list. On-chain funds are unaffected; the
+   * address simply stops being offered for signing. Refuses the selected
+   * account (switch first) and the last remaining account. An imported key's
+   * encrypted file is deleted; HD entries stay derivable from the phrase.
+   */
+  remove(address: string): AccountEntry {
+    const file = this.read();
+    const entry = file.accounts.find((account) => account.address.toLowerCase() === address.toLowerCase());
+    if (!entry) throw new AccountsError("unknown_account", `${address} is not one of this wallet's accounts`);
+    if (file.selected && entry.address.toLowerCase() === file.selected.toLowerCase()) {
+      throw new AccountsError("selected_account", `${entry.label} is the selected signing account; select another account first.`);
+    }
+    if (file.accounts.length <= 1) {
+      throw new AccountsError("last_account", "This is the only account; add another one before removing it.");
+    }
+    file.accounts = file.accounts.filter((account) => account.address.toLowerCase() !== entry.address.toLowerCase());
+    this.save(file);
+    if (entry.source === "imported" && entry.keystore) {
+      const path = resolve(this.walletDir(), entry.keystore);
+      // Only files this store wrote: never follow a path out of imported/.
+      if (!relative(this.importedDir(), path).startsWith("..")) rmSync(path, { force: true });
+    }
+    return entry;
+  }
+
   /** Encrypt a pasted private key under the wallet password and select it. */
-  async importKey(privateKey: string, options: { label?: string } = {}): Promise<AccountEntry> {
-    const key = normalizePrivateKey(privateKey);
+  async importKey(privateKey: string, options: { label?: string } = {}): Promise<AccountEntry> {    const key = normalizePrivateKey(privateKey);
     const password = readPassword(this.paths);
     const wallet = new Wallet(key);
     const file = this.read();

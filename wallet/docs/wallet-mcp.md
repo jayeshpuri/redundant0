@@ -182,7 +182,9 @@ bridge. If neither is available, the payment fails closed.
 `networks.json` is optional. Without it, the wallet uses `EVM_RPC_URL` and
 `EVM_CHAIN_ID` as a single network.
 
-With it, the wallet can switch between chains like MetaMask:
+Use `/networks` to add or select a public wallet network. From a terminal,
+`pi-wallet networks list` shows the configured networks and
+`pi-wallet networks use <chainId>` selects one. The network file looks like this:
 
 ```json
 {
@@ -199,8 +201,9 @@ Rules:
 
 - The model can switch only to a network that is **both** in `networks.json`
   and in the signed policy's `chains[]`.
-- The model cannot add a network or an RPC URL. Add it to the file yourself,
-  add the chain ID to `policy.chains`, and `/policy sign`.
+- The model cannot add a network or an RPC URL. Use `/networks` or edit the
+  file yourself. To allow payments on a new chain, add it to `policy.chains`
+  and run `/policy sign`.
 - RPC URLs are redacted in tool output (credentials and query strings are
   hidden).
 - Each network has its own balance and its own 24h/session ledger accounting.
@@ -221,11 +224,9 @@ those RPCs with your own provider for anything beyond a demo.
 with **zero caps**. The token is present but disabled until you raise
 `maxPerTx` / `maxDaily` and run `/policy sign`.
 
-Default testnet allowlist for `initPolicy`: Sepolia `11155111`, Anvil `31337`,
-local `1337`, Holesky `17000`, Base Sepolia `84532`, Arbitrum Sepolia `421614`,
-Optimism Sepolia `11155420`, Polygon Amoy `80002`, BSC Testnet `97`. An
-unlisted testnet is excluded by default; add its chain ID to `policy.chains`
-manually and run `/policy sign`.
+`initPolicy` uses the chains in the public wallet's network configuration
+when generating a new policy. Adding a network later does not change the
+existing signed policy.
 
 Use the `wallet_token_catalog` tool to see the catalog for a chain, including
 which tokens are in the signed policy and whether their caps are enabled.

@@ -213,11 +213,11 @@ test("help lists every CLI command, every Pi slash command, and every make targe
 
   // Pi: every registerCommand("x") in the feature sources index.ts actually loads
   // is listed under the pi topic. A feature whose import is commented out there
-  // (the PII guard today) registers nothing, so /help must not advertise it.
+  // registers nothing, so the guide must not advertise it.
   const pi = renderHelp("pi").text;
   const entry = readFileSync(join(root, "index.ts"), "utf8");
   const loaded = (dir: string) => new RegExp(`^import \\w+ from "\\./${dir.split("/")[0]}/`, "m").test(entry);
-  const sources = ["policy-command.ts", "wallet/help-command.ts"];
+  const sources = ["policy-command.ts", "wallet/networks-wallets-commands.ts"];
   const features = ["contactbook/src", "cybertron/src", "notifications/src", "optimus/src", "pii/src", "audit"].filter(loaded);
   assert.ok(features.length >= 5, `loaded features parse: ${features.join(",")}`);
   for (const dir of features) {
@@ -228,7 +228,7 @@ test("help lists every CLI command, every Pi slash command, and every make targe
     for (const match of readFileSync(join(root, file), "utf8").matchAll(/registerCommand\(\s*"([a-z-]+)"/g)) slash.add(match[1]!);
   }
   assert.ok(slash.size > 10, "slash parse");
-  for (const name of slash) assert.match(pi, new RegExp(`/${name}\\b`), `/help is missing /${name}`);
+  for (const name of slash) assert.match(pi, new RegExp(`/${name}\\b`), `the guide is missing /${name}`);
 
   // make: every public target in the Makefile is listed under the start topic.
   const start = renderHelp("start").text;
@@ -237,4 +237,37 @@ test("help lists every CLI command, every Pi slash command, and every make targe
     if (target === "deps" || target === "test") continue; // internal / covered by `npm test`
     assert.match(start, new RegExp(`make ${target}\\b`), `help is missing make ${target}`);
   }
+});
+
+test("CLI: accounts remove requires the typed confirmation and refuses the signing account", () => {
+  const dir = walletDir("remove-cli");
+  const alpha = { address: "0x" + "11".repeat(20), label: "Alpha", source: "imported", createdAt: 1 };
+  const beta = { address: "0x" + "22".repeat(20), label: "Beta", source: "imported", createdAt: 2 };
+  writeFileSync(join(dir, "wallets.json"), `${JSON.stringify({ accounts: [alpha, beta], selected: alpha.address }, null, 2)}\n`, { mode: 0o600 });
+
+  const runWithInput = (input: string, ...args: string[]) => {
+    const result = spawnSync(process.execPath, ["--import", "tsx", cli, ...args], { env: envFor(dir) as NodeJS.ProcessEnv, input, encoding: "utf8", timeout: 30_000 });
+    return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+  };
+  const file = () => JSON.parse(readFileSync(join(dir, "wallets.json"), "utf8")) as { accounts: unknown[]; selected: string };
+
+  // The signing account is never removable.
+  const signing = runWithInput("", "accounts", "remove", alpha.address);
+  assert.notEqual(signing.status, 0);
+  assert.match(signing.stderr + signing.stdout, /selected signing account/);
+
+  // A wrong typed confirmation removes nothing.
+  const declined = runWithInput("no\n", "accounts", "remove", beta.address);
+  assert.notEqual(declined.status, 0);
+  assert.match(declined.stderr + declined.stdout, /Confirmation did not match/);
+  assert.equal(file().accounts.length, 2);
+
+  // The right confirmation removes Beta; on-chain funds are untouched.
+  const removed = runWithInput("remove\n", "accounts", "remove", beta.address);
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.match(removed.stdout, /label: Beta/);
+  assert.match(removed.stdout, /On-chain funds are unaffected/);
+  const after = file();
+  assert.equal(after.accounts.length, 1);
+  assert.equal(after.selected, alpha.address, "the signing account stays selected");
 });

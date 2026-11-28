@@ -117,7 +117,7 @@ test("policy initialization writes a verifiable signed policy", () => {
   assert.equal(reread.mac, loaded.mac);
 });
 
-test("initPolicy excludes mainnet chains by default", () => {
+test("initPolicy signs mainnet and custom configured chains; unknown unconfigured chains still fail closed", () => {
   const cfg = config();
   writeFileSync(
     cfg.networksFile,
@@ -126,27 +126,24 @@ test("initPolicy excludes mainnet chains by default", () => {
       networks: [
         { name: "Ethereum", chainId: 1, rpcUrl: "https://mainnet.example" },
         { name: "Sepolia", chainId: 11155111, rpcUrl: "https://sepolia.example" },
+        { name: "Weirdchain", chainId: 777777, rpcUrl: "https://weird.example" },
       ],
     }),
   );
+  // The default policy follows networks.json exactly: mainnet and the
+  // deliberately-configured custom chain are both signable.
   const loaded = initPolicy(cfg, { force: true });
-  assert.deepEqual(loaded.policy.chains, [11155111]);
+  assert.deepEqual(loaded.policy.chains, [1, 11155111, 777777]);
+  rmSync(cfg.networksFile, { force: true });
 
-  writeFileSync(
-    cfg.networksFile,
-    JSON.stringify({
-      networks: [{ name: "Ethereum", chainId: 1, rpcUrl: "https://mainnet.example" }],
-    }),
+  // A chain that is neither known nor configured cannot be smuggled into a
+  // signed policy: loadPolicy fails closed.
+  const reload = initPolicy(cfg, { force: true });
+  savePolicy(cfg, { ...reload.policy, chains: [...reload.policy.chains, 999999] });
+  assert.throws(
+    () => loadPolicy(cfg),
+    (error: unknown) => error instanceof PolicyError && error.code === "policy_unknown_chain",
   );
-  // Testnet-only lock: a mainnet-only networks file is refused before any policy is made.
-  try {
-    assert.throws(
-      () => initPolicy(cfg, { force: true }),
-      (error: unknown) => (error as { code?: string }).code === "networks_no_testnet",
-    );
-  } finally {
-    rmSync(cfg.networksFile, { force: true });
-  }
 });
 
 test("a tampered policy fails the MAC check", () => {
@@ -396,12 +393,16 @@ test("ERC-20 uses the stricter of global and token caps", () => {
 });
 
 
-test("testnet lock: a signed policy that allows mainnet fails closed", () => {
+test("policy chains: mainnet (known) is signable; an unconfigured unknown chain fails closed", () => {
   const cfg = config();
   const loaded = initPolicy(cfg, { force: true });
+  // Mainnet is a deliberate, approval-gated capability of the public wallet.
   savePolicy(cfg, { ...loaded.policy, chains: [...loaded.policy.chains, 1] });
+  loadPolicy(cfg);
+  // Unknown chains still fail closed.
+  savePolicy(cfg, { ...loaded.policy, chains: [...loaded.policy.chains, 777777] });
   assert.throws(
     () => loadPolicy(cfg),
-    (error: unknown) => error instanceof PolicyError && error.code === "policy_mainnet_chain",
+    (error: unknown) => error instanceof PolicyError && error.code === "policy_unknown_chain",
   );
 });

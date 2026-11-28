@@ -138,7 +138,7 @@ Buy any token ("buy 0.01 ETH of PEPE", "what is PEPE worth?"):
   `"private 0zk"`. A person may have two contacts (e.g. "Alice" and "Alice Private").
 - Look up: `resolve_recipient({ input, kind })`, where `kind` is `"public"` or
   `"private"` for the route you plan to use.
-- Add or edit: the user runs `/contactbook` and chooses Manage contacts. You cannot write contacts.
+- Add or edit: the user runs `/contacts` and chooses Manage contacts. You cannot write contacts.
 
 ## 10. Status and history
 

@@ -11,7 +11,7 @@ import { parseEther } from "ethers";
 import { dirname } from "node:path";
 
 import { canonicalJson, hmacSha256Hex, safeEqualHex, sha256Hex } from "./canonical.ts";
-import { isTestnetChain, tokensForChain } from "./catalogs.ts";
+import { isKnownChain, tokensForChain } from "./catalogs.ts";
 import type { WalletMcpConfig } from "./config.ts";
 import { loadNetworks } from "./networks.ts";
 import { PolicySchema, type Policy } from "./policy.schema.ts";
@@ -31,8 +31,8 @@ export type PolicyErrorCode =
   | "policy_key_missing"
   | "policy_mac"
   | "policy_exists"
-  | "policy_testnet_required"
-  | "policy_mainnet_chain";
+  | "policy_known_chain_required"
+  | "policy_unknown_chain";
 
 export class PolicyError extends Error {
   readonly code: PolicyErrorCode;
@@ -80,17 +80,21 @@ export function loadPolicy(config: WalletMcpConfig): LoadedPolicy {
     );
   }
 
-  // Testnet-only lock: a policy that allows any mainnet chain fails closed.
-  const mainnet = [
+  // Chain gate: every chain in the policy must be a known network OR one the
+  // user explicitly configured in networks.json (custom networks are
+  // addable from /networks). Anything else - a typo, a planted chain -
+  // fails closed.
+  const configured = new Set(loadNetworks(config).networks.map((network) => network.chainId));
+  const unknownChains = [
     ...result.data.chains,
     ...result.data.tokens.map((token) => token.chainId),
     ...(result.data.agent?.venues ?? []).map((venue) => venue.chainId),
     ...(result.data.agent?.delegation ? [result.data.agent.delegation.chainId] : []),
-  ].filter((chainId) => !isTestnetChain(chainId));
-  if (mainnet.length) {
+  ].filter((chainId) => !isKnownChain(chainId) && !configured.has(chainId));
+  if (unknownChains.length) {
     throw new PolicyError(
-      "policy_mainnet_chain",
-      `Policy allows non-test chain(s) ${[...new Set(mainnet)].join(", ")}; this wallet is locked to testnets.`,
+      "policy_unknown_chain",
+      `Policy allows non-known chain(s) ${[...new Set(unknownChains)].join(", ")}; this wallet only uses known networks and chains explicitly configured in networks.json.`,
     );
   }
 
@@ -159,11 +163,13 @@ export function initPolicy(
   const configuredChains = [
     ...new Set(loadNetworks(config).networks.map((network) => network.chainId)),
   ];
-  const chains = configuredChains.filter(isTestnetChain);
+  // The default policy follows networks.json exactly: known chains and the
+  // custom networks the user deliberately added.
+  const chains = configuredChains;
   if (chains.length === 0) {
     throw new PolicyError(
-      "policy_testnet_required",
-      `No testnet in ${config.networksFile}; add Sepolia or a local Anvil chain before creating a default policy.`,
+      "policy_known_chain_required",
+      `No network in ${config.networksFile}; add one (via /networks or by editing the file) before creating a default policy.`,
     );
   }
   const defaults: Policy = {

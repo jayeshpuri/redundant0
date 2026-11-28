@@ -16,7 +16,7 @@ import {
   normalizePrivateKey,
   type AccountPaths,
 } from "../mcp/agent/accounts.ts";
-import { CliError, EXIT, askSecret, option, print, requireTty, type Globals } from "./io.ts";
+import { ask, CliError, EXIT, askSecret, option, print, requireTty, type Globals } from "./io.ts";
 
 export interface PublicStore {
   store: AccountStore;
@@ -200,6 +200,21 @@ export async function accountsCommand(args: string[], globals: Globals): Promise
         }
         accountsError(error);
       }
+    }
+    case "remove": {
+      const address = rest[0];
+      if (!address) throw new CliError(EXIT.usage, "Usage: pi-wallet accounts remove <0x...>");
+      const { store } = await openPublicStore(false).catch(() => ({ store: new AccountStore(loadConfig()) }));
+      const entry = store.list().find((account) => account.address.toLowerCase() === address.toLowerCase());
+      if (!entry) throw new CliError(EXIT.usage, `${address} is not one of this wallet's accounts.`);
+      if (entry.selected) throw new CliError(EXIT.usage, `${entry.label} is the selected signing account; select another account first.`);
+      // An imported key's encrypted file is deleted: require a typed confirm,
+      // like `export mnemonic` does for equally irreversible actions.
+      const typed = await ask(`Type 'remove' to stop offering ${entry.label} (${entry.address}): `);
+      if (typed !== "remove") throw new CliError(EXIT.declined, "Confirmation did not match; nothing changed.");
+      const removed = store.remove(address);
+      print({ ok: true, removed: removed.address, label: removed.label, note: "On-chain funds are unaffected." }, globals.json);
+      return EXIT.ok;
     }
     case "import-phrase":
       return importPhraseCommand([...rest, "--public"], globals);

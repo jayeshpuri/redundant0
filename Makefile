@@ -36,7 +36,7 @@ STAMP := node_modules/.install-stamp
 setup: deps
 
 # Every command at every level: make targets here, then the wallet CLI guide
-# (the same text as `/help` in Pi).
+# (also available under Wallet help in Pi's `/wallets` menu).
 help:
 	@echo "make targets:"
 	@echo "  make setup                    install dependencies"

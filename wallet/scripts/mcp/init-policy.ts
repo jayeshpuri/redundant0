@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { isTestnetChain } from "../../src/mcp/catalogs.ts";
+import { isKnownChain } from "../../src/mcp/catalogs.ts";
 import { loadConfig } from "../../src/mcp/config.ts";
 import { loadNetworks } from "../../src/mcp/networks.ts";
 import { initPolicy, PolicyError } from "../../src/mcp/policy.ts";
@@ -10,7 +10,7 @@ const config = loadConfig();
 try {
   const loaded = initPolicy(config, { force });
   const excluded = loadNetworks(config).networks.filter(
-    (network) => !isTestnetChain(network.chainId),
+    (network) => !isKnownChain(network.chainId),
   );
   console.log(`Signed policy written to ${loaded.path}`);
   console.log(`Policy hash: ${loaded.hash}`);
@@ -18,7 +18,7 @@ try {
   console.log(`Allowed chains: ${loaded.policy.chains.join(", ")}`);
   if (excluded.length > 0) {
     console.log(
-      `Excluded non-testnet chains from the default policy: ${excluded
+      `Excluded unknown chains from the default policy: ${excluded
         .map((network) => `${network.name} (${network.chainId})`)
         .join(", ")}`,
     );

@@ -13,6 +13,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { requestPermission } from "../contactbook/src/index.ts";
 import { approvalBridgeFile, hasBridgeToken, isLocalBridgeRequest, type WalletStatusSource } from "./src/bridge.ts";
+import { isMainnetChain, MAINNET_WARNING } from "./src/chains.ts";
 import type { ApprovalRequest } from "./src/mcp/approval.ts";
 
 const MAX_BODY = 32_768;
@@ -251,9 +252,12 @@ function descriptionFor(request: ApprovalRequest): string {
  */
 export function detailsFor(request: ApprovalRequest): string {
   const warnings = request.warnings.length ? `Warnings: ${request.warnings.join("; ")}` : "";
+  // Real funds must never look like a quiet default: mainnet cards lead with it.
+  const mainnet = isMainnetChain(request.chainId) ? MAINNET_WARNING : "";
   if (request.kind === "agent_action") {
     return [
       warnings,
+      mainnet,
       ...(request.actionLines ?? []).map((line) => printable(line, 300)),
       `Network: ${request.networkName} (eip155:${request.chainId})`,
       request.feeEth !== "0" ? `Gas, at most: ${request.feeEth} ${request.feeSymbol}` : "",
@@ -267,6 +271,7 @@ export function detailsFor(request: ApprovalRequest): string {
   }
   return [
     warnings,
+    mainnet,
     request.tokenAddress ? `Token contract: ${request.tokenAddress}` : "",
     request.calldataSummary ? `Call: ${printable(request.calldataSummary, 300)}` : "",
     `Network: ${request.networkName} (eip155:${request.chainId})`,

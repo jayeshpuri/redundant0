@@ -14,8 +14,8 @@ import {
 } from "ethers";
 
 import { decodeSetCodeTx, delegatedTo, signAuthorization, signSetCodeTx } from "./agent/eip7702.ts";
+import { AccountStore, readSelectedPrivateKey } from "./agent/accounts.ts";
 import type { WalletMcpConfig } from "./config.ts";
-import { assertTestnetChain } from "../testnet.ts";
 import { describeHost, nowIso, recordWalletEgress } from "./egress.ts";
 import {
   loadNetworks,
@@ -167,6 +167,10 @@ export class NormalWallet {
   private connectionError: string | undefined;
   private nextNonce: number | undefined;
   private sendLock: Promise<unknown> = Promise.resolve();
+  /** The activeChainId last seen in networks.json. syncFromDisk adopts the
+   * file only when this changes, so a tool-driven in-memory switch is never
+   * reverted by a status poll. */
+  private lastSeenDiskChain: number | undefined;
 
   private constructor(
     config: WalletMcpConfig,
@@ -187,6 +191,7 @@ export class NormalWallet {
       file.networks.find((network) => network.chainId === file.activeChainId) ??
       file.networks[0]!;
     const instance = new NormalWallet(config, privateKey, file.networks, active);
+    instance.lastSeenDiskChain = file.activeChainId;
     try {
       await instance.switchNetwork(active.chainId);
     } catch (error) {
@@ -225,6 +230,7 @@ export class NormalWallet {
   }
 
   async status(): Promise<Record<string, unknown>> {
+    await this.syncFromDisk();
     const base: Record<string, unknown> = {
       configured: true,
       connected: this.connected,
@@ -254,7 +260,9 @@ export class NormalWallet {
   }
 
   async switchNetwork(chainId: number): Promise<NetworkConfig> {
-    assertTestnetChain(chainId, "switch network");
+    // No known-chain gate here: networks.json is deliberate user
+    // configuration (custom networks are addable from /networks), and the
+    // RPC below is verified to really serve this chain before switching.
     this.refreshNetworks();
     const network = this.networks.find((entry) => entry.chainId === chainId);
     if (!network) {
@@ -314,9 +322,11 @@ export class NormalWallet {
     message: Record<string, unknown>,
   ): Promise<string> {
     this.requireProvider();
-    // A domain without a testnet chainId could be replayed on mainnet.
+    // A domain without a chainId could be replayed on any chain.
     const raw = domain.chainId;
-    assertTestnetChain(raw === undefined || raw === null ? undefined : BigInt(raw as never), "sign typed data");
+    if (raw === undefined || raw === null) {
+      throw new Error("typed data has no chainId: refused, it could be replayed on another chain");
+    }
     if (BigInt(raw as never) !== BigInt(this.active.chainId)) {
       throw new Error(`typed data is for chain ${String(raw)}, but the active chain is ${this.active.chainId}`);
     }
@@ -406,7 +416,6 @@ export class NormalWallet {
     if (approvedHash !== setCodeApprovalHash(this.addressValue, target, this.active.chainId)) {
       throw new SignedFieldMismatchError("setCode");
     }
-    assertTestnetChain(this.active.chainId, "EIP-7702 authorization");
     const chainId = BigInt(this.active.chainId); // never 0: a chainId-0 authorization is valid on every chain
     const nonce = BigInt(await provider.getTransactionCount(this.addressValue, "pending"));
     const feeData = await provider.getFeeData();
@@ -662,6 +671,64 @@ export class NormalWallet {
 
   private refreshNetworks(): void {
     this.networks = loadNetworks(this.config).networks;
+  }
+
+  /**
+   * Adopt changes the user already approved in Pi (/networks and /wallets):
+   * networks.json's activeChainId and wallets.json's selected account. Those
+   * files are 0600 user-owned configuration, and the switch/import went
+   * through a human approval; adopting them here is honoring that decision -
+   * with the same RPC chain verification switchNetwork uses. Called from
+   * status(), which the Pi footer polls, so the footer reflects a change
+   * within one poll instead of requiring a restart.
+   */
+  async syncFromDisk(): Promise<void> {
+    try {
+      const file = loadNetworks(this.config);
+      if (file.activeChainId !== this.lastSeenDiskChain) {
+        this.lastSeenDiskChain = file.activeChainId;
+        if (file.activeChainId !== this.active.chainId) {
+          const next = file.networks.find((network) => network.chainId === file.activeChainId);
+          if (next) {
+            try {
+              await this.switchNetwork(next.chainId);
+            } catch (error) {
+              // The RPC does not serve the configured chain (or is down): stay
+              // on the current network and surface why instead of switching
+              // blind. The /networks approval already told the user to restart.
+              console.error(
+                `[pi-wallet] networks.json now activates ${next.name} (chain ${next.chainId}), but switching failed: ${error instanceof Error ? error.message : String(error)}`,
+              );
+            }
+          }
+        }
+      }
+      // An RPC edit of the ACTIVE chain (e.g. /networks "edit RPC": swapping
+      // the local fork for a public endpoint) must reach the live provider
+      // too, not only a restart: rebuild against the file's endpoint, with
+      // the same wire verification any switch gets.
+      const diskActive = file.networks.find((network) => network.chainId === this.active.chainId);
+      if (diskActive && diskActive.rpcUrl !== this.active.rpcUrl) {
+        try {
+          await this.switchNetwork(this.active.chainId);
+        } catch (error) {
+          console.error(
+            `[pi-wallet] the RPC of ${this.active.name} changed on disk to ${redactRpcUrl(diskActive.rpcUrl)}, but adopting it failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+    } catch {
+      // Unreadable config: keep the in-memory network.
+    }
+    try {
+      const selected = new AccountStore(this.config).selected();
+      if (selected && selected.address.toLowerCase() !== this.addressValue.toLowerCase()) {
+        const key = await readSelectedPrivateKey(this.config);
+        if (key) this.useKey(key);
+      }
+    } catch {
+      // No password file / unreadable wallets.json: keep the current account.
+    }
   }
 
   private requireProvider(): JsonRpcProvider {

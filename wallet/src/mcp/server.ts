@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-import { isTestnetChain, tokensForChain } from "./catalogs.ts";
+import { isKnownChain, tokensForChain } from "./catalogs.ts";
 import { loadContacts, resolveRecipient } from "./contacts.ts";
 import { redactRpcUrl } from "./networks.ts";
 import { registerShieldedTools, stopShielded } from "./shielded-tools.ts";
@@ -320,9 +320,12 @@ server.registerTool(
     if (chainId === undefined && name === undefined) {
       return reply({ status: "failed", message: "Provide chainId or name." }, true);
     }
-    if (chainId !== undefined && !isTestnetChain(chainId)) {
+    // The gate is "known chain OR explicitly configured network": custom
+    // networks from /networks are deliberate user configuration.
+    if (chainId !== undefined && !isKnownChain(chainId) &&
+        !wallet.listNetworks().some((network) => network.chainId === chainId)) {
       return reply(
-        { status: "denied", reasons: ["testnet_only"], message: `Chain ${chainId} is not a test network; this wallet is locked to testnets.` },
+        { status: "denied", reasons: ["unknown_chain"], message: `Chain ${chainId} is neither a known network nor in networks.json; add it there first (e.g. via /networks).` },
         true,
       );
     }

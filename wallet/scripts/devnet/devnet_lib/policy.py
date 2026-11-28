@@ -187,17 +187,34 @@ def ensure_policy(p: dict[str, Path], token_address: str, contracts: dict | None
 
 
 def ensure_networks(p: dict[str, Path]) -> None:
+    # Plain "Sepolia": the fork is visible where it matters (RPC host 127.0.0.1,
+    # the startup log naming the upstream and fork block), not in the network
+    # name the wallet shows in every approval card.
     networks = {
         "activeChainId": chain_id(),
         "networks": [
             {
-                "name": "Sepolia (local fork)",
+                "name": "Sepolia",
                 "chainId": chain_id(),
                 "rpcUrl": rpc_url(),
                 "nativeSymbol": "ETH",
             }
         ],
     }
+    # One-time, idempotent migration: an existing .demo may still name the
+    # entry "Sepolia (local fork)".
+    try:
+        existing = json.loads(Path(p["networks"]).read_text())
+        if isinstance(existing, dict) and isinstance(existing.get("networks"), list):
+            existing["networks"] = [
+                {**entry, "name": "Sepolia"}
+                if isinstance(entry, dict) and entry.get("name") == "Sepolia (local fork)"
+                else entry
+                for entry in existing["networks"]
+            ]
+            networks = existing
+    except (OSError, json.JSONDecodeError):
+        pass
     atomic_write(p["networks"], f"{json.dumps(networks, indent=2)}\n", 0o600)
 
 

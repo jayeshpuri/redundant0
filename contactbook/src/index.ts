@@ -1,6 +1,6 @@
 /**
  * Pi contact book extension.
- * Commands: /contactbook (pick or Manage → add/edit)
+ * Commands: /contacts (pick or Manage → add/edit)
  * Local JSON persistence, no wallet connectivity or on-chain verification.
  * Every saved contact is trusted equally; there is no per-contact
  * verification tier to manage.
@@ -180,7 +180,7 @@ async function saveContacts(contacts: Array<Contact | unknown>): Promise<void> {
 }
 const MANAGE_CONTACTS = "⚙ Manage contacts…";
 
-/** Simple native list selection: /contactbook does NOT open an overlay. */
+/** Simple native list selection: /contacts does NOT open an overlay. */
 async function chooseContact(
   ctx: any,
   title: string,
@@ -214,7 +214,7 @@ async function chooseContact(
   }
 }
 
-/** Run from /contactbook → Manage → Add new contact. */
+/** Run from /contacts → Manage → Add new contact. */
 export async function addContactFlow(ctx: any): Promise<Contact | undefined> {
   if (!ctx.hasUI) return undefined;
   try {
@@ -276,7 +276,7 @@ export async function addContactFlow(ctx: any): Promise<Contact | undefined> {
   }
 }
 
-/** Run from /contactbook → Manage → Edit a contact. */
+/** Run from /contacts → Manage → Edit a contact. */
 export async function editContactFlow(ctx: any): Promise<boolean> {
   if (!ctx.hasUI) return false;
   try {
@@ -616,7 +616,7 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
-  pi.registerCommand("contactbook", {
+  pi.registerCommand("contacts", {
     description: "Pick a saved recipient and insert its opaque reference into the editor",
     handler: async (_args, ctx) => {
       if (!ctx.hasUI) return;

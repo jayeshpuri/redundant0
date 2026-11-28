@@ -112,10 +112,11 @@ test("contact book registers its commands", () => {
   const commands = createHarness();
   for (const name of [
     "permission-test",
-    "contactbook",
+    "contacts",
   ]) {
     assert.ok(commands.has(name), `missing command: ${name}`);
   }
+  assert.equal(commands.has("contactbook"), false);
   assert.equal(commands.has("contact-add"), false);
   assert.equal(commands.has("contact-edit"), false);
 });
@@ -201,7 +202,7 @@ test("contactbook manage adds a contact and reopens the picker", async () => {
     },
   });
 
-  await commands.get("contactbook")!.handler("", ctx);
+  await commands.get("contacts")!.handler("", ctx);
 
   const rows = readDb();
   assert.equal(rows.length, 1);
@@ -230,7 +231,7 @@ test("contactbook manage edits a contact and reopens the picker", async () => {
     },
   });
 
-  await commands.get("contactbook")!.handler("", ctx);
+  await commands.get("contacts")!.handler("", ctx);
 
   assert.equal(readDb()[0]!.name, "Alicia");
 });
@@ -241,7 +242,7 @@ test("malformed records are ignored with a warning", async () => {
   const { ctx, notes } = makeCtx({
     select: (_title, items) => items[0],
   });
-  await commands.get("contactbook")!.handler("", ctx);
+  await commands.get("contacts")!.handler("", ctx);
   assert.ok(notes.some((note) => note.message.includes("1 malformed record kept untouched on disk")));
 });
 

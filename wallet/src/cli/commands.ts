@@ -4,6 +4,7 @@ import { checkTransport } from "../shielded/tor.ts";
 import { renderCommand, renderHelp } from "../help.ts";
 import { accountsCommand, importKeyCommand, importPhraseCommand, importPublicPhrase } from "./accounts.ts";
 import { approveDraft } from "./approve.ts";
+import { networksCommand } from "./networks.ts";
 import {
   CliError,
   EXIT,
@@ -40,6 +41,8 @@ export async function runCommand(
       return importKeyCommand(args, globals);
     case "accounts":
       return accountsCommand(args, globals);
+    case "networks":
+      return networksCommand(args, globals);
     case "status":
       return status(globals);
     case "whoami":

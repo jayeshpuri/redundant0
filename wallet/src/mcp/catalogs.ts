@@ -116,8 +116,10 @@ export const COMMON_TOKENS: CatalogToken[] = [
   { chainId: 56, address: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", symbol: "USDC", decimals: 18 },
 ];
 
-// The testnet list lives in ../testnet.ts (shared with the shielded signer).
+// The testnet list lives in ../testnet.ts (shared with the shielded signer);
+// the public wallet's known-chain registry (testnets + mainnets) in ../chains.ts.
 export { isTestnetChain, assertTestnetChain, TestnetOnlyError } from "../testnet.ts";
+export { isKnownChain, assertKnownChain, isMainnetChain, MAINNET_CHAIN_IDS, MAINNET_WARNING } from "../chains.ts";
 
 export function tokensForChain(chainId: number): CatalogToken[] {
   return COMMON_TOKENS.filter((token) => token.chainId === chainId);

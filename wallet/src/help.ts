@@ -1,7 +1,7 @@
 /**
  * One help guide for every level: make targets, the `pi-wallet` terminal CLI,
  * Pi slash commands, and what to ask the agent. Rendered by `pi-wallet help`
- * and by the `/help` Pi command, so the two never drift apart.
+ * and by Wallet help in the `/wallets` menu.
  *
  * Plain data and string rendering only: no wallet state, no secrets.
  */
@@ -77,7 +77,10 @@ export const TOPICS: Topic[] = [
       ["accounts | accounts list", "List public accounts (* = the one that signs)"],
       ["accounts create [--label L]", "Add the next account from your recovery phrase"],
       ["accounts select <0x...>", "Switch the signing account (restart Pi afterwards)"],
+      ["accounts remove <0x...>", "Stop offering an account for signing (funds unaffected)"],
       ["accounts import-phrase | import-key", `Same as \`import --public\` / \`import-key\``],
+      ["networks | networks list", "List configured networks (* active, ⚠ mainnet)"],
+      ["networks use <chainId>", "Switch the active network (mainnet asks to confirm)"],
       ["whoami", "Your public 0x and private 0zk addresses"],
       ["status", "Shielded wallet state: directory, chain, locked or not, transport"],
       ["export mnemonic", "Show the shielded recovery phrase again (terminal only)"],
@@ -111,8 +114,9 @@ export const TOPICS: Topic[] = [
     title: "4. Pi slash commands (type these in Pi; the model cannot run them)",
     intro: "Commands for things only you should do: contacts, policy, sandbox grants.",
     rows: [
-      ["/help [topic|command]", "This guide (alias: /wallet-help)"],
-      ["/contactbook", "Pick a recipient, or Manage contacts to add/edit one"],
+      ["/networks", "Switch network or add a known one (approval per switch; ⚠ mainnets)"],
+      ["/wallets", "Manage accounts, view live balances, or open Wallet help"],
+      ["/contacts", "Pick a recipient, or Manage contacts to add/edit one"],
       ["/policy [show|sign]", "Show or re-sign the public wallet policy (~/.pi/wallet/policy.json)"],
       ["/sandbox", "Sandbox status"],
       ["/sandbox-allow <domain|read|write> <value>", "Allow a domain, read path or write path"],
@@ -141,7 +145,7 @@ export const TOPICS: Topic[] = [
       ["what is the price of ETH", "Token price"],
       ["create a new account called trading", "New public account (asks for approval)"],
       ["list my accounts / switch to account 0x...", "List or change the signing account (asks for approval)"],
-      ["switch network to base sepolia", "Change network (lists the supported ones)"],
+      ["switch network to base sepolia", "Change network (lists the supported ones; /networks and /wallets are the manual pickers)"],
       ["list my contacts", "Saved recipients"],
       ["show my wallet status / run wallet doctor", "Network, address, policy / diagnose problems"],
     ],
@@ -233,15 +237,28 @@ export const COMMANDS: Record<string, CommandHelp> = {
     examples: [`${CLI} import-key --label hardware-backup`],
   },
   accounts: {
-    usage: `${CLI} accounts [list | create [--label L] | select <0x...> | import-phrase | import-key]`,
+    usage: `${CLI} accounts [list | create [--label L] | select <0x...> | remove <0x...> | import-phrase | import-key]`,
     summary: "Manage public 0x accounts.",
     details: [
       "list (default): all accounts; * marks the signing account.",
       "create: derive the next account from your recovery phrase.",
       "select: choose the signing account. Restart Pi so the wallet server picks it up.",
+      "remove: stop offering an account for signing (on-chain funds are unaffected; imported key files are deleted).",
       `import-phrase / import-key: same as \`${CLI} import --public\` / \`${CLI} import-key\`.`,
     ],
-    examples: [`${CLI} accounts`, `${CLI} accounts create --label trading`, `${CLI} accounts select 0xabc...`],
+    examples: [`${CLI} accounts`, `${CLI} accounts create --label trading`, `${CLI} accounts select 0xabc...`, `${CLI} accounts remove 0xabc...`],
+  },
+  networks: {
+    usage: `${CLI} networks [list | use <chainId>]`,
+    summary: "Switch the public wallet between known networks (local, testnets, mainnets).",
+    details: [
+      "list (default): configured networks; * marks the active one, ⚠ marks mainnets.",
+      "use: switch the active network. Mainnets ask for a typed confirmation.",
+      "add: any chain ID with any RPC URL; the RPC is verified to really serve the chain (unreachable asks for typed consent).",
+      "rpc: swap an existing chain's endpoint after a typed confirm.",
+      "The wallet server adopts switches within seconds (restart only if the footer stays stale).",
+    ],
+    examples: [`${CLI} networks`, `${CLI} networks use 31337`, `${CLI} networks use 1`],
   },
   status: { usage: `${CLI} status`, summary: "Shielded wallet state: directory, chain, locked or not, transport." },
   whoami: { usage: `${CLI} whoami`, summary: "Your public 0x and private 0zk addresses." },
@@ -350,7 +367,7 @@ export function renderOverview(): string {
     "",
     `Terminal CLI: ${CLI} <command>   (needs Node 22: nvm use; not on PATH? npm link, or npx ${CLI} <command>)`,
     `More detail:  ${CLI} help <topic>   ${CLI} help <command>   ${CLI} help all`,
-    `In Pi:        /help [topic]`,
+    "In Pi:        /wallets → Wallet help",
     "",
     ...TOPICS.map((topic) => `  ${topic.id.padEnd(9)} ${topic.title.replace(/^\d+\.\s*/, "")}`),
     "",

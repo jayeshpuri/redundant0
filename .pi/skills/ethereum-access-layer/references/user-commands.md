@@ -9,10 +9,11 @@ or `pi-wallet <command>` if it is installed).
 
 | Command | What it does | Tell the user when… |
 |---|---|---|
-| `/help [start\|wallet\|money\|pi\|ask\|advanced\|settings\|all\|<command>]` | Every command at every level; `/wallet-help` is an alias. | They ask what they can do or which command to use. |
+| `/wallets` | List, create, import, select or remove public accounts, view balances, and open **Wallet help**. | They want to manage wallets or find commands. |
+| `/networks` | Add or select an RPC for a local network, testnet, or mainnet. | They want to switch the public wallet's network. |
 | `/policy` | Show the public wallet's signed policy: chains, per-tx and daily caps, fee cap, file path. | They ask about limits in detail. |
 | `/policy sign` | Re-sign the public policy file with the owner key, after a confirmation. | They want to change public spending limits, or payments say there is no valid policy. |
-| `/contactbook` | Pick a contact and insert an opaque `contact:<id>` reference, or choose **Manage contacts** → Add new / Edit a contact. Add asks for name, address (`0x…`, `0zk1…`, or `.eth`), chain (`eip155:<id>` or `eip155:*`), aliases, and notes; edit changes one field, with a confirmation for address/chain. | They want to choose a recipient without typing the address, or save/fix a contact in the same flow. For public and private payments, save two contacts (e.g. "Alice" with the 0x, "Alice Private" with the 0zk). |
+| `/contacts` | Pick a contact and insert an opaque `contact:<id>` reference, or choose **Manage contacts** → Add new / Edit a contact. Add asks for name, address (`0x…`, `0zk1…`, or `.eth`), chain (`eip155:<id>` or `eip155:*`), aliases, and notes; edit changes one field, with a confirmation for address/chain. | They want to choose a recipient without typing the address, or save/fix a contact in the same flow. For public and private payments, save two contacts (e.g. "Alice" with the 0x, "Alice Private" with the 0zk). |
 | `/sandbox` | Sandbox status: runtime, filesystem and network policy, session grants. | They ask why a command was blocked. |
 | `/sandbox-allow <domain\|read\|write> <value>` | Grant a domain or path for the session, project, or globally. | `sandbox_request_access` is not enough or they want a lasting grant. |
 | `/sandbox-enable` / `/sandbox-disable` | Turn the sandbox on or off for the session (`Alt+S` toggles). Disabling asks for confirmation. | Only if they ask. Never suggest disabling it to get around a block. |
@@ -54,7 +55,7 @@ Secrets are typed here with hidden input. Never paste them into Pi.
 | `shield`, `send`, `unshield`, `swap`, `wrap` | The same moves as the Pi tools, with a terminal approval prompt. |
 | `policy`, `policy set --token SYM [--per-tx N] [--daily N] [--auto N]`, `policy kill on\|off` | Show or change the **shielded** wallet's limits, or block every send. |
 | `export mnemonic`, `restore-guide` | Show the recovery phrase again (terminal only) / how to restore elsewhere. |
-| `help [topic]` | The same text as `/help`. |
+| `help [topic]` | The same guide as **Wallet help** in `/wallets`. |
 
 Public limits live in the signed policy (`/policy sign`); shielded limits are
 set with `policy set` in the terminal.

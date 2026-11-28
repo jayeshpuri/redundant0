@@ -129,13 +129,13 @@ test("sign typed data: wrong chain is refused without a window; a permit is flag
   assert.equal(verifyTypedData(local, types, message, String(ok.signature)), ANVIL_ADDR_0);
 });
 
-test("testnet lock: typed data without a chainId and switching to mainnet are refused", async () => {
+test("chain gates: typed data without a chainId and switching to an unknown chain are refused", async () => {
   const before = bridge.seen.length;
   const noChain = await call(client, "wallet_sign_typed_data", { typedData: JSON.stringify({ domain: { name: "X" }, types: { Mail: [{ name: "a", type: "string" }] }, primaryType: "Mail", message: { a: "hi" } }) });
   assert.equal(noChain.state, "denied");
   assert.match(String(noChain.error), /chainId/);
-  const mainnet = await call(client, "wallet_switch_network", { chainId: 1 });
-  assert.deepEqual(mainnet.reasons, ["testnet_only"]);
+  const unknown = await call(client, "wallet_switch_network", { chainId: 777777 });
+  assert.deepEqual(unknown.reasons, ["unknown_chain"]);
   assert.equal(bridge.seen.length, before);
 });
 

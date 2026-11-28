@@ -23,8 +23,8 @@ import arcee from "./pii/src/index.ts";
 import policyCommand from "./policy-command.ts";
 import cybertron from "./cybertron/index.ts";
 import walletApprovalBridge from "./wallet/approval-bridge.ts";
-import walletHelp from "./wallet/help-command.ts";
 import walletStatusFooter from "./wallet/status-footer.ts";
+import networksWalletsCommands from "./wallet/networks-wallets-commands.ts";
 
 export default function piIntegration(pi: ExtensionAPI): void {
   // Audit blocks ([egress], [pii], [optimus]). Registered first so its context
@@ -39,7 +39,7 @@ export default function piIntegration(pi: ExtensionAPI): void {
   cybertron(pi);
   contactbook(pi);
   walletApprovalBridge(pi, walletStatusFooter(pi));
+  networksWalletsCommands(pi);
   jazz(pi);
   policyCommand(pi);
-  walletHelp(pi);
 }

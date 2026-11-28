@@ -160,6 +160,15 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
       }),
     );
   };
+  const flip = (activeChainId: number, alphaRpc = anvilA.url) => writeFileSync(networksFile, `${JSON.stringify({
+    activeChainId,
+    networks: [
+      { name: "Alpha", chainId: CHAIN_A, rpcUrl: alphaRpc, nativeSymbol: "ETH" },
+      { name: "Beta", chainId: CHAIN_B, rpcUrl: anvilB.url, nativeSymbol: "ETH" },
+      { name: "Ethereum", chainId: 1, rpcUrl: "http://127.0.0.1:1", nativeSymbol: "ETH" },
+    ],
+  }, null, 2)}
+`);
   writeNetworks(false);
 
   const env = {
@@ -219,8 +228,9 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
     assert.equal(listed.activeChainId, CHAIN_A);
     let networks = listed.networks as Array<Record<string, unknown>>;
     assert.equal(networks.find((network) => network.chainId === CHAIN_B), undefined);
-    // Testnet-only lock: the mainnet entry in networks.json is never loaded.
-    assert.equal(networks.find((network) => network.chainId === 1), undefined);
+    // Known-chains lock: mainnet entries load like any other (approval-gated,
+    // real funds); its RPC here is dead, so nothing ever switches to it.
+    assert.notEqual(networks.find((network) => network.chainId === 1), undefined);
 
     const mismatch = await call(client, "prepare_payment", {
       to: RECIPIENT,
@@ -255,6 +265,56 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
     assert.equal(status.chainId, CHAIN_B, JSON.stringify(status));
     assert.equal((status.network as Record<string, unknown>).name, "Beta");
 
+    // /networks writes an approved switch straight to networks.json; the
+    // running server adopts a real disk change on the next status poll (the
+    // Pi footer reads exactly this call), verified against the RPC. Two
+    // steps make the change real: the disk first moves to the tool's chain
+    // (a no-op adoption), then back - and the server follows back.
+
+    flip(CHAIN_B);
+    let adopted = await call(client, "wallet_status", {});
+    assert.equal(adopted.chainId, CHAIN_B, "a disk change to the current chain is recorded without a restart");
+
+    flip(CHAIN_A);
+    adopted = await call(client, "wallet_status", {});
+    assert.equal(adopted.chainId, CHAIN_A, "the wallet adopted the file's active chain without a restart");
+    assert.equal((adopted.network as Record<string, unknown>).name, "Alpha");
+
+    // Restore the state the rest of this test expects: Beta active.
+    flip(CHAIN_B);
+    adopted = await call(client, "wallet_status", {});
+    assert.equal(adopted.chainId, CHAIN_B);
+
+    // /networks can also EDIT the active network's RPC (e.g. swapping the
+    // local fork for a public endpoint): the server adopts the new endpoint
+    // on the next status poll, wire-verified, instead of keeping the old one
+    // until a restart.
+    const anvilA2 = await startAnvil(CHAIN_A);
+    try {
+      flip(CHAIN_A, anvilA2.url);
+      adopted = await call(client, "wallet_status", {});
+      assert.equal(adopted.chainId, CHAIN_A, "the file still activates Alpha");
+      assert.match(String((adopted as Record<string, unknown>).rpcUrl), new RegExp(`127\\.0\\.0\\.1:${anvilA2.url.split(":").pop()}`), "the wallet now reads balances through the NEW RPC");
+
+      // The payment path syncs from disk BEFORE building a draft: an edit that
+      // just happened (no status poll in between) still routes the very next
+      // payment through the chosen endpoint, on the chosen chain only.
+      const paid = await call(client, "prepare_payment", {
+        to: RECIPIENT,
+        amount: "0.01",
+        sessionId: "demo-a",
+      });
+      assert.equal(paid.status, "sent", JSON.stringify(paid));
+      const onNewRpc = await new JsonRpcProvider(anvilA2.url, CHAIN_A, { staticNetwork: true }).getTransaction(paid.txHash as string);
+      assert.ok(onNewRpc, "the transaction went through the NEWLY chosen RPC, not the old fork");
+      assert.equal(onNewRpc.value, parseEther("0.01"));
+    } finally {
+      await stopAnvil(anvilA2.child);
+      flip(CHAIN_B);
+      adopted = await call(client, "wallet_status", {});
+      assert.equal(adopted.chainId, CHAIN_B);
+    }
+
     const resolved = await call(client, "resolve_recipient", { input: "Alice" });
     assert.equal(resolved.source, "contact_name");
     assert.equal(resolved.address, RECIPIENT);
@@ -277,9 +337,9 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
     assert.ok(txB);
     assert.equal(txB.value, parseEther("0.05"));
 
-    const denied = await call(client, "wallet_switch_network", { chainId: 1 });
+    const denied = await call(client, "wallet_switch_network", { chainId: 777777 }); // not a known network
     assert.equal(denied.status, "denied");
-    assert.deepEqual(denied.reasons, ["testnet_only"]);
+    assert.deepEqual(denied.reasons, ["unknown_chain"]);
 
     const unknown = await call(client, "wallet_switch_network", { chainId: 84532 }); // a testnet, but not configured
     assert.equal(unknown.status, "failed");
@@ -289,7 +349,9 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-    assert.equal(ledger.length, 2);
+    // Two payments from the main flow, plus the one that proved the
+    // payment path adopts a just-edited RPC.
+    assert.equal(ledger.length, 3);
     assert.deepEqual(new Set(ledger.map((entry) => entry.chainId)), new Set([CHAIN_A, CHAIN_B]));
   } finally {
     await client?.close().catch(() => undefined);

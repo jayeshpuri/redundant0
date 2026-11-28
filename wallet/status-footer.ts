@@ -4,6 +4,8 @@ import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { z } from "zod";
 import type { BalanceLine, WalletSnapshot, WalletStatusSource } from "./src/bridge.ts";
+import { isMainnetChain, MAINNET_WARNING } from "./src/chains.ts";
+import { setFooterRefresh, setStatusSource } from "./src/status-source.ts";
 
 const balanceLine = z.object({ symbol: z.string(), amount: z.string().regex(/^\d+(?:\.\d+)?$/).nullable() });
 const snapshotSchema = z.object({
@@ -57,7 +59,9 @@ export function formatStatusRow(
   const native = wallet?.public[0] ? balanceText(wallet.public[0], true) : "";
   const format = (...pieces: string[]) => pieces.filter(Boolean).join(" · ") + suffix;
   const address = account?.address ?? "";
-  const network = clean(account?.network ?? "");
+  // Mainnet is marked everywhere it is shown: real funds must never look
+  // like a quiet default.
+  const network = clean(account?.network ?? "") + (account && isMainnetChain(account.chainId) ? " ⚠MAINNET" : "");
   const short = `${address.slice(0, 6)}…${address.slice(-4)}`;
   const secondary = wallet?.public[1];
   const candidates = account ? [
@@ -74,6 +78,21 @@ export function formatStatusRow(
   return truncateToWidth(left(true) || left(false) || candidates.at(-1)!, width, "…");
 }
 
+/** Read a snapshot (or full details) from the wallet MCP server's bridge. */
+export async function fetchWalletSnapshot(
+  source: WalletStatusSource,
+  route: "status" | "details",
+  signal: AbortSignal,
+): Promise<WalletSnapshot> {
+  const response = await fetch(`http://127.0.0.1:${source.port}/${route}`, {
+    headers: { authorization: `Bearer ${source.token}` },
+    redirect: "error",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(route === "details" ? 20_000 : 5_000)]),
+  });
+  if (!response.ok) throw new Error("Wallet unavailable");
+  return snapshotSchema.parse(await response.json());
+}
+
 export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletStatusSource) => void {
   let source: WalletStatusSource | undefined;
   let wallet: WalletSnapshot | undefined;
@@ -85,13 +104,7 @@ export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletSta
   let poll: ReturnType<typeof setInterval> | undefined;
 
   async function read(current: WalletStatusSource, route: "status" | "details", signal: AbortSignal): Promise<WalletSnapshot> {
-    const response = await fetch(`http://127.0.0.1:${current.port}/${route}`, {
-      headers: { authorization: `Bearer ${current.token}` },
-      redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(route === "details" ? 20_000 : 5_000)]),
-    });
-    if (!response.ok) throw new Error("Wallet unavailable");
-    return snapshotSchema.parse(await response.json());
+    return fetchWalletSnapshot(current, route, signal);
   }
 
   function refresh(): void {
@@ -133,14 +146,15 @@ export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletSta
     refreshAgain = false;
     requestRender = undefined;
     source = undefined;
+    setStatusSource(undefined);
+    setFooterRefresh(undefined);
     wallet = undefined;
     state = "loading";
   };
 
   pi.on("session_start", (_event, ctx) => {
     reset();
-    if (!ctx.hasUI) return;
-    ctx.ui.setFooter((tui, theme, footerData) => {
+    if (!ctx.hasUI) return;    ctx.ui.setFooter((tui, theme, footerData) => {
       requestRender = () => tui.requestRender();
       const off = footerData.onBranchChange(requestRender);
       return {
@@ -174,40 +188,16 @@ export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletSta
     if (/(?:^|_)(?:wallet_|private_|x402_|(?:shield|unshield|prepare_payment|draft_status)$)/.test(event.toolName)) refresh();
   });
 
-  pi.registerCommand("wallet", {
-    description: "Show your public address and balances",
-    handler: async (_args, ctx) => {
-      if (!source) {
-        ctx.ui.notify("Wallet unavailable. Connect the pi-wallet MCP server and try again.", "warning");
-        return;
-      }
-      const current = source;
-      const { signal } = controller;
-      refresh();
-      try {
-        const details = await read(current, "details", signal);
-        if (signal.aborted || current !== source) return;
-        const lines = details.account ? [
-          `Public wallet on ${clean(details.account.network)} (chain ${details.account.chainId})`,
-          details.account.address,
-          ...details.public.map((balance) => balanceText(balance)),
-        ] : ["Public wallet unavailable"];
-        if (details.shielded) {
-          const { chainId, state, balances } = details.shielded;
-          lines.push("", `Shielded spendable balances (chain ${chainId})`,
-            ...(state === "ready" ? balances.map((balance) => balanceText(balance)) : [state]));
-        }
-        lines.push("", `Checked ${new Date(details.checkedAt).toLocaleTimeString()}`);
-        ctx.ui.notify(lines.join("\n"), "info");
-      } catch {
-        if (!signal.aborted && source === current) ctx.ui.notify("Could not refresh wallet details. Try /wallet again.", "warning");
-      }
-    },
-  });
-
+  // The /wallet balances command now lives as the /wallets "Show address and
+  // balances" action; this extension only feeds it the live source.
   return (next) => {
     if (!poll) return;
     source = next;
+    setStatusSource(next);
+    // /networks and /wallets ask for an immediate re-read after an approved
+    // change; the server adopts it from disk (status() syncs) within this
+    // call instead of waiting for the 20s poll.
+    setFooterRefresh(refresh);
     wallet = undefined;
     state = "loading";
     requestRender?.();

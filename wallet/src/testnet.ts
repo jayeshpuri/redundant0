@@ -1,12 +1,11 @@
 /**
- * Testnet-only lock.
- *
- * This wallet is built for testing. The same key and address are valid on
- * every EVM chain, and several contract addresses are identical on mainnet
- * (MetaMask Delegation Framework, Permit2, EntryPoint), so "only test" must
- * be enforced in code: every network, policy, signing domain, EIP-7702
- * authorization and Railgun engine is checked against this list. There is no
- * override; removing the lock is a deliberate code change.
+ * Testnet-only lock for the SHIELDED signer, the Railgun engine and the live
+ * x402 seller. The public wallet deliberately accepts well-known mainnet
+ * chains too (see chains.ts, approval-gated); these components stay on
+ * testnets: the same key and address are valid on every EVM chain, and
+ * several contract addresses are identical on mainnet (MetaMask Delegation
+ * Framework, Permit2, EntryPoint), so "only test" must be enforced in code
+ * here. There is no override; removing the lock is a deliberate code change.
  */
 export const TESTNET_CHAIN_IDS: ReadonlySet<number> = new Set([
   11155111, // Ethereum Sepolia

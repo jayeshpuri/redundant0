@@ -14,7 +14,7 @@
  * not copied into RECOVERY-PHRASE.txt.
  * Prints {"address", "railgunAddress", "created", "imported", "fullScan"} as JSON. Demo/test funds only.
  */
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { HDNodeWallet, JsonRpcProvider, Wallet } from "ethers";
@@ -83,8 +83,8 @@ const signerConfig = loadSignerConfig();
 const passphraseFile = process.env.WALLET_SIGNER_PASSPHRASE_FILE;
 if (!passphraseFile) throw new Error("WALLET_SIGNER_PASSPHRASE_FILE is required");
 const passphrase = readFileSync(passphraseFile, "utf8").trim();
-const store = new Store(signerConfig.dir);
-const keys = new Keystore(store, 0);
+let store = new Store(signerConfig.dir);
+let keys = new Keystore(store, 0);
 // Both demos set WALLET_SHIELDED_BACKEND=railgun. The offline devnet backend
 // (simulated pool on a plain local Anvil, no ZK) remains for the wallet tests.
 async function makeBackend(): Promise<WalletBackend> {
@@ -95,12 +95,57 @@ async function makeBackend(): Promise<WalletBackend> {
   return createRailgunBackend(signerConfig);
 }
 const backend = await makeBackend();
+// NOTE: backend.start() runs only after the archive decision below: the
+// Railgun engine opens its LevelDB under the signer dir, and it must never
+// hold a handle into a directory that is about to be renamed.
+const openSigner = () => {
+  store = new Store(signerConfig.dir);
+  keys = new Keystore(store, 0);
+  return new Signer(signerConfig, store, keys, new PolicyEngine(store, keys), backend);
+};
+let signer = openSigner();
+let archivedSigner = false;
+// The public recovery phrase can change under an existing shielded wallet:
+// importing your own phrase through /wallets replaces the public keystore.
+// A shielded wallet THIS demo created is then archived and recreated from
+// the new phrase; one it did not create is never touched. Decided before
+// backend.start(): unlock/walletInfo are local keystore reads, no engine.
+if (signer.hasWallet()) {
+  // publicAddress() is the 0x stored in the signer's meta on the last
+  // unlock: readable while locked, before any engine start, so an archive
+  // never renames a directory the engine holds open.
+  const owner = signer.publicAddress();
+  if (owner && owner !== main.address) {
+    // RECOVERY-PHRASE.txt is only written for a phrase this demo generated:
+    // its presence means this demo created the old public wallet (and its
+    // shielded twin), so recreating from the new phrase is safe. Without it
+    // (e.g. make demo WALLET_PHRASE=...), the shielded wallet belongs to a
+    // phrase the demo never owned: never touch it.
+    if (!existsSync(recovery)) {
+      throw new Error(
+        `the shielded wallet in ${signerConfig.dir} belongs to ${owner}, not ${main.address}, ` +
+          "and this demo did not create it; refusing to replace it. Run devnet.py reset to start over.",
+      );
+    }
+    const stamp = Date.now();
+    const archived = `${signerConfig.dir}.replaced-${stamp}`;
+    renameSync(signerConfig.dir, archived);
+    // The written-down recovery phrase documents the OLD wallet: archive it
+    // with the signer so nothing on disk claims to be the active phrase.
+    renameSync(recovery, `${recovery}.replaced-${stamp}`);
+    archivedSigner = true;
+    console.log(`[demo] the public recovery phrase changed (e.g. via /wallets): the demo-created wallet moved to ${archived}; recreating the shielded wallet from the new phrase`);
+    signer = openSigner();
+  }
+}
+// The engine opens the signer dir as it exists now (fresh after an archive).
 await backend.start();
-const signer = new Signer(signerConfig, store, keys, new PolicyEngine(store, keys), backend);
 let railgunAddress: string;
 let fullScan = false;
 if (!signer.hasWallet()) {
-  const creationBlock = demoGenerated
+  // A wallet this demo just regenerated has no history before now: scan
+  // from the current block. Any other phrase gets a full scan.
+  const creationBlock = demoGenerated || archivedSigner
     ? await new JsonRpcProvider(signerConfig.rpcUrls[0], signerConfig.chainId, { staticNetwork: true }).getBlockNumber()
     : undefined;
   fullScan = creationBlock === undefined;
@@ -108,8 +153,12 @@ if (!signer.hasWallet()) {
 } else {
   await signer.unlock(passphrase);
   railgunAddress = signer.walletInfo()!.railgunAddress;
+  // Backstop for a signer state without the publicAddress meta: the unlocked
+  // view must still match the public wallet.
   if (signer.walletInfo()!.publicAddress !== main.address) {
-    throw new Error(`the shielded wallet in ${signerConfig.dir} belongs to ${signer.walletInfo()!.publicAddress}, not ${main.address}; run devnet.py reset`);
+    throw new Error(
+      `the shielded wallet in ${signerConfig.dir} belongs to ${signer.walletInfo()!.publicAddress}, not ${main.address}; run devnet.py reset`,
+    );
   }
 }
 // Roomier limits for the local demo (test funds). A policy the user changed is kept.

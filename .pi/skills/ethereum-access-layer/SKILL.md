@@ -96,7 +96,7 @@ labelled, unless they asked for only one.
 | "What is PEPE worth?" / price of any token | Live on-chain price (pool + Chainlink) | `wallet_token_price({token})` (a symbol from the trusted lists, or the contract address) |
 | "Buy 0.01 ETH of PEPE" / buy any coin | Buy through the signed Uniswap V3 venue with safety checks | `wallet_buy_quote({token, spend, with})` → show the verdict and findings → `wallet_buy_execute({quoteId})` only if the user still wants it. Unknown name → ask the user for the contract address; never guess one |
 | "Who can I pay?" / "Find Alice" | Read contacts | `list_contacts` (shows `addressKind`) / `resolve_recipient` |
-| "Add / edit a contact" | User-only | Tell them: `/contactbook` → Manage contacts |
+| "Add / edit a contact" | User-only | Tell them: `/contacts` → Manage contacts |
 | "Did it go through?" | Status of an earlier action | `draft_status` (public `prepare_payment` ids), `private_draft_status` (`shield` / `private_transfer` / `unshield` / `private_swap` ids), `wallet_swap_status`, `wallet_tx({hash})` |
 | "Show my history" | Past payments and transfers | `wallet_tx_history` |
 | "What are my limits?" | Policy caps, sessions, 24h spend | `wallet_status` / `wallet_policy` |
@@ -302,11 +302,11 @@ You cannot run slash commands or terminal commands. Tell the user the exact comm
 
 | Need | Tell the user |
 |---|---|
-| See every command | `/help` (or `/help wallet`) |
+| See every command | `/wallets` → Wallet help, or `pi-wallet help all` in a terminal |
 | Create / import a wallet | `npm run wallet -- init`, `npm run wallet -- import` (phrase), `npm run wallet -- import-key` (public only) |
 | Start the demo wallet | `make demo` (local Sepolia fork), `make demo-private` (same, through Tor) |
 | Change spending limits | Edit the policy, then `/policy sign` |
-| Add / edit contacts | `/contactbook` → Manage contacts; selecting a contact inserts its reference |
+| Add / edit contacts | `/contacts` → Manage contacts; selecting a contact inserts its reference |
 | Sandbox grants | `/sandbox-allow <read\|write\|domain> <value>`, `/sandbox-enable`, `/sandbox-disable` |
 | Guard status / reset | `/optimus`, `/optimus-reset`, `/optimus-connect` |
 

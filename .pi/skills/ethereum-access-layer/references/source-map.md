@@ -7,19 +7,14 @@ code, or when changing one.
 
 `index.ts` loads the extensions in this order:
 
-1. `audit/index.ts` — `[egress]`/`[pii]`/`[optimus]` audit blocks and the context filter
+1. `audit/index.ts` — `[egress]`/`[optimus]` audit blocks and the context filter
 2. `optimus/src/index.ts` — Jev guardrail
-3. `pii/src/index.ts` — PII placeholders and restore policy
-4. `cybertron/index.ts` — replaces bash and registers sandbox tools
-5. `contactbook/src/index.ts` — permission prompts and contact commands
-6. `wallet/approval-bridge.ts` — exposes the wallet approval prompt to the MCP server (with `wallet/status-footer.ts`, the compact wallet/security footer)
-7. `notifications/src/index.ts` — desktop notifications
-8. `policy-command.ts` — `/policy`
-9. `wallet/networks-wallets-commands.ts` — `/networks` and `/wallets`
-
-`pii/src/index.ts` (PII guard) is registered right after `optimus`, so Jev
-sees placeholders, not restored raw values, and before `cybertron`, so the
-sandbox inspects the restored arguments.
+3. `cybertron/index.ts` — replaces bash and registers sandbox tools
+4. `contactbook/src/index.ts` — permission prompts and contact commands
+5. `wallet/approval-bridge.ts` — exposes the wallet approval prompt to the MCP server (with `wallet/status-footer.ts`, the compact wallet/security footer)
+6. `notifications/src/index.ts` — desktop notifications
+7. `policy-command.ts` — `/policy`
+8. `wallet/networks-wallets-commands.ts` — `/networks` and `/wallets`
 
 ## Where each surface is defined
 
@@ -39,8 +34,7 @@ sandbox inspects the restored arguments.
 | Wallet help in `/wallets` (also `npm run wallet -- help`) | `wallet/src/help.ts`, `wallet/networks-wallets-commands.ts` |
 | Optimus commands (`/optimus`, `/optimus-reset`, `/optimus-connect`) | `optimus/src/index.ts` |
 | Approval bridge (3 s prompt gap) | `wallet/approval-bridge.ts`, `wallet/src/mcp/approval.ts` |
-| PII guard and slash commands (`/pii-status`, `/pii-clear`), placeholder release | `pii/src/index.ts`, `pii/src/engine/` |
-| `[egress]` / `[pii]` / `[optimus]` audit blocks, context filter, wallet JSONL tail | `audit/index.ts`, `audit/format.ts`, `audit/tail.ts`, `wallet/src/mcp/egress.ts` |
+| `[egress]` / `[optimus]` audit blocks, context filter, wallet JSONL tail | `audit/index.ts`, `audit/format.ts`, `audit/tail.ts`, `wallet/src/mcp/egress.ts` |
 | Jev decision subscription and outbound fetch egress | `optimus/src/state.ts` (`onDecision`), `optimus/src/client.ts` (`setOptimusEgressSink`) |
 | Contact book command (`/contacts` with Manage → add/edit), `/permission-test`, permission UI | `contactbook/src/index.ts` |
 | Notification command (`/notify-test`) | `notifications/src/index.ts` |
@@ -59,15 +53,10 @@ Default MCP exposure is `codemode`. For this server the model reaches tools as
 the server is configured as `deferred`. Set `exposure` in `.pi/mcp.json` or a
 user-level MCP config to change it for a session.
 
-`CODEMODE_PII_TOOLS` in `pii/src/config.ts` (the wallet MCP tools only) decides
-which calls may receive restored placeholders; `pii/src/codemode.ts` enforces it
-for codemode scripts.
-
 ## Relevant environment variables
 
 | Variable | Purpose |
 |---|---|
-| `PI_PII_DEBUG_TOOL_NAMES` | `1` logs raw and normalized tool names. |
 | `WALLET_DIR` | Wallet state directory. |
 | `WALLET_POLICY_FILE`, `WALLET_POLICY_KEY_FILE` | Signed policy and its key. |
 | `WALLET_NETWORKS_FILE` | Network catalog. |
@@ -100,7 +89,6 @@ for codemode scripts.
 npm test                  # all feature tests
 npm run test:cybertron
 npm run test:wallet
-npm run test:pii
 npm run typecheck
 npm run check:legacy-prefix
 ```

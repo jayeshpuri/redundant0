@@ -2,11 +2,10 @@
 
 One Pi plugin bundling:
 
-- `audit/` — `[egress]`, `[pii]` and `[optimus]` audit blocks (kept out of the model's context)
+- `audit/` — `[egress]` and `[optimus]` audit blocks (kept out of the model's context)
 - `contactbook/` — contact book and permission prompts
 - `notifications/` — native notifications
 - `optimus/` — agent guardrail backed by Jev (OpenRouter Decisions API)
-- `pii/` — deterministic TypeScript PII guard (on by default; `PI_PII_ENABLED=0` turns it off)
 - `cybertron/` — filesystem and network sandbox (Cybertron)
 - `index.ts` — the single plugin entry point
 
@@ -29,8 +28,8 @@ every outbound request is recorded in the hash-chained `egress.jsonl`.
 
 | Party | Receives | When | Your IP? | Turn it off / reduce it |
 |---|---|---|---|---|
-| LLM provider (Pi's model) | The conversation and tool results, with 0x/0zk/ENS/email/phone/IP replaced by PII placeholders | Every turn | Yes (Pi's own connection) | Use a local model in Pi; `PI_PII_ENABLED=0` would send raw values |
-| OpenRouter → Jev (Optimus) | Your last request, the proposed tool call, up to 6,000 chars of tool output, replies; secrets scrubbed (API keys, private keys, mnemonics); PII as placeholders | Each tool call, tool result and reply | Yes | `OPTIMUS_ENABLED=0`, or `OPTIMUS_SCREEN_TOOL_OUTPUTS=0` / `OPTIMUS_SCREEN_REPLIES=0`; `OPTIMUS_BASE_URL` for another endpoint |
+| LLM provider (Pi's model) | The conversation and tool results, which can include addresses and other identifiers | Every turn | Yes (Pi's own connection) | Use a local model in Pi |
+| OpenRouter → Jev (Optimus) | Your last request, the proposed tool call, up to 6,000 chars of tool output, replies; secrets scrubbed (API keys, private keys, mnemonics); ordinary identifiers may be included | Each tool call, tool result and reply | Yes | `OPTIMUS_ENABLED=0`, or `OPTIMUS_SCREEN_TOOL_OUTPUTS=0` / `OPTIMUS_SCREEN_REPLIES=0`; `OPTIMUS_BASE_URL` for another endpoint |
 | Ethereum RPC (Sepolia, fork upstream) | Your public 0x address, balances you read, transactions you send | Wallet reads and sends | No under Tor | `WALLET_TOR=1`; `make demo-private` forks through Tor too (fails closed if Anvil ignores the proxy) |
 | Public chain | Recipient, amount, token for public sends and unshields; only "a Railgun tx happened" for private transfers | Each approved send | n/a | Use shielded tools (`private_transfer`) |
 | Railgun POI node, artifact hosts | Proof-of-innocence queries for your shielded notes; circuit downloads | Shielded operations | No under Tor | The demo uses a local fake POI node |
@@ -71,19 +70,6 @@ re0/
     src/state.ts          # session taint flag, conversation buffer, decision log
     test/optimus.test.ts
     README.md
-  pii/
-    src/index.ts
-    src/config.ts
-    src/state.ts
-    src/degrade.ts
-    src/local-client.ts
-    src/runtime.ts
-    src/engine/
-      index.ts
-      rules.ts
-      anonymize.ts
-      types.ts
-    test/pii-guard-check.ts
   wallet/
     src/mcp/          public EVM wallet, MCP tools, Pi approval bridge
     src/shielded/     Railgun signer, policy, Tor transport
@@ -120,48 +106,6 @@ npm run test:optimus
 
 See [`optimus/README.md`](./optimus/README.md) for the full threshold
 reference and the `/optimus` and `/optimus-reset` commands.
-
-## PII guard
-
-PII detection runs fully in Node with deterministic rules (regex, Luhn, and
-checksum validators). There is no model download, no Python sidecar, and no
-native inference dependency.
-
-Rules cover wallet addresses (`0x`, `0zk`, and ENS), email addresses, phone
-numbers, and IPv4 addresses. Everything else — amounts, cards, IBAN/SSN,
-PAN/IFSC/UPI, URLs, MAC addresses, dates, and free-text PII — is intentionally
-not redacted. Because the
-engine is model-free it loads instantly and reports `PII: ready (rules only)`.
-
-The guard is loaded by `index.ts` (after Optimus, so Jev sees placeholders,
-and before Cybertron, so the sandbox inspects restored arguments). Set
-`PI_PII_ENABLED=0` to turn it off. The `[pii]` audit block shows the same
-rules-only redaction, with detected values masked (`0x7099…79C8`), never raw.
-
-### Tool-name normalization
-
-MCP tool names are normalized by taking the segment after the last `__`, so
-`mcp__pi-wallet__prepare_payment` becomes `prepare_payment`. Only configure MCP
-servers you trust: another server exposing `anything__prepare_payment` would
-also normalize to the wallet tool name. Set `PI_PII_DEBUG_TOOL_NAMES=1` to log
-each raw and normalized name in a real session.
-
-Generic payment tools (`send_money`, `transfer`, `pay`, …) are deliberately
-blocked once a wallet placeholder is present; payments must go through the
-wallet MCP tools (`prepare_payment` or `prepare_transfer`). `resolve_recipient`,
-`list_contacts`, and the read-only wallet tools are allowed.
-
-Inside `codemode`, placeholders are released only inside arguments to wallet
-MCP tool calls (`tools.mcp__pi_wallet__resolve_recipient({ input: "[PERSON_1]" })`).
-A placeholder anywhere else in the script (`console.log("[PERSON_1]")`, a
-non-wallet tool, a variable) blocks the whole script.
-
-### If the engine fails
-
-- A rules-engine error switches the guard to `PII: degraded (regex only)`;
-  input uses wallet/ENS regexes and tool results are withheld rather than
-  released unsanitized.
-- Timeouts and aborts return the request error.
 
 ## Run
 
@@ -318,16 +262,13 @@ fund a zkAPI note from this wallet under policy and approval, show its status,
 list models, make a paid `zkapi_delegate` call, and withdraw (including the
 gasless ERC-4337 path on Sepolia).
 
-## Egress, PII, and Jev audit
+## Egress and Jev audit
 
-Three audit blocks can appear in the session chat:
+Two audit blocks can appear in the session chat:
 
 - `[egress]` — one combined block at the end of each prompt: provider
   requests/responses, OpenRouter/Jev calls, wallet RPC traffic (including
   shielded Tor/POI/broadcast rows), and sandbox access requests.
-- `[pii]` — emitted immediately when it happens: the user-facing prompt next to
-  the rules-only redaction preview, plus what a wallet payment publishes
-  on-chain.
 - `[optimus]` — one table per assistant turn, grouping every Jev decision in
   that turn (stage, subject, outcome, reason).
 
@@ -346,7 +287,6 @@ to `EGRESS_LOG_FILE` (the devnet sets `.demo/egress.jsonl`) and the host tails
 it. Set `EGRESS_ENABLED=0` to disable wallet egress logging. Each line is
 SHA-256 hash-chained to the one before (`prev`/`hash`), so an edited, deleted
 or reordered line is detectable (`verifyEgressFile` in `wallet/src/mcp/egress.ts`).
-The `[pii]` block never stores the raw prompt: detected values are masked.
 
 ## Local skill
 
@@ -368,7 +308,6 @@ uses nvm's Node 22 and `~/.foundry/bin` when your shell defaults differ.
 
 ```bash
 npm test                  # all feature tests
-npm run test:pii          # guard integration (rules mode)
 npm run test:contactbook
 npm run test:notifications
 npm run test:cybertron
@@ -377,7 +316,7 @@ npm run test:optimus
 npm run test:audit
 npm run test:apis
 npm run test:integration  # the whole plugin (root index.ts) on one fake Pi
-npm run typecheck         # root + PII + wallet + sandbox + Optimus
+npm run typecheck         # root + wallet + sandbox + Optimus
 node wallet/scripts/results.mjs   # publish the attack corpus to wallet/docs/results/
 node wallet/scripts/bench.mjs     # measure and write wallet/docs/benchmarks.md
 ```

@@ -333,7 +333,7 @@ printf 'SECRET=1\n' > .env
 printf 'hello\n' > secret.txt
 
 # Load the whole plugin (contact book, notifications, approval window, Optimus,
-# audit, PII guard, wallet bridge, sandbox).
+# audit, wallet bridge, sandbox).
 # To load only the sandbox, use "$SANDBOX_DIR/index.ts".
 pi -e "$REPO_DIR/index.ts"
 ```

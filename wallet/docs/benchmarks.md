@@ -8,7 +8,6 @@ Each row runs the old rule (re-implemented verbatim from the reviewed commit) an
 
 | Measure | A | Result | B | Result |
 |---|---|---|---|---|
-| Real Railgun 0zk addresses redacted (1,000 random, engine-encoded) | Base58 regex (before) | 0.0% | Bech32m regex (now) | 100.0% |
 | Secrets removed before OpenRouter (12 formats incl. sk-or-v1, sk-ant, raw private key, mnemonic) | old regex | 3/12 | scrub.ts (now) | 12/12, 0/5 benign strings changed |
 | Optimus "recipient named" shortcut on 14 labeled payments (9 should NOT auto-allow) | substring rule (before) | 9/9 wrongly allowed, 9 errors | negation/amount/token-aware (now) | 0/9 wrongly allowed, 0 errors |
 
@@ -19,7 +18,6 @@ Each row runs the old rule (re-implemented verbatim from the reviewed commit) an
 | Agent policy check (guard mode, 200-entry outflow ledger) | 2000 | 643.1 µs | 709.3 µs |
 | Signed-policy evaluation (prepare_payment caps) | 5000 | 2.4 µs | 2.6 µs |
 | Egress log append (hash-chained, re-seeded from the file tail) | 2000 | 143.9 µs | 192.4 µs |
-| PII redaction of a 110-char prompt (rules engine) | 3000 | 34.8 µs | 46.0 µs |
 | Optimus secret scrub of a full Jev request (6 turns) | 3000 | 266.8 µs | 346.5 µs |
 | Egress chain verification of the 2,050 lines written above | 1 | 32.4 ms (chain intact) | |
 

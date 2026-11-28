@@ -2,7 +2,7 @@
 %% Render: npx -y @mermaid-js/mermaid-cli -i docs/architecture.mmd -o docs/architecture-mermaid.svg
 flowchart TB
   user([Human at the terminal])
-  llm[(LLM provider<br/>sees prompts with PII placeholders)]
+  llm[(LLM provider<br/>conversation and tool results)]
   openrouter[(OpenRouter / Jev<br/>scrubbed request, tool call, output)]
 
   subgraph pi["Pi coding agent (one process)"]
@@ -10,12 +10,11 @@ flowchart TB
     agent[Agent loop]
     subgraph plugin["re0 plugin: index.ts, handlers run in this order"]
       direction LR
-      audit["1 audit<br/>[egress] [pii] [optimus] blocks<br/>kept out of LLM context"]
+      audit["1 audit<br/>[egress] [optimus] blocks<br/>kept out of LLM context"]
       optimus["2 optimus<br/>Jev guard: intent, risk,<br/>injection, reply screen"]
-      pii["3 pii<br/>0x/0zk/ENS/email/phone/IP<br/>-> placeholders"]
-      cybertron["4 cybertron<br/>bwrap sandbox, fs/net policy,<br/>hard-denied secrets"]
-      contactbook["5 contactbook<br/>approval card"]
-      bridge["6 approval bridge<br/>127.0.0.1 + bearer token"]
+      cybertron["3 cybertron<br/>bwrap sandbox, fs/net policy,<br/>hard-denied secrets"]
+      contactbook["4 contactbook<br/>approval card"]
+      bridge["5 approval bridge<br/>127.0.0.1 + bearer token"]
     end
   end
 
@@ -36,7 +35,7 @@ flowchart TB
   waku[(Waku P2P broadcaster)]
 
   user -- prompt --> agent
-  agent <-- "placeholders only" --> llm
+  agent <-- "conversation and tool results" --> llm
   agent -- "tool_call / tool_result / reply" --> plugin
   optimus -- "scrubSecrets(state)" --> openrouter
   agent -- "MCP stdio" --> mcp

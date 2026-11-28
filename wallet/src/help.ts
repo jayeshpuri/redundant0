@@ -121,7 +121,6 @@ export const TOPICS: Topic[] = [
       ["/sandbox", "Sandbox status"],
       ["/sandbox-allow <domain|read|write> <value>", "Allow a domain, read path or write path"],
       ["/sandbox-enable | /sandbox-disable", "Turn the sandbox on or off for this session"],
-      ["/pii-status | /pii-clear", "PII guard status / forget this session's PII placeholders"],
       ["/optimus | /optimus-reset | /optimus-connect", "Agent guard status, reset, OpenRouter API key"],
       ["/permission-test | /notify-test", "Preview the approval popup / a desktop alert"],
       ["/model /new /resume /compact /reload /quit", "Pi's own commands (/hotkeys lists shortcuts)"],
@@ -194,7 +193,7 @@ export const TOPICS: Topic[] = [
       ["DEMO_PORT / DEMO_POI_PORT", "Demo fork port (default 8545) / fake POI node port (default 8547)"],
       ["OPENROUTER_API_KEY", "Key for the Optimus agent guard (or /optimus-connect)"],
       ["OPTIMUS_ENABLED=0", "Turn off the Optimus agent guard (nothing is sent to OpenRouter)"],
-      ["PI_PII_ENABLED=0", "Turn off the PII guard"],
+
     ],
   },
 ];

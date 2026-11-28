@@ -4,9 +4,9 @@
 
 This repository is a standalone TypeScript Pi plugin. `index.ts` composes the
 features. `contactbook/`, `cybertron/`, `audit/`, `wallet/`, `notifications/`,
-`optimus/`, and `pii/` contain isolated extensions and their tests. The
+and `optimus/` contain isolated extensions and their tests. The
 wallet's signed policy and human approval are authoritative for payments.
-`audit/` shows `[egress]`, `[pii]`, and `[optimus]` audit blocks in `/export`;
+`audit/` shows `[egress]` and `[optimus]` audit blocks in `/export`;
 its `context` filter keeps them out of every LLM request. `cybertron/` is the
 filesystem/network sandbox extension.
 `optimus/` is the agent guardrail backed by Jev (`typesafe/jev-1.13`) through
@@ -14,9 +14,7 @@ OpenRouter's Decisions API; it reuses any OpenRouter credential already
 configured in Pi (or `OPENROUTER_API_KEY`), otherwise prompts to connect one,
 and fails closed until it has a key. `wallet/` contains the public EVM MCP
 server, human CLI, Railgun signer, deployment helpers, documentation, and
-wallet tests. `pii/` is the deterministic rules-based PII guard (placeholder
-restore policy), loaded by `index.ts` after Optimus and before Cybertron;
-`PI_PII_ENABLED=0` turns it off. `notifications/` delivers native desktop notifications.
+wallet tests. `notifications/` delivers native desktop notifications.
 `apis/` is the cumulative folder of local x402 paywalled HTTP APIs (weather,
 Hacker News blogs, future AI services) that `make demo` serves to exercise the
 wallet's approval and payment layer; a new paid API is one file in
@@ -25,10 +23,10 @@ wallet's approval and payment layer; a new paid API is one file in
 regression tests together in the relevant directory.
 
 Older commits, PRs, and external notes may still use codename directories — the
-mapping is: `sandbox/`→`cybertron/`, `megatron/`→`wallet/`, `arcee/`→`pii/`,
+mapping is: `sandbox/`→`cybertron/`, `megatron/`→`wallet/`,
 `jazz/`→`notifications/`. Keep user-facing identifiers (`sandbox.json`,
 `/sandbox` commands, the `pi-wallet` MCP server name, `WALLET_*` env vars,
-`~/.pi/wallet/` state, `PI_PII_*` env vars) unchanged.
+`~/.pi/wallet/` state) unchanged.
 
 ## Build, Test, and Development Commands
 
@@ -37,11 +35,10 @@ make setup                  # npm ci from the lockfile (auto-run by make demo)
 npm test                    # run the complete test suite
 npm run typecheck           # type-check root and feature projects
 npm run test:wallet         # run public and shielded wallet tests
-npm run test:audit          # run the egress/PII/Jev audit tests
+npm run test:audit          # run the egress/Jev audit tests
 npm run test:cybertron      # run Cybertron sandbox tests
 npm run test:optimus        # run Optimus guard tests (fetch mocked, no API key needed)
 npm run test:integration    # whole plugin (root index.ts) composed on one fake Pi
-npm run test:pii            # run PII guard tests (rules mode, no model needed)
 npm run test:notifications  # run notification tests
 npm run test:apis          # run the x402 paid-APIs tests (offline, no RPC needed)
 make demo                   # Sepolia fork + real Railgun ZK wallet demo and Pi (demo-private: + Tor)
@@ -79,4 +76,4 @@ tests, linked issues, and dependency changes.
 Never commit secrets, wallet keys, contact books, policies, `.env` files,
 generated `.pi/mcp.json` or `.pi/sandbox.json`, model caches, demo state, or test
 artifacts. Treat recipient resolution, approval state, transaction completion,
-PII restoration, and sandbox grants as security boundaries.
+and sandbox grants as security boundaries.

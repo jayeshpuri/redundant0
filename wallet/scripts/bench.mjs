@@ -15,7 +15,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { createRequire } from "node:module";
 import { cpus, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -30,12 +29,8 @@ process.env.EGRESS_ENABLED = "1";
 const { checkAgentPolicy, OutflowLedger } = await import(join(root, "wallet/src/mcp/agent/policy-agent.ts"));
 const { evaluatePolicy } = await import(join(root, "wallet/src/mcp/policy.schema.ts"));
 const { recordWalletEgress, verifyEgressFile } = await import(join(root, "wallet/src/mcp/egress.ts"));
-const { detectRules } = await import(join(root, "pii/src/engine/rules.ts"));
-const { redactionPreview } = await import(join(root, "audit/redact.ts"));
 const { scrubSecrets } = await import(join(root, "optimus/src/scrub.ts"));
 const { assessToolCall } = await import(join(root, "optimus/src/guard.ts"));
-const require = createRequire(import.meta.url);
-const { encodeAddress } = require(join(root, "node_modules/@railgun-community/engine/dist/key-derivation/bech32.js"));
 
 /** Median and p95 of `fn` over `n` runs, in microseconds. */
 async function time(n, fn) {
@@ -50,7 +45,6 @@ async function time(n, fn) {
   return { n, median: samples[Math.floor(n / 2)], p95: samples[Math.floor(n * 0.95)] };
 }
 const us = (v) => (v >= 1000 ? `${(v / 1000).toFixed(2)} ms` : `${v.toFixed(1)} µs`);
-const pct = (a, b) => `${((100 * a) / b).toFixed(1)}%`;
 
 const latency = [];
 const ab = [];
@@ -83,26 +77,14 @@ const verifyStart = performance.now();
 const verified = verifyEgressFile(process.env.WALLET_EGRESS_FILE);
 const verifyMs = performance.now() - verifyStart;
 
-// ---------------------------------------------------------------- PII + scrub
+// ---------------------------------------------------------------- credential scrubbing
 
 const prompt = `pay alice@example.com 20 USDC at ${BOB}, cc bob.eth, call +91 98765 43210, my server is 10.0.0.12`;
-r = await time(3000, () => redactionPreview(prompt));
-latency.push(["PII redaction of a 110-char prompt (rules engine)", r]);
 const optimusState = { user_request: prompt, recent_conversation: Array.from({ length: 6 }, () => ({ role: "user", text: prompt })), proposed_action: { tool: "prepare_payment", input: { to: BOB, amount: "20", token: "USDC" } } };
 r = await time(3000, () => scrubSecrets(optimusState));
 latency.push(["Optimus secret scrub of a full Jev request (6 turns)", r]);
 
-// ------------------------------------------- A/B 1: 0zk detection, old vs new
-
-const OLD_ZK = /\b0zk[1-9A-HJ-NP-Za-km-z]{80,140}\b/g;
-const addresses = Array.from({ length: 1000 }, () =>
-  encodeAddress({ masterPublicKey: BigInt(`0x${randomBytes(32).toString("hex")}`), viewingPublicKey: randomBytes(32), chain: undefined, version: 1 }),
-);
-const oldHits = addresses.filter((a) => [...`send to ${a}`.matchAll(OLD_ZK)].some((m) => m[0] === a)).length;
-const newHits = addresses.filter((a) => detectRules(`send to ${a}`).some((s) => s.end - s.start === a.length)).length;
-ab.push(["Real Railgun 0zk addresses redacted (1,000 random, engine-encoded)", "Base58 regex (before)", pct(oldHits, 1000), "Bech32m regex (now)", pct(newHits, 1000)]);
-
-// ---------------------------------------- A/B 2: secret scrubbing, old vs new
+// ---------------------------------------- secret scrubbing, old vs new
 
 const OLD_SECRET = /\b(sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 const hex = (n) => randomBytes(n).toString("hex");

@@ -38,10 +38,6 @@ Remove a line when it is done.
   `OPTIMUS_ENABLED=0` nothing is sent, and the signed policy, human approval
   and Cybertron still apply. A local Decisions-compatible endpoint
   (`OPTIMUS_BASE_URL`) would remove the third party.
-- **With the PII guard on, Optimus sees placeholders.** Its "recipient named
-  in the request" shortcut therefore cannot match a placeholder address to a
-  contact name, and those calls fall back to Jev's own judgment. Safe
-  direction, but more "ask" prompts.
 - **Bash can read the project folder.** Builds, tests and git need it, and
   the OS sandbox cannot prompt per file. Hard-denied secrets inside the
   project are masked for bash by exact path. The deny scan has a size and

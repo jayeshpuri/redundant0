@@ -9,7 +9,7 @@
 import type { MessageRenderer } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 
-export type AuditKind = "egress" | "pii" | "optimus";
+export type AuditKind = "egress" | "optimus";
 
 export interface AuditDetails {
   kind: AuditKind;
@@ -34,7 +34,6 @@ function counts(rows: string[][], column: number): string {
 }
 
 function rowLine(kind: AuditKind, row: string[]): string {
-  if (kind === "pii") return [row[0], row[1]].filter(Boolean).join(" · ");
   return [row[0], row[1], row[2]].filter(Boolean).join(" · ");
 }
 

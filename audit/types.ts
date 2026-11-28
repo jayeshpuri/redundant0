@@ -1,4 +1,4 @@
-/** Shared shapes for the egress/PII audit blocks shown in the session chat. */
+/** Shared shapes for the audit blocks shown in the session chat. */
 
 export interface EgressEvent {
   /** ISO timestamp. */
@@ -13,20 +13,6 @@ export interface EgressEvent {
   status?: string;
   /** Short, non-secret detail. */
   detail?: string;
-}
-
-export interface PiiPair {
-  ts: string;
-  /** Where the text went: the LLM prompt, Jev, the public chain, … */
-  surface: string;
-  /** What the user wrote (or a short summary of it). */
-  userText: string;
-  /** What was sent, or would be sent, after redaction/publication. */
-  redactedText: string;
-  categories: string[];
-  count: number;
-  /** The deterministic rules engine (the same one the PII guard uses). */
-  engine: "rules-only" | "guard";
 }
 
 export interface OptimusDecisionRow {

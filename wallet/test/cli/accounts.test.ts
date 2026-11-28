@@ -218,7 +218,7 @@ test("help lists every CLI command, every Pi slash command, and every make targe
   const entry = readFileSync(join(root, "index.ts"), "utf8");
   const loaded = (dir: string) => new RegExp(`^import \\w+ from "\\./${dir.split("/")[0]}/`, "m").test(entry);
   const sources = ["policy-command.ts", "wallet/networks-wallets-commands.ts"];
-  const features = ["contactbook/src", "cybertron/src", "notifications/src", "optimus/src", "pii/src", "audit"].filter(loaded);
+  const features = ["contactbook/src", "cybertron/src", "notifications/src", "optimus/src", "audit"].filter(loaded);
   assert.ok(features.length >= 5, `loaded features parse: ${features.join(",")}`);
   for (const dir of features) {
     for (const file of readdirSync(join(root, dir))) if (file.endsWith(".ts")) sources.push(join(dir, file));

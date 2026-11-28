@@ -2,6 +2,12 @@
 
 This file records notable changes to the standalone repository.
 
+## 2026-11-28
+
+- Removed the PII guard, its commands, and redaction previews. Optimus still
+  scrubs credentials before sending requests, and old audit entries remain
+  excluded from model context.
+
 ## 2026-11-27
 
 ### Review fixes (judge verdict on b45a853)

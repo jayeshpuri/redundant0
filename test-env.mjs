@@ -18,7 +18,7 @@
  * passes to a child explicitly (temp WALLET_DIR, WALLET_PASSWORD_FILE, ...)
  * must survive untouched.
  */
-const PREFIXES = ["WALLET_", "EGRESS_", "EVM_", "SANDBOX_", "PI_PII_"];
+const PREFIXES = ["WALLET_", "EGRESS_", "EVM_", "SANDBOX_"];
 // Names without a family prefix (WALLET_PRIVATE_KEY is belt and braces: it
 // matches WALLET_, but a leaked key is the worst possible inheritance).
 const NAMES = ["CONTACTBOOK_FILE", "WALLET_PRIVATE_KEY"];

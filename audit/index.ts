@@ -1,17 +1,16 @@
 /**
- * Egress / PII / Jev audit blocks in the session chat, never in the LLM context.
+ * Egress and Jev audit blocks in the session chat, never in the LLM context.
  *
  * Every block is a `custom_message` with `display: true` (visible in the TUI and
  * in `/export`) and `triggerTurn: false` (the agent never reacts to it). Custom
  * messages *are* included in the transcript by default, so the `context` and
- * `context_with_system` handlers strip these three types before every provider
+ * `context_with_system` handlers strip audit messages before every provider
  * call. That filter is the boundary; without it the rows reach the model.
  *
  * Timing:
  * - `[egress]` buffers every source (Pi provider, wallet MCP JSONL, sandbox,
  *   Jev fetch) and flushes one combined block at the end of the prompt
  *   (`agent_end`), so the table is complete when the turn finishes.
- * - `[pii]` is emitted immediately when the event happens.
  * - `[optimus]` is grouped per assistant turn (`turn_end`), so a burst of Jev
  *   decisions becomes one table instead of several.
  *
@@ -27,30 +26,26 @@
  * - The Optimus guard: Jev decisions via `onDecision`, and its outbound fetch
  *   via the sink in `optimus/src/client.ts`.
  * - The wallet MCP process, which appends redacted JSONL that `tail.ts` reads.
- * - The user prompt, previewed through deterministic rules redaction.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { setOptimusEgressSink } from "../optimus/src/client.ts";
 import { onDecision } from "../optimus/src/state.ts";
-import { clip, maskedPreview, redactionPreview } from "./redact.ts";
 import {
   EGRESS_HEADERS,
   OPTIMUS_HEADERS,
-  PII_HEADERS,
   egressRows,
   optimusRows,
-  piiRows,
   renderEgress,
   renderOptimus,
-  renderPii,
 } from "./format.ts";
 import { createAuditRenderer, createHiddenRenderer, type AuditDetails } from "./renderer.ts";
 import { createEgressTailer } from "./tail.ts";
-import type { EgressEvent, OptimusDecisionRow, PiiPair } from "./types.ts";
+import type { EgressEvent, OptimusDecisionRow } from "./types.ts";
 
-const AUDIT_TYPES = new Set(["egress", "pii", "optimus"]);
+// Resumed sessions may contain retired audit entries. Keep them out of provider requests.
+const AUDIT_TYPES = new Set(["egress", "optimus", "pii"]);
 const MAX_BUFFER = 500;
 
 type ChatMode = "hidden" | "collapsed" | "full";
@@ -60,15 +55,6 @@ function chatMode(): ChatMode {
   const raw = (process.env.EGRESS_CHAT ?? "hidden").trim().toLowerCase();
   return raw === "collapsed" || raw === "full" ? raw : "hidden";
 }
-
-/** Wallet tools whose recipient/amount become public on-chain. */
-const WALLET_PUBLIC_TOOLS = new Set([
-  "prepare_payment",
-  "prepare_transfer",
-  "shield",
-  "private_transfer",
-  "unshield",
-]);
 
 function isAuditMessage(message: { role?: unknown; customType?: unknown }): boolean {
   return (
@@ -100,6 +86,11 @@ function payloadModel(payload: unknown): string | undefined {
   return undefined;
 }
 
+function clip(value: string, max = 160): string {
+  const oneLine = value.replace(/\s+/g, " ").trim();
+  return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max - 1)}…`;
+}
+
 function pushBounded<T>(buffer: T[], row: T): void {
   buffer.push(row);
   if (buffer.length > MAX_BUFFER) buffer.splice(0, buffer.length - MAX_BUFFER);
@@ -110,12 +101,11 @@ export function registerAudit(pi: ExtensionAPI): void {
   const optimus: OptimusDecisionRow[] = [];
   const tailer = createEgressTailer(process.env.EGRESS_LOG_FILE);
   const mode = chatMode();
-  let lastPrompt = "";
 
   // -------------------------------------------------------------- chat blocks
 
   const send = (
-    customType: "egress" | "pii" | "optimus",
+    customType: "egress" | "optimus",
     content: string,
     details: AuditDetails,
   ): void => {
@@ -138,19 +128,11 @@ export function registerAudit(pi: ExtensionAPI): void {
 
   if (mode === "hidden") {
     pi.registerMessageRenderer<AuditDetails>("egress", createHiddenRenderer());
-    pi.registerMessageRenderer<AuditDetails>("pii", createHiddenRenderer());
     pi.registerMessageRenderer<AuditDetails>("optimus", createHiddenRenderer());
   } else if (mode === "collapsed") {
     pi.registerMessageRenderer<AuditDetails>("egress", createAuditRenderer("egress"));
-    pi.registerMessageRenderer<AuditDetails>("pii", createAuditRenderer("pii"));
     pi.registerMessageRenderer<AuditDetails>("optimus", createAuditRenderer("optimus"));
   }
-
-  /** PII rows are emitted as they happen, one block per event. */
-  const emitPii = (row: PiiPair): void => {
-    const rows = piiRows([row]);
-    send("pii", renderPii([row]), { kind: "pii", headers: PII_HEADERS, rows });
-  };
 
   // ------------------------------------------------------- agent-proof boundary
 
@@ -165,24 +147,6 @@ export function registerAudit(pi: ExtensionAPI): void {
   };
   pi.on("context", filterAudit);
   pi.on("context_with_system", filterAudit);
-
-  // --------------------------------------------------------------- PII preview
-
-  pi.on("before_agent_start", (event) => {
-    if (event.messageType !== "user") return;
-    lastPrompt = event.prompt;
-    const preview = redactionPreview(lastPrompt);
-    if (preview.count === 0) return;
-    emitPii({
-      ts: new Date().toISOString(),
-      surface: "llm prompt (preview)",
-      userText: clip(maskedPreview(lastPrompt)),
-      redactedText: clip(preview.text),
-      categories: Object.keys(preview.categories),
-      count: preview.count,
-      engine: "rules-only",
-    });
-  });
 
   // ---------------------------------------------------------- provider + sandbox
 
@@ -218,40 +182,6 @@ export function registerAudit(pi: ExtensionAPI): void {
         status: "requested",
       });
     }
-  });
-
-  // The public-chain row is written only once a wallet call has actually run
-  // (tool_result without an error). A call blocked by Optimus, Cybertron or
-  // the user never executes, so it leaves no row claiming data went public.
-  pi.on("tool_result", (event) => {
-    const tool = normalizeToolName(event.toolName);
-    if (!WALLET_PUBLIC_TOOLS.has(tool) || event.isError) return;
-    const input = (event.input ?? {}) as Record<string, unknown>;
-
-    const preview = redactionPreview(lastPrompt);
-    // prepare_payment / prepare_transfer name the recipient `to`; the
-    // shielded tools name it `recipient`.
-    const recipient = input.to ?? input.recipient;
-    const publicBits = [
-      input.amount !== undefined ? String(input.amount) : "",
-      input.token !== undefined ? String(input.token) : "",
-      recipient !== undefined ? `→ ${maskedPreview(String(recipient))}` : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-    emitPii({
-      ts: new Date().toISOString(),
-      surface: `public chain (${tool})`,
-      userText: lastPrompt ? clip(maskedPreview(lastPrompt)) : "[prompt not captured]",
-      redactedText: clip(
-        publicBits
-          ? `${preview.text} — public: ${publicBits}`
-          : `${preview.text} — recipient/amount become public on-chain`,
-      ),
-      categories: [...Object.keys(preview.categories), "public_chain"],
-      count: preview.count + 1,
-      engine: "rules-only",
-    });
   });
 
   // ---------------------------------------------------------------- Optimus/Jev

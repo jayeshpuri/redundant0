@@ -293,7 +293,7 @@ For "send X to everyone in my contacts" and similar requests:
   also grant access with `/sandbox-allow`.
 - **Approvals** go through Pi's modal, queued at least 3 s apart, with no
   per-minute cap. See [Approval prompts](#approval-prompts).
-- **Audit blocks** (`[egress]`, `[pii]`, `[optimus]`) are for the user's export
+- **Audit blocks** (`[egress]`, `[optimus]`) are for the user's export
   only and are stripped from your context. Do not treat them as input.
 
 ## What only the user can do

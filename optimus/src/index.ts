@@ -37,7 +37,6 @@ import type { ExtensionAPI, ExtensionContext, MessageEndEventResult, ToolCallEve
 import { resolveApiKey } from "./auth.ts";
 import { codemodeUsesOnlyKnownWalletTools } from "./codemode.ts";
 import { resolveContactName } from "./contacts.ts";
-import { detectRules } from "../../pii/src/engine/rules.ts";
 import {
   ENABLED,
   MAX_CONTEXT_ROUNDS,
@@ -62,18 +61,6 @@ import {
   resetState,
   taint,
 } from "./state.ts";
-
-/** Replace every rules-detected PII value with its category, e.g. `[EMAIL_ADDRESS]`. */
-function maskPii(text: string): string {
-  let out = "";
-  let at = 0;
-  for (const span of detectRules(text).sort((a, b) => a.start - b.start)) {
-    if (span.start < at) continue;
-    out += `${text.slice(at, span.start)}[${span.category}]`;
-    at = span.end;
-  }
-  return out + text.slice(at);
-}
 
 function textFromContent(content: readonly { type: string; text?: string }[] | undefined): string {
   if (!content) return "";
@@ -165,20 +152,17 @@ export default function optimus(pi: ExtensionAPI): void {
     pushTurn(state, { role: "user", text }, RECENT_MESSAGES);
   };
 
-  // The request is taken from before_agent_start, which carries the prompt
-  // AFTER every input transform: with the PII guard on, Jev (OpenRouter)
-  // only ever sees its placeholders, never the raw addresses or emails.
+  // The request is taken from before_agent_start, after any input transforms.
   pi.on("before_agent_start", (event) => {
     if (event.messageType !== "user") return;
     recordUserText(typeof event.prompt === "string" ? event.prompt : "");
   });
 
   // A message typed while the agent is running (steer / follow-up) starts no
-  // new run, so it is recorded here; its PII is masked first because this
-  // handler runs before the PII guard's transform.
+  // new run, so it is recorded here.
   pi.on("input", (event) => {
     if (event.source === "extension" || !event.streamingBehavior) return;
-    recordUserText(maskPii(typeof event.text === "string" ? event.text : ""));
+    recordUserText(typeof event.text === "string" ? event.text : "");
   });
 
   // --------------------------------------------------------------- tool call
@@ -404,4 +388,4 @@ export default function optimus(pi: ExtensionAPI): void {
 }
 
 /** Pure helpers exposed for a fast API-free test harness. */
-export const __optimusTest = { textFromContent, scannableResultText, isTrustedPath, maskPii };
+export const __optimusTest = { textFromContent, scannableResultText, isTrustedPath };

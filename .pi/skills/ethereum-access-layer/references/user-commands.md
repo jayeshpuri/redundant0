@@ -25,9 +25,6 @@ or `pi-wallet <command>` if it is installed).
 | `/mcp` | Show MCP servers (including `pi-wallet`), tool counts, and exposure. | Wallet tools seem missing. |
 | `/skill:ethereum-access-layer` | Load this skill. | You need it reloaded. |
 
-`/pii-status` and `/pii-clear` belong to the PII guard in `pii/`, which is
-currently not loaded by `index.ts`. They are not available in this build.
-
 ## Terminal: start a demo
 
 | Command | What it does |

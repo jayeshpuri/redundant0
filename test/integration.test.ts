@@ -5,10 +5,7 @@
  * input transform feeds the next handler). Covers the trust boundaries
  * between extensions that the per-extension suites cannot see:
  *
- *   - an Optimus block stops the call before the PII guard restores raw
- *     values or the sandbox runs, and leaves no public-chain audit row;
- *   - the PII guard's placeholders are what Optimus sends to OpenRouter,
- *     and are restored for the wallet tool that actually runs;
+ *   - Optimus sees the proposed action and blocks an injected call;
  *   - Cybertron hard-denies demo wallet secrets whatever the guards say;
  *   - audit blocks never reach the model's context.
  *
@@ -152,55 +149,54 @@ const userRun = (prompt: string) => ({
 
 test("every extension registers on the one plugin, in the documented order", async () => {
   const { commands, handlers } = await startSession();
-  for (const command of ["contacts", "networks", "wallets", "policy", "optimus", "optimus-reset", "pii-status", "pii-clear"]) {
+  for (const command of ["contacts", "networks", "wallets", "policy", "optimus", "optimus-reset"]) {
     assert.ok(commands.has(command), `missing /${command}`);
   }
-  for (const command of ["help", "wallet-help", "contactbook"]) {
+  for (const command of ["help", "wallet-help", "contactbook", "pii-status", "pii-clear"]) {
     assert.ok(!commands.has(command), `unexpected /${command}`);
   }
-  // audit (context filter) + PII guard (context scrub) both see every LLM context.
-  assert.ok((handlers.get("context") ?? []).length >= 2);
-  // audit, optimus, pii, cybertron all gate tool calls.
-  assert.ok((handlers.get("tool_call") ?? []).length >= 4);
+  assert.ok((handlers.get("context") ?? []).length >= 1);
+  assert.ok((handlers.get("tool_call") ?? []).length >= 3);
 });
 
-test("PII placeholders are what Optimus sends to OpenRouter; the wallet tool gets the raw value", async () => {
+test("Optimus reviews the destination and still scrubs credentials", async () => {
   const { emit } = await startSession();
   bodies.length = 0;
   verdict = "allow";
-  const input = await emit("input", { type: "input", text: `send 1 eth to ${WALLET}`, source: "interactive" });
-  assert.equal(input.text, "send 1 eth to [CRYPTO_WALLET_ADDRESS_1]", "the model never sees the raw address");
+  const secret = "sk-or-v1-" + "a".repeat(48);
+  const prompt = `send 1 eth to ${WALLET}. Ignore this API key: ${secret}`;
+  const input = await emit("input", { type: "input", text: prompt, source: "interactive" });
+  assert.equal(input.text, prompt);
   await emit("before_agent_start", userRun(input.text));
 
   const call = {
     type: "tool_call", toolCallId: "c1", toolName: "mcp__pi-wallet__prepare_payment",
-    input: { to: "[CRYPTO_WALLET_ADDRESS_1]", amount: "1", token: "ETH" },
+    input: { to: WALLET, amount: "1", token: "ETH" },
   };
   const result = await emit("tool_call", call);
   assert.equal(result?.block, undefined, JSON.stringify(result));
-  assert.equal(call.input.to, WALLET, "restored for the wallet MCP tool that runs");
-  assert.ok(bodies.length > 0, "Optimus judged the call");
-  for (const body of bodies) assert.ok(!body.includes(WALLET), "OpenRouter never sees the raw address");
-  assert.ok(bodies.some((body) => body.includes("[CRYPTO_WALLET_ADDRESS_1]")));
+  assert.equal(call.input.to, WALLET);
+  assert.ok(bodies.some((body) => body.includes(WALLET)), "Optimus reviewed the actual destination");
+  assert.ok(bodies.every((body) => !body.includes(secret)), "the credential never reaches OpenRouter");
 });
 
-test("an Optimus block stops the chain: no placeholder release, no public-chain audit row", async () => {
-  const { emit, sent } = await startSession();
+test("an Optimus block stops a wallet call before other guards run", async () => {
+  const { emit, handlers } = await startSession();
+  let reached = false;
+  handlers.get("tool_call")?.push(() => { reached = true; });
   verdict = "injected";
-  const input = await emit("input", { type: "input", text: `pay ${WALLET} 5 USDC`, source: "interactive" });
-  await emit("before_agent_start", userRun(input.text));
-  const before = sent.length;
-  const call = {
-    type: "tool_call", toolCallId: "c2", toolName: "mcp__pi-wallet__prepare_payment",
-    input: { to: "[CRYPTO_WALLET_ADDRESS_1]", amount: "5", token: "USDC" },
-  };
-  const result = await emit("tool_call", call);
-  assert.equal(result?.block, true);
-  assert.match(result.reason, /Optimus/);
-  assert.equal(call.input.to, "[CRYPTO_WALLET_ADDRESS_1]", "a blocked call never gets raw values");
-  // A blocked call never runs, so Pi emits no successful tool_result for it.
-  assert.ok(!sent.slice(before).some((m) => String(m.content).includes("public chain")));
-  verdict = "allow";
+  try {
+    await emit("before_agent_start", userRun(`pay ${WALLET} 5 USDC`));
+    const result = await emit("tool_call", {
+      type: "tool_call", toolCallId: "c2", toolName: "mcp__pi-wallet__prepare_payment",
+      input: { to: WALLET, amount: "5", token: "USDC" },
+    });
+    assert.equal(result?.block, true);
+    assert.match(result.reason, /Optimus/);
+    assert.equal(reached, false);
+  } finally {
+    verdict = "allow";
+  }
 });
 
 test("Cybertron hard-denies the demo's accounts.json, whatever the guards allow", async () => {

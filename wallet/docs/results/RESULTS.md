@@ -9,9 +9,8 @@ Foundry 1.5.1-stable). CI repeats it on Ubuntu and macOS for every push
 
 | Suite | Command | Result |
 |---|---|---|
-| Typecheck (root, pii, wallet, cybertron, optimus) | `npm run typecheck` | 0 errors |
-| PII guard integration | `npm run test:pii` | pass |
-| Audit (egress / PII / Jev blocks) | `npm run test:audit` | 17 / 17 |
+| Typecheck (root, wallet, cybertron, optimus) | `npm run typecheck` | 0 errors |
+| Audit (egress / Jev blocks) | `npm run test:audit` | 17 / 17 |
 | Contact book + approval card | `npm run test:contactbook` | 16 / 16 |
 | Notifications | `npm run test:notifications` | 1 / 1 |
 | x402 paid APIs | `npm run test:apis` | 12 / 12 |

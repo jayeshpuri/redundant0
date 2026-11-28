@@ -26,7 +26,7 @@ has no tool that writes policy or calldata.
 
 | Boundary | What crosses | Enforced by |
 | --- | --- | --- |
-| Model ↔ Pi host | user text, tool args, tool results | sandbox, Optimus guard, PII guard (`pii/`: 0x/0zk/ENS/email/phone/IP replaced by placeholders before the model sees them; restored only for wallet tools) |
+| Model ↔ Pi host | user text, tool args, tool results | sandbox, Optimus guard |
 | Model ↔ wallet | MCP tool calls, draft results, disclosure view | MCP schema, policy, address masking |
 | wallet ↔ key material | signing only; the key never leaves the process | separate process, 0600 key file |
 | wallet ↔ Pi | full address, amount, fee, payload hash, memo | local token bridge to Pi modal, default deny |

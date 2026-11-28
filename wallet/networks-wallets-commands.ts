@@ -6,22 +6,27 @@
  * - /networks lists networks.json (known testnets and, deliberately,
  *   well-known mainnets). Switching asks for one approval, then rewrites
  *   activeChainId atomically; the wallet server picks it up on restart.
- * - /wallets lists the account store (recovery-phrase HD accounts and
- *   imported keys). Create, import (seed phrase or private key, typed here
- *   because you asked for it - the input is NOT masked), select and remove
- *   each ask for one approval.
+ * - /wallets lists the account store (recovery-phrase accounts and imported
+ *   keys). Create, restore, import, select, remove, lock and password change
+ *   each ask for one approval, and every secret is typed into a masked
+ *   component this extension draws itself (secret-prompt-ui.ts): one bullet
+ *   per character, no echo, keyboard owned by the prompt.
  *
- * Secrets typed here never reach a log, an audit block, or a notification:
- * they are used once and dropped. If you prefer masked TTY input, use
- * `pi-wallet import` / `pi-wallet import-key` instead.
+ * Secrets typed here never reach a log, an audit block, a notification, a Pi
+ * message, the model, or an MCP argument. They go from the masked component
+ * to the vault in this process and are dropped. Pi's own `ctx.ui.input`
+ * echoes what is typed and is never used for a secret.
  */
 import { existsSync, writeFileSync } from "node:fs";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { requestPermission } from "../contactbook/src/index.ts";
-import { AccountStore } from "./src/mcp/agent/accounts.ts";
 import { loadConfig } from "./src/mcp/config.ts";
+import { checkPassword } from "./src/vault/password.ts";
+import { normalizePhrase, normalizePrivateKey, VaultService } from "./src/vault/service.ts";
+import { VaultError } from "./src/vault/vault.ts";
+import { askMaskedSecret, type MaskedPromptCtx } from "./secret-prompt-ui.ts";
 import { loadNetworks, redactRpcUrl, saveNetworks, type NetworkConfig } from "./src/mcp/networks.ts";
 import { CHAIN_NAMES, DEFAULT_SEPOLIA_RPC_URL, isMainnetChain, isKnownChain, KNOWN_CHAIN_ORDER, MAINNET_WARNING, SEPOLIA_CHAIN_ID } from "./src/chains.ts";
 import { readRpcChainId } from "./src/rpc-chain.ts";
@@ -40,8 +45,62 @@ interface PickerCtx {
   };
 }
 
-const SECRET_INPUT_WARNING =
-  "Input is NOT masked. Make sure no one is watching your screen before you type.";
+const SECRET_TIMEOUT_MS = 5 * 60_000;
+
+/**
+ * Ask for a secret in the masked component. Returns undefined when the user
+ * cancels, the entries do not match, or there is no TUI to draw on - all of
+ * which mean "do nothing".
+ */
+async function askSecret(
+  ctx: PickerCtx,
+  request: {
+    title: string;
+    lines: string[];
+    confirm?: boolean;
+    validate?: (value: string) => { ok: boolean; reason?: string };
+  },
+): Promise<string | undefined> {
+  const outcome = await askMaskedSecret(ctx as unknown as MaskedPromptCtx, {
+    ...request,
+    timeoutMs: SECRET_TIMEOUT_MS,
+  });
+  if (outcome.ok) return outcome.secret;
+  ctx.ui.notify(
+    outcome.reason === "mismatch"
+      ? "The two entries did not match. Nothing was changed."
+      : outcome.reason === "timeout"
+        ? "The prompt timed out. Nothing was changed."
+        : outcome.reason === "unavailable"
+          ? "A masked prompt needs the interactive TUI. Run the equivalent `pi-wallet` command in a terminal."
+          : "Cancelled. Nothing was changed.",
+    outcome.reason === "cancelled" ? "info" : "warning",
+  );
+  return undefined;
+}
+
+/** Ask for a brand new wallet password, twice, with the strength rules applied. */
+function askNewPassword(ctx: PickerCtx, title: string): Promise<string | undefined> {
+  return askSecret(ctx, {
+    title,
+    lines: [
+      "This password encrypts every key in this wallet on this device.",
+      "It is NOT your recovery phrase: losing it does not lose your accounts.",
+      "You will be asked for it each time something is signed.",
+    ],
+    confirm: true,
+    validate: checkPassword,
+  });
+}
+
+function askExistingPassword(ctx: PickerCtx, title: string, lines: string[] = []): Promise<string | undefined> {
+  return askSecret(ctx, { title, lines });
+}
+
+function vaultMessage(error: unknown): string {
+  if (error instanceof VaultError) return error.message;
+  return error instanceof Error ? error.message : String(error);
+}
 
 /** Compact arrow-key picker: returns the chosen index, or undefined on Esc. */
 async function pick(ctx: PickerCtx, title: string, lines: string[]): Promise<number | undefined> {
@@ -100,27 +159,7 @@ function short(address: string): string {
   return `${address.slice(0, 8)}…${address.slice(-4)}`;
 }
 
-/** The wallet password file, created from TUI input when missing (NOT masked). */
-async function ensurePasswordFile(ctx: PickerCtx, passwordFile: string): Promise<string | undefined> {
-  if (existsSync(passwordFile)) return passwordFile;
-  const proceed = await requestPermission(ctx, {
-    title: "Choose a wallet password",
-    description: "The wallet password encrypts every account's keystore.",
-    details: "A password file will be created (0600) in your wallet directory.\nChoose it now; you will type it once, unmasked, after allowing.",
-  });
-  if (!proceed) return undefined;
-  ctx.ui.notify(SECRET_INPUT_WARNING, "warning");
-  const password = await ctx.ui.input("New wallet password (not masked)", "");
-  if (password === undefined || !password.trim()) return undefined;
-  const repeat = await ctx.ui.input("Repeat the password", "");
-  if (repeat === undefined || repeat !== password) {
-    ctx.ui.notify("Passwords did not match. Nothing was written.", "error");
-    return undefined;
-  }
-  writeFileSync(passwordFile, `${password.trim()}\n`, { mode: 0o600 });
-  ctx.ui.notify(`Password file written to ${passwordFile}. Keep it secret; losing it loses the keystore.`, "info");
-  return passwordFile;
-}
+
 
 export default function networksWalletsCommands(pi: ExtensionAPI): void {
   pi.registerCommand("networks", {
@@ -380,13 +419,91 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
       }
       try {
         const config = loadConfig();
+        const vault = new VaultService({ walletDir: config.walletDir });
+        const status = vault.status();
+
+        // Setup first: with no vault there is nothing to list, select or sign
+        // with, so offer only the two ways to make one.
+        if (!status.initialised) {
+          const setup = await pick(uiCtx, "No wallet yet. What do you want to do?", [
+            "Create a new wallet (generates a recovery phrase)",
+            "Restore a wallet from a recovery phrase",
+            "Wallet help",
+          ]);
+          if (setup === undefined) return;
+          if (setup === 2) {
+            const topic = await pick(uiCtx, "Wallet help", ["Overview", ...TOPICS.map(({ title }) => title)]);
+            if (topic !== undefined) uiCtx.ui.notify(renderHelp(topic === 0 ? undefined : TOPICS[topic - 1]?.id).text, "info");
+            return;
+          }
+          if (setup === 0) {
+            if (!(await requestPermission(uiCtx, {
+              title: "Create a new wallet",
+              description: "Generates a recovery phrase on this machine and encrypts it under a password you choose.",
+              details:
+                "The phrase is shown once, here, for you to write down.\nIt is never logged, never stored in plain text and never sent to the model.",
+            }))) return;
+            const password = await askNewPassword(uiCtx, "Choose a wallet password");
+            if (password === undefined) return;
+            try {
+              const { account, recoveryPhrase } = await vault.createVault(password);
+              footerRefresh();
+              uiCtx.ui.notify(
+                [
+                  "Write these words down and keep them offline. They are shown once.",
+                  "",
+                  recoveryPhrase,
+                  "",
+                  `Public address: ${account.address}`,
+                  "Anyone with the phrase controls this wallet. Nobody can recover it for you.",
+                ].join("\n"),
+                "warning",
+              );
+            } catch (error) {
+              uiCtx.ui.notify(`Could not create the wallet: ${vaultMessage(error)}`, "error");
+            }
+            return;
+          }
+          const phrase = await askSecret(uiCtx, {
+            title: "Paste your recovery phrase",
+            lines: ["12, 15, 18, 21 or 24 BIP-39 words. The input is hidden."],
+            validate: (value) => {
+              try {
+                normalizePhrase(value);
+                return { ok: true };
+              } catch (error) {
+                return { ok: false, reason: error instanceof Error ? error.message : "invalid phrase" };
+              }
+            },
+          });
+          if (phrase === undefined) return;
+          if (!(await requestPermission(uiCtx, {
+            title: "Restore this wallet",
+            description: "The phrase is encrypted into a new vault under a password you choose.",
+            details: `${MAINNET_WARNING}\nAccounts you had imported as private keys are not part of a recovery phrase; import them again afterwards.`,
+          }))) return;
+          const password = await askNewPassword(uiCtx, "Choose a wallet password for the restored wallet");
+          if (password === undefined) return;
+          try {
+            const { account } = await vault.restoreVault(phrase, password);
+            footerRefresh();
+            uiCtx.ui.notify(
+              `Restored ${short(account.address)}. It is the signing account; the wallet server picks it up within seconds.`,
+              "info",
+            );
+          } catch (error) {
+            uiCtx.ui.notify(`Could not restore the wallet: ${vaultMessage(error)}`, "error");
+          }
+          return;
+        }
+
         const action = await pick(uiCtx, "What do you want to do with your wallets?", [
           "List accounts",
           "Create a new account (next recovery-phrase index)",
-          "Import a recovery phrase (keystore)",
           "Import a private key",
           "Select the signing account",
           "Remove an account",
+          "Change the wallet password",
           "Show address and balances (live wallet server)",
           "Wallet help",
         ]);
@@ -397,9 +514,8 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
           return;
         }
 
-        const store = new AccountStore(config);
         const listLines = () => {
-          const accounts = store.list();
+          const accounts = vault.listAccounts();
           return accounts.map((account) =>
             `${account.selected ? "[signing] " : ""}${short(account.address)} · ${account.label} · ` +
             (account.source === "hd" ? `recovery phrase #${account.index ?? 0}` : "imported key"),
@@ -407,12 +523,12 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
         };
 
         if (action === 0) {
-          const accounts = store.list();
+          const accounts = vault.listAccounts();
           if (!accounts.length) {
-            uiCtx.ui.notify("No accounts yet. Create one here, or run: pi-wallet init", "info");
+            uiCtx.ui.notify("The vault holds no listed accounts. Rebuild the list with: pi-wallet accounts rebuild", "info");
             return;
           }
-          uiCtx.ui.notify(listLines().join("\n"), "info");
+          uiCtx.ui.notify([...listLines(), "", "The wallet is locked. A password is asked for each signature."].join("\n"), "info");
           return;
         }
 
@@ -421,62 +537,61 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
           if (label === undefined) return;
           if (!(await requestPermission(uiCtx, {
             title: "Create a new account",
-            description: "Derives the next account from your recovery phrase. No funds move.",
-            details: `Label: ${label || "(default label)"}`,
+            description: "Derives the next account from the recovery phrase in your vault. No funds move.",
+            details: `Label: ${label || "(default label)"}\nYou will be asked for your wallet password next.`,
           }))) return;
-          const entry = await store.create(label);
-          footerRefresh();
-          uiCtx.ui.notify(`Created ${short(entry.address)} (${entry.label}). Select it from this menu when you want it to sign.`, "info");
-          return;
-        }
-
-        if (action === 2 || action === 3) {
-          const asPhrase = action === 2;
-          const passwordPath = process.env.WALLET_PASSWORD_FILE ?? `${config.walletDir}/password`;
-          const ensured = await ensurePasswordFile(uiCtx, passwordPath);
-          if (!ensured) return;
-          const storeWithPassword = new AccountStore(loadConfig({ ...process.env, WALLET_PASSWORD_FILE: ensured } as NodeJS.ProcessEnv));
-          uiCtx.ui.notify(SECRET_INPUT_WARNING, "warning");
-          if (asPhrase) {
-            const phrase = await uiCtx.ui.input("Recovery phrase (12/24 words, not masked)", "");
-            if (phrase === undefined || !phrase.trim()) return;
-            const label = (await uiCtx.ui.input("Label (optional)", ""))?.trim();
-            if (label === undefined) return;
-            const replace = store.hasKeystore()
-              ? await requestPermission(uiCtx, {
-                  title: "Replace the stored recovery phrase?",
-                  description: "A recovery phrase is already stored. Replacing it swaps every HD account (the old keystore is kept as a backup).",
-                  details: "Continue only if you meant to switch to a different wallet.",
-                })
-              : true;
-            if (!replace) return;
-            if (!(await requestPermission(uiCtx, {
-              title: "Import recovery phrase",
-              description: "The phrase is encrypted into the keystore under your wallet password; its first account becomes the signing account.",
-              details: `${MAINNET_WARNING}\nThe phrase is never stored in plain text, never logged, and never sent to the model.`,
-            }))) return;
-            const entry = await storeWithPassword.importPhrase(phrase, { label, replace });
+          const password = await askExistingPassword(uiCtx, "Wallet password", [
+            "Needed to read the recovery phrase and derive the next account.",
+          ]);
+          if (password === undefined) return;
+          try {
+            const entry = await vault.addAccount(password, { label });
             footerRefresh();
-            uiCtx.ui.notify(`Imported ${short(entry.address)} (${entry.label}). It is now the signing account; the wallet server picks it up within seconds (restart Pi if the footer stays stale).`, "info");
-          } else {
-            const key = await uiCtx.ui.input("Private key (0x…, not masked)", "");
-            if (key === undefined || !key.trim()) return;
-            const label = (await uiCtx.ui.input("Label (optional)", ""))?.trim();
-            if (label === undefined) return;
-            if (!(await requestPermission(uiCtx, {
-              title: "Import private key",
-              description: "The key is encrypted under your wallet password; this address becomes the signing account.",
-              details: "A private key gives a public account only; shielded 0zk wallets need a recovery phrase.\nThe key is never stored in plain text, never logged, and never sent to the model.",
-            }))) return;
-            const entry = await storeWithPassword.importKey(key, { label });
-            footerRefresh();
-            uiCtx.ui.notify(`Imported ${short(entry.address)} (${entry.label}). It is now the signing account; the wallet server picks it up within seconds (restart Pi if the footer stays stale).`, "info");
+            uiCtx.ui.notify(`Created ${short(entry.address)} (${entry.label}). Select it from this menu when you want it to sign.`, "info");
+          } catch (error) {
+            uiCtx.ui.notify(`Could not create the account: ${vaultMessage(error)}`, "error");
           }
           return;
         }
 
-        if (action === 4) {
-          const accounts = store.list();
+        if (action === 2) {
+          const key = await askSecret(uiCtx, {
+            title: "Paste the private key",
+            lines: ["64 hex characters, optionally 0x-prefixed. The input is hidden."],
+            validate: (value) => {
+              try {
+                normalizePrivateKey(value);
+                return { ok: true };
+              } catch (error) {
+                return { ok: false, reason: error instanceof Error ? error.message : "invalid key" };
+              }
+            },
+          });
+          if (key === undefined) return;
+          const label = (await uiCtx.ui.input("Label (optional)", ""))?.trim();
+          if (label === undefined) return;
+          if (!(await requestPermission(uiCtx, {
+            title: "Import private key",
+            description: "The key is encrypted into your vault; this address becomes the signing account.",
+            details:
+              "This account is NOT derived from your recovery phrase: back its key up separately or it cannot be restored.\n" +
+              "A private key gives a public account only; shielded 0zk wallets need a recovery phrase.\n" +
+              "The key is never stored in plain text, never logged, and never sent to the model.",
+          }))) return;
+          const password = await askExistingPassword(uiCtx, "Wallet password", ["Needed to add this key to your vault."]);
+          if (password === undefined) return;
+          try {
+            const entry = await vault.importAccount(key, password, { label });
+            footerRefresh();
+            uiCtx.ui.notify(`Imported ${short(entry.address)} (${entry.label}). It is now the signing account; the wallet server picks it up within seconds.`, "info");
+          } catch (error) {
+            uiCtx.ui.notify(`Could not import the key: ${vaultMessage(error)}`, "error");
+          }
+          return;
+        }
+
+        if (action === 3) {
+          const accounts = vault.listAccounts();
           if (accounts.length <= 1) {
             uiCtx.ui.notify("There is only one account, already selected for signing.", "info");
             return;
@@ -490,17 +605,17 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
           }
           if (!(await requestPermission(uiCtx, {
             title: "Switch the signing account",
-            description: "Changes which address signs payments and messages.",
-            details: `From: ${store.selected()?.label ?? "unknown"}\nTo: ${target.label} (${target.address})\nRestart Pi so the wallet server signs with it.`,
+            description: "Changes which address signs payments and messages. No password is needed: nothing is unlocked.",
+            details: `From: ${vault.selectedAccount()?.label ?? "unknown"}\nTo: ${target.label} (${target.address})`,
           }))) return;
-          const selected = store.select(target.address);
+          const selected = vault.selectAccount(target.address);
           footerRefresh();
-          uiCtx.ui.notify(`Signing account is now ${selected.label} (${short(selected.address)}). The wallet server picks it up within seconds (restart Pi if the footer stays stale).`, "info");
+          uiCtx.ui.notify(`Signing account is now ${selected.label} (${short(selected.address)}). The wallet server picks it up within seconds.`, "info");
           return;
         }
 
-        if (action === 5) {
-          const accounts = store.list().filter((account) => !account.selected);
+        if (action === 4) {
+          const accounts = vault.listAccounts().filter((account) => !account.selected);
           if (!accounts.length) {
             uiCtx.ui.notify("Nothing to remove: the selected account is the only one.", "info");
             return;
@@ -510,14 +625,46 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
           const choice = await pick(uiCtx, "Remove which account? (Esc cancels)", removableLines);
           if (choice === undefined) return;
           const target = accounts[choice]!;
+          const imported = target.source === "imported";
           if (!(await requestPermission(uiCtx, {
             title: "Remove this account?",
             description: "The address stops being offered for signing. On-chain funds are NOT touched.",
-            details: `Account: ${target.label} (${target.address})\nAn imported key's encrypted file is deleted; a recovery-phrase account stays derivable from the phrase.`,
+            details:
+              `Account: ${target.label} (${target.address})\n` +
+              (imported
+                ? "Its key is deleted from your vault. Without that key's own backup this cannot be undone, and your recovery phrase will NOT bring it back."
+                : "It stays derivable from your recovery phrase, and its derivation index is not reused."),
           }))) return;
-          const removed = store.remove(target.address);
-          footerRefresh();
-          uiCtx.ui.notify(`Removed ${removed.label} (${short(removed.address)}).`, "info");
+          try {
+            const password = imported
+              ? await askExistingPassword(uiCtx, "Wallet password", ["Needed to delete this key from your vault."])
+              : "";
+            if (password === undefined) return;
+            const removed = await vault.removeAccount(target.address, password);
+            footerRefresh();
+            uiCtx.ui.notify(`Removed ${removed.label} (${short(removed.address)}).`, "info");
+          } catch (error) {
+            uiCtx.ui.notify(`Could not remove the account: ${vaultMessage(error)}`, "error");
+          }
+          return;
+        }
+
+        if (action === 5) {
+          if (!(await requestPermission(uiCtx, {
+            title: "Change the wallet password",
+            description: "Re-encrypts the whole vault under a new password. Addresses do not change and nothing is broadcast.",
+            details: "Your recovery phrase is unchanged; it never changes.\nYou will type the current password, then the new one twice.",
+          }))) return;
+          const current = await askExistingPassword(uiCtx, "Current wallet password");
+          if (current === undefined) return;
+          const next = await askNewPassword(uiCtx, "Choose a new wallet password");
+          if (next === undefined) return;
+          try {
+            await vault.changePassword(current, next);
+            uiCtx.ui.notify("The vault was re-encrypted under the new password. Every address is unchanged.", "info");
+          } catch (error) {
+            uiCtx.ui.notify(`The password was not changed: ${vaultMessage(error)}`, "error");
+          }
           return;
         }
 

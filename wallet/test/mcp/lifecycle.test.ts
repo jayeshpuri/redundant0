@@ -31,11 +31,16 @@ test("only old terminal or clarification drafts are pruned", () => {
   assert.equal(shouldPrune("needs_clarification", now - 10, now, 5), true);
 });
 
-test("a session cannot broadcast a clarify decision", () => {
-  assert.equal(canBroadcast({ action: "allow" }, "session"), true);
+test("only a human-approved window can broadcast, whatever the policy says", () => {
+  // A policy that raises no objection is not an approval: the user still has
+  // to see the exact payload and enter the wallet password.
+  assert.equal(canBroadcast({ action: "allow" }, "session"), false);
+  assert.equal(canBroadcast({ action: "allow" }, "none"), false);
+  assert.equal(canBroadcast({ action: "allow" }, "window"), true);
   assert.equal(canBroadcast({ action: "clarify" }, "session"), false);
   assert.equal(canBroadcast({ action: "clarify" }, "none"), false);
   assert.equal(canBroadcast({ action: "clarify" }, "window"), true);
+  // Deny beats everything, including a window.
   assert.equal(canBroadcast({ action: "deny" }, "window"), false);
   assert.equal(canBroadcast({ action: "deny" }, "session"), false);
 });

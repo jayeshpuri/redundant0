@@ -13,12 +13,29 @@ import { Store } from "../../src/shielded/store.ts";
 import { MockBackend } from "../../src/shielded/wallet/mock.ts";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
+import { createTestVault, testShieldedSecret } from "../../src/vault/testing.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "shielded-mcp-"));
 // Never fall through to the default ~/.pi bridge: that is a live Pi session's popup.
 let bridge: FakeBridge;
+/** The wallet password of this file's fixture vault. */
+const PASSWORD = "correct horse battery";
+/**
+ * The vault's shielded secret. A shielded signer is encrypted under it, never
+ * under the password itself: the password opens the vault, the vault yields
+ * the secret.
+ */
+let SECRET = "";
 before(async () => {
   bridge = await startFakeBridge(temp);
+  const env = { ...process.env, WALLET_VAULT_SCRYPT_N: "1024" } as NodeJS.ProcessEnv;
+  await createTestVault({ walletDir: temp, password: PASSWORD, env });
+  SECRET = await testShieldedSecret({ walletDir: temp, password: PASSWORD, env });
+  // The public wallet now exists too; keep it offline (connection refused).
+  writeFileSync(
+    join(temp, "networks.json"),
+    JSON.stringify({ networks: [{ name: "Sepolia", chainId: 11155111, rpcUrl: "http://127.0.0.1:1", nativeSymbol: "ETH" }] }),
+  );
 });
 after(async () => {
   await bridge?.close();
@@ -32,6 +49,8 @@ async function connect(env: Record<string, string> = {}): Promise<Client> {
     env: {
       ...process.env,
       WALLET_DIR: temp,
+      WALLET_VAULT_SCRYPT_N: "1024",
+      EVM_RPC_URL: "http://127.0.0.1:1",
       EVM_CHAIN_ID: "11155111",
       CONTACTBOOK_FILE: join(temp, "contacts.json"),
       WALLET_SIGNER_DIR: join(temp, "signer"),
@@ -39,6 +58,7 @@ async function connect(env: Record<string, string> = {}): Promise<Client> {
       WALLET_SHIELDED_BACKEND: "mock",
       WALLET_APPROVAL_TIMEOUT_MS: "1000",
       WALLET_APPROVAL_BRIDGE: bridge.file,
+      WALLET_SECRET_SOCKET: bridge.secretSocket,
       ...env,
     },
     stderr: "pipe",
@@ -54,6 +74,17 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
     isError?: boolean;
   };
   return JSON.parse(response.content?.[0]?.text ?? "{}") as Record<string, unknown>;
+}
+
+/**
+ * The shielded signer starts locked. Unlock it the only way there is: an
+ * approved card, then the password typed into the (fake) masked prompt.
+ */
+async function unlockShielded(client: Client, password = PASSWORD): Promise<void> {
+  bridge.password = password;
+  bridge.decisions.push(true);
+  const unlocked = await call(client, "privacy_unlock", {});
+  assert.equal(unlocked.unlocked, true, JSON.stringify(unlocked));
 }
 
 test("privacy_status reports the disabled signer actionably", async () => {
@@ -159,11 +190,9 @@ test("a saved 0zk contact resolves before the signer sees it", async () => {
     new PolicyEngine(store, keys),
     new MockBackend(),
   );
-  await signer.createWallet("correct horse battery");
+  await signer.createWallet(SECRET);
   signer.lock();
 
-  const passFile = join(temp, "contact-passphrase");
-  writeFileSync(passFile, "correct horse battery", { mode: 0o600 });
   const contactFile = join(temp, "contacts-0zk.json");
   const now = new Date().toISOString();
   writeFileSync(
@@ -185,11 +214,10 @@ test("a saved 0zk contact resolves before the signer sees it", async () => {
   const client = await connect({
     WALLET_SIGNER_ENABLED: "1",
     WALLET_SIGNER_DIR: signerDir,
-    WALLET_SIGNER_DEMO: "1",
-    WALLET_SIGNER_PASSPHRASE_FILE: passFile,
     CONTACTBOOK_FILE: contactFile,
   });
   try {
+    await unlockShielded(client);
     const result = await call(client, "private_transfer", {
       token: "USDC",
       amount: "5",
@@ -218,19 +246,19 @@ test("unlocked: private_balances and POI summary come from the signer; waku mode
     new PolicyEngine(store, keys),
     new MockBackend(),
   );
-  await signer.createWallet("correct horse battery");
+  await signer.createWallet(SECRET);
   signer.lock();
-  const passFile = join(temp, "balances-passphrase");
-  writeFileSync(passFile, "correct horse battery", { mode: 0o600 });
 
   const env = {
     WALLET_SIGNER_ENABLED: "1",
     WALLET_SIGNER_DIR: signerDir,
-    WALLET_SIGNER_DEMO: "1",
-    WALLET_SIGNER_PASSPHRASE_FILE: passFile,
   };
   const client = await connect(env);
   try {
+    // Locked first: balances are refused until the user unlocks.
+    const locked = await call(client, "private_balances", {});
+    assert.equal(locked.status, "locked");
+    await unlockShielded(client);
     const balances = await call(client, "private_balances", {});
     const rows = balances.balances as Array<{ symbol: string; spendable: string }>;
     assert.deepEqual(rows.map((row) => row.symbol), ["USDC", "WETH", "ETH"]);
@@ -246,6 +274,7 @@ test("unlocked: private_balances and POI summary come from the signer; waku mode
   // The mock ignores WALLET_SIGNER_BROADCAST, but the reported mode and warning follow config.
   const waku = await connect({ ...env, WALLET_SIGNER_BROADCAST: "waku" });
   try {
+    await unlockShielded(waku);
     const status = await call(waku, "privacy_status", {});
     assert.equal(status.broadcastMode, "waku");
     assert.equal(status.linkability, undefined);
@@ -265,10 +294,8 @@ test("zk wallet: both addresses are reported, routes pick the right address kind
     new PolicyEngine(store, keys),
     new MockBackend(),
   );
-  const { info } = await signer.createWallet("correct horse battery");
+  const { info } = await signer.createWallet(SECRET);
   signer.lock();
-  const passFile = join(temp, "addresses-passphrase");
-  writeFileSync(passFile, "correct horse battery", { mode: 0o600 });
   const now = new Date().toISOString();
   const entry = (id: string, name: string, address: string) => ({
     id, name, address, chain: "eip155:*", aliases: [], notes: "",
@@ -286,8 +313,6 @@ test("zk wallet: both addresses are reported, routes pick the right address kind
   const client = await connect({
     WALLET_SIGNER_ENABLED: "1",
     WALLET_SIGNER_DIR: signerDir,
-    WALLET_SIGNER_DEMO: "1",
-    WALLET_SIGNER_PASSPHRASE_FILE: passFile,
     CONTACTBOOK_FILE: contactFile,
   });
   try {
@@ -296,6 +321,7 @@ test("zk wallet: both addresses are reported, routes pick the right address kind
     assert.equal(before.private0zk, info.railgunAddress, JSON.stringify(before));
     assert.match(String(before.walletType), /zero-knowledge/);
 
+    await unlockShielded(client);
     const status = await call(client, "privacy_status", {});
     const addresses = status.addresses as { private0zk: string; shieldedPublic0x: string };
     assert.equal(addresses.private0zk, info.railgunAddress);
@@ -328,6 +354,84 @@ test("zk wallet: both addresses are reported, routes pick the right address kind
     const shown = bridge.seen.at(-1)!;
     assert.equal(String(shown.recipient).toLowerCase(), addresses.shieldedPublic0x.toLowerCase());
   } finally {
+    await client.close();
+  }
+});
+
+test("privacy_unlock: a declined card or a wrong password leaves the signer locked", async () => {
+  const signerDir = join(temp, "signer-wrong-password");
+  const store = new Store(signerDir);
+  const keys = new Keystore(store, 0);
+  const signer = new Signer(
+    { dir: signerDir, chainId: 11155111, idleLockMs: 0, approvalTimeoutMs: 60_000 } as never,
+    store,
+    keys,
+    new PolicyEngine(store, keys),
+    new MockBackend(),
+  );
+  await signer.createWallet(SECRET);
+  signer.lock();
+
+  const client = await connect({ WALLET_SIGNER_ENABLED: "1", WALLET_SIGNER_DIR: signerDir });
+  try {
+    const promptsBefore = bridge.prompts.length;
+    bridge.decisions.push(false);
+    const declined = await call(client, "privacy_unlock", {});
+    assert.equal(declined.unlocked, false);
+    assert.equal(bridge.prompts.length, promptsBefore, "a declined card opens no password prompt");
+
+    const wrong = "zzqqx wrong shielded 81";
+    bridge.password = wrong;
+    bridge.decisions.push(true);
+    const refused = await call(client, "privacy_unlock", {});
+    assert.equal(refused.unlocked, false, JSON.stringify(refused));
+    assert.ok(!JSON.stringify(refused).includes(wrong), "the attempted password is never echoed");
+    assert.equal((await call(client, "privacy_status", {})).unlocked, false);
+  } finally {
+    bridge.password = PASSWORD;
+    await client.close();
+  }
+});
+
+test("every shielded send takes a fresh wallet password, even while the signer is unlocked", async () => {
+  const signerDir = join(temp, "signer-per-send");
+  const store = new Store(signerDir);
+  const keys = new Keystore(store, 0);
+  const signer = new Signer(
+    { dir: signerDir, chainId: 11155111, idleLockMs: 0, approvalTimeoutMs: 60_000 } as never,
+    store,
+    keys,
+    new PolicyEngine(store, keys),
+    new MockBackend(),
+  );
+  await signer.createWallet(SECRET);
+  signer.lock();
+
+  const client = await connect({ WALLET_SIGNER_ENABLED: "1", WALLET_SIGNER_DIR: signerDir, WALLET_APPROVAL_TIMEOUT_MS: "20000" });
+  try {
+    await unlockShielded(client);
+    const send = () =>
+      call(client, "private_transfer", { token: "USDC", amount: "1", recipient: "0zk1" + "r".repeat(120) });
+
+    // Card allowed, wrong password: refused, nothing signed.
+    const wrong = "zzqqx wrong per-send 52";
+    const before = bridge.prompts.length;
+    bridge.decisions.push(true);
+    bridge.password = wrong;
+    const refused = await send();
+    assert.equal(refused.status, "declined", JSON.stringify(refused));
+    assert.equal(bridge.prompts.length, before + 1, "the allowed card was followed by a password prompt");
+    assert.ok(!JSON.stringify(refused).includes(wrong));
+
+    // Card allowed, right password: it goes ahead.
+    bridge.decisions.push(true);
+    bridge.password = PASSWORD;
+    const sent = await send();
+    assert.notEqual(sent.status, "declined", JSON.stringify(sent));
+    assert.notEqual(sent.status, "pending_approval", JSON.stringify(sent));
+    assert.equal(bridge.prompts.length, before + 2, "one prompt per send, not one per session");
+  } finally {
+    bridge.password = PASSWORD;
     await client.close();
   }
 });

@@ -1,4 +1,3 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -9,7 +8,6 @@ export type ApprovalMode = "auto" | "window" | "tty";
 export interface WalletMcpConfig {
   rpcUrl: string;
   chainId: number;
-  keyFile: string;
   walletDir: string;
   networksFile: string;
   policyFile: string;
@@ -41,7 +39,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WalletMcpConfi
   return {
     rpcUrl: env.EVM_RPC_URL || DEFAULT_SEPOLIA_RPC_URL,
     chainId: Number(env.EVM_CHAIN_ID ?? String(SEPOLIA_CHAIN_ID)),
-    keyFile: env.WALLET_KEY_FILE ?? join(walletDir, "key"),
     walletDir,
     networksFile: env.WALLET_NETWORKS_FILE ?? join(walletDir, "networks.json"),
     policyFile: env.WALLET_POLICY_FILE ?? join(walletDir, "policy.json"),
@@ -63,33 +60,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WalletMcpConfi
 }
 
 /**
- * Private key from the 0600 key file, or WALLET_PRIVATE_KEY as a fallback.
- * The file is preferred because an environment variable is visible through
- * /proc, the MCP config, and shell history.
+ * There is deliberately no `readPrivateKey` here any more, and no key file in
+ * the config. Every secret this wallet holds lives in the encrypted vault
+ * (`wallet/src/vault/`), is decrypted only for the length of one approved
+ * signature, and is reached only through `VaultService`. A raw key in a file
+ * or an environment variable can be read by anything that can read the
+ * process or the disk, with no human in the loop, which is exactly what the
+ * vault exists to prevent.
  */
-export function readPrivateKey(
-  config: WalletMcpConfig,
-  env: NodeJS.ProcessEnv = process.env,
-): string | undefined {
-  if (existsSync(config.keyFile)) {
-    if (process.platform !== "win32") {
-      const mode = statSync(config.keyFile).mode & 0o777;
-      if ((mode & 0o077) !== 0) {
-        throw new Error(
-          `Wallet key file ${config.keyFile} is group/world-readable (mode ${mode.toString(8)}); chmod 600 it.`,
-        );
-      }
-    }
-    const value = readFileSync(config.keyFile, "utf8").trim();
-    if (value) return value;
-  }
-
-  const inline = env.WALLET_PRIVATE_KEY?.trim();
-  if (inline) {
-    console.error(
-      "[pi-wallet-mcp] warning: WALLET_PRIVATE_KEY is set; prefer a 0600 key file.",
-    );
-    return inline;
-  }
-  return undefined;
-}

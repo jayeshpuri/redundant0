@@ -10,7 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy } from "../../src/mcp/policy.ts";
-import { startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
+import { setupTestWallet, startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
 import { startFundedChain, type FakeChain } from "./helpers/fake-chain.ts";
 
 const CHAIN_ID = 11155111;
@@ -43,12 +43,21 @@ async function connect(env: Record<string, string>): Promise<Client> {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [new URL("../../src/mcp/server.ts", import.meta.url).pathname],
-    env: { WALLET_APPROVAL_BRIDGE: denyBridge.file, ...env },
+    env: { WALLET_APPROVAL_BRIDGE: denyBridge.file, WALLET_SECRET_SOCKET: denyBridge.secretSocket, ...env },
     stderr: "pipe",
   });
   const client = new Client({ name: "wallet-payment-test", version: "0.1.0" });
   await client.connect(transport);
   return client;
+}
+
+/**
+ * Every payment now opens an approval card and then asks for the password, so
+ * a test that expects a broadcast has to approve first. `approve` queues one
+ * allow decision for the next card.
+ */
+function approve(times = 1) {
+  for (let i = 0; i < times; i += 1) denyBridge.decisions.push(true);
 }
 
 async function prepare(client: Client, amount: string) {
@@ -72,7 +81,7 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
   return JSON.parse(response.content?.[0]?.text ?? "{}") as Record<string, unknown>;
 }
 
-function sessionEnv(
+async function sessionEnv(
   dir: string,
   chainUrl: string,
   options: {
@@ -82,7 +91,7 @@ function sessionEnv(
     daily: string;
     showHistory?: boolean;
   },
-): Record<string, string> {
+): Promise<Record<string, string>> {
   mkdirSync(dir, { recursive: true });
   const contactbook = join(dir, "contacts.json");
   writeFileSync(
@@ -103,8 +112,8 @@ function sessionEnv(
   const env = {
     ...process.env,
     WALLET_DIR: dir,
-    WALLET_PRIVATE_KEY: OWNER_KEY,
     EVM_RPC_URL: chainUrl,
+    WALLET_VAULT_SCRYPT_N: "1024",
     EVM_CHAIN_ID: String(CHAIN_ID),
     CONTACTBOOK_FILE: contactbook,
     WALLET_POLICY_FILE: join(dir, "policy.json"),
@@ -115,6 +124,7 @@ function sessionEnv(
     WALLET_APPROVAL_TIMEOUT_MS: "5000",
   } as Record<string, string>;
 
+  await setupTestWallet(loadConfig(env).walletDir, { privateKey: OWNER_KEY, env });
   initPolicy(loadConfig(env), {
     force: true,
     policy: {
@@ -169,8 +179,8 @@ test("a session payment broadcasts, and a restart cannot reset the cap", async (
   const env = {
     ...process.env,
     WALLET_DIR: temp,
-    WALLET_PRIVATE_KEY: OWNER_KEY,
     EVM_RPC_URL: chain.url,
+    WALLET_VAULT_SCRYPT_N: "1024",
     EVM_CHAIN_ID: String(CHAIN_ID),
     CONTACTBOOK_FILE: contactbook,
     WALLET_POLICY_FILE: join(temp, "policy.json"),
@@ -182,6 +192,7 @@ test("a session payment broadcasts, and a restart cannot reset the cap", async (
   } as Record<string, string>;
 
   const config = loadConfig(env);
+  await setupTestWallet(config.walletDir, { privateKey: OWNER_KEY, env });
   initPolicy(config, {
     force: true,
     policy: {
@@ -214,6 +225,7 @@ test("a session payment broadcasts, and a restart cannot reset the cap", async (
   let second: Client | undefined;
   try {
     first = await connect(env);
+    approve();
     const sent = await prepare(first, "0.05");
     assert.equal(sent.status, "sent");
     assert.match(sent.txHash ?? "", /^0x[0-9a-f]{64}$/);
@@ -272,7 +284,7 @@ test("a session payment broadcasts, and a restart cannot reset the cap", async (
 test("concurrent session drafts cannot exceed the session cap", async () => {
   const chain = await startChain();
   const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
-  const env = sessionEnv(join(temp, "concurrent-cap"), chain.url, {
+  const env = await sessionEnv(join(temp, "concurrent-cap"), chain.url, {
     sessionCap: parseEther("0.1").toString(),
     autoApprove: parseEther("0.1").toString(),
     perTx: parseEther("0.5").toString(),
@@ -280,6 +292,8 @@ test("concurrent session drafts cannot exceed the session cap", async () => {
   });
   const client = await connect(env);
   try {
+    // Both cards are approved; the session cap, not the human, refuses one.
+    approve(2);
     const [a, b] = await Promise.all([prepare(client, "0.06"), prepare(client, "0.06")]);
     const sent = [a, b].filter((draft) => draft.status === "sent");
     const denied = [a, b].filter((draft) => draft.status === "denied");
@@ -299,7 +313,7 @@ test("concurrent session drafts cannot exceed the session cap", async () => {
 test("serialized sends take distinct nonces", async () => {
   const chain = await startChain();
   const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
-  const env = sessionEnv(join(temp, "serialized-send"), chain.url, {
+  const env = await sessionEnv(join(temp, "serialized-send"), chain.url, {
     sessionCap: parseEther("0.1").toString(),
     autoApprove: parseEther("0.1").toString(),
     perTx: parseEther("0.5").toString(),
@@ -307,6 +321,7 @@ test("serialized sends take distinct nonces", async () => {
   });
   const client = await connect(env);
   try {
+    approve(2);
     const [a, b] = await Promise.all([prepare(client, "0.04"), prepare(client, "0.04")]);
     assert.equal(a.status, "sent", `${a.message ?? ""} ${a.reasons?.join(",") ?? ""}`);
     assert.equal(b.status, "sent", `${b.message ?? ""} ${b.reasons?.join(",") ?? ""}`);
@@ -328,7 +343,7 @@ test("serialized sends take distinct nonces", async () => {
 test("showHistoryToModel=false hides aggregate spend and disclosure history", async () => {
   const chain = await startChain();
   const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
-  const env = sessionEnv(join(temp, "disclosure-hidden"), chain.url, {
+  const env = await sessionEnv(join(temp, "disclosure-hidden"), chain.url, {
     sessionCap: parseEther("0.1").toString(),
     autoApprove: parseEther("0.1").toString(),
     perTx: parseEther("0.5").toString(),
@@ -337,6 +352,7 @@ test("showHistoryToModel=false hides aggregate spend and disclosure history", as
   });
   const client = await connect(env);
   try {
+    approve();
     const sent = await prepare(client, "0.01");
     assert.equal(sent.status, "sent");
 
@@ -365,7 +381,7 @@ test("an auto-approved payment makes no outbound network call", async () => {
   const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
   const dir = join(temp, "no-network");
   const marker = join(dir, "outbound-marker");
-  const env = sessionEnv(dir, chain.url, {
+  const env = await sessionEnv(dir, chain.url, {
     sessionCap: parseEther("0.1").toString(),
     autoApprove: parseEther("0.1").toString(),
     perTx: parseEther("0.5").toString(),
@@ -376,6 +392,7 @@ test("an auto-approved payment makes no outbound network call", async () => {
 
   const client = await connect(env);
   try {
+    approve();
     const sent = await prepare(client, "0.01");
     assert.equal(sent.status, "sent");
     assert.equal(existsSync(marker), false, "payment must not contact an external service");
@@ -389,7 +406,7 @@ test("an auto-approved payment makes no outbound network call", async () => {
 test("unit-suffixed amounts are accepted", async () => {
   const chain = await startChain();
   const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
-  const env = sessionEnv(join(temp, "unit-amount"), chain.url, {
+  const env = await sessionEnv(join(temp, "unit-amount"), chain.url, {
     sessionCap: parseEther("0.1").toString(),
     autoApprove: parseEther("0.1").toString(),
     perTx: parseEther("0.5").toString(),
@@ -397,6 +414,7 @@ test("unit-suffixed amounts are accepted", async () => {
   });
   const client = await connect(env);
   try {
+    approve();
     const response = (await client.callTool({
       name: "prepare_payment",
       arguments: { to: RECIPIENT, amount: "0.05 ETH", sessionId: "demo" },
@@ -421,7 +439,7 @@ test("unit-suffixed amounts are accepted", async () => {
 test("contact names are not payment inputs", async () => {
   const chain = await startChain();
   const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
-  const env = sessionEnv(join(temp, "names-rejected"), chain.url, {
+  const env = await sessionEnv(join(temp, "names-rejected"), chain.url, {
     sessionCap: parseEther("0.1").toString(),
     autoApprove: parseEther("0.1").toString(),
     perTx: parseEther("0.5").toString(),

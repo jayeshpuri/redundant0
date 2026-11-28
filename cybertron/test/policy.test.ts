@@ -116,7 +116,9 @@ test("every wallet secret file named by env is denied, not just a fixed list", (
   const names = [
     "WALLET_SIGNER_PASSPHRASE_FILE",
     "WALLET_SIGNER_MNEMONIC_FILE",
-    "WALLET_PASSWORD_FILE",
+    "WALLET_VAULT_FILE",
+    "WALLET_LOCKOUT_FILE",
+    "WALLET_SECRET_SOCKET",
     "WALLET_APPROVAL_BRIDGE",
     "WALLET_OUTFLOW_FILE",
     "WALLET_REQUESTS_FILE",

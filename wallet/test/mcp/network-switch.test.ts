@@ -10,7 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy } from "../../src/mcp/policy.ts";
-import { startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
+import { setupTestWallet, startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
 import { startFundedChain, type FakeChain } from "./helpers/fake-chain.ts";
 
 const CHAIN_A = 11155111;
@@ -44,7 +44,7 @@ async function connect(env: Record<string, string>): Promise<Client> {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [new URL("../../src/mcp/server.ts", import.meta.url).pathname],
-    env: { WALLET_APPROVAL_BRIDGE: denyBridge.file, ...env },
+    env: { WALLET_APPROVAL_BRIDGE: denyBridge.file, WALLET_SECRET_SOCKET: denyBridge.secretSocket, ...env },
     stderr: "pipe",
   });
   const client = new Client({ name: "wallet-networks-test", version: "0.1.0" });
@@ -122,8 +122,8 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
   const env = {
     ...process.env,
     WALLET_DIR: temp,
-    WALLET_PRIVATE_KEY: OWNER_KEY,
     EVM_RPC_URL: chainA.url,
+    WALLET_VAULT_SCRYPT_N: "1024",
     EVM_CHAIN_ID: String(CHAIN_A),
     WALLET_NETWORKS_FILE: networksFile,
     CONTACTBOOK_FILE: contactbook,
@@ -136,6 +136,7 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
   } as Record<string, string>;
 
   const config = loadConfig(env);
+  await setupTestWallet(config.walletDir, { privateKey: OWNER_KEY, env });
   initPolicy(config, {
     force: true,
     policy: {
@@ -188,6 +189,8 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
     });
     assert.equal(mismatch.status, "failed");
     assert.deepEqual(mismatch.reasons, ["network_mismatch"]);
+
+    denyBridge.decisions.push(true);
 
     const sentA = await call(client, "prepare_payment", {
       to: RECIPIENT,
@@ -247,6 +250,7 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
       // The payment path syncs from disk BEFORE building a draft: an edit that
       // just happened (no status poll in between) still routes the very next
       // payment through the chosen endpoint, on the chosen chain only.
+      denyBridge.decisions.push(true);
       const paid = await call(client, "prepare_payment", {
         to: RECIPIENT,
         amount: "0.01",
@@ -274,6 +278,8 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
     });
     assert.equal(wrongSession.status, "denied");
     assert.ok((wrongSession.reasons as string[]).includes("session_invalid"));
+
+    denyBridge.decisions.push(true);
 
     const sentB = await call(client, "prepare_payment", {
       to: RECIPIENT,

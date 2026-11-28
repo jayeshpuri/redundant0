@@ -227,13 +227,21 @@ async function main(): Promise<void> {
   if (!process.stdin.isTTY) throw new Error("live deploy asks for confirmation on a terminal; run it from an interactive shell");
 
   const { loadConfig } = await import("../../src/mcp/config.ts");
-  const { openPublicStore } = await import("../../src/cli/accounts.ts");
+  const { askPassword, openVault } = await import("../../src/cli/accounts.ts");
+  const { setSecretPrompt } = await import("../../src/vault/prompt.ts");
+  const { TtySecretPrompt } = await import("../../src/vault/tty.ts");
+  const { vaultSigner } = await import("../../src/vault/ethers-signer.ts");
   const config = loadConfig();
-  const { store } = await openPublicStore(false);
-  const account = store.selected();
+  const vault = openVault();
+  const account = vault.selectedAccount();
   if (!account) throw new Error("no wallet account yet: source the live environment and run `pi-wallet init` first");
   const provider = new JsonRpcProvider(config.rpcUrl, config.chainId, { staticNetwork: true, cacheTimeout: -1 });
-  const signer = new Wallet(await store.privateKeyFor(account.address), provider);
+  setSecretPrompt(new TtySecretPrompt());
+  // One password for this command, typed on this terminal. Every deployment
+  // transaction is still signed inside the vault and the key is wiped after
+  // each one; no raw key is ever produced here.
+  const password = await askPassword("confirm", `Wallet password to deploy from ${account.address}`);
+  const signer = vaultSigner({ vault, address: account.address, password, provider });
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {

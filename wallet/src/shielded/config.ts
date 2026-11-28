@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_SEPOLIA_RPC_URL, SEPOLIA_CHAIN_ID } from "../chains.ts";
+import { isRelease } from "../vault/release.ts";
 
 export type TorMode = "docker" | "system" | "external";
 
@@ -40,7 +41,13 @@ export interface SignerConfig {
   receiptTimeoutMs: number; // stop waiting (draft stays "submitted") after this
   torMode: TorMode;
   torSocks: string;         // host:port for the SOCKS5 proxy
-  torBreakglass: boolean;   // developer-only direct-RPC escape; refused in release builds
+  /**
+   * Requested direct-RPC escape. Only honoured under the `test` capability
+   * profile; a release process refuses it outright, so setting (or inheriting)
+   * the environment variable cannot weaken a real wallet.
+   */
+  torBreakglass: boolean;
+  /** True unless the process declared itself a test process. Not from the env. */
   release: boolean;
   railgunDebug: boolean;
 }
@@ -83,7 +90,10 @@ export function loadConfig(env = process.env): SignerConfig {
     torMode,
     torSocks: env.WALLET_SIGNER_TOR_SOCKS ?? "127.0.0.1:9050",
     torBreakglass: env.WALLET_SIGNER_TOR_BREAKGLASS === "1",
-    release: env.WALLET_SIGNER_RELEASE === "1",
+    // The capability profile, never the environment: an omitted or inherited
+    // WALLET_SIGNER_RELEASE must not be able to turn a release wallet into a
+    // permissive one.
+    release: isRelease(),
     railgunDebug: env.WALLET_SIGNER_RAILGUN_DEBUG === "1",
   };
 }

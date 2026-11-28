@@ -35,6 +35,9 @@ export class Keystore {
   /** First run: pick a passphrase. Returns nothing; the keystore is unlocked afterwards. */
   setup(passphrase: string): void {
     if (this.isInitialised()) throw new Error("already initialised");
+    // In the wallet this is the random secret held inside the encrypted vault
+    // (VaultService.withShieldedSecret), never a password a human typed; the
+    // human's wallet password is what unlocks the vault to reach it.
     if (passphrase.length < 10) throw new Error("passphrase must be at least 10 characters");
     const salt = randomBytes(16).toString("hex");
     const { enc, mac } = derive(passphrase, salt);

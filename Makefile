@@ -24,6 +24,9 @@ RPC ?=
 WALLET_PHRASE ?=
 # REFRESH_POLICY=1 replaces a hand-edited policy with the generated one (backup kept).
 REFRESH_POLICY ?= 0
+# NO_LOCKOUT=1: when this run CREATES the wallet, mark it test-funds-only so
+# wrong passwords are not rate-limited. An existing wallet is not changed.
+NO_LOCKOUT ?= 0
 DEMO_WALLET_DIR ?= $(HOME)/.pi/wallet
 DEMO_ENV = $(DEMO_WALLET_DIR)/env.sh
 
@@ -47,7 +50,7 @@ WITH_NODE = bash "$(CURDIR)/wallet/scripts/with-node22.sh"
 # live.py: env, networks, wallet (first run), x402 sellers, signed policy, Pi MCP entry.
 DEMO_SETUP = $(WITH_NODE) $(PYTHON) wallet/scripts/live/live.py setup --wallet-dir "$(DEMO_WALLET_DIR)" \
 	$(if $(strip $(RPC)),--rpc "$(RPC)") $(if $(strip $(WALLET_PHRASE)),--wallet-phrase "$(WALLET_PHRASE)") \
-	$(if $(filter 1,$(REFRESH_POLICY)),--refresh-policy)
+	$(if $(filter 1,$(REFRESH_POLICY)),--refresh-policy) $(if $(filter 1,$(NO_LOCKOUT)),--no-lockout)
 # Opens Pi on the env written by live.py.
 define START_PI
 	@set -a; . "$(DEMO_ENV)"; set +a; \

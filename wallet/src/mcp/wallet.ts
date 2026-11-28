@@ -1,9 +1,7 @@
 import {
   Interface,
   JsonRpcProvider,
-  SigningKey,
   Transaction,
-  Wallet,
   formatEther,
   formatUnits,
   getAddress,
@@ -14,7 +12,6 @@ import {
 } from "ethers";
 
 import { decodeSetCodeTx, delegatedTo, signAuthorization, signSetCodeTx } from "./agent/eip7702.ts";
-import { AccountStore, readSelectedPrivateKey } from "./agent/accounts.ts";
 import type { WalletMcpConfig } from "./config.ts";
 import { describeHost, nowIso, recordWalletEgress } from "./egress.ts";
 import {
@@ -23,6 +20,16 @@ import {
   redactRpcUrl,
   type NetworkConfig,
 } from "./networks.ts";
+import { passwordForSignature } from "./unlock.ts";
+import {
+  canonicalDigest,
+  feeBoundFor,
+  typedDataDigest,
+  PayloadMismatchError,
+  type ApprovedRequest,
+  type SigningRequest,
+} from "../vault/digest.ts";
+import { newRequestId, type VaultService } from "../vault/service.ts";
 
 const ERC20 = new Interface([
   "function transfer(address to, uint256 amount) returns (bool)",
@@ -63,6 +70,13 @@ export interface PreparedPayment {
   /** Account that prepared (and must sign) this transaction; bound into payloadHash. */
   from: string;
   payloadHash: string;
+  /**
+   * The approval this transaction is bound to: its canonical digest, and the
+   * one-time id the password prompt must quote. Created here, at prepare
+   * time, so the card the user sees, the id Pi remembers and the payload the
+   * vault signs are all the same object.
+   */
+  approved: ApprovedRequest;
 }
 
 export class SignedFieldMismatchError extends Error {
@@ -158,12 +172,16 @@ export function paymentPayloadHash(
 
 export class NormalWallet {
   private readonly config: WalletMcpConfig;
-  private privateKey: string;
+  /**
+   * The vault. This class never holds a key, a phrase or a password: it
+   * builds transactions, asks the human for the password at the moment a
+   * signature is needed, and hands both to the vault.
+   */
+  private readonly vault: VaultService;
   private addressValue: string;
   private networks: NetworkConfig[];
   private active: NetworkConfig;
   private provider: JsonRpcProvider | undefined;
-  private wallet: Wallet | undefined;
   private connectionError: string | undefined;
   private nextNonce: number | undefined;
   private sendLock: Promise<unknown> = Promise.resolve();
@@ -174,23 +192,33 @@ export class NormalWallet {
 
   private constructor(
     config: WalletMcpConfig,
-    privateKey: string,
+    vault: VaultService,
+    address: string,
     networks: NetworkConfig[],
     active: NetworkConfig,
   ) {
     this.config = config;
-    this.privateKey = privateKey.startsWith("0x") ? privateKey : `0x${privateKey}`;
+    this.vault = vault;
     this.networks = networks;
     this.active = active;
-    this.addressValue = new Wallet(this.privateKey).address;
+    this.addressValue = getAddress(address);
   }
 
-  static async connect(config: WalletMcpConfig, privateKey: string): Promise<NormalWallet> {
+  /**
+   * Connect to the active network for one public account. Only the address is
+   * needed: the wallet is locked, and stays locked until a signature is
+   * approved and its password typed.
+   */
+  static async connect(
+    config: WalletMcpConfig,
+    vault: VaultService,
+    address: string,
+  ): Promise<NormalWallet> {
     const file = loadNetworks(config);
     const active =
       file.networks.find((network) => network.chainId === file.activeChainId) ??
       file.networks[0]!;
-    const instance = new NormalWallet(config, privateKey, file.networks, active);
+    const instance = new NormalWallet(config, vault, address, file.networks, active);
     instance.lastSeenDiskChain = file.activeChainId;
     try {
       await instance.switchNetwork(active.chainId);
@@ -209,7 +237,7 @@ export class NormalWallet {
   }
 
   get connected(): boolean {
-    return this.provider !== undefined && this.wallet !== undefined;
+    return this.provider !== undefined;
   }
 
   get activeNetwork(): NetworkConfig {
@@ -289,7 +317,6 @@ export class NormalWallet {
 
     const previous = this.provider;
     this.provider = provider;
-    this.wallet = new Wallet(this.privateKey, provider);
     this.active = network;
     this.connectionError = undefined;
     this.nextNonce = undefined;
@@ -297,11 +324,13 @@ export class NormalWallet {
     return network;
   }
 
-  /** Switch the signing account (wallet_account_select). Keeps the network. */
-  useKey(privateKey: string): string {
-    this.privateKey = privateKey.startsWith("0x") ? privateKey : `0x${privateKey}`;
-    this.addressValue = new Wallet(this.privateKey).address;
-    if (this.provider) this.wallet = new Wallet(this.privateKey, this.provider);
+  /**
+   * Switch the signing account (wallet_account_select). Keeps the network.
+   * Only the address changes; no key is loaded, and any draft approved for
+   * the previous account is refused at send time.
+   */
+  useAccount(address: string): string {
+    this.addressValue = getAddress(address);
     this.nextNonce = undefined;
     return this.addressValue;
   }
@@ -311,17 +340,32 @@ export class NormalWallet {
     return this.requireProvider();
   }
 
-  async signMessage(message: string | Uint8Array): Promise<string> {
-    this.requireProvider();
-    return this.wallet!.signMessage(message);
+  /**
+   * Bind a message to this account and chain so it can be approved. The
+   * returned handle carries the digest the card shows and the one-time id the
+   * password prompt quotes.
+   */
+  approveMessage(message: string | Uint8Array, summary: string): ApprovedRequest {
+    const bytes =
+      typeof message === "string" ? Buffer.from(message, "utf8") : Buffer.from(message);
+    return this.approvalFor(
+      {
+        kind: "message",
+        account: this.addressValue,
+        chainId: this.active.chainId,
+        message: `0x${bytes.toString("hex")}`,
+      },
+      summary,
+    );
   }
 
-  async signTypedData(
+  /** Same, for EIP-712. The digest is exactly what will be signed. */
+  approveTypedData(
     domain: Record<string, unknown>,
     types: Record<string, Array<{ name: string; type: string }>>,
     message: Record<string, unknown>,
-  ): Promise<string> {
-    this.requireProvider();
+    summary: string,
+  ): ApprovedRequest {
     // A domain without a chainId could be replayed on any chain.
     const raw = domain.chainId;
     if (raw === undefined || raw === null) {
@@ -330,8 +374,71 @@ export class NormalWallet {
     if (BigInt(raw as never) !== BigInt(this.active.chainId)) {
       throw new Error(`typed data is for chain ${String(raw)}, but the active chain is ${this.active.chainId}`);
     }
-    const { EIP712Domain: _domain, ...rest } = types;
-    return this.wallet!.signTypedData(domain as never, rest, message);
+    return this.approvalFor(
+      {
+        kind: "typed_data",
+        account: this.addressValue,
+        chainId: this.active.chainId,
+        digest: typedDataDigest(domain, types, message),
+      },
+      summary,
+    );
+  }
+
+  /**
+   * Sign an approved message. Asks for the wallet password, signs exactly the
+   * approved bytes inside the vault, and returns to locked.
+   */
+  async signApprovedMessage(approved: ApprovedRequest): Promise<string> {
+    this.requireProvider();
+    this.requireSameAccount(approved);
+    const password = await passwordForSignature(approved, this.unlockContext(approved.summary), this.config.approvalTimeoutMs);
+    return this.vault.signMessage(approved, password);
+  }
+
+  /** Sign approved typed data, re-hashing the payload before a key is touched. */
+  async signApprovedTypedData(
+    approved: ApprovedRequest,
+    domain: Record<string, unknown>,
+    types: Record<string, Array<{ name: string; type: string }>>,
+    message: Record<string, unknown>,
+  ): Promise<string> {
+    this.requireProvider();
+    this.requireSameAccount(approved);
+    const digest = typedDataDigest(domain, types, message);
+    const password = await passwordForSignature(approved, this.unlockContext(approved.summary), this.config.approvalTimeoutMs);
+    return this.vault.signTypedData(approved, { digest, domain, types, message }, password);
+  }
+
+  private approvalFor(request: SigningRequest, summary: string): ApprovedRequest {
+    return {
+      id: newRequestId(),
+      request,
+      digest: canonicalDigest(request),
+      approvedAt: Date.now(),
+      summary,
+    };
+  }
+
+  /**
+   * A draft is approved for one account. An account switch between approval
+   * and signature must never let a different key sign it.
+   */
+  private requireSameAccount(approved: ApprovedRequest): void {
+    if (
+      normalizeAddress(approved.request.account) !== normalizeAddress(this.addressValue)
+    ) {
+      throw new PayloadMismatchError("account");
+    }
+  }
+
+  private unlockContext(what: string) {
+    return {
+      account: this.addressValue,
+      chainId: this.active.chainId,
+      networkName: this.active.name,
+      what,
+    };
   }
 
   /**
@@ -365,7 +472,7 @@ export class NormalWallet {
         `Insufficient ${this.active.nativeSymbol}: have ${formatEther(nativeBalance)}, need ${formatEther(call.value + feeWei)} including fees`,
       );
     }
-    return {
+    return this.withApproval({
       kind: "contract_call",
       to,
       value: call.value,
@@ -392,6 +499,39 @@ export class NormalWallet {
         feeData.maxPriorityFeePerGas ?? undefined,
         this.addressValue,
       ),
+    });
+  }
+
+  /**
+   * Attach the canonical approval to a prepared transaction. The digest
+   * covers account, chain, target, value and calldata; the fee is approved as
+   * an upper bound, so gas may be re-estimated inside it but never above it.
+   */
+  private withApproval(prepared: Omit<PreparedPayment, "approved">): PreparedPayment {
+    const request: SigningRequest = {
+      kind: "transaction",
+      account: prepared.from,
+      chainId: prepared.chainId,
+      to: prepared.transactionTo,
+      value: prepared.transactionValue,
+      data: prepared.data,
+      feeBound: feeBoundFor(prepared.gasLimit, prepared.maxFeePerGas, prepared.maxPriorityFeePerGas),
+    };
+    const summary =
+      prepared.kind === "transfer_eth"
+        ? `${prepared.amount} ${prepared.tokenSymbol} to ${prepared.to}`
+        : prepared.kind === "transfer_erc20"
+          ? `${prepared.amount} ${prepared.tokenSymbol} to ${prepared.to}`
+          : `contract call to ${prepared.transactionTo}`;
+    return {
+      ...prepared,
+      approved: {
+        id: newRequestId(),
+        request,
+        digest: canonicalDigest(request),
+        approvedAt: Date.now(),
+        summary,
+      },
     };
   }
 
@@ -406,14 +546,37 @@ export class NormalWallet {
    * The signed raw transaction is decoded and compared with what was approved
    * before it is broadcast.
    */
-  async setCode(implementation: string, approvedHash: string): Promise<string> {
-    return this.exclusive(() => this.setCodeNow(implementation, approvedHash));
+  async setCode(implementation: string, approved: ApprovedRequest): Promise<string> {
+    return this.exclusive(() => this.setCodeNow(implementation, approved));
   }
 
-  private async setCodeNow(implementation: string, approvedHash: string): Promise<string> {
+  /**
+   * Bind an EIP-7702 upgrade to this account and chain so it can be approved.
+   * The nonce is filled in at send time and re-checked against the signed
+   * transaction.
+   */
+  approveSetCode(implementation: string, summary: string): ApprovedRequest {
+    return this.approvalFor(
+      {
+        kind: "authorization",
+        account: this.addressValue,
+        chainId: this.active.chainId,
+        implementation: getAddress(implementation),
+        // Bound below, once the pending nonce is known.
+        nonce: 0,
+      },
+      summary,
+    );
+  }
+
+  private async setCodeNow(implementation: string, approved: ApprovedRequest): Promise<string> {
     const provider = this.requireProvider();
     const target = getAddress(implementation);
-    if (approvedHash !== setCodeApprovalHash(this.addressValue, target, this.active.chainId)) {
+    this.requireSameAccount(approved);
+    if (
+      approved.request.kind !== "authorization" ||
+      normalizeAddress(approved.request.implementation) !== normalizeAddress(target)
+    ) {
       throw new SignedFieldMismatchError("setCode");
     }
     const chainId = BigInt(this.active.chainId); // never 0: a chainId-0 authorization is valid on every chain
@@ -421,19 +584,32 @@ export class NormalWallet {
     const feeData = await provider.getFeeData();
     const maxFeePerGas = feeData.maxFeePerGas ?? feeData.gasPrice;
     if (!maxFeePerGas) throw new Error("RPC returned no usable gas price");
-    const key = new SigningKey(this.privateKey);
-    // The sender is also the authority, so the authorization uses nonce + 1.
-    const authorization = signAuthorization(key, chainId, target, nonce + 1n);
-    const { raw, hash } = signSetCodeTx(key, {
-      chainId,
-      nonce,
-      maxPriorityFeePerGas: feeData.maxPriorityFeePerGas ?? 0n,
-      maxFeePerGas,
-      gasLimit: 100_000n,
-      to: this.addressValue,
-      value: 0n,
-      data: "0x",
-      authorizationList: [authorization],
+    const password = await passwordForSignature(
+      approved,
+      {
+        account: this.addressValue,
+        chainId: this.active.chainId,
+        networkName: this.active.name,
+        what: approved.summary,
+        extra: [`Delegates this account's code to ${target}`],
+      },
+      this.config.approvalTimeoutMs,
+    );
+    // Both signatures happen inside one unlocked scope; the key never leaves it.
+    const { raw, hash } = await this.vault.signAuthorization(approved, password, (key) => {
+      // The sender is also the authority, so the authorization uses nonce + 1.
+      const authorization = signAuthorization(key, chainId, target, nonce + 1n);
+      return signSetCodeTx(key, {
+        chainId,
+        nonce,
+        maxPriorityFeePerGas: feeData.maxPriorityFeePerGas ?? 0n,
+        maxFeePerGas,
+        gasLimit: 100_000n,
+        to: this.addressValue,
+        value: 0n,
+        data: "0x",
+        authorizationList: [authorization],
+      });
     });
     const decoded = decodeSetCodeTx(raw);
     if (
@@ -543,7 +719,7 @@ export class NormalWallet {
       }
     }
 
-    return {
+    return this.withApproval({
       kind: request.kind,
       to,
       value,
@@ -571,13 +747,14 @@ export class NormalWallet {
         feeData.maxPriorityFeePerGas ?? undefined,
         this.addressValue,
       ),
-    };
+    });
   }
 
   /**
-   * Simulate, sign, prove the signed fields still equal the approved draft,
-   * then broadcast. The equality check is the TOCTOU kill: any drift aborts
-   * before the transaction can reach the chain.
+   * Simulate, ask for the password, sign inside the vault, prove the signed
+   * bytes still equal the approved draft, then broadcast. The equality check
+   * is the TOCTOU kill: any drift aborts before the transaction can reach the
+   * chain, and no signature exists until the password has been accepted.
    */
   async sendApproved(prepared: PreparedPayment): Promise<string> {
     return this.exclusive(() => this.sendApprovedNow(prepared));
@@ -606,7 +783,6 @@ export class NormalWallet {
       throw new SignedFieldMismatchError("from");
     }
     const provider = this.requireProvider();
-    const wallet = this.wallet!;
     const request = {
       to: prepared.transactionTo,
       value: prepared.transactionValue,
@@ -645,11 +821,41 @@ export class NormalWallet {
         provider.getTransactionCount(this.addressValue, "pending"),
       ));
     try {
-      const populated = await wallet.populateTransaction({ ...request, nonce });
-      const { from: _from, ...unsigned } = populated;
-      const signed = await wallet.signTransaction(unsigned);
-      const parsed = Transaction.from(signed);
+      // The password is asked for here, after every policy, simulation and
+      // drift check has passed, and only ever for this one payload.
+      const password = await passwordForSignature(
+        prepared.approved,
+        {
+          account: prepared.from,
+          chainId: prepared.chainId,
+          networkName: this.active.name,
+          what: prepared.approved.summary,
+          feeEth: `${formatEther(prepared.feeWei)} ${prepared.nativeSymbol}`,
+        },
+        this.config.approvalTimeoutMs,
+      );
+      const signed = await this.vault.signTransaction(
+        prepared.approved,
+        {
+          request: {
+            kind: "transaction",
+            account: prepared.from,
+            chainId: prepared.chainId,
+            to: prepared.transactionTo,
+            value: prepared.transactionValue,
+            data: prepared.data,
+            feeBound: feeBoundFor(
+              prepared.gasLimit,
+              prepared.maxFeePerGas,
+              prepared.maxPriorityFeePerGas,
+            ),
+          },
+          nonce,
+        },
+        password,
+      );
 
+      const parsed = Transaction.from(signed.raw);
       const mismatch = signedFieldsMismatch(prepared, parsed, nonce);
       if (mismatch) throw new SignedFieldMismatchError(mismatch);
       if (normalizeAddress(parsed.from ?? "") !== normalizeAddress(prepared.from)) {
@@ -657,7 +863,7 @@ export class NormalWallet {
       }
 
       const response = await this.traceRpc("rpc:broadcast", () =>
-        provider.broadcastTransaction(signed),
+        provider.broadcastTransaction(signed.raw),
       );
       this.nextNonce = nonce + 1;
       return response.hash;
@@ -721,18 +927,21 @@ export class NormalWallet {
       // Unreadable config: keep the in-memory network.
     }
     try {
-      const selected = new AccountStore(this.config).selected();
+      // /wallets selections reach this server through wallets.json. Adopting
+      // the selected address needs no password: it only changes which public
+      // account is offered, and any draft approved for the previous account
+      // is refused at send time.
+      const selected = this.vault.selectedAccount();
       if (selected && selected.address.toLowerCase() !== this.addressValue.toLowerCase()) {
-        const key = await readSelectedPrivateKey(this.config);
-        if (key) this.useKey(key);
+        this.useAccount(selected.address);
       }
     } catch {
-      // No password file / unreadable wallets.json: keep the current account.
+      // Unreadable wallets.json: keep the current account.
     }
   }
 
   private requireProvider(): JsonRpcProvider {
-    if (!this.provider || !this.wallet) {
+    if (!this.provider) {
       throw new Error(
         `Wallet is not connected to ${this.active.name} (chain ${this.active.chainId}): ${
           this.connectionError ?? "RPC unavailable"

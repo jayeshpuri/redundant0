@@ -15,7 +15,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy, savePolicy } from "../../src/mcp/policy.ts";
-import { TEST_ADDR_0, TEST_KEY_0, call, connect, freePort, startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
+import { TEST_ADDR_0, TEST_KEY_0, call, connect, freePort, setupTestWallet, startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
 import { SEPOLIA, SEPOLIA_USDC, TEST_ADDR_3, startFundedChain, type FakeChain } from "./helpers/fake-chain.ts";
 
 const MERCHANT = "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"; // test account #7
@@ -88,7 +88,6 @@ before(async () => {
   const env = {
     ...process.env,
     WALLET_DIR: walletDir,
-    WALLET_KEY_FILE: join(walletDir, "key"),
     WALLET_NETWORKS_FILE: join(walletDir, "networks.json"),
     WALLET_POLICY_FILE: join(walletDir, "policy.json"),
     WALLET_POLICY_KEY_FILE: join(walletDir, "policy.key"),
@@ -96,13 +95,14 @@ before(async () => {
     WALLET_AUDIT_FILE: join(walletDir, "audit.jsonl"),
     CONTACTBOOK_FILE: join(temp, "contacts.json"),
     WALLET_APPROVAL_BRIDGE: bridge.file,
+    WALLET_SECRET_SOCKET: bridge.secretSocket,
     WALLET_APPROVAL_TIMEOUT_MS: "20000",
     WALLET_SIGNER_ENABLED: "0",
     EVM_RPC_URL: chain.url,
     EVM_CHAIN_ID: String(SEPOLIA),
   };
   const config = loadConfig(env as NodeJS.ProcessEnv);
-  writeFileSync(config.keyFile, `${TEST_KEY_0}\n`, { mode: 0o600 });
+  await setupTestWallet(config.walletDir, { privateKey: TEST_KEY_0, env });
   writeFileSync(config.networksFile, JSON.stringify({ networks: [{ name: "Sepolia", chainId: SEPOLIA, rpcUrl: chain.url, nativeSymbol: "ETH" }] }));
   writeFileSync(env.CONTACTBOOK_FILE, "[]");
   const base = initPolicy(config, { force: true }).policy;

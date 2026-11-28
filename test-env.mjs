@@ -15,13 +15,23 @@
  * set only in the script shell, so exactly the top test process cleans here
  * and then drops the marker. Spawned children skip cleaning entirely — they
  * inherit the already-cleaned environment, and any configuration a test
- * passes to a child explicitly (temp WALLET_DIR, WALLET_PASSWORD_FILE, ...)
- * must survive untouched.
+ * passes to a child explicitly (a temp WALLET_DIR, ...) must survive
+ * untouched.
+ *
+ * It also declares the wallet's `test` capability profile. Node evaluates
+ * this `--import` module before any test module, so the declaration lands
+ * before a vault, a signer or a network client can exist - which is what
+ * lets tests install an in-process password provider. A release entry point
+ * declares `release` the same way, as its first import, and whichever
+ * declaration happens first wins, so this cannot weaken a real wallet.
  */
+import { declareProfile } from "./wallet/src/vault/release.ts";
+
+declareProfile("test");
+
 const PREFIXES = ["WALLET_", "EGRESS_", "EVM_", "SANDBOX_"];
-// Names without a family prefix (WALLET_PRIVATE_KEY is belt and braces: it
-// matches WALLET_, but a leaked key is the worst possible inheritance).
-const NAMES = ["CONTACTBOOK_FILE", "WALLET_PRIVATE_KEY"];
+// Names without a family prefix.
+const NAMES = ["CONTACTBOOK_FILE"];
 
 if (process.env.PI_TEST_ENV_CLEAN === "1") {
   delete process.env.PI_TEST_ENV_CLEAN;

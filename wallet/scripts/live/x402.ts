@@ -20,7 +20,13 @@
  * <WALLET_DIR>/x402.log. `make demo` reads those files: while a seller runs,
  * WALLET_X402_ENDPOINTS lists its URL and the payee is signed into the
  * policy's token-recipient allowlist.
+ *
+ * This is developer tooling, not part of the release wallet, and it declares
+ * the `test` capability profile below because the facilitator library needs a
+ * raw key. The release wallet cannot reach that export.
  */
+// Must come before anything that reads the vault or opens a connection.
+import "../../src/vault/boot-test.ts";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
@@ -284,17 +290,31 @@ async function main(): Promise<void> {
   const legacy = join(config.walletDir, "x402.json");
   if (existsSync(legacy)) stopSeller(legacy, () => {});
 
-  const { openPublicStore } = await import("../../src/cli/accounts.ts");
-  const { store } = await openPublicStore(false);
-  const signing = store.selected();
+  const { askPassword, openVault } = await import("../../src/cli/accounts.ts");
+  const { setSecretPrompt } = await import("../../src/vault/prompt.ts");
+  const { TtySecretPrompt } = await import("../../src/vault/tty.ts");
+  const vault = openVault();
+  const signing = vault.selectedAccount();
   if (!signing) throw new Error("no wallet account yet: run `make demo` (it creates the wallet) first");
-  let merchant = store.list().find((account) => account.label === MERCHANT_LABEL && account.source === "hd");
+  setSecretPrompt(new TtySecretPrompt());
+  const password = await askPassword("confirm", "Wallet password (to set up the local x402 merchant account)");
+  let merchant = vault
+    .listAccounts()
+    .find((account) => account.label === MERCHANT_LABEL && account.source === "hd");
   if (!merchant) {
-    merchant = { ...(await store.create(MERCHANT_LABEL)), selected: false };
+    merchant = { ...(await vault.addAccount(password, { label: MERCHANT_LABEL })), selected: false };
     console.log(`Created the "${MERCHANT_LABEL}" account ${merchant.address} (HD index ${merchant.index}); your signing account is unchanged.`);
   }
   if (merchant.address === signing.address) throw new Error("the merchant account must differ from the signing account");
-  const facilitatorKey = await store.privateKeyFor(merchant.address);
+// The x402 facilitator library signs settlements itself and takes a raw
+  // key, so this local seller needs one. It is the merchant account's key,
+  // never the signing account's, and the export only works because this
+  // developer script declares the test capability profile (see the top of
+  // this file). Nothing in the release wallet can reach it.
+  console.log(
+    "Note: the local x402 seller holds the merchant account's key in its own process for as long as it runs. Use test funds only, and `make demo-stop` when you are done.",
+  );
+  const facilitatorKey = await vault.exportPrivateKey(merchant.address, password);
   for (const name of names) {
     await startSeller({
       rpcUrl: config.rpcUrl,

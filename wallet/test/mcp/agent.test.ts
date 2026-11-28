@@ -21,6 +21,8 @@ import {
   TEST_KEY_0,
   call,
   connect,
+  setupTestWallet,
+  TEST_WALLET_PASSWORD,
   startFakeBridge,
   type FakeBridge,
 } from "./helpers/harness.ts";
@@ -43,7 +45,6 @@ before(async () => {
   env = {
     ...process.env,
     WALLET_DIR: walletDir,
-    WALLET_KEY_FILE: join(walletDir, "key"),
     WALLET_NETWORKS_FILE: join(walletDir, "networks.json"),
     WALLET_POLICY_FILE: join(walletDir, "policy.json"),
     WALLET_POLICY_KEY_FILE: join(walletDir, "policy.key"),
@@ -51,18 +52,19 @@ before(async () => {
     WALLET_AUDIT_FILE: join(walletDir, "audit.jsonl"),
     CONTACTBOOK_FILE: join(temp, "contacts.json"),
     WALLET_APPROVAL_BRIDGE: bridge.file,
+    WALLET_SECRET_SOCKET: bridge.secretSocket,
     WALLET_APPROVAL_MODE: "auto",
     WALLET_APPROVAL_TIMEOUT_MS: "10000",
     WALLET_NOTIFICATIONS: "0",
     WALLET_SIGNER_ENABLED: "0",
     EVM_RPC_URL: chain.url,
     EVM_CHAIN_ID: String(SEPOLIA),
-    WALLET_KEYSTORE_SCRYPT_N: "1024",
+    WALLET_VAULT_SCRYPT_N: "1024",
   };
   const config = loadConfig(env as NodeJS.ProcessEnv);
   const { mkdirSync } = await import("node:fs");
   mkdirSync(walletDir, { recursive: true, mode: 0o700 });
-  writeFileSync(config.keyFile, `${TEST_KEY_0}\n`, { mode: 0o600 });
+  await setupTestWallet(walletDir, { privateKey: TEST_KEY_0, env });
   writeFileSync(config.networksFile, JSON.stringify({ networks: [{ name: "Sepolia", chainId: SEPOLIA, rpcUrl: chain.url, nativeSymbol: "ETH" }] }));
   writeFileSync(env.CONTACTBOOK_FILE!, "[]");
   const base = initPolicy(config, { force: true }).policy;
@@ -264,16 +266,25 @@ test("blind signing: binary messages are shown in full; typed data too large for
 
 test("account switch: a transaction prepared for one account is never signed by another", async () => {
   const { NormalWallet, SignedFieldMismatchError } = await import("../../src/mcp/wallet.ts");
-  const BOB_KEY = TEST_KEY_1;
-  const wallet = await NormalWallet.connect(loadConfig(env as NodeJS.ProcessEnv), TEST_KEY_0);
+  const { VaultService } = await import("../../src/vault/service.ts");
+  const config = loadConfig(env as NodeJS.ProcessEnv);
+  const vault = new VaultService({ walletDir: config.walletDir, env: env as NodeJS.ProcessEnv });
+  const bob = await vault.importAccount(TEST_KEY_1, TEST_WALLET_PASSWORD, { label: "bob" });
+  const wallet = await NormalWallet.connect(config, vault, TEST_ADDR_0);
   try {
     const prepared = await wallet.prepare({ kind: "transfer_eth", to: CAROL, amount: "0.001", tokenSymbol: "ETH", tokenDecimals: 18 });
     assert.equal(prepared.from, TEST_ADDR_0);
-    wallet.useKey(BOB_KEY);
+    wallet.useAccount(bob.address);
+    // No password is ever asked for: the draft is refused before a signature
+    // could be produced.
     await assert.rejects(wallet.sendApproved(prepared), (error: unknown) => error instanceof SignedFieldMismatchError && error.field === "from");
     // Relabelling the draft does not help: the signer is bound into the approved hash.
     await assert.rejects(wallet.sendApproved({ ...prepared, from: wallet.address }), (error: unknown) => error instanceof SignedFieldMismatchError && error.field === "payloadHash");
   } finally {
+    // Leave the wallet as the other tests expect it: importing selects the
+    // imported account, and the selected account is never removable.
+    vault.selectAccount(TEST_ADDR_0);
+    await vault.removeAccount(bob.address, TEST_WALLET_PASSWORD).catch(() => undefined);
     wallet.readProvider().destroy();
   }
 });
@@ -293,32 +304,90 @@ test("history shows this wallet's requests with tx hashes", async () => {
   assert.ok((history.requests as unknown[]).length >= 2);
 });
 
-test("accounts: create needs WALLET_PASSWORD_FILE; with it, create + select switch the signer", async () => {
-  bridge.decisions.push(true);
-  const noPassword = await call(client, "wallet_account_create", { label: "trading" });
-  assert.equal(noPassword.state, "failed");
-  assert.match(String(noPassword.error), /WALLET_PASSWORD_FILE/);
-
-  const passwordFile = join(temp, "keystore-password");
-  writeFileSync(passwordFile, "correct horse battery staple", { mode: 0o600 });
-  const second = await connect({ ...env, WALLET_PASSWORD_FILE: passwordFile, WALLET_REQUESTS_FILE: join(temp, "requests-2.jsonl") });
+test("accounts: create asks for the password, then create + select switch the signer", async () => {
+  const second = await connect({ ...env, WALLET_REQUESTS_FILE: join(temp, "requests-2.jsonl") });
   try {
+    // Declining the card means no password is ever asked for.
+    const promptsBefore = bridge.prompts.length;
+    bridge.decisions.push(false);
+    const declined = await call(second, "wallet_account_create", { label: "nope" });
+    assert.equal(declined.state, "declined");
+    assert.equal(bridge.prompts.length, promptsBefore, "a declined card must not open a password prompt");
+
+    // Approving it does, and the account is derived from the vault's phrase.
     bridge.decisions.push(true);
     const created = await call(second, "wallet_account_create", { label: "trading" });
     assert.equal(created.state, "applied", JSON.stringify(created));
+    assert.equal(bridge.prompts.length, promptsBefore + 1, "exactly one password prompt");
     const address = (created.result as { address: string }).address;
     assert.notEqual(address, TEST_ADDR_0);
     const list = await call(second, "wallet_accounts");
-    assert.equal((list.accounts as unknown[]).length, 2);
+    assert.ok(
+      (list.accounts as unknown[]).length >= 3,
+      "at least the phrase account, the imported test key and the new one",
+    );
 
+    // Selecting needs no password: nothing is unlocked by choosing an address.
+    const beforeSelect = bridge.prompts.length;
     bridge.decisions.push(true);
     const selected = await call(second, "wallet_account_select", { address });
     assert.equal(selected.state, "applied", JSON.stringify(selected));
     assert.equal((await call(second, "wallet_address")).address, address);
+    assert.equal(bridge.prompts.length, beforeSelect, "selecting an account must not ask for a password");
 
     const unknown = await call(second, "wallet_account_select", { address: Wallet.createRandom().address });
     assert.equal(unknown.state, "denied");
+
+    // Put the anvil account back so later files are unaffected.
+    bridge.decisions.push(true);
+    await call(second, "wallet_account_select", { address: TEST_ADDR_0 });
   } finally {
     await second.close();
+  }
+});
+
+test("a wrong password signs nothing, and the password never appears in a tool result", async () => {
+  // Deliberately unlike any wording the wallet uses, so a match really is a leak.
+  const wrong = "zzqqx wrong secret 4471";
+  bridge.decisions.push(true);
+  bridge.password = wrong;
+  try {
+    const result = await call(client, "wallet_sign_message", { message: "hello" });
+    assert.equal(result.state, "failed", JSON.stringify(result));
+    assert.equal(result.signature, undefined, "no signature may exist without the right password");
+    const text = JSON.stringify(result);
+    assert.ok(!text.includes(wrong), "the attempted password must not be echoed back");
+    assert.ok(!text.includes(TEST_WALLET_PASSWORD));
+    assert.match(String(result.error), /not the wallet password/);
+  } finally {
+    bridge.password = TEST_WALLET_PASSWORD;
+  }
+});
+
+test("cancelling the password prompt signs and broadcasts nothing", async () => {
+  bridge.decisions.push(true);
+  bridge.cancelPrompts = true;
+  try {
+    const result = await call(client, "wallet_sign_message", { message: "cancel me" });
+    assert.notEqual(result.state, "signed", JSON.stringify(result));
+    assert.equal(result.signature, undefined);
+  } finally {
+    bridge.cancelPrompts = false;
+  }
+});
+
+test("no password, phrase or key reaches the audit log, the request log or a tool result", async () => {
+  const { readFileSync: read } = await import("node:fs");
+  const files = [env.WALLET_AUDIT_FILE!, env.WALLET_LEDGER_FILE!, join(temp, "requests.jsonl")];
+  for (const file of files) {
+    let body = "";
+    try {
+      body = read(file, "utf8");
+    } catch {
+      continue; // not every file exists in every run
+    }
+    assert.ok(!body.includes(TEST_WALLET_PASSWORD), `${file} contains the wallet password`);
+    assert.ok(!body.includes(TEST_KEY_0), `${file} contains a private key`);
+    assert.ok(!body.toLowerCase().includes("recovery phrase:"), `${file} looks like it contains a phrase`);
   }
 });

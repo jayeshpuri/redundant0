@@ -18,7 +18,6 @@ import { loadContacts } from "../contacts.ts";
 import { auditBase, maybeMask, refreshPolicy, runtime, safeAudit } from "../state.ts";
 import type { NormalWallet, PreparedPayment } from "../wallet.ts";
 import { paymentIntentHash, withinApprovedFees } from "../wallet.ts";
-import { AccountStore } from "./accounts.ts";
 import { decodeCalldata, type DecodedCall } from "./decode.ts";
 import { batchCalldata } from "./delegation.ts";
 import { agentPolicy, checkAgentPolicy, OutflowLedger, usdValue, type OutflowItem } from "./policy-agent.ts";
@@ -30,7 +29,8 @@ import { assessCall, type ThreatResult } from "./threat.ts";
 
 export const requests = new RequestStore(process.env.WALLET_REQUESTS_FILE ?? join(runtime.config.walletDir, "requests.jsonl"));
 export const outflow = new OutflowLedger(process.env.WALLET_OUTFLOW_FILE ?? join(runtime.config.walletDir, "outflow.jsonl"));
-export const accounts = new AccountStore(runtime.config);
+/** Public account metadata, served while the wallet is locked. */
+export const accounts = runtime.vault.accounts;
 
 export { chunk, fitsWindow, MAX_WINDOW_LINE, MAX_WINDOW_LINES, revealInvisible, windowLines } from "./display.ts";
 
@@ -117,6 +117,12 @@ export interface HumanQuestion {
   payloadHash: string;
   reasons: string[];
   warnings: string[];
+  /**
+   * One-time ids of the signing payloads this approval authorises, one per
+   * signature. Pi remembers them when the user allows the card, and each
+   * password prompt quotes one. Omit for approvals that do not sign.
+   */
+  requestIds?: string[];
 }
 
 export async function askHuman(question: HumanQuestion): Promise<ApprovalResult> {
@@ -149,6 +155,7 @@ export async function askHuman(question: HumanQuestion): Promise<ApprovalResult>
     policyReasons: question.reasons.slice(0, 20).map((reason) => reason.slice(0, 200)),
     warnings: question.warnings.slice(0, 20).map((warning) => warning.slice(0, 200)),
     timeoutMs: runtime.config.approvalTimeoutMs,
+    requestIds: question.requestIds,
   }).catch((error: unknown) => ({ allowed: false, reason: "window_error" as const, details: errorText(error) }));
 }
 
@@ -393,6 +400,9 @@ async function approveAndSend(state: PipelineState): Promise<ExecuteResult> {
       ? options.calls.flatMap((call, index) => [`call ${index + 1} calldata, all ${(call.data.length - 2) / 2} bytes:`, ...chunk(call.data, MAX_WINDOW_LINE)])
       : []),
     `Signer: ${account}`,
+    prepared.length > 1
+      ? `You will be asked for your wallet password before each of the ${prepared.length} transactions is signed.`
+      : "You will be asked for your wallet password before anything is signed.",
   ];
   if (!fitsWindow(lines)) {
     const request = requests.create({
@@ -420,6 +430,8 @@ async function approveAndSend(state: PipelineState): Promise<ExecuteResult> {
     payloadHash,
     reasons: request.reasons,
     warnings: request.warnings,
+    // One id per transaction this card authorises.
+    requestIds: prepared.map((tx) => tx.approved.id),
   });
   safeAudit({ ...auditBase(request.pollingId), event: "agent_approval", approval: approval.reason });
   if (!approval.allowed) {
@@ -492,7 +504,11 @@ async function sendApprovedCalls(
           paymentIntentHash(fresh.transactionTo, fresh.transactionValue, fresh.data, fresh.chainId) ===
           paymentIntentHash(tx.transactionTo, tx.transactionValue, tx.data, tx.chainId);
         if (!sameIntent) throw new Error("dependent call changed after approval");
-        if (withinApprovedFees(fresh, tx, feeCap)) tx = fresh;
+        // Adopt the cheaper re-estimate but keep the ORIGINAL approval: its
+        // digest is what the user saw and its fee bound is the ceiling the
+        // vault enforces. A fresh approval object would carry an id Pi never
+        // showed, and the password prompt would be refused.
+        if (withinApprovedFees(fresh, tx, feeCap)) tx = { ...fresh, approved: tx.approved };
       }
       const hash = await wallet.sendApproved(tx);
       hashes.push(hash);

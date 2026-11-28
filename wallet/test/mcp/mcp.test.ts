@@ -10,15 +10,13 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 const temp = mkdtempSync(join(tmpdir(), "wallet-mcp-test-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
 
-test("MCP server exposes wallet tools and fails closed without a key", async () => {
+test("MCP server exposes wallet tools and fails closed without a vault", async () => {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [new URL("../../src/mcp/server.ts", import.meta.url).pathname],
     env: {
       ...process.env,
       WALLET_DIR: temp,
-      WALLET_PRIVATE_KEY: "",
-      WALLET_KEY_FILE: join(temp, "not-a-wallet-key"),
       WALLET_POLICY_FILE: join(temp, "policy.json"),
       WALLET_POLICY_KEY_FILE: join(temp, "policy.key"),
       WALLET_LEDGER_FILE: join(temp, "ledger.jsonl"),
@@ -39,6 +37,7 @@ test("MCP server exposes wallet tools and fails closed without a key", async () 
         "prepare_payment",
         "prepare_transfer",
         "privacy_status",
+        "privacy_unlock",
         "private_balances",
         "private_draft_status",
         "private_swap",
@@ -97,7 +96,7 @@ test("MCP server exposes wallet tools and fails closed without a key", async () 
       content?: Array<{ type: string; text?: string }>;
     };
     const text = status.content?.[0]?.text ?? "";
-    assert.match(text, /No wallet key/);
+    assert.match(text, /Wallet setup required/);
 
     const prepared = (await client.callTool({
       name: "prepare_payment",
@@ -159,8 +158,6 @@ test("list_contacts returns every saved contact sorted by name", async () => {
     env: {
       ...process.env,
       WALLET_DIR: dir,
-      WALLET_PRIVATE_KEY: "",
-      WALLET_KEY_FILE: join(dir, "not-a-wallet-key"),
       WALLET_POLICY_FILE: join(dir, "policy.json"),
       WALLET_POLICY_KEY_FILE: join(dir, "policy.key"),
       WALLET_LEDGER_FILE: join(dir, "ledger.jsonl"),

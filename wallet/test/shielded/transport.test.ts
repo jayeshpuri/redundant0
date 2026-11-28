@@ -82,7 +82,7 @@ test("a listening proxy is enough for the cheap per-draft check", async () => {
 test("release builds refuse the break-glass bypass", async () => {
   await assert.rejects(
     () => checkTransport({ ...base, torBreakglass: true, release: true }),
-    /refused in release builds/,
+    /refused/,
   );
 });
 

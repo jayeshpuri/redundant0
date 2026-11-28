@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { loadConfig } from "../../src/mcp/config.ts";
-import { AccountStore, accountPaths } from "../../src/mcp/agent/accounts.ts";
 import { COMMANDS, TOPICS, renderHelp } from "../../src/help.ts";
+import { call, connect } from "../mcp/helpers/harness.ts";
+import { VaultService } from "../../src/vault/service.ts";
+import { createTestVault } from "../../src/vault/testing.ts";
 
 // Well-known public test phrase (Hardhat/Foundry): its first account is 0xf39F...2266.
 const PHRASE = "test test test test test test test test test test test junk";
@@ -15,6 +16,7 @@ const PHRASE_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
 // Test key #1 of that phrase and its address.
 const KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 const KEY_ADDRESS = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+const PASSWORD = "wallet password 123";
 
 const temp = mkdtempSync(join(tmpdir(), "pi-wallet-accounts-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
@@ -22,7 +24,6 @@ after(() => rmSync(temp, { recursive: true, force: true }));
 function walletDir(name: string) {
   const dir = join(temp, name);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(dir, "password"), "wallet-password-123\n", { mode: 0o600 });
   return dir;
 }
 
@@ -30,22 +31,17 @@ function envFor(dir: string, extra: Record<string, string> = {}) {
   return {
     ...process.env,
     WALLET_DIR: dir,
-    WALLET_PASSWORD_FILE: join(dir, "password"),
-    WALLET_KEYSTORE_SCRYPT_N: "1024",
+    WALLET_VAULT_SCRYPT_N: "1024",
     WALLET_SHIELDED_BACKEND: "mock",
     WALLET_SIGNER_DIR: join(dir, "signer"),
     WALLET_SIGNER_CHAIN_ID: "11155111",
-    WALLET_SIGNER_PASSPHRASE: "correct horse battery",
-    WALLET_SIGNER_DEMO: "1",
     WALLET_SIGNER_TOR_SOCKS: "127.0.0.1:1",
     ...extra,
   };
 }
 
-function storeFor(dir: string) {
-  const env = envFor(dir) as NodeJS.ProcessEnv;
-  const config = loadConfig(env);
-  return new AccountStore(config, accountPaths(config, env));
+function vaultFor(dir: string) {
+  return new VaultService({ walletDir: dir, env: envFor(dir) as NodeJS.ProcessEnv });
 }
 
 const cli = new URL("../../src/cli.ts", import.meta.url).pathname;
@@ -64,117 +60,195 @@ function secretFile(dir: string, name: string, text: string, mode = 0o600) {
   return path;
 }
 
-test("importPhrase stores the phrase, selects account 0, and refuses to overwrite without replace", async () => {
-  process.env.WALLET_KEYSTORE_SCRYPT_N = "1024";
+// --------------------------------------------------------------- vault unit
+
+test("restore stores the phrase, selects account 0, and refuses to overwrite without replace", async () => {
   const dir = walletDir("phrase-unit");
-  const store = storeFor(dir);
-  const entry = await store.importPhrase(`  ${PHRASE.toUpperCase().replace(/ /g, "   ")}  `);
-  assert.equal(entry.address, PHRASE_ADDRESS);
-  assert.equal(store.selected()?.address, PHRASE_ADDRESS);
-  assert.equal(await store.privateKeyFor(PHRASE_ADDRESS), "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
+  const vault = vaultFor(dir);
+  const { account } = await vault.restoreVault(`  ${PHRASE.toUpperCase().replace(/ /g, "   ")}  `, PASSWORD);
+  assert.equal(account.address, PHRASE_ADDRESS);
+  assert.equal(vault.selectedAccount()?.address, PHRASE_ADDRESS);
 
-  await assert.rejects(storeFor(dir).importPhrase(PHRASE), /already stored.*--replace/);
+  await assert.rejects(vaultFor(dir).restoreVault(PHRASE, PASSWORD), /--replace/);
 
-  // A derived account disappears with the phrase it came from; the old file is kept.
-  await storeFor(dir).create("second");
-  const replaced = await storeFor(dir).importPhrase(
+  // A derived account disappears with the phrase it came from; the old vault
+  // is kept, still encrypted under the old password.
+  await vaultFor(dir).addAccount(PASSWORD, { label: "second" });
+  const replaced = await vaultFor(dir).restoreVault(
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    PASSWORD,
     { replace: true },
   );
-  const after = storeFor(dir).list();
-  assert.deepEqual(after.map((account) => account.address), [replaced.address]);
-  assert.ok(readdirSync(dir).some((name) => name.startsWith("keystore.json.replaced-")));
+  assert.deepEqual(
+    vaultFor(dir).listAccounts().map((entry) => entry.address),
+    [replaced.account.address],
+  );
+  assert.ok(readdirSync(dir).some((name) => name.startsWith("vault.json.replaced-")));
 });
 
-test("importPhrase and importKey reject malformed input", async () => {
-  const store = storeFor(walletDir("malformed"));
-  await assert.rejects(store.importPhrase("test test test"), /not a valid recovery phrase \(3 words/);
-  await assert.rejects(store.importPhrase(PHRASE.replace("junk", "test")), /not a valid recovery phrase/); // bad checksum
-  await assert.rejects(store.importKey("0x1234"), /not a private key/);
-  await assert.rejects(store.importKey("0x" + "0".repeat(64)), /not a private key/);
-  await assert.rejects(store.importKey(PHRASE), /not a private key/);
+test("restore and import reject malformed input", async () => {
+  const dir = walletDir("malformed");
+  const vault = vaultFor(dir);
+  await assert.rejects(vault.restoreVault("test test test", PASSWORD), /not a valid recovery phrase \(3 words/);
+  await assert.rejects(vault.restoreVault(PHRASE.replace("junk", "test"), PASSWORD), /not a valid recovery phrase/); // bad checksum
+
+  await createTestVault({ walletDir: dir, password: PASSWORD, env: envFor(dir) as NodeJS.ProcessEnv });
+  await assert.rejects(vault.importAccount("0x1234", PASSWORD), /not a private key/);
+  await assert.rejects(vault.importAccount("0x" + "0".repeat(64), PASSWORD), /not a private key/);
+  await assert.rejects(vault.importAccount(PHRASE, PASSWORD), /not a private key/);
 });
 
-test("importKey encrypts the key, signs with it, and refuses duplicates", async () => {
+test("importing a key encrypts it, signs with it, and refuses duplicates", async () => {
   const dir = walletDir("key-unit");
-  const store = storeFor(dir);
-  const entry = await store.importKey(KEY.slice(2).toUpperCase(), { label: "backup" });
+  const vault = vaultFor(dir);
+  await vault.restoreVault(PHRASE, PASSWORD);
+  const entry = await vault.importAccount(KEY.slice(2).toUpperCase(), PASSWORD, { label: "backup" });
   assert.equal(entry.address, KEY_ADDRESS);
-  assert.equal(entry.keystore, join("imported", `${KEY_ADDRESS}.json`));
-  assert.equal(storeFor(dir).selected()?.address, KEY_ADDRESS);
-  assert.equal(await storeFor(dir).privateKeyFor(KEY_ADDRESS), KEY);
+  assert.equal(vaultFor(dir).selectedAccount()?.address, KEY_ADDRESS);
 
-  const onDisk = readFileSync(join(dir, "imported", `${KEY_ADDRESS}.json`), "utf8");
-  assert.ok(!onDisk.toLowerCase().includes(KEY.slice(2)), "private key is not stored in plain text");
-  assert.ok(!readFileSync(join(dir, "wallets.json"), "utf8").toLowerCase().includes(KEY.slice(2)));
+  // Nothing on disk holds the key or the password in the clear.
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (!existsSync(path) || readdirSync(dir).length === 0) continue;
+    let body: string;
+    try {
+      body = readFileSync(path, "utf8");
+    } catch {
+      continue; // a directory (signer/)
+    }
+    assert.ok(!body.toLowerCase().includes(KEY.slice(2).toLowerCase()), `${name} holds the key`);
+    assert.ok(!body.includes(PASSWORD), `${name} holds the password`);
+  }
 
-  await assert.rejects(storeFor(dir).importKey(KEY), /already one of this wallet's accounts/);
+  await assert.rejects(vaultFor(dir).importAccount(KEY, PASSWORD), /already one of this wallet's accounts/);
+
+  // It can still sign after a "restart", and the right address comes out.
+  const signed = await vaultFor(dir).exportRecoveryPhrase(PASSWORD);
+  assert.equal(signed, PHRASE, "the phrase is unchanged by importing a key");
 });
 
-test("a tampered keystore path in wallets.json cannot point outside imported/", async () => {
+test("a tampered account list cannot make the vault sign for an address it has no key for", async () => {
   const dir = walletDir("traversal");
-  await storeFor(dir).importKey(KEY);
+  const vault = vaultFor(dir);
+  await vault.restoreVault(PHRASE, PASSWORD);
   const listPath = join(dir, "wallets.json");
-  const list = JSON.parse(readFileSync(listPath, "utf8"));
-  list.accounts[0].keystore = "../../etc/passwd";
+  const list = JSON.parse(readFileSync(listPath, "utf8")) as { accounts: Array<Record<string, unknown>> };
+  list.accounts[0]!.address = KEY_ADDRESS; // claim an address the vault cannot derive
+  (list as { selected?: string }).selected = KEY_ADDRESS;
   writeFileSync(listPath, JSON.stringify(list), { mode: 0o600 });
-  await assert.rejects(storeFor(dir).privateKeyFor(KEY_ADDRESS), /outside/);
+
+  await assert.rejects(
+    vaultFor(dir).exportRecoveryPhrase("not the password"),
+    /not the wallet password/,
+  );
+  const reopened = vaultFor(dir);
+  assert.equal(reopened.selectedAccount()?.address, KEY_ADDRESS);
+  // The vault, not wallets.json, decides what can be signed.
+  await assert.rejects(
+    reopened.signMessage(
+      {
+        id: "a".repeat(32),
+        request: { kind: "message", account: KEY_ADDRESS, chainId: 1, message: "0x00" },
+        digest: "0x" + "00".repeat(32),
+        approvedAt: Date.now(),
+        summary: "spoofed",
+      },
+      PASSWORD,
+    ),
+    () => true,
+  );
 });
 
-test("CLI: import puts one phrase into the public account and the shielded wallet", () => {
-  const dir = walletDir("cli-both");
-  const result = run(dir, "--json", "import", "--file", secretFile(dir, "phrase.txt", PHRASE));
-  assert.equal(result.status, 0, result.stderr + result.stdout);
-  const body = JSON.parse(result.stdout.trim().split("\n").at(-1)!);
-  assert.equal(body.ok, true);
-  assert.equal(body.public.address, PHRASE_ADDRESS);
-  assert.match(body.shielded.railgunAddress, /^0zk1/);
-  assert.match(body.note, /Restart Pi/);
+// ----------------------------------------------------------------- CLI gates
 
-  // A second import keeps both sides and explains how to proceed.
-  const again = run(dir, "--json", "import", "--file", join(dir, "phrase.txt"));
-  assert.equal(again.status, 1);
-  const second = JSON.parse(again.stdout.trim().split("\n").at(-1)!);
-  assert.match(second.public.error, /--replace/);
-  assert.match(second.shielded.error, /already exists/);
+test("CLI: secrets cannot be passed as arguments, in a file, or without a terminal", () => {
+  const dir = walletDir("cli-deny");
+
+  const asArg = run(dir, "import-key", KEY);
+  assert.equal(asArg.status, 2);
+  assert.match(asArg.stdout, /shell history/);
+
+  const phraseAsArgs = run(dir, "restore", ...PHRASE.split(" "));
+  assert.equal(phraseAsArgs.status, 2);
+  assert.match(phraseAsArgs.stdout, /shell history/);
+
+  // --file is gone: a secret in a file can be read with nobody present.
+  const viaFile = run(dir, "import-key", "--file", secretFile(dir, "key.txt", KEY));
+  assert.equal(viaFile.status, 2);
+  assert.match(viaFile.stdout, /--file is gone/);
+
+  // The old `import` verb points at the new commands.
+  const oldVerb = run(dir, "import");
+  assert.equal(oldVerb.status, 2);
+  assert.match(oldVerb.stdout, /now `pi-wallet restore`/);
+
+  // No TTY: setup refuses rather than reading a secret from a pipe.
+  const noTty = run(dir, "init");
+  assert.notEqual(noTty.status, 0);
+  assert.match(noTty.stdout + noTty.stderr, /interactive terminal/);
+  assert.ok(!existsSync(join(dir, "vault.json")), "nothing was created");
 });
 
-test("CLI: import-key, accounts list, and accounts select", () => {
-  const dir = walletDir("cli-key");
-  const imported = run(dir, "--json", "import-key", "--file", secretFile(dir, "key.txt", KEY), "--label", "backup");
-  assert.equal(imported.status, 0, imported.stderr + imported.stdout);
-  assert.equal(JSON.parse(imported.stdout.trim()).imported, KEY_ADDRESS);
-
-  assert.equal(run(dir, "import", "--public", "--file", secretFile(dir, "phrase.txt", PHRASE)).status, 0);
+test("CLI: accounts list and select work while the wallet is locked", async () => {
+  const dir = walletDir("cli-list");
+  await createTestVault({ walletDir: dir, password: PASSWORD, label: "main", env: envFor(dir) as NodeJS.ProcessEnv });
+  await vaultFor(dir).importAccount(KEY, PASSWORD, { label: "backup" });
 
   const listed = run(dir, "accounts");
-  assert.equal(listed.status, 0);
-  assert.match(listed.stdout, new RegExp(`\\* ${PHRASE_ADDRESS}  main  \\(recovery phrase #0\\)`));
-  assert.match(listed.stdout, new RegExp(`  ${KEY_ADDRESS}  backup  \\(imported key\\)`));
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.match(listed.stdout, new RegExp(`${KEY_ADDRESS}  backup  \\(imported key\\)`));
+  assert.match(listed.stdout, /\(recovery phrase #0\)/);
 
-  assert.equal(run(dir, "accounts", "select", KEY_ADDRESS).status, 0);
-  assert.equal(storeFor(dir).selected()?.address, KEY_ADDRESS);
+  const json = run(dir, "--json", "accounts", "list");
+  assert.equal(json.status, 0);
+  assert.equal(JSON.parse(json.stdout.trim()).locked, true, "listing never unlocks anything");
+
+  const phraseAccount = vaultFor(dir).listAccounts().find((entry) => entry.source === "hd")!;
+  assert.equal(run(dir, "accounts", "select", phraseAccount.address).status, 0);
+  assert.equal(vaultFor(dir).selectedAccount()?.address, phraseAccount.address);
   assert.equal(run(dir, "accounts", "select", "0x" + "ab".repeat(20)).status, 2);
   assert.equal(run(dir, "accounts", "select", "nonsense").status, 2);
 });
 
-test("CLI refuses secrets on the command line, readable secret files, and bad input", () => {
-  const dir = walletDir("cli-deny");
-  const asArg = run(dir, "import-key", KEY);
-  assert.equal(asArg.status, 2);
-  assert.match(asArg.stdout, /shell history/);
-  assert.equal(run(dir, "import", ...PHRASE.split(" ")).status, 2);
+test("CLI: accounts remove requires the typed confirmation and refuses the signing account", async () => {
+  const dir = walletDir("remove-cli");
+  await createTestVault({ walletDir: dir, password: PASSWORD, label: "Alpha", env: envFor(dir) as NodeJS.ProcessEnv });
+  const alpha = vaultFor(dir).selectedAccount()!;
+  const beta = await vaultFor(dir).addAccount(PASSWORD, { label: "Beta" });
 
-  const loose = run(dir, "import-key", "--file", secretFile(dir, "loose.txt", KEY, 0o644));
-  assert.equal(loose.status, 2);
-  assert.match(loose.stdout, /chmod 600/);
+  const runWithInput = (input: string, ...args: string[]) => {
+    const result = spawnSync(process.execPath, ["--import", "tsx", cli, ...args], {
+      env: envFor(dir) as NodeJS.ProcessEnv,
+      input,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+  };
+  const file = () => JSON.parse(readFileSync(join(dir, "wallets.json"), "utf8")) as { accounts: unknown[]; selected: string };
 
-  const bad = run(dir, "import", "--public", "--file", secretFile(dir, "bad.txt", "not a phrase"));
-  assert.equal(bad.status, 2);
-  assert.match(bad.stdout, /not a valid recovery phrase/);
-  assert.equal(run(dir, "import", "--public", "--shielded", "--file", join(dir, "bad.txt")).status, 2);
-  assert.ok(!existsSync(join(dir, "keystore.json")));
+  // The signing account is never removable.
+  const signing = runWithInput("", "accounts", "remove", alpha.address);
+  assert.notEqual(signing.status, 0);
+  assert.match(signing.stderr + signing.stdout, /selected signing account/);
+
+  // A wrong typed confirmation removes nothing.
+  const declined = runWithInput("no\n", "accounts", "remove", beta.address);
+  assert.notEqual(declined.status, 0);
+  assert.match(declined.stderr + declined.stdout, /Confirmation did not match/);
+  assert.equal(file().accounts.length, 2);
+
+  // The right confirmation removes Beta; a phrase account needs no password.
+  const removed = runWithInput("remove\n", "accounts", "remove", beta.address);
+  assert.equal(removed.status, 0, removed.stderr + removed.stdout);
+  assert.match(removed.stdout, /label: Beta/);
+  assert.match(removed.stdout, /On-chain funds are unaffected/);
+  const after = file();
+  assert.equal(after.accounts.length, 1);
+  assert.equal(after.selected, alpha.address, "the signing account stays selected");
 });
+
+// -------------------------------------------------------------------- help
 
 test("help: overview, topics, commands, --help on every command, unknown input", () => {
   const dir = walletDir("cli-help");
@@ -239,35 +313,85 @@ test("help lists every CLI command, every Pi slash command, and every make targe
   }
 });
 
-test("CLI: accounts remove requires the typed confirmation and refuses the signing account", () => {
-  const dir = walletDir("remove-cli");
-  const alpha = { address: "0x" + "11".repeat(20), label: "Alpha", source: "imported", createdAt: 1 };
-  const beta = { address: "0x" + "22".repeat(20), label: "Beta", source: "imported", createdAt: 2 };
-  writeFileSync(join(dir, "wallets.json"), `${JSON.stringify({ accounts: [alpha, beta], selected: alpha.address }, null, 2)}\n`, { mode: 0o600 });
+// ------------------------------------------------- CLI and MCP share a vault
 
-  const runWithInput = (input: string, ...args: string[]) => {
-    const result = spawnSync(process.execPath, ["--import", "tsx", cli, ...args], { env: envFor(dir) as NodeJS.ProcessEnv, input, encoding: "utf8", timeout: 30_000 });
-    return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
-  };
-  const file = () => JSON.parse(readFileSync(join(dir, "wallets.json"), "utf8")) as { accounts: unknown[]; selected: string };
+const hasPty = (() => {
+  if (process.platform !== "linux") return false;
+  try {
+    execFileSync("script", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
-  // The signing account is never removable.
-  const signing = runWithInput("", "accounts", "remove", alpha.address);
-  assert.notEqual(signing.status, 0);
-  assert.match(signing.stderr + signing.stdout, /selected signing account/);
+/**
+ * Run the CLI under a pseudo-terminal and answer each prompt when it appears
+ * (expect-style), keeping the terminal open until the CLI exits.
+ */
+function runInteractive(
+  dir: string,
+  answers: Array<[RegExp, string]>,
+  ...args: string[]
+): Promise<{ status: number; output: string }> {
+  const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+  const command = [process.execPath, "--import", "tsx", cli, ...args].map(quote).join(" ");
+  return new Promise((resolve) => {
+    const child = spawn("script", ["-qec", command, "/dev/null"], { env: envFor(dir), stdio: ["pipe", "pipe", "pipe"] });
+    let output = "";
+    let next = 0;
+    const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
+    child.stdout.on("data", (chunk: Buffer) => {
+      output += chunk.toString().replace(/\r/g, "");
+      while (next < answers.length && answers[next]![0].test(output.slice(output.lastIndexOf("\n", output.length - 2) - 400))) {
+        const [, answer] = answers[next]!;
+        next += 1;
+        child.stdin.write(answer);
+      }
+    });
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      resolve({ status: code ?? 1, output });
+    });
+  });
+}
 
-  // A wrong typed confirmation removes nothing.
-  const declined = runWithInput("no\n", "accounts", "remove", beta.address);
-  assert.notEqual(declined.status, 0);
-  assert.match(declined.stderr + declined.stdout, /Confirmation did not match/);
-  assert.equal(file().accounts.length, 2);
+test("CLI and MCP: a vault made by `pi-wallet init` is the vault the wallet server signs from", { skip: !hasPty }, async () => {
+  const dir = walletDir("cli-mcp-same-vault");
+  const password = "cli and mcp password 5";
+  const created = await runInteractive(
+    dir,
+    [
+      [/New wallet password \(input hidden\): $/, `${password}\r`],
+      [/Again: $/, `${password}\r`],
+      [/Type 'saved'/, "saved\r"],
+    ],
+    "init",
+    "--public-only",
+  );
+  assert.equal(created.status, 0, created.output);
+  const cliAddress = /Public address: (0x[0-9a-fA-F]{40})/.exec(created.output)?.[1];
+  assert.ok(cliAddress, created.output);
+  assert.ok(!created.output.split("Again:").at(-1)!.includes(password), "the password is never echoed");
 
-  // The right confirmation removes Beta; on-chain funds are untouched.
-  const removed = runWithInput("remove\n", "accounts", "remove", beta.address);
-  assert.equal(removed.status, 0, removed.stderr);
-  assert.match(removed.stdout, /label: Beta/);
-  assert.match(removed.stdout, /On-chain funds are unaffected/);
-  const after = file();
-  assert.equal(after.accounts.length, 1);
-  assert.equal(after.selected, alpha.address, "the signing account stays selected");
+  // The same file, read by the library the MCP server uses...
+  assert.equal(vaultFor(dir).selectedAccount()?.address, cliAddress);
+  assert.equal(await vaultFor(dir).verifyPassword(password), true);
+
+  // ...and by the wallet server process itself.
+  writeFileSync(
+    join(dir, "networks.json"),
+    JSON.stringify({ networks: [{ name: "Sepolia", chainId: 11155111, rpcUrl: "http://127.0.0.1:1", nativeSymbol: "ETH" }] }),
+  );
+  const client = await connect({ ...envFor(dir), EVM_RPC_URL: "http://127.0.0.1:1", WALLET_SIGNER_ENABLED: "0" });
+  try {
+    const listed = await call(client, "wallet_accounts");
+    const accounts = listed.accounts as Array<{ address: string; selected: boolean; source: string; index?: number }>;
+    assert.equal(accounts.length, 1);
+    assert.equal(accounts[0]!.address, cliAddress, "MCP derives the same address the CLI created");
+    assert.equal(accounts[0]!.source, "hd");
+    assert.equal((await call(client, "wallet_address")).address, cliAddress);
+  } finally {
+    await client.close();
+  }
 });

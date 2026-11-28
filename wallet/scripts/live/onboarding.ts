@@ -6,19 +6,22 @@
  *   own recovery phrase;
  * - a wallet already: continue with the signing account (Enter), switch the
  *   signing account, create another account from the same phrase, or import a
- *   different wallet (the old keystore, recovery file and shielded data are
- *   kept as backups in the wallet directory, never deleted).
+ *   different wallet (the old encrypted vault, recovery file and shielded data
+ *   are kept as backups in the wallet directory, never deleted).
  *
- * The recovery phrase is read with hidden input and never echoed, logged or
- * written in plain text (only a phrase generated here goes to
- * RECOVERY-PHRASE.txt, by wallet.ts). The prompter is injected so the tests
- * drive every path offline.
+ * Everything goes through the encrypted vault (`VaultService`), unlocked with
+ * the demo wallet password wallet.ts was given. The recovery phrase is read
+ * with hidden input and never echoed, logged or written in plain text (only a
+ * phrase generated here goes to RECOVERY-PHRASE.txt, by wallet.ts). The
+ * prompter is injected so the tests drive every path offline.
  */
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { HDNodeWallet } from "ethers";
 
-import { AccountsError, normalizePhrase, type AccountEntry, type AccountStore } from "../../src/mcp/agent/accounts.ts";
+import type { AccountEntry } from "../../src/vault/accounts.ts";
+import { normalizePhrase, type VaultService } from "../../src/vault/service.ts";
+import { VaultError } from "../../src/vault/vault.ts";
 
 /** The account the x402 sellers are paid to (x402.ts creates it and re-exports this). */
 export const MERCHANT_LABEL = "x402 merchant";
@@ -32,7 +35,11 @@ export interface Prompter {
 }
 
 export interface OnboardInput {
-  store: AccountStore;
+  vault: VaultService;
+  /** The wallet password every vault change here is made under. */
+  password: string;
+  /** Mark a vault created here TEST FUNDS ONLY (no wrong-password rate limit). */
+  demo?: boolean;
   walletDir: string;
   signerDir: string;
   io: Prompter;
@@ -44,7 +51,7 @@ export interface OnboardOutcome {
   created: boolean;
   /** The user's own recovery phrase was imported. */
   imported: boolean;
-  /** An earlier wallet was moved aside (keystore, signer data, recovery file). */
+  /** An earlier wallet was moved aside (vault, signer data, recovery file). */
   replaced: boolean;
 }
 
@@ -55,8 +62,8 @@ function short(address: string): string {
 }
 
 /** The recovery phrase's first account (HD index 0): the wallet's identity and its shielded 0x. */
-export function hdMain(store: AccountStore): AccountEntry | undefined {
-  return store.list().find((account) => account.source === "hd" && (account.index ?? 0) === 0);
+export function hdMain(vault: Pick<VaultService, "listAccounts">): AccountEntry | undefined {
+  return vault.listAccounts().find((account) => account.source === "hd" && (account.index ?? 0) === 0);
 }
 
 /** The pid holding `dir`/wallet.lock (Pi's wallet server or pi-wallet), if it is still alive. */
@@ -104,7 +111,7 @@ async function askPhrase(io: Prompter): Promise<string | undefined> {
     try {
       phrase = normalizePhrase(raw);
     } catch (error) {
-      io.say(`  ${error instanceof AccountsError ? error.message : "That is not a valid recovery phrase."}`);
+      io.say(`  ${error instanceof VaultError ? error.message : "That is not a valid recovery phrase."}`);
       continue;
     }
     const address = HDNodeWallet.fromPhrase(phrase, undefined, "m/44'/60'/0'/0/0").address;
@@ -115,7 +122,7 @@ async function askPhrase(io: Prompter): Promise<string | undefined> {
 }
 
 async function firstRun(input: OnboardInput): Promise<OnboardOutcome> {
-  const { store, io } = input;
+  const { vault, password, io } = input;
   io.say("");
   io.say(`No wallet yet in ${input.walletDir}. How do you want to start?`);
   const choice = await choose(io, "Choose", [
@@ -125,20 +132,20 @@ async function firstRun(input: OnboardInput): Promise<OnboardOutcome> {
   if (choice === 1) {
     const phrase = await askPhrase(io);
     if (phrase) {
-      const entry = await store.importPhrase(phrase, { label: "main" });
+      const { account: entry } = await vault.restoreVault(phrase, password, { label: "main", demo: input.demo });
       io.say(`Imported ${entry.address}. It signs from now on.`);
       return { ...NOTHING, imported: true };
     }
     io.say("No phrase imported; creating a new wallet instead (Ctrl-C to stop).");
   }
-  const entry = await store.create("main");
-  store.select(entry.address);
+  const { account: entry } = await vault.createVault(password, { label: "main", demo: input.demo });
+  vault.selectAccount(entry.address);
   io.say(`Created ${entry.address}. It signs from now on.`);
   return { ...NOTHING, created: true };
 }
 
 async function replaceWallet(input: OnboardInput, main: AccountEntry): Promise<OnboardOutcome> {
-  const { store, io, walletDir, signerDir } = input;
+  const { vault, password, io, walletDir, signerDir } = input;
   const holder = lockHolder(signerDir);
   if (holder !== undefined) {
     throw new Error(
@@ -148,7 +155,7 @@ async function replaceWallet(input: OnboardInput, main: AccountEntry): Promise<O
   }
   io.say("");
   io.say(`This replaces the recovery phrase of ${main.address} (and every account derived from it).`);
-  io.say(`Its encrypted keystore, shielded data and any RECOVERY-PHRASE.txt stay in ${walletDir} as *.replaced-<time> backups.`);
+  io.say(`Its encrypted vault, shielded data and any RECOVERY-PHRASE.txt stay in ${walletDir} as *.replaced-<time> backups.`);
   const typed = await io.ask('Type "replace" to continue (Enter keeps the current wallet): ');
   if (typed !== "replace") {
     io.say(`Kept ${main.address}.`);
@@ -164,17 +171,18 @@ async function replaceWallet(input: OnboardInput, main: AccountEntry): Promise<O
     return NOTHING;
   }
   const stamp = (input.now ?? Date.now)();
-  // importPhrase keeps the old keystore as keystore.json.replaced-<time>.
-  const entry = await store.importPhrase(phrase, { label: "main", replace: true });
+  // restoreVault keeps the old vault as vault.json.replaced-<time>, still
+  // encrypted under the password it had.
+  const { account: entry, backup } = await vault.restoreVault(phrase, password, { label: "main", replace: true, demo: input.demo });
   const moved = [moveAside(signerDir, stamp), moveAside(join(walletDir, "RECOVERY-PHRASE.txt"), stamp)].filter(Boolean);
   io.say(`Imported ${entry.address}. It signs from now on.`);
-  for (const path of moved) io.say(`  kept the old wallet's data in ${path}`);
+  for (const path of [backup, ...moved].filter(Boolean)) io.say(`  kept the old wallet's data in ${path}`);
   return { created: false, imported: true, replaced: true };
 }
 
 async function existing(input: OnboardInput, main: AccountEntry): Promise<OnboardOutcome> {
-  const { store, io } = input;
-  const accounts = store.list();
+  const { vault, password, io } = input;
+  const accounts = vault.listAccounts();
   const signing = accounts.find((account) => account.selected) ?? { ...main, selected: true };
   io.say("");
   io.say(`Your wallet (${input.walletDir}):`);
@@ -200,7 +208,7 @@ async function existing(input: OnboardInput, main: AccountEntry): Promise<Onboar
           Math.max(0, switchable.findIndex((account) => account.selected)),
         );
         const target = switchable[index]!;
-        store.select(target.address);
+        vault.selectAccount(target.address);
         io.say(`${target.label} (${target.address}) signs from now on.`);
         return NOTHING;
       },
@@ -210,11 +218,11 @@ async function existing(input: OnboardInput, main: AccountEntry): Promise<Onboar
     label: "Create another account from your recovery phrase",
     run: async () => {
       const label = await io.ask("Label for the new account (Enter for a default): ");
-      const entry = await store.create(label);
+      const entry = await vault.addAccount(password, { label });
       io.say(`Created ${entry.label} (${entry.address}).`);
       const answer = (await io.ask(`Sign with ${entry.label} from now on? [y/N]: `)).toLowerCase();
       if (answer === "y" || answer === "yes") {
-        store.select(entry.address);
+        vault.selectAccount(entry.address);
         io.say(`${entry.label} signs from now on.`);
       }
       return NOTHING;
@@ -231,7 +239,7 @@ async function existing(input: OnboardInput, main: AccountEntry): Promise<Onboar
 
 /** Asks the wallet question; see the module comment. */
 export async function onboard(input: OnboardInput): Promise<OnboardOutcome> {
-  const main = hdMain(input.store);
+  const main = hdMain(input.vault);
   return main ? existing(input, main) : firstRun(input);
 }
 

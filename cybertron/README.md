@@ -354,7 +354,10 @@ too. Only the built-in patterns are hard-denied and can never be granted:
 `id_ed25519`, `id_ecdsa`, `.secret`, `credentials`, the wallet's files
 (`policy.key`, `ledger.jsonl`, `audit.jsonl`, `keystore.json`,
 `RECOVERY-PHRASE.txt`, `signer.db`, `.demo/accounts.json`, the `.demo` and
-`.demo.bak.*` wallet and signer folders, `~/.pi/wallet*`), and the credential
+`.demo.bak.*` wallet and signer folders, `~/.pi/wallet*` including the
+encrypted `vault.json`, `lockout.json`, `secret.sock` and `DEMO-PASSWORD.txt`,
+and any path named by a `WALLET_*_FILE`, `_DIR`, `_BRIDGE` or `_SOCKET`
+variable), and the credential
 directories under your home. The runtime masks them (for example `.env`
 appears as `/dev/null`), so reading one returns no content.
 

@@ -1,6 +1,6 @@
-import { readFileSync, statSync } from "node:fs";
-
+import { loadConfig as loadWalletConfig } from "../mcp/config.ts";
 import { loadConfig, type SignerConfig } from "../shielded/config.ts";
+import { VaultService } from "../vault/service.ts";
 import { Keystore } from "../shielded/keystore.ts";
 import { PolicyEngine } from "../shielded/policy.ts";
 import { Signer } from "../shielded/signer.ts";
@@ -59,34 +59,44 @@ export async function openRuntime(
   }
 }
 
-/** Automated passphrase input is reserved for funded test environments. */
-export function readDemoPassphrase(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  if (env.WALLET_SIGNER_DEMO !== "1") return undefined;
-  const file = env.WALLET_SIGNER_PASSPHRASE_FILE;
-  if (!file) return env.WALLET_SIGNER_PASSPHRASE || undefined;
-  try {
-    const stat = statSync(file);
-    if (!stat.isFile() || (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
-      throw new CliError(EXIT.usage, "The demo passphrase file must be a private regular file (chmod 600).");
-    }
-    const passphrase = readFileSync(file, "utf8").trim();
-    if (!passphrase) throw new CliError(EXIT.usage, "The demo passphrase file is empty.");
-    return passphrase;
-  } catch (error) {
-    if (error instanceof CliError) throw error;
-    throw new CliError(EXIT.usage, "Could not read the demo passphrase file. Check WALLET_SIGNER_PASSPHRASE_FILE.");
+/**
+ * Refuse the removed unattended-unlock variables loudly. They used to let a
+ * passphrase sit in a file or the environment so a funded wallet could sign
+ * with nobody present; nothing reads them now, and a stale value in a shell
+ * profile should be an error rather than a silent no-op.
+ */
+export function refuseUnattendedPassphrase(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.WALLET_SIGNER_PASSPHRASE_FILE || env.WALLET_SIGNER_PASSPHRASE) {
+    throw new CliError(
+      EXIT.usage,
+      "WALLET_SIGNER_PASSPHRASE_FILE and WALLET_SIGNER_PASSPHRASE are no longer read: a passphrase on disk or in the environment unlocks a funded wallet with no one present. Unset them; you will be asked for the passphrase when it is needed.",
+    );
   }
 }
 
+/**
+ * Unlock the shielded signer for this command. The passphrase comes from the
+ * masked prompt and nowhere else.
+ *
+ * The Railgun engine needs its key resident to load a wallet and scan
+ * balances, so this unlock lasts for the command (or until the idle lock
+ * fires) rather than for a single operation. Shielded actions that produce a
+ * signature still take their own fresh confirmation before anything is
+ * signed.
+ */
 export async function unlock(signer: Signer, keys: Keystore): Promise<void> {
+  refuseUnattendedPassphrase();
   if (signer.isUnlocked()) return;
   if (!keys.isInitialised()) {
-    throw new CliError(EXIT.locked, "No wallet yet. Run `pi-wallet init` or `pi-wallet import --file ...`.");
+    throw new CliError(EXIT.locked, "No shielded wallet yet. Run `pi-wallet init` or `pi-wallet restore --shielded`.");
   }
-  const passphrase = readDemoPassphrase() ?? (await askSecret("Passphrase: "));
-  if (!passphrase) throw new CliError(EXIT.locked, "No passphrase supplied.");
+  // The wallet password unlocks the vault; the vault yields the shielded
+  // signer's secret. The human never has a second passphrase.
+  const password = await askSecret("Wallet password: ");
+  if (!password) throw new CliError(EXIT.locked, "No password supplied.");
+  const vault = new VaultService({ walletDir: loadWalletConfig().walletDir });
   try {
-    await signer.unlock(passphrase);
+    await vault.withShieldedSecret(password, (secret) => signer.unlock(secret));
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     throw new CliError(EXIT.locked, `Unlock failed: ${detail}`);

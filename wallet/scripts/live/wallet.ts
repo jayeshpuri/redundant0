@@ -5,10 +5,11 @@
  *   already -> continue, switch the signing account, add an account, or import
  *   a different wallet. Without a terminal it creates on the first run and
  *   reuses afterwards, as before;
- * - the public account: HD account 0 in an encrypted keystore
- *   (WALLET_DIR/keystore.json, password in WALLET_PASSWORD_FILE), from a new
- *   recovery phrase written to WALLET_DIR/RECOVERY-PHRASE.txt (0600), or from
- *   your own phrase (the prompt, or WALLET_PHRASE_FILE: `make demo WALLET_PHRASE=<0600 file>`);
+ * - the public account: HD account 0 in the encrypted vault
+ *   (WALLET_DIR/vault.json, built under the demo wallet password live.py
+ *   passes in DEMO_WALLET_PASSWORD), from a new recovery phrase written to
+ *   WALLET_DIR/RECOVERY-PHRASE.txt (0600), or from your own phrase (the
+ *   prompt, or WALLET_PHRASE_FILE: `make demo WALLET_PHRASE=<0600 file>`);
  * - the shielded wallet: the same seed imported into the Railgun signer
  *   (WALLET_SIGNER_DIR), so its public 0x is the same address.
  * Nothing is funded: use a Sepolia faucet. An existing wallet is reused
@@ -20,12 +21,17 @@
  *
  *   (env sourced from ~/.pi/wallet/env.sh) npx tsx wallet/scripts/live/wallet.ts
  */
+// A demo fixture, not the release wallet: it declares the test capability
+// profile so it can build a vault under the demo password without a human
+// typing it. Must be the first import.
+import "../../src/vault/boot-test.ts";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { HDNodeWallet, JsonRpcProvider, Wallet } from "ethers";
+import { HDNodeWallet, JsonRpcProvider } from "ethers";
 
-import { AccountStore, accountPaths, normalizePhrase } from "../../src/mcp/agent/accounts.ts";
+import { VaultService, normalizePhrase } from "../../src/vault/service.ts";
+import { testRecoveryPhrase } from "../../src/vault/testing.ts";
 import { ask, askSecret } from "../../src/cli/io.ts";
 import { loadConfig as loadWalletConfig } from "../../src/mcp/config.ts";
 import { loadConfig as loadSignerConfig } from "../../src/shielded/config.ts";
@@ -46,9 +52,17 @@ function readPhraseFile(file: string): string {
 }
 
 const walletConfig = loadWalletConfig();
-const paths = accountPaths(walletConfig);
-if (!paths.passwordFile) throw new Error("WALLET_PASSWORD_FILE is required");
-const accounts = new AccountStore(walletConfig, paths);
+// The demo wallet's password. live.py generates it, writes it to
+// DEMO-PASSWORD.txt for you to type at each signature, and passes it here only
+// to build the vault; it is never put in env.sh and the wallet server never
+// sees it. Test funds only.
+const demoPassword = process.env.DEMO_WALLET_PASSWORD?.trim();
+if (!demoPassword) throw new Error("DEMO_WALLET_PASSWORD is required (live.py sets it for this fixture)");
+const accounts = new VaultService({ walletDir: walletConfig.walletDir });
+// `make demo NO_LOCKOUT=1`: mark a NEWLY created demo vault so wrong passwords
+// are not rate-limited. It only applies when this run creates the vault.
+const demo = process.env.DEMO_WALLET_NO_LOCKOUT === "1";
+const recoveryPhrase = () => testRecoveryPhrase({ walletDir: walletConfig.walletDir, password: demoPassword });
 
 const rawPhraseFile = process.env.WALLET_PHRASE_FILE?.trim();
 const phraseFile = rawPhraseFile ? resolve(rawPhraseFile.replace(/^~(?=$|\/)/, homedir())) : undefined;
@@ -71,7 +85,7 @@ let main = hdMain(accounts);
 if (ownPhrase) {
   const wanted = HDNodeWallet.fromPhrase(ownPhrase, undefined, "m/44'/60'/0'/0/0").address;
   if (!main) {
-    main = await accounts.importPhrase(ownPhrase, { label: "main" });
+    main = (await accounts.restoreVault(ownPhrase, demoPassword, { label: "main", demo })).account;
     created = true;
     imported = true;
   } else if (main.address !== wanted) {
@@ -82,26 +96,25 @@ if (ownPhrase) {
   }
 } else if (interactive) {
   ({ created, imported, replaced } = await onboard({
-    store: accounts,
+    vault: accounts,
+    password: demoPassword,
+    demo,
     walletDir: walletConfig.walletDir,
     signerDir: signerConfig.dir,
     io,
   }));
   main = hdMain(accounts);
 } else if (!main) {
-  main = await accounts.create("main");
+  main = (await accounts.createVault(demoPassword, { label: "main", demo })).account;
   created = true;
 }
 if (!main) throw new Error(`no recovery-phrase account in ${walletConfig.walletDir}`);
-if (!accounts.selected()) accounts.select(main.address);
+if (!accounts.selectedAccount()) accounts.selectAccount(main.address);
 
 const recovery = join(walletConfig.walletDir, "RECOVERY-PHRASE.txt");
 let railgunAddress = "";
 
 if (process.env.WALLET_SIGNER_ENABLED === "1" && process.env.WALLET_SHIELDED_BACKEND !== "mock") {
-  const passphraseFile = process.env.WALLET_SIGNER_PASSPHRASE_FILE;
-  if (!passphraseFile) throw new Error("WALLET_SIGNER_PASSPHRASE_FILE is required");
-  const passphrase = readFileSync(passphraseFile, "utf8").trim();
   let store = new Store(signerConfig.dir);
   let keys = new Keystore(store, 0);
   // hasWallet()/publicAddress() are local reads: no engine start for a wallet that already exists.
@@ -123,11 +136,7 @@ if (process.env.WALLET_SIGNER_ENABLED === "1" && process.env.WALLET_SHIELDED_BAC
   }
   railgunAddress = probe.railgunAddress() ?? "";
   if (!probe.hasWallet()) {
-    const decrypted = (await Wallet.fromEncryptedJson(
-      readFileSync(paths.keystoreFile, "utf8"),
-      readFileSync(paths.passwordFile, "utf8").trim(),
-    )) as HDNodeWallet;
-    const phrase = decrypted.mnemonic!.phrase;
+    const phrase = await recoveryPhrase();
     // Only a phrase this script generated is written down; your own phrase is not copied.
     if (created && !imported && !existsSync(recovery)) {
       writeFileSync(recovery, `TEST FUNDS ONLY (Sepolia). Keep this phrase private.\n${phrase}\n`, { mode: 0o600 });
@@ -143,7 +152,11 @@ if (process.env.WALLET_SIGNER_ENABLED === "1" && process.env.WALLET_SHIELDED_BAC
         ? await new JsonRpcProvider(signerConfig.rpcUrls[0], signerConfig.chainId, { staticNetwork: true }).getBlockNumber()
         : undefined;
       if (creationBlock === undefined) console.error("[wallet] importing an existing phrase: the first Railgun scan is a full scan and can take a while");
-      railgunAddress = (await signer.importWallet(passphrase, phrase, creationBlock)).railgunAddress;
+      // The signer is encrypted under the vault's shielded secret; the one
+      // wallet password (here the demo password) is what reaches it.
+      railgunAddress = (
+        await accounts.withShieldedSecret(demoPassword, (secret) => signer.importWallet(secret, phrase, creationBlock))
+      ).railgunAddress;
       signer.lock();
     } finally {
       // The Railgun engine keeps polling the RPC: stop it (bounded).
@@ -151,13 +164,9 @@ if (process.env.WALLET_SIGNER_ENABLED === "1" && process.env.WALLET_SHIELDED_BAC
     }
   }
 } else if (created && !imported && !existsSync(recovery)) {
-  const decrypted = (await Wallet.fromEncryptedJson(
-    readFileSync(paths.keystoreFile, "utf8"),
-    readFileSync(paths.passwordFile, "utf8").trim(),
-  )) as HDNodeWallet;
-  writeFileSync(recovery, `TEST FUNDS ONLY (Sepolia). Keep this phrase private.\n${decrypted.mnemonic!.phrase}\n`, { mode: 0o600 });
+  writeFileSync(recovery, `TEST FUNDS ONLY (Sepolia). Keep this phrase private.\n${await recoveryPhrase()}\n`, { mode: 0o600 });
 }
 
-const signing = accounts.selected()?.address ?? main.address;
+const signing = accounts.selectedAccount()?.address ?? main.address;
 process.stdout.write(`${JSON.stringify({ address: main.address, signing, railgunAddress, created, imported, replaced })}\n`);
 process.exit(0);

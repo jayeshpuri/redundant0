@@ -48,8 +48,9 @@ money-moving tool exactly once: each call can open a prompt.
 
 ## 4. Shield: "Shield 20 USDC" / "Make 0.1 ETH private"
 
-1. Optional: `privacy_status({})`. Check `unlocked: true`; in the private demo
-   also `transport.tor: true`.
+1. Optional: `privacy_status({})`. Check `unlocked: true` (if false, call
+   `privacy_unlock({})`: the user approves and types the wallet password) and
+   `transport.tor: true` (shielded actions need `make demo-private`).
 2. `shield({ token: "USDC", amount: "20" })`. No recipient means your own 0zk.
    `token: "ETH"` wraps native ETH to WETH and shields it.
 3. Always opens a prompt. Report the final status.
@@ -176,8 +177,10 @@ History: `wallet_tx_history({})`. It may be hidden by the policy's
 
 | Symptom | Do |
 |---|---|
-| Shielded tool says the signer is disabled | Shielded tools need the demo: user runs `make demo` or `make demo-private`. |
-| `unlocked: false` | The wallet is locked; the demo unlocks it on start. Tell the user. |
+| Shielded tool says the signer is disabled | Shielded tools need the demo: user runs `make demo-private` (shielded actions need Tor). |
+| `unlocked: false` | The shielded signer is locked (it starts locked and re-locks when idle). Call `privacy_unlock({})`; the user approves and types the wallet password. Never ask for the password in chat. |
+| "Wallet setup required" | No encrypted vault yet. The user runs `/wallets` → Create / Restore, or `npm run wallet -- init` / `restore`. |
+| Wrong wallet password, or locked out after repeated failures | The user mistyped the wallet password; repeated failures are rate-limited (1 min after the 3rd, growing to 72 h). Nothing was signed. Do not retry on your own. |
 | Tor not ready (private demo) | Private operations fail closed. Tell the user to check Tor; never suggest skipping it. |
 | `no valid signed policy` | Payments are blocked; the user runs `/policy sign`. |
 | Optimus blocked or asked | Explain. If the session is tainted, the user can choose **Clear session review flag** in `/optimus`. |

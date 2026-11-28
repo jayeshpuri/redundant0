@@ -9,7 +9,7 @@ or `pi-wallet <command>` if it is installed).
 
 | Command | What it does | Tell the user when… |
 |---|---|---|
-| `/wallets` | List, create, import, select or remove public accounts, view balances, and open **Wallet help**. | They want to manage wallets or find commands. |
+| `/wallets` | With no vault: **Create a new wallet** or **Restore from recovery phrase**. Otherwise: list, create, import a private key, select (no password) or remove accounts, change the wallet password, view balances, and open **Wallet help**. Every secret goes into a masked prompt. | They want to set up or manage wallets, change the password, or find commands. |
 | `/networks` | Add or select an RPC for a local network, testnet, or mainnet. | They want to switch the public wallet's network. |
 | `/policy` | Show the public wallet's signed policy: chains, per-tx and daily caps, fee cap, file path. | They ask about limits in detail. |
 | `/policy sign` | Re-sign the public policy file with the owner key, after a confirmation. | They want to change public spending limits, or payments say there is no valid policy. |
@@ -29,7 +29,7 @@ or `pi-wallet <command>` if it is installed).
 |---|---|
 | `make demo` | Live Sepolia: the wallet (created on the first run; fund it from a faucet), real Railgun ZK, x402 paid APIs, signed policy, then Pi. No Tor. |
 | `make demo RPC=<url>` | The same with your own Sepolia RPC (also editable with `/networks`). |
-| `make demo WALLET_PHRASE=<file>` | First run only: import your recovery phrase (0600 file). |
+| `make demo WALLET_PHRASE=<file>` | First run only: build the demo vault from your recovery phrase (0600 file). |
 | `make demo-private` | The same, with the signer and wallet traffic through Tor; fails closed without Tor. |
 | `make demo-stop` | Stop the x402 sellers. |
 | `make deploy [SEED_VAULT=1]` | Deploy the vault and 7702 Delegation Framework to Sepolia (asks first). |
@@ -37,20 +37,25 @@ or `pi-wallet <command>` if it is installed).
 
 ## Terminal: wallet CLI (`npm run wallet -- <command>`)
 
-Secrets are typed here with hidden input. Never paste them into Pi.
+Secrets are typed here with hidden input only (never as arguments or files).
+Never paste them into Pi. The **wallet password** unlocks the encrypted vault
+on this device and is asked for at every signature; the **recovery phrase**
+restores the wallet anywhere and is never asked for to approve a payment.
 
 | Command | What it does |
 |---|---|
-| `init` | Create a wallet: public account + shielded wallet from one recovery phrase. |
-| `import` (`--file <f>`, `--public`, `--shielded`) | Import a recovery phrase: public 0x + shielded 0zk. |
-| `import-key` | Add a public 0x account from a private key. A private key cannot make a 0zk wallet. |
-| `accounts`, `accounts create`, `accounts select <0x>` | List, add, or switch public accounts (restart Pi after switching). |
+| `init [--public-only]` | Create the encrypted vault: choose a password, back up the recovery phrase shown once; also sets up the shielded wallet with the same phrase and password. |
+| `restore [--replace] [--public-only\|--shielded]` | Restore from a recovery phrase into a new vault with a new password (also the fix for a forgotten password). `--replace` keeps the old vault as `vault.json.replaced-<time>`. |
+| `import-key` | Add a public 0x account from a private key. Back that key up separately; a private key cannot make a 0zk wallet. |
+| `password` | Change the wallet password (addresses unchanged). |
+| `export-phrase` | Show the recovery phrase for an offline backup (type `show`, then the password). |
+| `accounts`, `accounts create`, `accounts select <0x>`, `accounts remove <0x>`, `accounts rebuild` | List, add, switch (no password), remove, or rebuild the public account list from the vault. |
 | `whoami` | Both addresses: public 0x and private 0zk. |
 | `status` | Shielded wallet state, both addresses, transport. |
 | `balance [--token SYM]` | Public, shielded, spendable, and clearing balances. |
-| `shield`, `send`, `unshield`, `swap`, `wrap` | The same moves as the Pi tools, with a terminal approval prompt. |
+| `shield`, `send`, `unshield`, `swap`, `wrap` | The same moves as the Pi tools, with a terminal approval prompt and the wallet password. |
 | `policy`, `policy set --token SYM [--per-tx N] [--daily N] [--auto N]`, `policy kill on\|off` | Show or change the **shielded** wallet's limits, or block every send. |
-| `export mnemonic`, `restore-guide` | Show the recovery phrase again (terminal only) / how to restore elsewhere. |
+| `export mnemonic`, `restore-guide` | Show the shielded wallet's recovery phrase (terminal only) / how to restore elsewhere. |
 | `help [topic]` | The same guide as **Wallet help** in `/wallets`. |
 
 Public limits live in the signed policy (`/policy sign`); shielded limits are

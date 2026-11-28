@@ -24,14 +24,24 @@ tool. If your shell defaults elsewhere, use
 In a terminal:
 
 ```bash
-npm run wallet -- init        # new public 0x + shielded 0zk from one phrase
-npm run wallet -- import      # restore from a recovery phrase
-npm run wallet -- import-key  # public account only, from a private key
+npm run wallet -- init        # new encrypted vault: public 0x + shielded 0zk from one phrase
+npm run wallet -- restore     # restore from a recovery phrase into a new vault
+npm run wallet -- import-key  # add a public account from a private key
+npm run wallet -- password    # change the wallet password
 ```
 
-Type phrases and keys into the terminal, never into the Pi chat. All wallet
-state lives in one directory, `~/.pi/wallet/` (shielded signer data in
-`~/.pi/wallet/signer/`), outside the sandbox-readable project.
+Or use `/wallets` in Pi. Two different secrets are involved:
+
+- the **wallet password** you choose encrypts the vault on this device and is
+  asked for, in a masked prompt, every time something is signed;
+- the **recovery phrase** (shown once by `init`) restores the wallet anywhere
+  and is never asked for to approve a payment.
+
+Secrets are typed only into masked prompts (terminal or Pi's own masked
+component), never into the Pi chat, arguments, files or environment variables.
+All wallet state lives in one directory, `~/.pi/wallet/`, outside the
+sandbox-readable project: keys only in the encrypted `~/.pi/wallet/vault.json`,
+shielded signer data in `~/.pi/wallet/signer/`.
 
 For a test wallet on live Sepolia with real Railgun ZK proofs:
 
@@ -41,9 +51,12 @@ make demo  # asks about the wallet, starts the x402 APIs, then opens Pi through 
 
 The first run asks whether to create a new wallet or import your recovery
 phrase (hidden input). A new phrase is written to
-`~/.pi/wallet/RECOVERY-PHRASE.txt`. Later runs offer to continue (Enter), switch
-the signing account, add an account, or import a different wallet. Fund the address from
-a Sepolia faucet (ETH) and faucet.circle.com (USDC). The default RPC is built in;
+`~/.pi/wallet/RECOVERY-PHRASE.txt`, and a generated demo wallet password to
+`~/.pi/wallet/DEMO-PASSWORD.txt` (type it when the wallet asks; test funds
+only). Later runs offer to continue (Enter), switch the signing account, add an
+account, or import a different wallet. Fund the address from a Sepolia faucet
+(ETH) and faucet.circle.com (USDC). Wallet traffic, including shielded actions,
+goes through Tor and fails closed without it. The default RPC is built in;
 change it with `/networks` in Pi or `make demo RPC=<url>`.
 
 A private key cannot create a shielded wallet; that needs a recovery phrase.
@@ -71,6 +84,8 @@ also supports other testnet and mainnet RPCs, subject to the signed policy.
 3. Ask: `send 0.001 ETH to <contact>`. The agent calls `prepare_payment`; the
    signed policy is evaluated and a modal card shows destination, amount,
    fees, why approval is needed, and an approval code. Esc denies.
+   After Allow, type the wallet password in the masked prompt; the wallet signs
+   exactly the approved transaction and locks again.
 4. Poll `draft_status <id>` until the draft reaches a terminal state.
 
 `/policy` shows the signed policy. `/policy sign` re-signs an edited

@@ -4,8 +4,38 @@ This file records notable changes to the standalone repository.
 
 ## 2026-11-28
 
+- Wallet keys moved to one MetaMask-style encrypted vault
+  (`<walletDir>/vault.json`: scrypt + HKDF subkeys, AES-256-GCM, authenticated
+  header; "HD Key Tree" and "Simple Key Pair" keyrings). `wallets.json` holds
+  public metadata only. There is no unlock session: every signature (payment,
+  contract call, message, typed data, x402, delegation, EIP-7702) shows an
+  approval card, then asks for the wallet password in a masked prompt, signs
+  exactly the approved payload (canonical digest; fee approved as an upper
+  bound) and wipes the key. `autoApproveBelowWei` no longer skips the human.
+  Failed passwords are rate-limited (`lockout.json`: 1 min after the 3rd, up to
+  72 h). Inside Pi the password prompt is drawn by the extension and returned
+  over a 0600 unix socket, answered only for a one-time id on a card the user
+  just allowed. The shielded signer is encrypted under a random secret held inside
+  the vault (so one password reaches both halves and a password change needs no
+  shielded re-key), starts locked, is unlocked per session with the new
+  `privacy_unlock` tool (idle re-lock), and still asks for the password on
+  every shielded send.
+  New CLI commands: `restore` (replaces `import`), `password`,
+  `export-phrase`, `accounts rebuild`; `/wallets` creates, restores and changes
+  the password through masked prompts. Release is a property of the entry
+  point (`wallet/src/vault/boot-release.ts`), not an environment variable.
+  Removed with no migration: `WALLET_PRIVATE_KEY`, `WALLET_KEY_FILE`,
+  `WALLET_PASSWORD_FILE`, `<walletDir>/password`, `<walletDir>/key`,
+  `keystore.json`, `imported/<addr>.json`, `WALLET_SIGNER_PASSPHRASE_FILE`,
+  `WALLET_SIGNER_PASSPHRASE`, `WALLET_SIGNER_DEMO`, `WALLET_SIGNER_RELEASE`,
+  and `--file` secret input; `WALLET_SIGNER_TOR_BREAKGLASS` is refused by every
+  release process. `make demo` writes a generated demo password to
+  `~/.pi/wallet/DEMO-PASSWORD.txt` (test funds only) and passes it only
+  to the fixture that builds the vault. Cybertron also hard-denies
+  `WALLET_*_SOCKET` paths.
+
 - Everything runs on live Sepolia. `make demo` sets up the
-  wallet in `~/.pi/wallet-sepolia` (created on the first run), start the x402
+  wallet in `~/.pi/wallet` (created on the first run), start the x402
   paid APIs, signs the policy and opens Pi through Tor. The default RPC is built in and editable from
   `/networks`. The Anvil fork, fake POI node, devnet shielded backend, demo swap
   router and stale-fork hints are gone; real POI is the default. Tests run

@@ -41,11 +41,16 @@ export function shouldPrune(
 export type ApprovalChannel = "session" | "window" | "none";
 
 /** A session may only broadcast an unambiguous allow; a window covers clarify. */
+/**
+ * A draft may only be broadcast if the policy allows it AND a human approved
+ * the exact payload in a window. There is no longer a "session" channel that
+ * can broadcast on the policy's word alone: `autoApproveBelowWei` means the
+ * policy raises no objection, not that the user is skipped.
+ */
 export function canBroadcast(
   decision: { action: "allow" | "clarify" | "deny" },
   channel: ApprovalChannel,
 ): boolean {
   if (decision.action === "deny") return false;
-  if (decision.action === "clarify") return channel === "window";
-  return true;
+  return channel === "window";
 }

@@ -40,7 +40,8 @@ export const TOPICS: Topic[] = [
       ["make setup", "Install dependencies (also run automatically by make demo)"],
       ["make demo", "Live Sepolia through Tor: your wallet + real Railgun ZK + x402 paid APIs + Pi. Asks first: create, import or switch your wallet"],
       ["make demo RPC=<url>", "Use your own Sepolia RPC (saved to networks.json; /networks in Pi edits it too)"],
-      ["make demo WALLET_PHRASE=<file>", "First run: import your own recovery phrase (0600 file) instead of a new one"],
+      ["make demo WALLET_PHRASE=<file>", "First run: build the demo vault from your own recovery phrase (0600 file) instead of a new one"],
+      ["make demo NO_LOCKOUT=1", "Testing: a wallet this run creates is test-funds-only and wrong passwords are not rate-limited"],
       ["make demo-stop", "Stop the x402 paid-API sellers"],
       ["source ~/.pi/wallet/env.sh", `Give ${CLI} the demo's settings (RPC, Tor, signer); the wallet itself is always ~/.pi/wallet`],
       ["bash wallet/scripts/tor.sh status", "The Tor client (TOR_BRIDGES_FILE for blocked networks)"],
@@ -51,36 +52,41 @@ export const TOPICS: Topic[] = [
 
   {
     id: "wallet",
-    title: `2. Create, import, and switch wallets (terminal: ${CLI} <command>)`,
+    title: `2. Create, restore, and switch wallets (terminal: ${CLI} <command>)`,
     intro:
-      "Secrets are typed or pasted here with hidden input, never into the Pi chat. " +
-      "A recovery phrase sets up both your public 0x account and your shielded 0zk wallet.",
+      "Every key lives in one encrypted vault (<WALLET_DIR>/vault.json). The wallet PASSWORD unlocks it on this " +
+      "device and is asked for every time something is signed; the RECOVERY PHRASE restores the wallet anywhere " +
+      "and is never asked for to approve a payment. Secrets are typed with hidden input only: never as arguments, " +
+      "files, or Pi chat.",
     rows: [
-      ["init", "Create a new wallet: shielded signer + public account, one recovery phrase"],
-      ["init --shielded-only", "Create only the shielded (0zk) wallet"],
-      ["import", "Import a recovery phrase (paste it; hidden): public 0x + shielded 0zk"],
-      ["import --file <phrase-file>", "Same, read from a chmod 600 file"],
-      ["import --public | --shielded", "Import only the public side / only the shielded side"],
-      ["import --public --replace", "Replace the existing public keystore (old file kept as a backup)"],
-      ["import --label NAME", "Name the imported public account"],
-      ["import-key [--file <key-file>] [--label NAME]", "Add a public 0x account from a private key; it becomes the signer"],
-      ["accounts | accounts list", "List public accounts (* = the one that signs)"],
-      ["accounts create [--label L]", "Add the next account from your recovery phrase"],
-      ["accounts select <0x...>", "Switch the signing account (restart Pi afterwards)"],
-      ["accounts remove <0x...>", "Stop offering an account for signing (funds unaffected)"],
-      ["accounts import-phrase | import-key", `Same as \`import --public\` / \`import-key\``],
+      ["init [--label NAME]", "Create a new vault: choose a password, back up the recovery phrase shown once; also sets up the shielded 0zk wallet"],
+      ["init --public-only", "Create only the public 0x vault (add the shielded side later: restore --shielded)"],
+      ["restore", "Restore from your recovery phrase into a new vault with a new password: public 0x + shielded 0zk"],
+      ["restore --public-only | --shielded", "Restore only the public vault / only the shielded wallet"],
+      ["restore --replace", "Replace an existing vault (the old one is kept as vault.json.replaced-<time>)"],
+      ["import-key [--label NAME]", "Add a public 0x account from a private key (hidden input); it becomes the signer"],
+      ["password", "Change the wallet password (re-encrypts the whole vault; addresses unchanged)"],
+      ["export-phrase", "Show the recovery phrase for an offline backup (terminal only; type 'show' + password)"],
+      ["accounts | accounts list", "List public accounts (* = the one that signs); no password needed"],
+      ["accounts create [--label L]", "Add the next account from your recovery phrase (asks for the password)"],
+      ["accounts select <0x...>", "Switch the signing account (no password needed)"],
+      ["accounts remove <0x...>", "Stop offering an account; an imported key is deleted (password, irreversible)"],
+      ["accounts rebuild", "Rebuild the public account list (wallets.json) from the vault (asks for the password)"],
+      ["import", "Replaced: use restore (recovery phrase) or import-key (private key)"],
       ["networks | networks list", "List configured networks (* active, ⚠ mainnet)"],
       ["networks use <chainId>", "Switch the active network (mainnet asks to confirm)"],
       ["whoami", "Your public 0x and private 0zk addresses"],
       ["status", "Shielded wallet state: directory, chain, locked or not, transport"],
-      ["export mnemonic", "Show the shielded recovery phrase again (terminal only)"],
+      ["export mnemonic", "Show the shielded wallet's recovery phrase (terminal only, asks for the password)"],
       ["restore-guide", "How to restore this wallet in another Railgun wallet"],
     ],
   },
   {
     id: "money",
     title: `3. Move money from the terminal (${CLI} <command>)`,
-    intro: "Every payment opens an approval prompt in this terminal. The same actions are available in Pi (topic: ask).",
+    intro:
+      "Every payment opens an approval prompt in this terminal, then asks for the wallet password (hidden) and signs " +
+      "exactly what you approved. The same actions are available in Pi (topic: ask).",
     rows: [
       ["balance [--token SYM]", "Public, shielded, spendable and clearing balances"],
       ["shield --token USDC --amount 100", "Public 0x -> your private 0zk balance"],
@@ -93,7 +99,7 @@ export const TOPICS: Topic[] = [
       ["drafts show <id>", "One draft"],
       ["drafts approve <id> | drafts decline <id>", "Approve or decline a pending draft (e.g. one made with --json)"],
       ["policy | policy show", "Shielded spending limits"],
-      ["policy set --token SYM [--per-tx N] [--daily N] [--auto N]", "Change limits (--auto = approve without asking up to N)"],
+      ["policy set --token SYM [--per-tx N] [--daily N] [--auto N]", "Change limits (every send still shows an approval and asks for the password)"],
       ["policy kill on | policy kill off", "Kill switch: block every send / allow again"],
       ["audit [--limit N]", "What the wallet signed and why"],
       ["inspect [<id> | --last]", "Full details of one draft, incl. transport and broadcast mode"],
@@ -105,7 +111,7 @@ export const TOPICS: Topic[] = [
     intro: "Commands for things only you should do: contacts, policy, sandbox grants.",
     rows: [
       ["/networks", "Switch network or add a known one (approval per switch; ⚠ mainnets)"],
-      ["/wallets", "Manage accounts, view live balances, or open Wallet help"],
+      ["/wallets", "Create/restore the vault, manage accounts, change the password, view balances, Wallet help"],
       ["/contacts", "Pick a recipient, or Manage contacts to add/edit one"],
       ["/policy [show|sign]", "Show or re-sign the public wallet policy (~/.pi/wallet/policy.json)"],
       ["/sandbox", "Sandbox status"],
@@ -120,10 +126,11 @@ export const TOPICS: Topic[] = [
     id: "ask",
     title: "5. Ask the agent in Pi (plain English)",
     intro:
-      "The agent prepares the transaction; you approve or decline in the popup and it reports the result " +
-      "in the same reply.",
+      "The agent prepares the transaction; you approve or decline in the popup, type the wallet password in the " +
+      "masked prompt that follows (the model never sees it), and it reports the result in the same reply.",
     rows: [
       ["send 20 USDC to Alice", "Public payment to a saved contact"],
+      ["unlock my private wallet", "privacy_unlock: approve, then type the wallet password; the shielded signer stays open until idle"],
       ["shield 100 USDC", "Move public funds into your private balance"],
       ["privately send 10 USDC to Bob", "Private (0zk) transfer"],
       ["unshield 5 USDC to 0x...", "Private balance -> public address"],
@@ -156,7 +163,7 @@ export const TOPICS: Topic[] = [
       ["agent list", "List agent-wallet tools"],
       ["agent <tool> key=value ...", "Call one agent-wallet tool from the terminal"],
       ["mcp", "Start the wallet MCP server on stdio"],
-      ["shell", "Interactive shell; keys stay unlocked until `exit`"],
+      ["shell", "Interactive shell; the shielded signer stays unlocked until `exit` or the idle lock"],
       ["  (inside shell)", SHELL_COMMAND_NAMES],
       ["exit codes", "0 ok, 1 error, 2 usage, 3 locked, 4 denied, 5 transport, 6 declined, 7 insufficient, 8 busy, 9 unknown, 10 send failed"],
     ],
@@ -164,9 +171,13 @@ export const TOPICS: Topic[] = [
   {
     id: "settings",
     title: "7. Settings (environment variables; set before starting Pi or the CLI)",
-    intro: "make demo sets these for you (see ~/.pi/wallet/env.sh). Privacy modes are off by default.",
+    intro:
+      "make demo sets these for you (see ~/.pi/wallet/env.sh). Privacy modes are off by default. " +
+      "No variable holds a password, recovery phrase or key: the wallet asks a human every time.",
     rows: [
-      ["WALLET_DIR", "Public wallet state (default ~/.pi/wallet)"],
+      ["WALLET_DIR", "Public wallet state, including the encrypted vault.json (default ~/.pi/wallet)"],
+      ["WALLET_VAULT_FILE / WALLET_LOCKOUT_FILE", "Override the vault / failed-password counter location (default: in WALLET_DIR)"],
+      ["WALLET_SECRET_SOCKET", "Where Pi answers password prompts (default <WALLET_DIR>/secret.sock, 0600)"],
       ["WALLET_SIGNER_DIR", "Shielded signer state (default ~/.pi/wallet/signer)"],
       ["WALLET_SIGNER_CHAIN_ID", "Chain the signer is pinned to (default 11155111, Sepolia)"],
       ["EVM_RPC_URL / WALLET_SIGNER_RPC_URLS", "Sepolia RPC for the public wallet / the signer (default: the built-in Sepolia RPC; /networks edits the public one)"],
@@ -175,7 +186,7 @@ export const TOPICS: Topic[] = [
       ["WALLET_SIGNER_POI=real|off", "Proof of Innocence: real POI nodes (default) / none"],
       ["WALLET_SIGNER_TOR_MODE / _TOR_SOCKS", "system|docker|external / SOCKS5 host:port (default 127.0.0.1:9050)"],
       ["WALLET_TOR=1 / WALLET_TOR_SOCKS", "Route ALL wallet traffic (public RPC, Uniswap, x402, Railgun POI) through Tor; on by default with the Railgun signer"],
-      ["WALLET_SIGNER_IDLE_LOCK_MS", "Lock the signer after this much idle time (default 15 min)"],
+      ["WALLET_SIGNER_IDLE_LOCK_MS", "Re-lock the shielded signer after this much idle time (default 15 min; privacy_unlock opens it again)"],
       ["WALLET_SIGNER_RAILGUN_DEBUG=1", "Show Railgun SDK logs and merkletree scan progress"],
       ["WALLET_SHIELDED_BACKEND", "railgun (real; both demos) | mock (tests)"],
       ["WALLET_APPROVAL_MODE", "auto (Pi popup, else terminal) | tty (terminal)"],
@@ -186,54 +197,95 @@ export const TOPICS: Topic[] = [
   },
 ];
 
-const PHRASE_FILE_NOTE = "--file must be readable only by you (chmod 600).";
+const SECRET_INPUT_NOTE =
+  "Secrets are typed or pasted with hidden input only; they are never accepted as arguments or from files.";
 
 export const COMMANDS: Record<string, CommandHelp> = {
   init: {
-    usage: `${CLI} init [--shielded-only]`,
-    summary: "Create a new wallet and show its recovery phrase once.",
+    usage: `${CLI} init [--public-only] [--label NAME]`,
+    summary: "Create a new encrypted wallet vault and show its recovery phrase once.",
     details: [
-      "Creates the shielded signer (asks for a signer passphrase, 10+ characters).",
-      "Puts the same recovery phrase into the public account keystore, so your public 0x is the same on both sides.",
-      "If the public keystore has no password file yet, asks for a wallet password (8+ characters) and saves it 0600.",
-      "--shielded-only skips the public account.",
+      "Asks you to choose a wallet password (typed twice, hidden): 8+ characters with mixed types, or 10+ varied characters.",
+      "The password encrypts the vault (<WALLET_DIR>/vault.json) on this device and is asked for every time something is signed. It is NOT the recovery phrase.",
+      "Generates the recovery phrase locally, encrypts it, then shows it once: write it down offline. It restores the wallet anywhere.",
+      "Then gives the shielded (0zk) signer the same recovery phrase and the same password, so one phrase restores both and one password unlocks both.",
+      "--public-only skips the shielded side (add it later with `restore --shielded`).",
+      "Refuses if a vault already exists: use `password` to change its password or `restore --replace` to replace it.",
+      SECRET_INPUT_NOTE,
     ],
-    examples: [`${CLI} init`],
+    examples: [`${CLI} init`, `${CLI} init --public-only --label main`],
+  },
+  restore: {
+    usage: `${CLI} restore [--replace] [--public-only | --shielded] [--label NAME]`,
+    summary: "Restore a wallet from its recovery phrase (12-24 words) into a new vault with a new password.",
+    details: [
+      "Asks you to paste the recovery phrase (hidden), then to choose a wallet password for the restored vault.",
+      "Forgot your password? This is the way back: the recovery phrase re-creates the same addresses under a new password.",
+      "Default: restores the public vault and the shielded wallet. --public-only or --shielded does one side.",
+      "--replace is required when a vault already exists. The old vault is kept next to it as vault.json.replaced-<time>, still encrypted under its OLD password and 0600; delete it once you no longer need it.",
+      "Accounts imported from private keys are not part of a recovery phrase: import them again with `import-key`.",
+      SECRET_INPUT_NOTE,
+    ],
+    examples: [`${CLI} restore`, `${CLI} restore --replace`, `${CLI} restore --shielded`],
   },
   import: {
-    usage: `${CLI} import [--file <phrase-file>] [--public | --shielded] [--replace] [--label NAME]`,
-    summary: "Import an existing recovery phrase (12-24 words).",
-    details: [
-      "Without --file it asks you to paste the phrase; input is hidden.",
-      "Default: sets up both the public account and the shielded wallet. --public or --shielded does one side.",
-      "--replace swaps an existing public keystore (the old file is kept as a backup).",
-      "The shielded side refuses if a shielded wallet already exists in that directory (use --dir for a new one).",
-      PHRASE_FILE_NOTE,
-    ],
-    examples: [`${CLI} import`, `${CLI} import --public --replace`, `${CLI} import --file ~/phrase.txt`],
+    usage: `${CLI} import`,
+    summary: "Replaced: use `restore` for a recovery phrase or `import-key` for one private key.",
+    details: ["Kept only so the old name explains itself; it changes nothing."],
+    examples: [`${CLI} restore`, `${CLI} import-key`],
   },
   "import-key": {
-    usage: `${CLI} import-key [--file <key-file>] [--label NAME]`,
-    summary: "Import a public account from a private key and make it the signing account.",
+    usage: `${CLI} import-key [--label NAME]`,
+    summary: "Import a public account from a private key into the vault and make it the signing account.",
     details: [
-      "Without --file it asks you to paste the key (64 hex characters, 0x optional); input is hidden.",
-      "The key is stored encrypted under your wallet password, never in plain text.",
+      "Asks you to paste the key (64 hex characters, 0x optional; hidden), then for the wallet password.",
+      "The key is encrypted into the vault under your wallet password, never stored in plain text.",
+      "An imported key is NOT derived from your recovery phrase: back it up separately or it cannot be restored.",
       "A private key only gives a public account. Shielded (0zk) wallets need a recovery phrase.",
-      PHRASE_FILE_NOTE,
+      "Needs an existing vault (`init` or `restore` first).",
+      SECRET_INPUT_NOTE,
     ],
     examples: [`${CLI} import-key --label hardware-backup`],
   },
-  accounts: {
-    usage: `${CLI} accounts [list | create [--label L] | select <0x...> | remove <0x...> | import-phrase | import-key]`,
-    summary: "Manage public 0x accounts.",
+  password: {
+    usage: `${CLI} password`,
+    summary: "Change the wallet password.",
     details: [
-      "list (default): all accounts; * marks the signing account.",
-      "create: derive the next account from your recovery phrase.",
-      "select: choose the signing account. Restart Pi so the wallet server picks it up.",
-      "remove: stop offering an account for signing (on-chain funds are unaffected; imported key files are deleted).",
-      `import-phrase / import-key: same as \`${CLI} import --public\` / \`${CLI} import-key\`.`,
+      "Asks for the current password, then the new one (typed twice).",
+      "Re-encrypts the whole vault in one atomic write: every address stays the same and nothing is broadcast.",
+      "The recovery phrase does not change.",
+      "The shielded (0zk) wallet follows automatically: its key is held inside the vault, so the new password unlocks it and the old one no longer does.",
+      SECRET_INPUT_NOTE,
     ],
-    examples: [`${CLI} accounts`, `${CLI} accounts create --label trading`, `${CLI} accounts select 0xabc...`, `${CLI} accounts remove 0xabc...`],
+    examples: [`${CLI} password`],
+  },
+  "export-phrase": {
+    usage: `${CLI} export-phrase`,
+    summary: "Show the vault's recovery phrase for an offline backup.",
+    details: [
+      "Interactive terminal only; refuses --json.",
+      "You type 'show', then the wallet password. The phrase is printed once to this terminal.",
+      "Never paste it into a chat, a model, or a screenshot: anyone with it controls the wallet.",
+    ],
+    examples: [`${CLI} export-phrase`],
+  },
+  accounts: {
+    usage: `${CLI} accounts [list | create [--label L] | select <0x...> | remove <0x...> | rebuild]`,
+    summary: "Manage public 0x accounts in the vault.",
+    details: [
+      "list (default): all accounts; * marks the signing account. Works while the wallet is locked.",
+      "create: derive the next account from your recovery phrase (asks for the wallet password).",
+      "select: choose the signing account (no password). The wallet server picks it up within seconds.",
+      "remove: stop offering an account. A recovery-phrase account stays derivable; an imported key is deleted from the vault (asks for the password; irreversible without your own backup). On-chain funds are unaffected.",
+      "rebuild: rebuild wallets.json (the public account list) from the vault's keyrings (asks for the password; labels reset).",
+    ],
+    examples: [
+      `${CLI} accounts`,
+      `${CLI} accounts create --label trading`,
+      `${CLI} accounts select 0xabc...`,
+      `${CLI} accounts remove 0xabc...`,
+      `${CLI} accounts rebuild`,
+    ],
   },
   networks: {
     usage: `${CLI} networks [list | use <chainId>]`,
@@ -308,7 +360,7 @@ export const COMMANDS: Record<string, CommandHelp> = {
   },
   shell: {
     usage: `${CLI} shell`,
-    summary: "Interactive shell that keeps the wallet unlocked until `exit`.",
+    summary: "Interactive shell that keeps the shielded signer unlocked until `exit` (or the idle lock).",
     details: [`Commands inside: ${SHELL_COMMAND_NAMES}.`, "Needs the chain transport (Tor) to be ready, like payments."],
   },
   help: {
@@ -361,7 +413,8 @@ export function renderOverview(): string {
     "Quick start:",
     "  make demo                      start everything (creates your wallet the first time)",
     "  then in Pi: shield 100 USDC    and approve the popup",
-    `  have a wallet already? ${CLI} import   (recovery phrase) or ${CLI} import-key   (private key)`,
+    `  have a wallet already? ${CLI} restore   (recovery phrase) or ${CLI} import-key   (private key)`,
+    "  password vs phrase:     the password unlocks this device's vault for each signature; the recovery phrase restores it anywhere",
   ].join("\n");
 }
 

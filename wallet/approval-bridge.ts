@@ -15,6 +15,8 @@ import { requestPermission } from "../contactbook/src/index.ts";
 import { approvalBridgeFile, hasBridgeToken, isLocalBridgeRequest, type WalletStatusSource } from "./src/bridge.ts";
 import { isMainnetChain, MAINNET_WARNING } from "./src/chains.ts";
 import type { ApprovalRequest } from "./src/mcp/approval.ts";
+import { ApprovedIdRegistry, startSecretBridge, type SecretBridge } from "./secret-bridge.ts";
+import type { MaskedPromptCtx } from "./secret-prompt-ui.ts";
 
 const MAX_BODY = 32_768;
 /**
@@ -32,14 +34,35 @@ export default function walletApprovalBridge(
   let uiContext: unknown;
   let queue: Promise<unknown> = Promise.resolve();
   let lastPromptAt = 0;
+  // Ids of approvals the user allowed in this session. The password prompt
+  // channel will only ask for a password against one of these.
+  const approvedIds = new ApprovedIdRegistry();
+  let secretBridge: SecretBridge | undefined;
 
   const close = () => {
     server?.closeAllConnections?.();
     server?.close();
     server = undefined;
+    secretBridge?.close();
+    secretBridge = undefined;
     if (bridgeFile) {
       rmSync(bridgeFile, { force: true });
       bridgeFile = undefined;
+    }
+  };
+
+  /**
+   * Remember the one-time id of an approval the user just allowed, so the
+   * wallet server may ask for the password that signs exactly that payload.
+   */
+  const rememberApproved = (request: ApprovalRequest): void => {
+    const lines = [
+      descriptionFor(request),
+      `Network: ${printable(request.networkName, 80)} (eip155:${request.chainId})`,
+      `Approval code: ${printable(request.payloadHash, 128)}`,
+    ];
+    for (const id of request.requestIds ?? []) {
+      approvedIds.remember(id, titleFor(request), lines);
     }
   };
 
@@ -80,7 +103,7 @@ export default function walletApprovalBridge(
     mkdirSync(dirname(bridgeFile), { recursive: true, mode: 0o700 });
 
     server = createServer((req, res) => {
-      void handle(req, res, token, ask, onStatusSource);
+      void handle(req, res, token, ask, onStatusSource, rememberApproved);
     });
     await new Promise<void>((resolve, reject) => {
       server!.once("error", reject);
@@ -96,6 +119,23 @@ export default function walletApprovalBridge(
       }),
       { mode: 0o600 },
     );
+
+    // The password prompt channel. A failure here is not fatal: the wallet
+    // falls back to asking on a terminal, and until then it simply cannot
+    // sign - which is the correct direction to fail in.
+    try {
+      secretBridge = await startSecretBridge({
+        registry: approvedIds,
+        ctx: () => uiContext as MaskedPromptCtx | undefined,
+        log: (line) => console.error(line),
+      });
+    } catch (error) {
+      console.error(
+        `[pi-wallet] could not open the password prompt channel: ${
+          error instanceof Error ? error.message : String(error)
+        }. Signatures will ask for the password on a terminal instead.`,
+      );
+    }
   });
 
   pi.on("session_shutdown", async () => {
@@ -109,6 +149,7 @@ async function handle(
   token: string,
   ask: (request: ApprovalRequest) => Promise<boolean>,
   registerStatusSource?: (source: WalletStatusSource) => void,
+  rememberApproved?: (request: ApprovalRequest) => void,
 ): Promise<void> {
   const send = (status: number, body: unknown) => {
     res.writeHead(status, {
@@ -161,6 +202,7 @@ async function handle(
 
   try {
     const allowed = await ask(request);
+    if (allowed) rememberApproved?.(request);
     send(200, { allowed, reason: allowed ? "approved" : "denied" });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -202,6 +244,10 @@ function valid(value: unknown): value is ApprovalRequest {
     text(v.contactName, 120) &&
     text(v.networkName, 80) &&
     text(v.payloadHash, 128) &&
+    (v.requestIds === undefined ||
+      (Array.isArray(v.requestIds) &&
+        v.requestIds.length <= 20 &&
+        v.requestIds.every((id) => typeof id === "string" && /^[0-9a-f]{16,64}$/.test(id)))) &&
     optionalText(v.memo, 500) &&
     optionalText(v.simulation, 300) &&
     typeof v.chainId === "number" &&

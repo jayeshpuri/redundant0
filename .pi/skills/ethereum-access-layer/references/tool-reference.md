@@ -4,7 +4,10 @@ Every tool the `pi-wallet` MCP server registers, with its arguments (`?` =
 optional). Call it as `tools.mcp__pi_wallet__<tool>` in `codemode`.
 
 Effect: **read** = read-only; **prompt** = opens the user's approval window
-and waits; **state** = changes wallet state without moving funds.
+and waits; **state** = changes wallet state without moving funds. Every
+**prompt** tool that produces a signature then asks the user for the wallet
+password in a masked prompt (the model never sees it) and signs exactly what
+was approved; a policy auto-approve threshold never skips this.
 
 Taken from the live server (`wallet/src/mcp/server.ts`, `shielded-tools.ts`,
 `agent/*.ts`). If a call fails with unknown arguments, check with
@@ -17,7 +20,8 @@ Taken from the live server (`wallet/src/mcp/server.ts`, `shielded-tools.ts`,
 | `wallet_address` | none | read | Both addresses: `address` (public 0x), `private0zk`, `shieldedPublic0x` (if different), `routes`. |
 | `wallet_status` | none | read | Public 0x, `private0zk`, active chain, public balance, policy caps, live sessions, 24h spend. Works without a valid policy. |
 | `privacy_status` | none | read | Shielded signer: `addresses`, enabled, unlocked, Tor `transport`, `broadcastMode`, `linkability`, POI. |
-| `private_balances` | none | read | Per token: `public`, `shielded`, `spendable`, `clearing`. Needs the signer unlocked. |
+| `privacy_unlock` | none | prompt | Unlock the shielded signer for the session: approval card, then the wallet password. Signs nothing; re-locks when idle. |
+| `private_balances` | none | read | Per token: `public`, `shielded`, `spendable`, `clearing`. Needs the signer unlocked (`privacy_unlock`). |
 | `wallet_balance` | `chainIds?`, `tokens?` | read | Public native + ERC-20 balances with USD from the signed price table. |
 | `wallet_accounts` | none | read | Public HD accounts and which one is selected. |
 | `wallet_add_fund` | none | read | Public address, network, and EIP-681 payment URI for funding. |
@@ -83,7 +87,7 @@ then poll the matching status tool.
 
 | Tool | Arguments | Effect | Use for |
 |---|---|---|---|
-| `wallet_account_create` | `label?`, `intent?` | prompt | New HD account. Needs the user's password file. |
+| `wallet_account_create` | `label?`, `intent?` | prompt | New HD account from the recovery phrase; the user types the wallet password after approving. |
 | `wallet_account_select` | `address`, `intent?` | prompt | Switch the signing account. |
 | `wallet_decode` | `payload?` or `typedData?` | read | Decode calldata or EIP-712 data and list risks. Use before signing foreign data. |
 | `wallet_sign_message` | `message`, `chainId?`, `intent?` | prompt | EIP-191 signature. Refused if the full message does not fit the window (~6,000 chars). |

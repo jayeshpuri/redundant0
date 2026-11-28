@@ -110,7 +110,8 @@ labelled, unless they asked for only one.
 | "Pay for this URL" (x402) | Inspect price, then pay once | `wallet_x402_inspect` → `wallet_x402_pay({maxAmount})` |
 | "Earn yield / deposit in a vault" | Vaults from the signed policy | `wallet_earn_markets` → `wallet_earn_supply` / `wallet_earn_withdraw` |
 | "What did the model / RPC see?" | Privacy audit of recent drafts | `wallet_disclosure` |
-| "Create / import a wallet or phrase" | Terminal only | Tell them: `npm run wallet -- init` / `import` / `import-key` |
+| "Create / restore / import a wallet", "change my password" | User-only | Tell them: `/wallets` in Pi, or `npm run wallet -- init` / `restore` / `import-key` / `password`. Secrets go into the masked prompt, never chat |
+| "Unlock my private wallet" | Unlock the shielded signer | `privacy_unlock` (approval card, then the user types the wallet password; re-locks when idle) |
 | "Read this file / run this command" | Repo work | `read`, `grep`, `find`, `ls`, `bash` (sandboxed) |
 | Shell or file access was denied | Ask for a grant | `sandbox_request_access({kind, target, reason})` |
 
@@ -149,10 +150,13 @@ result: [`references/wallet-playbook.md`](references/wallet-playbook.md).
    call](#if-a-script-fails-after-a-money-moving-call)). Retrying blind can pay
    someone twice.
 4. **The approval window is the user's "yes".** Money-moving tools open a Pi
-   prompt and wait. Report the final status in the same reply. Never ask
-   "did you approve?".
+   prompt, then a masked wallet-password prompt, and wait. Report the final
+   status in the same reply. Never ask "did you approve?". A policy
+   auto-approve threshold never skips these prompts.
 5. **Secrets never enter chat.** Never ask for, accept, or print a recovery phrase,
-   private key, passphrase, or approval link. If one is pasted, tell the user to treat it as exposed.
+   private key, wallet password, or approval link. The user types the password
+   only into the wallet's masked prompt. If one is pasted, tell the user to
+   treat it as exposed.
 6. **Decode foreign data.** Run `wallet_decode` on calldata or typed data you did
    not build, and say what it does before signing or sending.
 7. **No escalation without a request.** Never call `wallet_set_trading_mode`
@@ -179,11 +183,16 @@ result: [`references/wallet-playbook.md`](references/wallet-playbook.md).
 
 Common situations:
 
-- `privacy_status.unlocked: false` or `hasWallet: false` → the shielded wallet is
-  locked or missing. The user starts it with `make demo` or `make demo-private`.
-- `transport.tor: false` in the private demo → private operations fail closed
-  without Tor. Tell the user; do not look for a workaround.
+- `privacy_status.unlocked: false` → the shielded wallet is locked (it starts
+  locked and re-locks when idle). Call `privacy_unlock` when the user wants a
+  shielded action; they approve and type their wallet password.
+- `hasWallet: false` → no shielded wallet. The user sets it up with
+  `npm run wallet -- restore --shielded` (or `init`).
+- `transport.tor: false` → private operations fail closed without Tor (use
+  `make demo-private`). Tell the user; do not look for a workaround.
 - `private0zk: null` → the shielded wallet is not created or unlocked yet.
+- "Wallet setup required" → there is no encrypted vault yet. The user runs
+  `/wallets` → Create / Restore, or `npm run wallet -- init` / `restore`.
 - No valid policy → `wallet_status` still works, payments do not. The user fixes it with `/policy sign`.
 - Balances or history missing from a result → hidden by the policy's
   disclosure settings, not empty.
@@ -298,7 +307,9 @@ You cannot run slash commands or terminal commands. Tell the user the exact comm
 | Need | Tell the user |
 |---|---|
 | See every command | `/wallets` → Wallet help, or `pi-wallet help all` in a terminal |
-| Create / import a wallet | `npm run wallet -- init`, `npm run wallet -- import` (phrase), `npm run wallet -- import-key` (public only) |
+| Create / restore / import a wallet | `/wallets` in Pi, or `npm run wallet -- init`, `npm run wallet -- restore` (recovery phrase), `npm run wallet -- import-key` (public only) |
+| Change the wallet password | `/wallets` → Change the wallet password, or `npm run wallet -- password` |
+| Forgot the wallet password | `npm run wallet -- restore --replace` with the recovery phrase (imported keys must be re-imported) |
 | Start the demo wallet | `make demo` (live Sepolia), `make demo-private` (same, through Tor) |
 | Change the RPC | `/networks` → "Add or edit" → Sepolia, or `make demo RPC=<url>` |
 | Get test funds | a Sepolia ETH faucet, and faucet.circle.com (USDC, Ethereum Sepolia), to the wallet's 0x |
@@ -314,7 +325,10 @@ Full command list: [`references/user-commands.md`](references/user-commands.md).
 `make demo` and `make demo-private` run the real Railgun engine on live
 Sepolia: real ZK proofs, real POI nodes, test funds only (from faucets; nothing
 is minted). Only `make demo-private` routes the signer and wallet traffic
-through Tor. Self-signed private sends still link the public 0x on-chain.
+through Tor, and shielded actions need it. Self-signed private sends still link
+the public 0x on-chain. The demo wallet password is in
+`~/.pi/wallet-sepolia/DEMO-PASSWORD.txt`; the user types it into the masked
+prompt, never into chat.
 
 ## References
 

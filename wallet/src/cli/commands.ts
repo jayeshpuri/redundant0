@@ -2,7 +2,17 @@
 import type { Balance } from "../shielded/wallet/backend.ts";
 import { checkTransport } from "../shielded/tor.ts";
 import { renderCommand, renderHelp } from "../help.ts";
-import { accountsCommand, importKeyCommand, importPhraseCommand, importPublicPhrase } from "./accounts.ts";
+import {
+  accountsCommand,
+  askPassword,
+  exportPhraseCommand,
+  importKeyCommand,
+  initCommand,
+  openVault,
+  passwordCommand,
+  refuseSecretArgs,
+  restoreCommand,
+} from "./accounts.ts";
 import { approveDraft } from "./approve.ts";
 import { networksCommand } from "./networks.ts";
 import {
@@ -18,7 +28,7 @@ import {
   type Globals,
 } from "./io.ts";
 import { acquireWalletLock } from "./lock.ts";
-import { configFor, openRuntime, readDemoPassphrase, requireTransport, unlock, type CliRuntime } from "./runtime.ts";
+import { configFor, openRuntime, refuseUnattendedPassphrase, requireTransport, unlock, type CliRuntime } from "./runtime.ts";
 
 export async function runCommand(
   command: string,
@@ -35,10 +45,21 @@ export async function runCommand(
   switch (command) {
     case "init":
       return init(args, globals);
+    case "restore":
+      return restore(args, globals);
     case "import":
-      return importPhraseCommand(args, globals, (phrase) => importShielded(phrase, globals));
+      // `import` used to mean "paste a recovery phrase"; `restore` says what
+      // it does and is the only way in now.
+      throw new CliError(
+        EXIT.usage,
+        "`pi-wallet import` is now `pi-wallet restore` (recovery phrase) or `pi-wallet import-key` (one private key). Both ask for the secret with hidden input; neither accepts --file.",
+      );
     case "import-key":
       return importKeyCommand(args, globals);
+    case "password":
+      return passwordCommand(args, globals);
+    case "export-phrase":
+      return exportPhraseCommand(args, globals);
     case "accounts":
       return accountsCommand(args, globals);
     case "networks":
@@ -105,59 +126,79 @@ async function withRuntime<T>(
   }
 }
 
+/**
+ * `pi-wallet init`: create the encrypted vault, then - unless --public-only -
+ * give the shielded signer the same recovery phrase, so one phrase restores
+ * both halves of the wallet.
+ */
 async function init(args: string[], globals: Globals): Promise<number> {
-  requireTty();
-  if (globals.json) {
-    throw new CliError(EXIT.usage, "init cannot use --json; the recovery phrase is TTY-only.");
-  }
-  const demoPass = readDemoPassphrase();
-  return withRuntime(globals, "init", async (runtime) => {
-    const pass = demoPass ?? (await askSecret("New passphrase: "));
-    if (pass.length < 10) throw new CliError(EXIT.usage, "Passphrase must be at least 10 characters.");
-    if (demoPass === undefined) {
-      const again = await askSecret("Again: ");
-      if (again !== pass) throw new CliError(EXIT.usage, "Passphrases do not match.");
-    }
-    const { mnemonic, info } = await runtime.signer.createWallet(pass);
-    // Same phrase for the public account, so one recovery phrase restores both.
-    let publicAccount: unknown = "skipped (--shielded-only)";
-    let note: string | undefined;
-    if (!args.includes("--shielded-only")) {
-      try {
-        const imported = await importPublicPhrase(mnemonic, { label: "main" });
-        publicAccount = imported.address;
-        note = imported.notes.join(" ");
-      } catch (error) {
-        publicAccount = `not created: ${error instanceof Error ? error.message : String(error)}`;
-      }
-    }
+  refuseSecretArgs(args);
+  const code = await initCommand(args, globals);
+  if (code !== EXIT.ok || args.includes("--public-only")) return code;
+
+  const vault = openVault();
+  try {
+    const password = await askPassword("confirm", "Wallet password (to set up the shielded 0zk wallet too)");
+    const info = await vault.withShieldedSetup(password, ({ phrase, secret }) =>
+      withRuntime(globals, "init", async (runtime) =>
+        // Same phrase, so one backup restores both halves. The signer is
+        // encrypted under the vault's shielded secret, which only the one
+        // wallet password reaches: nothing extra to remember or leave around.
+        runtime.signer.importWallet(secret, phrase),
+      ),
+    );
     print(
       {
         ok: true,
         publicAddress: info.publicAddress,
         railgunAddress: info.railgunAddress,
-        publicAccount,
-        mnemonic,
-        warning: "Write the recovery phrase down; it is shown once.",
-        ...(note ? { note } : {}),
+        note: "Both addresses come from the one recovery phrase you just backed up, and both unlock with the one wallet password.",
       },
       globals.json,
     );
-    return EXIT.ok;
-  });
+  } catch (error) {
+    print(
+      {
+        ok: true,
+        shielded: `not set up: ${error instanceof Error ? error.message : String(error)}`,
+        note: "The public wallet is ready. Set the shielded side up later with `pi-wallet restore --shielded`.",
+      },
+      globals.json,
+    );
+  }
+  return EXIT.ok;
 }
 
-/** Shielded half of `pi-wallet import`; the phrase is already validated. */
-async function importShielded(phrase: string, globals: Globals): Promise<Record<string, unknown>> {
-  const demoPass = readDemoPassphrase();
-  return withRuntime(globals, "import", async (runtime) => {
-    const pass = demoPass ?? (await askSecret("New shielded signer passphrase (10+ characters): "));
-    if (!demoPass && (await askSecret("Again: ")) !== pass) {
-      throw new CliError(EXIT.usage, "Passphrases do not match.");
-    }
-    const info = await runtime.signer.importWallet(pass, phrase);
-    return { publicAddress: info.publicAddress, railgunAddress: info.railgunAddress };
-  });
+/**
+ * `pi-wallet restore`: restore a recovery phrase. By default it restores both
+ * the public vault and the shielded signer; --public-only and --shielded pick
+ * one side.
+ */
+async function restore(args: string[], globals: Globals): Promise<number> {
+  refuseSecretArgs(args);
+  const shieldedOnly = args.includes("--shielded");
+  if (!shieldedOnly) {
+    const code = await restoreCommand(args, globals);
+    if (code !== EXIT.ok || args.includes("--public-only")) return code;
+  }
+  const vault = openVault();
+  const password = await askPassword(
+    "confirm",
+    shieldedOnly ? "Wallet password" : "Wallet password (to set up the shielded 0zk wallet too)",
+  );
+  const info = await vault.withShieldedSetup(password, ({ phrase, secret }) =>
+    withRuntime(globals, "restore", async (runtime) => runtime.signer.importWallet(secret, phrase)),
+  );
+  print(
+    {
+      ok: true,
+      publicAddress: info.publicAddress,
+      railgunAddress: info.railgunAddress,
+      note: "Scan for shielded balances with `pi-wallet rescan` if they look incomplete.",
+    },
+    globals.json,
+  );
+  return EXIT.ok;
 }
 
 async function status(globals: Globals): Promise<number> {

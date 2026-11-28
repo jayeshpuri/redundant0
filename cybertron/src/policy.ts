@@ -79,9 +79,9 @@ export function builtinDenyReadPaths(): string[] {
   ];
   // A project-local demo or custom wallet lives wherever the env points. Deny
   // the resolved directory and every configured file, including a bare `key`.
-  // Matched by pattern, not a fixed list, so a new secret file variable (signer
-  // passphrase, keystore password, approval-bridge token, outflow ledger) is
-  // covered the day it is added.
+  // Matched by pattern, not a fixed list, so a new secret file variable (the
+  // encrypted vault, lockout counter, password-prompt socket, approval-bridge
+  // token, outflow ledger) is covered the day it is added.
   for (const [name, raw] of Object.entries(process.env)) {
     if (!isWalletPathEnv(name)) continue;
     const value = raw?.trim();
@@ -90,9 +90,9 @@ export function builtinDenyReadPaths(): string[] {
   return paths;
 }
 
-/** Wallet/contact-book env variables that name a file or directory. */
+/** Wallet/contact-book env variables that name a file, directory or unix socket. */
 export function isWalletPathEnv(name: string): boolean {
-  return /^(?:WALLET|CONTACTBOOK)_(?:[A-Z0-9]+_)*(?:FILE|DIR|BRIDGE)$/.test(name);
+  return /^(?:WALLET|CONTACTBOOK)_(?:[A-Z0-9]+_)*(?:FILE|DIR|BRIDGE|SOCKET)$/.test(name);
 }
 
 /** Glob patterns for secrets, keys and environment files. */

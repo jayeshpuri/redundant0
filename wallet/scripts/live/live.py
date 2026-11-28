@@ -19,8 +19,10 @@ paid-API sellers (x402.ts) and signs a policy with Uniswap V2/V3, the
 Chainlink ETH/USD feed, the vault and 7702 Delegation Framework once `make
 deploy` put them on Sepolia (deployments.json), and the running sellers' payee.
 Fund the 0x address from a Sepolia faucet: nothing is minted.
-Test funds only: the signer passphrase sits in a 0600 file (WALLET_SIGNER_DEMO=1)
-so Pi can unlock it.
+Test funds only: the wallet's keys live in the encrypted vault (vault.json). A
+generated demo password is written once to DEMO-PASSWORD.txt (0600) for you to
+type when the wallet asks; it is passed only to the wallet.ts fixture that
+builds the vault, never to env.sh, the wallet server or .pi/mcp.json.
 """
 
 from __future__ import annotations
@@ -90,8 +92,10 @@ def live_paths(wallet_dir: Path, signer_dir: Path) -> dict[str, Path]:
         "ledger": wallet_dir / "ledger.jsonl",
         "audit": wallet_dir / "audit.jsonl",
         "contacts": wallet_dir / "contacts.json",
-        "password": wallet_dir / "password",
-        "passphrase": wallet_dir / "signer.passphrase",
+        # The encrypted vault (wallet/src/vault/vault.ts) and the demo password
+        # that opens it (see demo_password).
+        "vault": wallet_dir / "vault.json",
+        "demo_password": wallet_dir / "DEMO-PASSWORD.txt",
         "egress": wallet_dir / "egress.jsonl",
         # Hash of the policy this script last generated (see write_policy).
         "policy_generated": wallet_dir / "policy.generated.sha256",
@@ -99,7 +103,7 @@ def live_paths(wallet_dir: Path, signer_dir: Path) -> dict[str, Path]:
         # one x402-<endpoint>.json per running seller (see x402_states).
         "deployments": wallet_dir / "deployments.json",
         "recovery": wallet_dir / "RECOVERY-PHRASE.txt",
-        # The wallet's public account list (wallet/src/mcp/agent/accounts.ts).
+        # The wallet's public account list (wallet/src/vault/accounts.ts).
         "accounts": wallet_dir / "wallets.json",
     }
 
@@ -501,9 +505,48 @@ def write_policy(p: dict[str, Path], policy: dict, refresh: bool = False) -> str
     return new_hash
 
 
-def secret_file(path: Path) -> None:
-    if not path.exists():
-        atomic_write(path, f"{secrets.token_hex(24)}\n", 0o600)
+DEMO_PASSWORD_HEADER = (
+    "DEMO / TEST ONLY (Sepolia test funds). This is the demo wallet's password:\n"
+    "type it when the wallet asks for its password (payments, privacy_unlock, pi-wallet).\n"
+    "It is not a recovery phrase. Never use this wallet or password for real funds.\n"
+)
+# Files older setups wrote; the vault-based wallet never reads them.
+LEGACY_SECRET_FILES = ("password", "signer.passphrase", "key", "keystore.json", "imported")
+
+
+def demo_password(p: dict[str, Path]) -> str:
+    """The demo wallet password: generated once into DEMO-PASSWORD.txt (0600), then reused.
+
+    A vault without that file was made with a password this script cannot know,
+    so setup stops instead of guessing.
+    """
+    path = p["demo_password"]
+    if path.exists():
+        lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if not lines:
+            raise DemoError(f"{path} is empty; restore it, or move {p['wallet']} away to start a new demo wallet")
+        os.chmod(path, 0o600)
+        return lines[-1]
+    if p["vault"].exists():
+        raise DemoError(
+            f"{p['vault']} exists but {path} does not, so the demo cannot know the wallet password. "
+            f"Restore that file, or move {p['wallet']} (and {p['signer']}) away to start a new demo wallet."
+        )
+    password = secrets.token_hex(12)
+    atomic_write(path, f"{DEMO_PASSWORD_HEADER}{password}\n", 0o600)
+    return password
+
+
+def warn_legacy(p: dict[str, Path]) -> None:
+    """Point out plaintext secret files an older demo left behind (never deleted here)."""
+    found = [p["wallet"] / name for name in LEGACY_SECRET_FILES if (p["wallet"] / name).exists()]
+    if found:
+        warn(
+            "an older demo left " + ", ".join(str(path) for path in found) + "; the wallet no longer reads them "
+            "(keys now live only in vault.json). Delete them when you no longer need them. A shielded signer in "
+            f"{p['signer']} made by that older setup uses the old signer passphrase, not the wallet password: "
+            "move that directory away to recreate it."
+        )
 
 
 def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str, str]:
@@ -515,7 +558,8 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
         "WALLET_LEDGER_FILE": str(p["ledger"]),
         "WALLET_AUDIT_FILE": str(p["audit"]),
         "CONTACTBOOK_FILE": str(p["contacts"]),
-        "WALLET_PASSWORD_FILE": str(p["password"]),
+        # No password, passphrase or key here: every signature asks a human for
+        # the wallet password (DEMO-PASSWORD.txt in the demo).
         "EVM_RPC_URL": rpc,
         "EVM_CHAIN_ID": str(CHAIN_ID),
         "WALLET_APPROVAL_MODE": "auto",
@@ -528,8 +572,8 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
         "WALLET_SIGNER_ENABLED": "1",
         "WALLET_SHIELDED_BACKEND": "railgun",
         "WALLET_SIGNER_DIR": str(p["signer"]),
-        "WALLET_SIGNER_PASSPHRASE_FILE": str(p["passphrase"]),
-        "WALLET_SIGNER_DEMO": "1",  # passphrase file = test funds only
+        # Starts locked; privacy_unlock asks for the wallet password, which
+        # opens the vault holding the signer's secret.
         "WALLET_SIGNER_CHAIN_ID": str(CHAIN_ID),
         "WALLET_SIGNER_RPC_URLS": rpc,
         "WALLET_SIGNER_BROADCAST": "public_wallet",  # self-signed: links your 0x (waku is untested)
@@ -546,16 +590,23 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
             "SANDBOX_TOR_SOCKS_ENDPOINT": f"tor://{socks}",
         })
     else:
+        # --no-tor only: lets the wallet.ts fixture (test profile) and the
+        # public wallet run without Tor. The wallet server is a release
+        # process and refuses this bypass for shielded operations, which need
+        # the default (Tor) `make demo`.
         values["WALLET_SIGNER_TOR_BREAKGLASS"] = "1"
     return values
 
 
-# Variables older setups (the retired Anvil fork demo) exported; a shell that
-# sourced one of those env files is cleaned up by this one.
+# Variables older setups (the retired Anvil fork demo, the plaintext key and
+# password files) exported; a shell that sourced one of those env files is
+# cleaned up by this one.
 STALE_VARS = (
     "WALLET_SIGNER_POI_NODES WALLET_SIGNER_SWAP_ROUTER WALLET_SIGNER_SIM_RPC WALLET_KEYSTORE_SCRYPT_N "
     "WALLET_SIGNER_DEVNET_ESCROW_KEY WALLET_SIGNER_DEVNET_CONTRACTS WALLET_KEY_FILE WALLET_POLICY_KEY "
-    "WALLET_DEMO_MEME WALLET_DEMO_TRAP WALLET_DEMO_TAX WALLET_PASS WALLET_SIGNER_PASS WALLET_KEY"
+    "WALLET_DEMO_MEME WALLET_DEMO_TRAP WALLET_DEMO_TAX WALLET_PASS WALLET_SIGNER_PASS WALLET_KEY "
+    "WALLET_PRIVATE_KEY WALLET_PASSWORD_FILE WALLET_SIGNER_PASSPHRASE_FILE WALLET_SIGNER_PASSPHRASE "
+    "WALLET_SIGNER_DEMO WALLET_SIGNER_RELEASE DEMO_WALLET_PASSWORD"
 )
 OPTIONAL_VARS = (
     "WALLET_X402_DEMO_URL", "WALLET_X402_BLOGS_URL", "WALLET_X402_ENDPOINTS",
@@ -644,28 +695,50 @@ def write_networks(p: dict[str, Path], rpc: str) -> None:
 
 
 def run_node_script(
-    script: str, args: list[str], env: dict[str, str], timeout: int, terminal: bool = False
+    script: str,
+    args: list[str],
+    env: dict[str, str],
+    timeout: int,
+    terminal: bool = False,
+    capture: bool = True,
 ) -> subprocess.CompletedProcess[str]:
-    """Runs a live script; stdout is captured. `terminal`: stderr (and stdin) stay
-    on this terminal, so the script can ask questions."""
+    """Runs a live script.
+
+    Default: stdout and stderr are captured. `terminal`: stdout is still
+    captured (the script prints its JSON result there) but stderr and stdin
+    stay on this terminal, so the script can ask questions. `capture=False`:
+    nothing is captured, for a script whose masked password prompt needs a
+    real terminal on stdout too (x402.ts).
+    """
     tsx = ROOT / "node_modules" / ".bin" / "tsx"
     if not tsx.exists():
         raise DemoError("node_modules is missing; run `make setup` first")
     try:
         return subprocess.run(
             [str(tsx), str(ROOT / "wallet" / "scripts" / "live" / script), *args],
-            cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=None if terminal else subprocess.PIPE,
-            text=True, timeout=timeout, check=False,
+            cwd=str(ROOT),
+            env=env,
+            stdout=subprocess.PIPE if capture else None,
+            stderr=subprocess.PIPE if capture and not terminal else None,
+            text=True,
+            timeout=timeout,
+            check=False,
         )
     except subprocess.TimeoutExpired as error:
         raise DemoError(f"{script} timed out after {timeout}s") from error
 
 
-def ensure_wallet(values: dict[str, str], phrase_file: str | None) -> dict:
-    """Create, import or reuse the wallet (wallet.ts; on a terminal it asks which)."""
-    env = {**os.environ, **values}
+def ensure_wallet(values: dict[str, str], phrase_file: str | None, password: str, no_lockout: bool = False) -> dict:
+    """Create, import or reuse the wallet (wallet.ts; on a terminal it asks which).
+
+    The demo password goes to this test-profile fixture only, never into `values`.
+    """
+    env = {**os.environ, **values, "DEMO_WALLET_PASSWORD": password}
     if phrase_file:
         env["WALLET_PHRASE_FILE"] = phrase_file
+    if no_lockout:
+        # Only read by wallet.ts, and only when it creates the vault.
+        env["DEMO_WALLET_NO_LOCKOUT"] = "1"
     result = run_node_script("wallet.ts", [], env, timeout=1800, terminal=True)
     if result.returncode != 0:
         raise DemoError(f"creating the wallet failed (exit {result.returncode})")
@@ -675,11 +748,15 @@ def ensure_wallet(values: dict[str, str], phrase_file: str | None) -> dict:
         raise DemoError(f"wallet.ts printed no result: {result.stdout.strip()}") from error
 
 
-def start_sellers(values: dict[str, str]) -> None:
-    """Start the x402 paid-API sellers; a failure only turns x402 off for the session."""
-    result = run_node_script("x402.ts", ["start"], {**os.environ, **values}, timeout=120)
-    for line in (result.stdout + result.stderr).strip().splitlines():
-        log(f"  {line}")
+def start_sellers(p: dict[str, Path], values: dict[str, str]) -> None:
+    """Start the x402 paid-API sellers; a failure only turns x402 off for the session.
+
+    x402.ts asks for the wallet password on this terminal (masked), so its
+    output is not captured.
+    """
+    log(f"Starting the x402 sellers: when asked for the wallet password, type the one in {p['demo_password']}.")
+    env = {key: value for key, value in os.environ.items() if key != "DEMO_WALLET_PASSWORD"}
+    result = run_node_script("x402.ts", ["start"], {**env, **values}, timeout=600, capture=False)
     if result.returncode != 0:
         warn("the x402 sellers did not start; x402 stays off for this session")
 
@@ -722,8 +799,8 @@ def cmd_setup(args: argparse.Namespace) -> None:
                 log(f"  {line}")
     ensure_dir(p["wallet"])
     os.chmod(p["wallet"], 0o700)
-    secret_file(p["password"])
-    secret_file(p["passphrase"])
+    warn_legacy(p)
+    password = demo_password(p)
     if source != f"{p['networks']} (/networks)" or not p["networks"].exists():
         write_networks(p, rpc)
     if not p["contacts"].exists():
@@ -732,9 +809,9 @@ def cmd_setup(args: argparse.Namespace) -> None:
     values = env_values(p, rpc, tor, args.tor_socks)
     # The wallet and seller scripts read the env file's values.
     write_env(p, values)
-    wallet = ensure_wallet(values, args.wallet_phrase)
+    wallet = ensure_wallet(values, args.wallet_phrase, password, args.no_lockout)
     if not args.no_x402:
-        start_sellers(values)
+        start_sellers(p, values)
 
     deployments = trusted_deployments(p, read_json(p["deployments"]))
     sellers = trusted_sellers(p)
@@ -760,8 +837,9 @@ def cmd_setup(args: argparse.Namespace) -> None:
     log(f"Wallet:   {address}{state} (signing; switch it with /wallets in Pi or on the next make demo)")
     if wallet.get("railgunAddress"):
         log(f"Private:  {wallet['railgunAddress'][:24]}... (Railgun, real ZK proofs)")
+    log(f"Password: {p['demo_password']} (0600, DEMO / TEST ONLY: type it when the wallet asks for its password)")
     if wallet.get("created") and not wallet.get("imported"):
-        log(f"Phrase:   {p['recovery']} (0600; back it up, test funds only)")
+        log(f"Phrase:   {p['recovery']} (0600; the recovery phrase, not the password: back it up, test funds only)")
     log(f"Balance:  {format_units(eth, 18)} ETH, {format_units(usdc, 6)} USDC")
     log(f"Policy:   {p['policy']} (sha256 {policy_id[:12]}…)")
     log(f"Venues:   Uniswap V2 + V3{', MockVault' if deployments.get('vault') else ''}; Chainlink ETH/USD feed")
@@ -782,6 +860,9 @@ def cmd_setup(args: argparse.Namespace) -> None:
             log(f"  ETH:  a Sepolia faucet, e.g. https://cloud.google.com/application/web3/faucet/ethereum/sepolia -> {address}")
         if not usdc:
             log(f"  USDC: https://faucet.circle.com (Ethereum Sepolia) -> {address}")
+    if not tor:
+        log("")
+        log("Shielded (Railgun) payments need Tor: the wallet refuses the direct-RPC bypass. Use make demo-private.")
     log("")
     log("Optional: npx tsx wallet/scripts/live/deploy.ts (vault + 7702 Delegation Framework, asks first)")
 
@@ -809,6 +890,10 @@ def main() -> None:
     setup.add_argument("--tor-socks", default="127.0.0.1:9050")
     setup.add_argument("--wallet-phrase", help="first run only: import this recovery phrase (0600 file) instead of generating one")
     setup.add_argument("--no-x402", action="store_true", help="do not start the x402 paid-API sellers")
+    setup.add_argument(
+        "--no-lockout", action="store_true",
+        help="testing: a wallet created by this run is marked test-funds-only and wrong passwords are not rate-limited",
+    )
     setup.add_argument(
         "--refresh-policy", action="store_true",
         help="replace a hand-edited signed policy with the generated one (a backup is kept)",

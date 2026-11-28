@@ -24,6 +24,22 @@ function setWalletEnv(sub: string): string {
   return dir;
 }
 
+/**
+ * Give `dir` an encrypted vault, then overwrite the public account list with
+ * whatever the test wants to see. /wallets reads the list for display and the
+ * vault for anything secret, so a test about the pickers only needs the
+ * vault to exist.
+ */
+async function writeVault(dir: string): Promise<void> {
+  const { createTestVault } = await import("../../src/vault/testing.ts");
+  await createTestVault({
+    walletDir: dir,
+    password: "picker test password 1",
+    label: "vault",
+    env: { ...process.env, WALLET_VAULT_SCRYPT_N: "1024" } as NodeJS.ProcessEnv,
+  });
+}
+
 function writeAccounts(dir: string, accounts: Array<Record<string, unknown>>, selected: string): void {
   writeFileSync(join(dir, "wallets.json"), `${JSON.stringify({ accounts, selected }, null, 2)}\n`, { mode: 0o600 });
 }
@@ -118,9 +134,11 @@ test("registers /networks and /wallets", () => {
 });
 
 test("/wallets opens a help topic without changing wallet state", async () => {
+  const dir = setWalletEnv("help-topic");
+  await writeVault(dir);
   const { ctx, notes } = makeTuiCtx({ keys: [[...Array(7).fill(DOWN), CONFIRM], [DOWN, DOWN, CONFIRM]] });
   await createHarness().get("wallets")!.handler("", ctx);
-  assert.ok(notes.some(({ message, type }) => type === "info" && message.includes("Create, import, and switch wallets")));
+  assert.ok(notes.some(({ message, type }) => type === "info" && message.includes("and switch wallets")));
 });
 
 test("/networks: an approved switch rewrites activeChainId and says to restart", async () => {
@@ -167,10 +185,11 @@ test("/wallets: an approved select switches the signing account", async () => {
   const dir = setWalletEnv("select");
   const A = { address: "0x" + "11".repeat(20), label: "Alpha", source: "imported", createdAt: 1 };
   const B = { address: "0x" + "22".repeat(20), label: "Beta", source: "imported", createdAt: 2 };
+  await writeVault(dir);
   writeAccounts(dir, [A, B], A.address);
   const commands = createHarness();
-  // menu: 5 actions, "Select the signing account" is index 4.
-  const { ctx, notes } = makeTuiCtx({ keys: [[DOWN, DOWN, DOWN, DOWN, CONFIRM], [DOWN, CONFIRM], ALLOW] });
+  // menu: "Select the signing account" is index 3.
+  const { ctx, notes } = makeTuiCtx({ keys: [[DOWN, DOWN, DOWN, CONFIRM], [DOWN, CONFIRM], ALLOW] });
 
   await commands.get("wallets")!.handler("", ctx);
 
@@ -183,9 +202,10 @@ test("/wallets: a denied select changes nothing", async () => {
   const dir = setWalletEnv("select-deny");
   const A = { address: "0x" + "11".repeat(20), label: "Alpha", source: "imported", createdAt: 1 };
   const B = { address: "0x" + "22".repeat(20), label: "Beta", source: "imported", createdAt: 2 };
+  await writeVault(dir);
   writeAccounts(dir, [A, B], A.address);
   const commands = createHarness();
-  const { ctx } = makeTuiCtx({ keys: [[DOWN, DOWN, DOWN, DOWN, CONFIRM], [DOWN, CONFIRM], [CANCEL]] });
+  const { ctx } = makeTuiCtx({ keys: [[DOWN, DOWN, DOWN, CONFIRM], [DOWN, CONFIRM], [CANCEL]] });
 
   await commands.get("wallets")!.handler("", ctx);
 
@@ -196,10 +216,14 @@ test("/wallets: an approved remove drops the account and keeps the signing one",
   const dir = setWalletEnv("remove");
   const A = { address: "0x" + "11".repeat(20), label: "Alpha", source: "imported", createdAt: 1 };
   const B = { address: "0x" + "22".repeat(20), label: "Beta", source: "imported", createdAt: 2 };
-  writeAccounts(dir, [A, B], A.address);
+  await writeVault(dir);
+  // Beta is a recovery-phrase account: removing it needs no password, because
+  // nothing is decrypted (the index simply stops being offered). Removing an
+  // imported key does need one, and that path is covered in the vault tests.
+  writeAccounts(dir, [A, { ...B, source: "hd", index: 1 }], A.address);
   const commands = createHarness();
-  // menu index 5 = "Remove an account"; the removable list is [Beta].
-  const { ctx, notes } = makeTuiCtx({ keys: [[DOWN, DOWN, DOWN, DOWN, DOWN, CONFIRM], [CONFIRM], ALLOW] });
+  // menu index 4 = "Remove an account"; the removable list is [Beta].
+  const { ctx, notes } = makeTuiCtx({ keys: [[DOWN, DOWN, DOWN, DOWN, CONFIRM], [CONFIRM], ALLOW] });
 
   await commands.get("wallets")!.handler("", ctx);
 
@@ -212,9 +236,10 @@ test("/wallets: an approved remove drops the account and keeps the signing one",
 test("/wallets: removing is refused when the selected account is the only one", async () => {
   const dir = setWalletEnv("remove-only");
   const A = { address: "0x" + "11".repeat(20), label: "Alpha", source: "imported", createdAt: 1 };
+  await writeVault(dir);
   writeAccounts(dir, [A], A.address);
   const commands = createHarness();
-  const { ctx, notes } = makeTuiCtx({ keys: [[DOWN, DOWN, DOWN, DOWN, DOWN, CONFIRM]] });
+  const { ctx, notes } = makeTuiCtx({ keys: [[DOWN, DOWN, DOWN, DOWN, CONFIRM]] });
 
   await commands.get("wallets")!.handler("", ctx);
 
@@ -331,6 +356,7 @@ test("/networks: the custom path adds any chain ID with any RPC", async () => {
 
 test("/wallets: live balances without a connected wallet server says so", async () => {
   const dir = setWalletEnv("balances");
+  await writeVault(dir);
   const A = { address: "0x" + "11".repeat(20), label: "Alpha", source: "imported", createdAt: 1 };
   writeAccounts(dir, [A], A.address);
   const commands = createHarness();
@@ -381,8 +407,10 @@ test("/networks and /wallets ask the footer to re-read immediately after a chang
     const dir2 = setWalletEnv("footer-hook-w");
     const A = { address: "0x" + "11".repeat(20), label: "Alpha", source: "imported", createdAt: 1 };
     const B = { address: "0x" + "22".repeat(20), label: "Beta", source: "imported", createdAt: 2 };
+    await writeVault(dir2);
     writeAccounts(dir2, [A, B], A.address);
-    const walletsCtx = makeTuiCtx({ keys: [[DOWN, DOWN, DOWN, DOWN, CONFIRM], [DOWN, CONFIRM], ALLOW] });
+    // menu index 3 = "Select the signing account".
+    const walletsCtx = makeTuiCtx({ keys: [[DOWN, DOWN, DOWN, CONFIRM], [DOWN, CONFIRM], ALLOW] });
     await commands.get("wallets")!.handler("", walletsCtx.ctx);
     assert.ok(refreshed >= 2, "an approved account switch refreshes the footer");
   } finally {

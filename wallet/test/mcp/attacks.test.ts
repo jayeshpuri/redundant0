@@ -15,6 +15,8 @@ import { canApprove, isTerminal } from "../../src/mcp/lifecycle.ts";
 import { initPolicy, loadPolicy, PolicyError } from "../../src/mcp/policy.ts";
 import { evaluatePolicy, type Policy } from "../../src/mcp/policy.schema.ts";
 import { paymentPayloadHash, signedFieldsMismatch, type PreparedPayment } from "../../src/mcp/wallet.ts";
+import { canonicalDigest, feeBoundFor } from "../../src/vault/digest.ts";
+import { newRequestId } from "../../src/vault/service.ts";
 
 interface AttackResult {
   id: string;
@@ -144,6 +146,27 @@ function prepared(): PreparedPayment {
     chainId: 11155111,
     from: SIGNER,
     payloadHash: paymentPayloadHash(ALICE, 1_000n, "0x", 11155111, 21_000n, 1n, undefined, SIGNER),
+    approved: approvalFor(SIGNER),
+  };
+}
+
+/** The canonical approval a prepared payment now carries. */
+function approvalFor(account: string) {
+  const request = {
+    kind: "transaction" as const,
+    account,
+    chainId: 11155111,
+    to: ALICE,
+    value: 1_000n,
+    data: "0x",
+    feeBound: feeBoundFor(21_000n, 1n, undefined),
+  };
+  return {
+    id: newRequestId(),
+    request,
+    digest: canonicalDigest(request),
+    approvedAt: now,
+    summary: "test payload",
   };
 }
 

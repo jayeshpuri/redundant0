@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { loadConfig, readPrivateKey } from "../../src/mcp/config.ts";
+import { loadConfig } from "../../src/mcp/config.ts";
+import { vaultPath } from "../../src/vault/vault.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "wallet-mcp-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
@@ -30,29 +31,26 @@ test("config defaults and environment overrides", () => {
   assert.equal(custom.draftTtlMs, 65_000);
 });
 
-test("private key comes from a 0600 file before the environment", () => {
-  const keyFile = join(temp, "key");
-  const config = { ...loadConfig({}), keyFile };
-
-  assert.equal(readPrivateKey(config, {}), undefined);
-  assert.equal(
-    readPrivateKey(config, { WALLET_PRIVATE_KEY: "0x" + "22".repeat(32) }),
-    "0x" + "22".repeat(32),
-  );
-
-  writeFileSync(keyFile, "0x" + "11".repeat(32) + "\n", { mode: 0o600 });
-  chmodSync(keyFile, 0o600);
-  assert.equal(readPrivateKey(config, {}), "0x" + "11".repeat(32));
-  assert.equal(
-    readPrivateKey(config, { WALLET_PRIVATE_KEY: "0x" + "22".repeat(32) }),
-    "0x" + "11".repeat(32),
-  );
+test("the config has no way to name a raw key", () => {
+  const config = loadConfig({
+    WALLET_PRIVATE_KEY: "0x" + "22".repeat(32),
+    WALLET_KEY_FILE: join(temp, "key"),
+    WALLET_PASSWORD_FILE: join(temp, "password"),
+  });
+  const serialized = JSON.stringify(config);
+  assert.ok(!("keyFile" in config), "a key file is not part of the configuration any more");
+  assert.ok(!serialized.includes("22".repeat(32)), "a key in the environment must not reach the config");
+  assert.ok(!serialized.includes("password"), "there is no password file in the configuration");
 });
 
-test("a group/world-readable key file fails closed", () => {
-  const keyFile = join(temp, "insecure-key");
-  writeFileSync(keyFile, "0x" + "11".repeat(32), { mode: 0o644 });
-  chmodSync(keyFile, 0o644);
-  const config = { ...loadConfig({}), keyFile };
-  assert.throws(() => readPrivateKey(config, {}), /chmod 600/);
+test("secrets live in the vault under the wallet directory", () => {
+  const walletDir = join(temp, "wallet");
+  const config = loadConfig({ WALLET_DIR: walletDir });
+  assert.equal(config.walletDir, walletDir);
+  assert.equal(vaultPath(config.walletDir, {}), join(walletDir, "vault.json"));
+
+  // And an explicit override is honoured, so tests and fixtures can isolate.
+  const elsewhere = join(temp, "other-vault.json");
+  assert.equal(vaultPath(walletDir, { WALLET_VAULT_FILE: elsewhere } as NodeJS.ProcessEnv), elsewhere);
+  writeFileSync(join(temp, "marker"), "");
 });

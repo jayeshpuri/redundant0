@@ -158,20 +158,25 @@ export function registerSmartAccountTools(server: McpServer): void {
         reasons: ["account_code_change_requires_approval"], warnings: [],
       });
       const approvedHash = setCodeApprovalHash(wallet.address, target, wallet.chainId);
+      // Bind the authorization to this account, chain and implementation
+      // before the card is shown; the same object carries the one-time id the
+      // password prompt will quote.
+      const approved = wallet.approveSetCode(target, request.summary);
       const approval = await askHuman({
         title: action === "upgrade" ? "Upgrade to a smart account (EIP-7702)" : "Remove smart-account code",
         lines: [
           request.summary,
           action === "upgrade" ? `Code: MetaMask EIP7702StatelessDeleGator at ${target} (from your signed policy)` : "Your account becomes a plain EOA again.",
           "Your address and key stay the same. Delegations you signed only work while upgraded.",
+          "You will be asked for your wallet password before anything is signed.",
         ],
         counterparty: target, counterpartyLabel: action === "upgrade" ? "EIP7702StatelessDeleGator" : "reset",
         chainId: wallet.chainId, networkName: wallet.activeNetwork.name, payloadHash: approvedHash,
-        reasons: request.reasons, warnings: [],
+        reasons: request.reasons, warnings: [], requestIds: [approved.id],
       });
       if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.reason }), true);
       try {
-        const hash = await wallet.setCode(target, approvedHash);
+        const hash = await wallet.setCode(target, approved);
         requests.update(request.pollingId, { state: "submitted", txHashes: [hash] });
         const receipt = await wallet.waitForReceipt(hash, runtime.config.approvalTimeoutMs);
         if (receipt.status !== "confirmed") throw new Error(`upgrade transaction ${receipt.status}`);
@@ -278,6 +283,9 @@ export function registerSmartAccountTools(server: McpServer): void {
         const domain = delegationDomain(wallet.chainId, cfg.delegationManager);
         const hash = delegationHash(delegation);
         const request = requests.create({ kind: "delegation", chainId: wallet.chainId, account: delegator, intent, summary, reasons: ["delegation_grants_spending"], warnings });
+        // The EIP-712 digest is what gets signed, so the approval commits to
+        // exactly that digest and the password prompt quotes its id.
+        const approved = wallet.approveTypedData(domain, DELEGATION_TYPES, delegationMessage(delegation), summary);
         const approval = await askHuman({
           title: "Grant a spending permission (delegation)",
           lines: [
@@ -290,11 +298,12 @@ export function registerSmartAccountTools(server: McpServer): void {
             usd !== undefined ? `Worth up to $${usd.toFixed(2)}${periodText}` : "Unpriced",
             ...(exposureUsd !== undefined ? [`Counts $${exposureUsd.toFixed(2)} against your ${agent.outflow.windowHours}h outflow limit ($${usedUsd.toFixed(2)} of $${Number(agent.outflow.limitUsd).toFixed(2)} used)`] : []),
             "Enforced on-chain by MetaMask caveat enforcers; you can revoke it at any time.",
+            "You will be asked for your wallet password before anything is signed.",
           ],
           amount: permission.amount, symbol, counterparty: delegate, counterpartyLabel: "delegate",
           chainId: wallet.chainId, networkName: wallet.activeNetwork.name,
           payloadHash: TypedDataEncoder.hash(domain, DELEGATION_TYPES, delegationMessage(delegation)),
-          reasons: request.reasons, warnings,
+          reasons: request.reasons, warnings, requestIds: [approved.id],
         });
         if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.details ?? approval.reason }), true);
         const moved = signerChanged(wallet, delegator);
@@ -314,7 +323,18 @@ export function registerSmartAccountTools(server: McpServer): void {
           safeAudit({ ...auditBase(request.pollingId), event: "agent_denied", error: `post_approval_recheck:${recheck.deny.join(",")}` });
           return reply(requests.update(request.pollingId, { state: "denied", reasons: recheck.deny, error: "refused by the policy re-check after approval; nothing was signed" }), true);
         }
-        delegation.signature = await wallet.signTypedData(domain, DELEGATION_TYPES, delegationMessage(delegation));
+        try {
+          delegation.signature = await wallet.signApprovedTypedData(
+            approved,
+            domain,
+            DELEGATION_TYPES,
+            delegationMessage(delegation),
+          );
+        } catch (error) {
+          // Wrong password, cancelled prompt, or a payload that drifted: the
+          // delegation is not signed and nothing is recorded against it.
+          return reply(requests.update(request.pollingId, { state: "failed", error: errorText(error) }), true);
+        }
         outflow.record(request.pollingId, exposureUsd ?? 0);
         saveDelegation({ hash, chainId: wallet.chainId, createdAt: Date.now(), summary, delegation: serializeDelegation(delegation) });
         safeAudit({ ...auditBase(request.pollingId), event: "agent_signed", proposal: { kind: "delegation", delegate, hash, type: permission.type } });

@@ -22,6 +22,8 @@ import {
 } from "../shielded/tor.ts";
 import type { WalletBackend } from "../shielded/wallet/backend.ts";
 import { MockBackend } from "../shielded/wallet/mock.ts";
+import { askSecretPrompt } from "../vault/prompt.ts";
+import { newRequestId } from "../vault/service.ts";
 import type { WalletSnapshot } from "../bridge.ts";
 
 export type ShieldedAction = "shield" | "private_transfer" | "unshield" | "private_swap";
@@ -197,18 +199,14 @@ async function createRuntime(): Promise<ShieldedRuntime> {
   const signer = new Signer(cfg, store, keys, policy, backend);
   let lastExitProof = transport?.exit === "tor" ? Date.now() : 0;
   let lastEndpoint = cfg.torSocks;
-  const passphraseFile = process.env.WALLET_SIGNER_PASSPHRASE_FILE;
-  if (passphraseFile) {
-    if (process.env.WALLET_SIGNER_DEMO !== "1") {
-      throw new Error(
-        "WALLET_SIGNER_PASSPHRASE_FILE is demo-only. Set WALLET_SIGNER_DEMO=1 for test funds, " +
-          "or use `pi-wallet init` or `pi-wallet import --shielded` without that variable.",
-      );
-    }
-    if (keys.isInitialised() && signer.hasWallet()) {
-      const passphrase = readFileSync(passphraseFile, "utf8").trim();
-      if (passphrase) await signer.unlock(passphrase);
-    }
+  // No unattended unlock. The signer comes up locked, whatever the
+  // environment says; the passphrase is asked for through the masked prompt
+  // when a shielded action needs it, and a passphrase file is refused outright
+  // so an inherited variable cannot leave a funded wallet unlocked.
+  if (process.env.WALLET_SIGNER_PASSPHRASE_FILE || process.env.WALLET_SIGNER_PASSPHRASE) {
+    throw new Error(
+      "WALLET_SIGNER_PASSPHRASE_FILE and WALLET_SIGNER_PASSPHRASE are no longer read: a passphrase on disk or in the environment unlocks a funded wallet with no one present. Unset them; the wallet asks for the passphrase when it needs it.",
+    );
   }
   const runtime: ShieldedRuntime = { cfg, signer, backend, transport };
   startedRuntime = runtime;
@@ -279,6 +277,9 @@ function getShielded(): Promise<ShieldedRuntime> {
 async function approveDraft(runtime: ShieldedRuntime, id: string): Promise<void> {
   const d = runtime.signer.describe(id);
   if (!d || d.status !== "pending_approval") return;
+  // One-time id: allowing this card lets the wallet ask for the password
+  // that authorises exactly this shielded send.
+  const requestId = newRequestId();
   const amount = formatAmount(BigInt(d.amountBase), d.decimals);
   const tokenSymbol = d.tokenSymbol;
   const tokenFee = BigInt(d.maxFeeBase) > 0n ? formatAmount(BigInt(d.maxFeeBase), d.decimals) : undefined;
@@ -315,6 +316,7 @@ async function approveDraft(runtime: ShieldedRuntime, id: string): Promise<void>
         : []),
     ],
     timeoutMs: runtime.cfg.approvalTimeoutMs,
+    requestIds: [requestId],
   }).catch((error: unknown) => ({
     allowed: false as const,
     reason: "window_error" as const,
@@ -322,6 +324,28 @@ async function approveDraft(runtime: ShieldedRuntime, id: string): Promise<void>
   }));
 
   if (approval.allowed) {
+    // The signer may be unlocked for the session (the Railgun engine needs
+    // its key resident), but a signature still takes a fresh wallet password:
+    // the approval authorises the action, the password proves local control.
+    let authorised = false;
+    let detail: string | undefined;
+    try {
+      const password = await askSecretPrompt({
+        purpose: "unlock",
+        requestId,
+        title: "Wallet password to sign this shielded transaction",
+        lines: [`${amount} ${tokenSymbol} to ${d.recipientLabel}`, `Approval code: ${d.hash}`],
+        timeoutMs: runtime.cfg.approvalTimeoutMs,
+      });
+      authorised = await mcpRuntime.vault.verifyPassword(password);
+      if (!authorised) detail = "That is not the wallet password.";
+    } catch (error) {
+      detail = error instanceof Error ? error.message : String(error);
+    }
+    if (!authorised) {
+      runtime.signer.decline(id, { reason: "denied", details: detail ?? "password not confirmed; nothing was signed" });
+      return;
+    }
     await runtime.signer.approve(id, d.hash);
   } else {
     if (approval.reason !== "denied") {
@@ -576,7 +600,111 @@ async function draftStatus(id: string) {
   }
 }
 
+/**
+ * Unlock the shielded signer for this session.
+ *
+ * The Railgun engine needs its encryption key resident to load the wallet and
+ * scan balances, so this is the one place where a secret outlives a single
+ * operation - and it still requires a visible approval and a passphrase typed
+ * into the masked prompt, and it still re-locks on the idle timer. Nothing is
+ * signed by unlocking; shielded sends go through their own approval.
+ */
+async function privacyUnlock() {
+  try {
+    const runtime = await getShielded();
+    if (runtime.signer.isUnlocked()) {
+      return reply({ unlocked: true, note: "The shielded signer was already unlocked." });
+    }
+    if (!runtime.signer.hasWallet()) {
+      return reply(
+        {
+          unlocked: false,
+          status: "no_wallet",
+          message: "There is no shielded wallet yet. Run `pi-wallet init` or `pi-wallet restore` in a terminal.",
+        },
+        true,
+      );
+    }
+    const requestId = newRequestId();
+    const approval = await serializedApproval({
+      approvalMode: approvalMode(),
+      kind: "agent_action",
+      actionTitle: "Unlock the shielded wallet",
+      actionLines: [
+        "Loads your Railgun wallet so its private balances can be read.",
+        "Nothing is signed or sent by unlocking.",
+        `It locks itself again after ${Math.round(runtime.cfg.idleLockMs / 60_000)} minutes of inactivity.`,
+        "You will be asked for your wallet password next.",
+      ],
+      amount: "0",
+      tokenSymbol: "ETH",
+      requestedAt: Date.now(),
+      recipient: runtime.signer.publicAddress() ?? "-",
+      contactName: "shielded wallet",
+      chainId: runtime.cfg.chainId,
+      networkName: `Railgun chain ${runtime.cfg.chainId}`,
+      feeEth: "0",
+      feeSymbol: "ETH",
+      payloadHash: requestId,
+      policyReasons: [],
+      warnings: [],
+      timeoutMs: runtime.cfg.approvalTimeoutMs,
+      requestIds: [requestId],
+    }).catch((error: unknown) => ({
+      allowed: false as const,
+      reason: "window_error" as const,
+      details: error instanceof Error ? error.message : String(error),
+    }));
+    if (!approval.allowed) {
+      return reply({ unlocked: false, status: "declined", reason: approval.reason }, true);
+    }
+    const password = await askSecretPrompt({
+      purpose: "unlock",
+      requestId,
+      title: "Wallet password to unlock the shielded wallet",
+      lines: ["Loads your Railgun wallet. Nothing is signed."],
+      timeoutMs: runtime.cfg.approvalTimeoutMs,
+    });
+    // The password opens the vault; the vault yields the signer's secret.
+    await mcpRuntime.vault.withShieldedSecret(password, (secret) => runtime.signer.unlock(secret));
+    return reply({
+      unlocked: true,
+      addresses: {
+        private0zk: runtime.signer.railgunAddress(),
+        shieldedPublic0x: runtime.signer.publicAddress(),
+      },
+    });
+  } catch (error) {
+    // Never interpolate the passphrase; `error.message` here is either a
+    // prompt outcome or the signer's own "wrong passphrase".
+    return reply(
+      {
+        unlocked: false,
+        status: "failed",
+        message: error instanceof Error ? error.message : String(error),
+      },
+      true,
+    );
+  }
+}
+
 export function registerShieldedTools(server: McpServer): void {
+  server.registerTool(
+    "privacy_unlock",
+    {
+      description:
+        "Unlock the shielded Railgun wallet for this session so its private balances can be read and private actions prepared.\n\n" +
+        "WHEN TO USE:\n" +
+        "- Trigger when `privacy_status` reports `unlocked: false` and the user asks for anything shielded.\n\n" +
+        "AGENT THOUGHT PROCESS:\n" +
+        "1. This opens a human approval, then asks the user for their wallet password locally. The agent never sees the password.\n" +
+        "2. Nothing is signed or sent by unlocking.\n" +
+        "3. The signer locks itself again when idle; call this again if it does.",
+      inputSchema: {},
+    },
+    async () => privacyUnlock(),
+  );
+
   server.registerTool(
     "privacy_status",
     {

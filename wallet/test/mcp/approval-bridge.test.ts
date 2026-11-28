@@ -10,7 +10,7 @@ import { formatStatusRow } from "../../status-footer.ts";
 import type { WalletSnapshot, WalletStatusSource } from "../../src/bridge.ts";
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy, savePolicy } from "../../src/mcp/policy.ts";
-import { TEST_ADDR_0, TEST_KEY_0, call, connect } from "./helpers/harness.ts";
+import { TEST_ADDR_0, TEST_KEY_0, call, connect, setupTestWallet } from "./helpers/harness.ts";
 import { SEPOLIA, startFundedChain } from "./helpers/fake-chain.ts";
 
 interface Bridge {
@@ -93,21 +93,18 @@ test("wallet display reads authenticated balances even when the model is denied"
     const chain = await startFundedChain();
     try {
       const dir = dirname(file);
-      const password = join(dir, "password");
-      writeFileSync(password, "test password", { mode: 0o600 });
       const env = {
         ...process.env,
         WALLET_DIR: dir,
-        WALLET_PASSWORD_FILE: password,
-        WALLET_KEYSTORE_SCRYPT_N: "1024",
+        WALLET_VAULT_SCRYPT_N: "1024",
         WALLET_APPROVAL_MODE: "auto",
-        WALLET_PRIVATE_KEY: TEST_KEY_0,
         WALLET_APPROVAL_BRIDGE: file,
         WALLET_SIGNER_ENABLED: "0",
         EVM_CHAIN_ID: String(SEPOLIA),
         EVM_RPC_URL: chain.url,
       };
       const config = loadConfig(env);
+      await setupTestWallet(config.walletDir, { privateKey: TEST_KEY_0, env });
       const { policy } = initPolicy(config, { force: true });
       savePolicy(config, { ...policy, disclosure: { ...policy.disclosure, showBalanceToModel: false } });
       const client = await connect(env);
@@ -134,9 +131,14 @@ test("wallet display reads authenticated balances even when the model is denied"
         const tools = await client.listTools();
         assert.ok(!tools.tools.some(({ name }) => name === "wallet_tui_status"));
 
-        const created = await call(client, "wallet_account_create", { label: "second" });
-        assert.equal(created.state, "applied", JSON.stringify(created));
-        const { address } = created.result as { address: string };
+        // Add a second account straight through the vault: this test has no
+        // password prompt channel (it drives the real Pi bridge directly, not
+        // the test harness's fake one), and what it is checking is that the
+        // footer follows the selected account.
+        const { VaultService } = await import("../../src/vault/service.ts");
+        const { TEST_WALLET_PASSWORD } = await import("./helpers/harness.ts");
+        const vault = new VaultService({ walletDir: config.walletDir, env: env as NodeJS.ProcessEnv });
+        const { address } = await vault.addAccount(TEST_WALLET_PASSWORD, { label: "second" });
         const selected = await call(client, "wallet_account_select", { address });
         assert.equal(selected.state, "applied", JSON.stringify(selected));
         const next = await fetch(url, { headers: { authorization: `Bearer ${statusSource.token}` } });

@@ -1,4 +1,7 @@
-// First: whole-process Tor routing before any module can open a connection.
+// First: fix the capability profile to "release", before any module can open a
+// connection, read the vault or build a signer.
+import "../vault/boot-release.ts";
+// Then whole-process Tor routing, still before anything else loads.
 import { torPlan } from "../tor-boot.ts";
 import { torRoutingEndpoint } from "../shielded/tor.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";

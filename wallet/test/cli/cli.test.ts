@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { PolicyEngine } from "../../src/shielded/policy.ts";
 import { Signer } from "../../src/shielded/signer.ts";
 import { Store } from "../../src/shielded/store.ts";
 import { MockBackend } from "../../src/shielded/wallet/mock.ts";
+import { createTestVault, testShieldedSecret } from "../../src/vault/testing.ts";
 
 const PASS = "correct horse battery";
 const temp = mkdtempSync(join(tmpdir(), "pi-wallet-cli-"));
@@ -35,24 +36,71 @@ const cfg: SignerConfig = {
   railgunDebug: false,
 };
 
+const walletDir = join(temp, "wallet");
 const env = {
   ...process.env,
+  // Never the real ~/.pi/wallet: the CLI unlocks the signer through this vault.
+  WALLET_DIR: walletDir,
+  WALLET_VAULT_SCRYPT_N: "1024",
   WALLET_SHIELDED_BACKEND: "mock",
   WALLET_SIGNER_DIR: temp,
   WALLET_SIGNER_CHAIN_ID: "11155111",
-  WALLET_SIGNER_PASSPHRASE: PASS,
-  WALLET_SIGNER_DEMO: "1",
   WALLET_SIGNER_TOR_SOCKS: "127.0.0.1:1",
 };
 
+/**
+ * The passphrase is only ever read from a terminal now, masked. To exercise
+ * that real path, run the CLI under a pseudo-terminal (util-linux `script`)
+ * and type into it. Linux only; elsewhere these cases are skipped.
+ */
+const hasPty = (() => {
+  if (process.platform !== "linux") return false;
+  try {
+    execFileSync("script", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function runWithTty(typed: string, ...args: string[]) {
+  const command = [process.execPath, "--import", "tsx", cli, ...args].map(shellQuote).join(" ");
+  const result = spawnSync("script", ["-qec", command, "/dev/null"], {
+    env,
+    input: typed,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  const stdout = (result.stdout ?? "").replace(/\r/g, "");
+  const lines = stdout.trim().split("\n");
+  // The input is written before the CLI switches the terminal to raw mode, so
+  // the pty's own line discipline may echo it ahead of the prompt. Everything
+  // from the wallet's prompt onwards is the wallet's own output: that is the
+  // part that must never contain the secret.
+  const prompt = stdout.indexOf("Wallet password:");
+  const afterPrompt = prompt === -1 ? stdout : stdout.slice(prompt);
+  return { status: result.status ?? 1, stdout, afterPrompt, last: lines.at(-1) ?? "" };
+}
+
 const cli = new URL("../../src/cli.ts", import.meta.url).pathname;
 
+/**
+ * A vault (wallet password PASS) plus a shielded signer encrypted under the
+ * vault's shielded secret: exactly what `pi-wallet init` builds.
+ */
 async function seed(): Promise<void> {
   const store = new Store(temp);
   if (store.getMeta("walletId")) return;
+  const vaultEnv = env as NodeJS.ProcessEnv;
+  await createTestVault({ walletDir, password: PASS, env: vaultEnv });
+  const secret = await testShieldedSecret({ walletDir, password: PASS, env: vaultEnv });
   const keys = new Keystore(store, 0);
   const signer = new Signer(cfg, store, keys, new PolicyEngine(store, keys), new MockBackend());
-  await signer.createWallet(PASS);
+  await signer.createWallet(secret);
   signer.lock();
 }
 
@@ -73,32 +121,22 @@ function runWithEnv(cliEnv: NodeJS.ProcessEnv, ...args: string[]) {
   };
 }
 
-test("the CLI restores and unlocks a demo signer using the configured passphrase file", () => {
-  const dir = mkdtempSync(join(temp, "setup-"));
-  const passphraseFile = join(dir, "passphrase");
-  const recoveryFile = join(dir, "recovery");
-  const badFile = join(dir, "bad-passphrase");
-  writeFileSync(passphraseFile, PASS + "\n", { mode: 0o600 });
-  writeFileSync(recoveryFile, "test test test test test test test test test test test junk\n", { mode: 0o600 });
-  writeFileSync(badFile, PASS, { mode: 0o644 });
-  const demoEnv = { ...env, WALLET_SIGNER_PASSPHRASE: "stale inline passphrase", WALLET_SIGNER_PASSPHRASE_FILE: passphraseFile };
-  const restored = runWithEnv(demoEnv, "--dir", dir, "import", "--shielded", "--file", recoveryFile, "--json");
-  assert.equal(restored.status, 0, restored.stdout + restored.stderr);
-  assert.match(JSON.parse(restored.stdout).shielded.railgunAddress, /^0zk1/);
-  const unlocked = runWithEnv(demoEnv, "--dir", dir, "whoami", "--json");
-  assert.equal(unlocked.status, 0, unlocked.stdout + unlocked.stderr);
-  assert.doesNotMatch(unlocked.stdout + unlocked.stderr, new RegExp(PASS));
-
-  const production = runWithEnv({ ...demoEnv, WALLET_SIGNER_DEMO: "0" }, "--dir", dir, "whoami", "--json");
-  assert.notEqual(production.status, 0, "a non-demo signer must ask for a passphrase");
-  if (process.platform !== "win32") {
-    const permissions = runWithEnv({ ...demoEnv, WALLET_SIGNER_PASSPHRASE_FILE: badFile }, "--dir", dir, "whoami", "--json");
-    assert.equal(permissions.status, 2);
-    assert.match(permissions.stdout, /private regular file/);
+test("the CLI refuses an unattended passphrase and fails closed without a terminal", async () => {
+  await seed();
+  // A passphrase in the environment or a file is refused outright.
+  for (const extra of [{ WALLET_SIGNER_PASSPHRASE: PASS }, { WALLET_SIGNER_PASSPHRASE_FILE: join(temp, "nope") }]) {
+    const refused = runWithEnv({ ...env, ...extra }, "whoami", "--json");
+    assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+    assert.match(refused.stdout, /no longer read/);
+    assert.doesNotMatch(refused.stdout + refused.stderr, new RegExp(PASS));
   }
+  // No terminal: nothing to type into, so nothing is unlocked.
+  const noTty = run("whoami", "--json");
+  assert.notEqual(noTty.status, 0, "a locked signer must not open without a passphrase");
+  assert.match(noTty.stdout + noTty.stderr, /interactive terminal/);
 });
 
-test("CLI status/whoami/balance work with the mock backend", async () => {
+test("status works locked; whoami and balance ask for the wallet password on the terminal", { skip: !hasPty }, async () => {
   await seed();
 
   const status = run("status", "--json");
@@ -106,22 +144,27 @@ test("CLI status/whoami/balance work with the mock backend", async () => {
   const parsed = JSON.parse(status.stdout) as { hasWallet: boolean };
   assert.equal(parsed.hasWallet, true);
 
-  const who = run("whoami", "--json");
-  assert.equal(who.status, 0, who.stderr);
-  const info = JSON.parse(who.stdout) as { publicAddress: string; railgunAddress: string };
+  const who = runWithTty(`${PASS}\r`, "whoami", "--json");
+  assert.equal(who.status, 0, who.stdout);
+  assert.match(who.stdout, /Wallet password: \*+/, "the prompt masks what is typed");
+  assert.doesNotMatch(who.afterPrompt, new RegExp(PASS), "the passphrase is never echoed");
+  const info = JSON.parse(who.last) as { publicAddress: string; railgunAddress: string };
   assert.match(info.publicAddress, /^0x[0-9a-f]{40}$/i);
   assert.match(info.railgunAddress, /^0zk1/);
 
-  const balance = run("balance", "--json");
-  assert.equal(balance.status, 0, balance.stderr);
-  const balances = JSON.parse(balance.stdout) as { balances: Array<{ symbol: string }> };
+  const balance = runWithTty(`${PASS}\r`, "balance", "--json");
+  assert.equal(balance.status, 0, balance.stdout);
+  const balances = JSON.parse(balance.last) as { balances: Array<{ symbol: string }> };
   assert.ok(balances.balances.some((b) => b.symbol === "USDC"));
 
-  const onlyUsdc = run("balance", "--token", "USDC", "--json");
-  assert.equal(onlyUsdc.status, 0, onlyUsdc.stderr);
-  const filtered = JSON.parse(onlyUsdc.stdout) as { balances: Array<{ symbol: string }> };
+  const onlyUsdc = runWithTty(`${PASS}\r`, "balance", "--token", "USDC", "--json");
+  assert.equal(onlyUsdc.status, 0, onlyUsdc.stdout);
+  const filtered = JSON.parse(onlyUsdc.last) as { balances: Array<{ symbol: string }> };
   assert.deepEqual(filtered.balances.map((b) => b.symbol), ["USDC"]);
 
+  const wrong = runWithTty("zzqqx wrong 913\r", "whoami", "--json");
+  assert.equal(wrong.status, 3, "a wrong passphrase is a locked exit");
+  assert.doesNotMatch(wrong.afterPrompt, /zzqqx wrong 913/);
 });
 
 test("CLI lock, tor failure, and unknown commands use stable exit codes", async () => {
@@ -196,9 +239,11 @@ test("CLI refuses init --json and export mnemonic --json", async () => {
   assert.equal(exported.status, 2, exported.stderr);
 });
 
-test("CLI returns exit 4 for a policy denial without prompting", async () => {
+test("CLI returns exit 4 for a policy denial without an approval prompt", { skip: !hasPty }, async () => {
   await seed();
-  const denied = run(
+  // The passphrase unlocks the signer; the policy then refuses before any
+  // approval is asked for.
+  const denied = runWithTty(`${PASS}\r`,
     "send",
     "--to",
     "0zk1" + "c".repeat(120),
@@ -208,7 +253,7 @@ test("CLI returns exit 4 for a policy denial without prompting", async () => {
     "1000",
     "--json",
   );
-  assert.equal(denied.status, 4, denied.stderr);
+  assert.equal(denied.status, 4, denied.stdout);
   assert.match(denied.stdout, /per_tx_cap/);
 });
 
@@ -232,9 +277,9 @@ test("mcp --dir locks the directory it will open", async () => {
 });
 
 
-test("CLI returns pending JSON and can decline that draft with exit 6", async () => {
+test("CLI returns pending JSON and can decline that draft with exit 6", { skip: !hasPty }, async () => {
   await seed();
-  const pending = run(
+  const pending = runWithTty(`${PASS}\r`,
     "send",
     "--to",
     "0zk1" + "d".repeat(120),
@@ -244,12 +289,12 @@ test("CLI returns pending JSON and can decline that draft with exit 6", async ()
     "5",
     "--json",
   );
-  assert.equal(pending.status, 0, pending.stderr);
-  const reply = JSON.parse(pending.stdout) as { id?: string; status?: string; note?: string };
+  assert.equal(pending.status, 0, pending.stdout);
+  const reply = JSON.parse(pending.last) as { id?: string; status?: string; note?: string };
   assert.equal(reply.status, "pending_approval");
   assert.match(reply.note ?? "", /drafts approve/);
   assert.ok(reply.id);
 
-  const declined = run("drafts", "decline", reply.id!, "--json");
-  assert.equal(declined.status, 6, declined.stderr);
+  const declined = runWithTty(`${PASS}\r`, "drafts", "decline", reply.id!, "--json");
+  assert.equal(declined.status, 6, declined.stdout);
 });

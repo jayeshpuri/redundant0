@@ -323,6 +323,12 @@ export function registerX402Tools(server: McpServer): void {
         };
 
         const request = requests.create({ ...base, reasons: [], result: { url: `${target.origin}${target.pathname}`, nonce: authorization.nonce } });
+        const approved = wallet.approveTypedData(
+          domain,
+          types,
+          authorization,
+          `Pay ${human} ${token.symbol} to ${target.hostname} (x402)`,
+        );
         const approval = await askHuman({
           title: `Pay ${human} ${token.symbol} (x402)`,
           lines: [
@@ -339,10 +345,12 @@ export function registerX402Tools(server: McpServer): void {
             `  validAfter ${authorization.validAfter} validBefore ${authorization.validBefore}`,
             `  nonce ${authorization.nonce}`,
             "Not retried automatically if it fails.",
+            "You will be asked for your wallet password before anything is signed.",
           ],
           amount: human, symbol: token.symbol, counterparty: payTo, counterpartyLabel: target.hostname,
           chainId: wallet.chainId, networkName: wallet.activeNetwork.name,
           payloadHash: TypedDataEncoder.hash(domain, types, authorization), reasons: [], warnings: base.warnings,
+          requestIds: [approved.id],
         });
         if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.details ?? approval.reason }), true);
         const moved = signerChanged(wallet, authorization.from);
@@ -367,7 +375,7 @@ export function registerX402Tools(server: McpServer): void {
           return reply(requests.update(request.pollingId, { state: "denied", reasons: recheckDeny, error: "refused by the policy re-check after approval; nothing was signed" }), true);
         }
 
-        const signature = await wallet.signTypedData(domain, types, authorization);
+        const signature = await wallet.signApprovedTypedData(approved, domain, types, authorization);
         Signature.from(signature); // throws on a malformed signature before it leaves the process
         const header = Buffer.from(
           JSON.stringify({ x402Version: 1, scheme: "exact", network: requirement.network, payload: { signature, authorization } }),

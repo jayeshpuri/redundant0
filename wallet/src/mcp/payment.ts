@@ -292,12 +292,11 @@ export async function handlePreparePayment(args: {
     elapsedMs: Date.now() - started,
   });
 
-  if (decision.action === "allow") {
-    draft.approvedBy = "session";
-    await serializedSend(draft);
-    return reply(serializeDraft(draft));
-  }
-
+  // Even a payment the policy would auto-approve goes to the human. The
+  // policy decides whether an action is ELIGIBLE; it cannot decide that a
+  // signature happens without the user seeing the payload and entering the
+  // password. `autoApproveBelowWei` therefore no longer skips the card: it
+  // only means the policy itself raises no objection.
   const approvalTask = runApproval(draft, prepared, decision).catch((error: unknown) => {
     runtime.ledger.release(draft.id);
     draft.status = "failed";
@@ -340,6 +339,9 @@ async function runApproval(
     policyReasons: decision.reasons,
     warnings: draft.warnings,
     timeoutMs: runtime.config.approvalTimeoutMs,
+    // Allowing this card lets the wallet ask for the password that signs
+    // exactly this payload, once.
+    requestIds: [prepared.approved.id],
   }).catch((error: unknown) => ({
     allowed: false as const,
     reason: "window_error" as const,
@@ -363,7 +365,14 @@ async function runApproval(
     return;
   }
 
-  safeAudit({ ...auditBase(draft.id), event: "approval", approval: "approved" });
+  safeAudit({
+    ...auditBase(draft.id),
+    event: "approval",
+    approval: "approved",
+    // Records that the policy itself would have allowed this without asking,
+    // so an audit reader can tell policy-silent from policy-required.
+    ...(decision.action === "allow" ? { decision } : {}),
+  });
   draft.approvedBy = "window";
   await serializedSend(draft);
 }

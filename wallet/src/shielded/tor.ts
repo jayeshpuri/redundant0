@@ -150,7 +150,7 @@ async function evaluateTransport(
   if (cfg.torBreakglass) {
     if (cfg.release) {
       throw new Error(
-        "WALLET_SIGNER_TOR_BREAKGLASS is refused in release builds. Start Tor.",
+        "WALLET_SIGNER_TOR_BREAKGLASS is refused: this is a release process and the bypass only exists under the test capability profile. Start Tor.",
       );
     }
     return {
@@ -203,7 +203,7 @@ export async function assertTransport(
     throw new Error(
       `Tor is not ready (${status.proxy}/${status.exit}: ${status.detail}). ` +
         "Payments are blocked; start Tor or fix the SOCKS proxy. " +
-        "The only bypass is WALLET_SIGNER_TOR_BREAKGLASS=1 and it is refused in release builds.",
+        "There is no release bypass: WALLET_SIGNER_TOR_BREAKGLASS only works under the test capability profile.",
     );
   }
   // Route the whole process (ethers, fetch, http agents) through SOCKS5 from here on.

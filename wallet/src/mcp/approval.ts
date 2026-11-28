@@ -36,6 +36,14 @@ export interface ApprovalRequest {
   policyReasons: string[];
   warnings: string[];
   timeoutMs: number;
+  /**
+   * One-time ids for the password prompts that will unlock the signatures
+   * this card authorises - one per signature, because an action covering
+   * several calls needs several signatures and each takes its own password.
+   * Pi remembers them only if the user allows the card, each is good for one
+   * use, and they expire quickly. Omitted for approvals that do not sign.
+   */
+  requestIds?: string[];
 }
 
 export interface ApprovalResult {
@@ -69,6 +77,7 @@ export function approvalPayload(request: ApprovalRequest): string {
     memo: request.memo,
     policyReasons: request.policyReasons,
     warnings: request.warnings,
+    requestIds: request.requestIds,
   });
 }
 

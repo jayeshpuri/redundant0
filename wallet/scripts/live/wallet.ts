@@ -6,8 +6,9 @@
  *   a different wallet. Without a terminal it creates on the first run and
  *   reuses afterwards, as before;
  * - the password: the one the user chose when live.py asked (never generated,
- *   never written to disk), handed over on an inherited pipe (WALLET_PASSWORD_FD);
- *   one password for the public keystore and the Railgun signer. With an
+ *   never written to disk), handed over on a one-shot loopback socket with a
+ *   single-use token (never in argv, env or an inherited fd); one password for
+ *   the public keystore and the Railgun signer. With an
  *   existing wallet it must decrypt it, else this exits with code 3;
  * - the public account: HD account 0 in an encrypted keystore
  *   (WALLET_DIR/keystore.json, under that password), from a new
@@ -30,7 +31,7 @@ import { join, resolve } from "node:path";
 import { HDNodeWallet, JsonRpcProvider, Wallet } from "ethers";
 
 import { AccountStore, accountPaths, normalizePhrase, verifyWalletPassword } from "../../src/mcp/agent/accounts.ts";
-import { readPasswordFd } from "../../src/cli/accounts.ts";
+import { readLauncherPassword } from "../../src/cli/accounts.ts";
 import { ask, askSecret } from "../../src/cli/io.ts";
 import { loadConfig as loadWalletConfig } from "../../src/mcp/config.ts";
 import { loadConfig as loadSignerConfig } from "../../src/shielded/config.ts";
@@ -56,8 +57,8 @@ const WRONG_PASSWORD = 3;
 const walletConfig = loadWalletConfig();
 // Never a password file here: only the password the user typed into live.py.
 const paths = { ...accountPaths(walletConfig), passwordFile: undefined };
-const password = readPasswordFd();
-if (!password) throw new Error("make demo passes your wallet password on WALLET_PASSWORD_FD; run it through `make demo`");
+const password = await readLauncherPassword();
+if (!password) throw new Error("make demo passes your wallet password over a loopback socket; run it through `make demo`");
 if (!(await verifyWalletPassword(walletConfig, password, paths))) {
   console.error(`[wallet] wrong wallet password for ${walletConfig.walletDir}`);
   process.exit(WRONG_PASSWORD);

@@ -21,9 +21,10 @@ deploy` put them on Sepolia (deployments.json), and the running sellers' payee.
 Fund the 0x address from a Sepolia faucet: nothing is minted.
 The wallet password is yours: on the first run you choose it (10+ characters),
 afterwards you type it to unlock the wallet for setup. It is never generated
-and never written to disk: child scripts get it on an inherited pipe
-(WALLET_PASSWORD_FD), and Pi asks for it again at every signature. One
-password protects the public keystore and the Railgun signer. A wallet from an
+and never written to disk: child scripts get it over a one-shot loopback
+socket with a single-use token (never in argv/env/an inherited fd), and Pi asks
+for it again at every signature. One password protects the public keystore and
+the Railgun signer. A wallet from an
 older setup, whose password Pi generated into ~/.pi/wallet/password, is moved
 to ~/.pi/wallet/legacy/<time>/ (nothing deleted) and a fresh wallet is made.
 """
@@ -37,11 +38,14 @@ import http.client
 import json
 import os
 import re
+import secrets
 import shlex
+import shutil
 import socket
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -804,34 +808,78 @@ def write_networks(p: dict[str, Path], rpc: str) -> None:
     atomic_write(p["networks"], f"{json.dumps({'activeChainId': active, 'networks': entries}, indent=2)}\n", 0o600)
 
 
+def _serve_password(listener: socket.socket, password: str, token: str) -> None:
+    """Answer one authenticated request from the Node child, then close the socket.
+
+    A stray local connection with the wrong token is ignored so it cannot deny
+    the real child the password; only a matching token gets it."""
+    deadline = time.monotonic() + 120
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        listener.settimeout(remaining)
+        try:
+            conn, _ = listener.accept()
+        except (socket.timeout, OSError):
+            return
+        with conn:
+            conn.settimeout(15)
+            try:
+                offered = b""
+                while b"\n" not in offered and len(offered) < 256:
+                    part = conn.recv(256 - len(offered))
+                    if not part:
+                        break
+                    offered += part
+                if hmac.compare_digest(offered.decode("utf-8", "replace").strip(), token):
+                    conn.sendall(password.encode("utf-8"))
+                    return
+            except OSError:
+                return
+
+
 def run_node_script(
     script: str, args: list[str], env: dict[str, str], timeout: int, terminal: bool = False,
     password: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Runs a live script; stdout is captured. `terminal`: stderr (and stdin) stay
     on this terminal, so the script can ask questions. `password`: handed to the
-    child on an inherited pipe named by WALLET_PASSWORD_FD (not argv, not env, not a file)."""
-    tsx = ROOT / "node_modules" / ".bin" / "tsx"
-    if not tsx.exists():
+    child over a one-shot loopback socket. The password itself is never in argv,
+    an env var, an inherited fd or a file; only a random single-use token is in
+    the env. Unlike inherited fds, this works on Windows too."""
+    if not (ROOT / "node_modules" / "tsx").exists():
         raise DemoError("node_modules is missing; run `make setup` first")
-    env = {key: value for key, value in env.items() if key != "WALLET_PASSWORD_FD"}
-    read_fd = None
+    node = shutil.which("node")
+    if not node:
+        raise DemoError("node is not on PATH; run `nvm use` (Node 22.18+)")
+    stale = {"WALLET_PASSWORD_FD", "WALLET_PASSWORD_ADDR", "WALLET_PASSWORD_TOKEN"}
+    env = {key: value for key, value in env.items() if key not in stale}
+    listener = None
+    server = None
     if password is not None:
-        read_fd, write_fd = os.pipe()
-        with os.fdopen(write_fd, "w", encoding="utf-8") as pipe:
-            pipe.write(password)
-        env["WALLET_PASSWORD_FD"] = str(read_fd)
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        token = secrets.token_hex(16)
+        env["WALLET_PASSWORD_ADDR"] = f"127.0.0.1:{listener.getsockname()[1]}"
+        env["WALLET_PASSWORD_TOKEN"] = token
+        server = threading.Thread(target=_serve_password, args=(listener, password, token), daemon=True)
+        server.start()
     try:
+        # Node with the tsx loader directly: no extra wrapper process.
         return subprocess.run(
-            [str(tsx), str(ROOT / "wallet" / "scripts" / "live" / script), *args],
+            [node, "--import", "tsx", str(ROOT / "wallet" / "scripts" / "live" / script), *args],
             cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=None if terminal else subprocess.PIPE,
-            text=True, timeout=timeout, check=False, pass_fds=(read_fd,) if read_fd is not None else (),
+            text=True, timeout=timeout, check=False,
         )
     except subprocess.TimeoutExpired as error:
         raise DemoError(f"{script} timed out after {timeout}s") from error
     finally:
-        if read_fd is not None:
-            os.close(read_fd)
+        if server is not None:
+            server.join(timeout=2)
+        if listener is not None:
+            listener.close()
 
 
 def ensure_wallet(values: dict[str, str], phrase_file: str | None, p: dict[str, Path]) -> tuple[dict, str]:
@@ -859,7 +907,7 @@ def ensure_wallet(values: dict[str, str], phrase_file: str | None, p: dict[str, 
 
 def start_sellers(values: dict[str, str], password: str) -> None:
     """Start the x402 paid-API sellers; a failure only turns x402 off for the session.
-    The merchant account's key is decrypted with the user's password (pipe, not file)."""
+    The merchant account's key is decrypted with the user's password (loopback socket, not file)."""
     result = run_node_script("x402.ts", ["start"], {**os.environ, **values}, timeout=120, password=password)
     for line in (result.stdout + result.stderr).strip().splitlines():
         log(f"  {line}")

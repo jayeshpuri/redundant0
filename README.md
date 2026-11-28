@@ -60,9 +60,11 @@ pi-wallet networks use <chainId>     # switch; mainnets ask for confirmation
 ```
 
 In Pi, `/networks` is the interactive picker and `/wallets` manages accounts,
-balances, and Wallet help. `/tor` shows or changes Tor routing; the same setting
-is available as `pi-wallet tor status|on|off` and applies after restarting Pi.
-Turning Tor off disables shielded operations instead of sending them directly.
+balances, and Wallet help. `/tor` shows or changes Tor routing for the wallet,
+the sandbox, and Pi's own LLM/Jev traffic; the same setting is available as
+`pi-wallet tor status|on|off` and applies after restarting Pi. Turning Tor off
+disables shielded operations instead of sending them directly, and Pi's own
+traffic goes direct again.
 Sepolia is the default network; the public wallet
 also supports other testnet and mainnet RPCs, subject to the signed policy.
 
@@ -112,8 +114,11 @@ Wallet egress is appended to a hash-chained JSONL file by the MCP server and
 tailed by the host; `EGRESS_ENABLED=0` disables it. The LLM provider (and Jev,
 when enabled) see conversation text and tool results, so keep secrets out of
 chat; the Ethereum RPC sees your public address, balances and sends; optional
-Tor routing (`WALLET_TOR=1`) hides your IP from those services, and Pi's own
-LLM traffic is never routed through it. The local signed policy is not an
+Tor routing (`WALLET_TOR=1`, or `/tor on`) hides your IP from those services and
+also routes Pi's own LLM and Jev calls through the same SOCKS proxy. Loopback
+services (approval bridge, local paid APIs) stay direct, a dead proxy fails
+closed, and a few Pi transports (Codex WebSocket, Bedrock's AWS SDK) do not use
+the fetch hook. The local signed policy is not an
 on-chain mandate: a compromised host can read the key and re-sign it. The
 human approval modal and the sandbox remain the authoritative boundaries.
 

@@ -49,6 +49,28 @@ ${body}
   return { value: JSON.parse(last), stderr: run.stderr };
 }
 
+test("the launcher password reaches the Node child on every platform", () => {
+  // Regression: an inherited fd was dropped by Node wrappers and is unsupported
+  // on Windows. The launcher now uses a one-shot loopback socket with a
+  // single-use token; the password itself is never in argv or an env var.
+  const probe = join(LIVE, "_password-probe.test.ts");
+  writeFileSync(probe, [
+    'import { readLauncherPassword } from "../../src/cli/accounts.ts";',
+    "const password = await readLauncherPassword();",
+    "console.log(JSON.stringify({ password, inEnv: Object.values(process.env).includes(password!), inArgv: process.argv.includes(password!) }));",
+  ].join("\n"));
+  try {
+    const { value } = py(walletDir(), [
+      "result = live.run_node_script('_password-probe.test.ts', [], {}, 60, False, 'secret-password')",
+      "print(json.dumps({'code': result.returncode, 'out': result.stdout.strip(), 'err': result.stderr.strip()[-300:]}))",
+    ].join("\n"));
+    assert.equal(value.code, 0, value.err);
+    assert.deepEqual(JSON.parse(value.out), { password: "secret-password", inEnv: false, inArgv: false });
+  } finally {
+    rmSync(probe, { force: true });
+  }
+});
+
 test("the Python default RPC is the same Sepolia endpoint as the TypeScript default", () => {
   const { value } = py(walletDir(), "print(json.dumps(live_lib.DEFAULT_SEPOLIA_RPC_URL))");
   assert.equal(value, DEFAULT_SEPOLIA_RPC_URL);
@@ -362,7 +384,9 @@ print(json.dumps({"values": values, "files": sorted(x.name for x in p["wallet"].
   assert.deepEqual(value.files, ["env.sh"], "setup writes no password or passphrase file");
   const text = readFileSync(join(dir, "env.sh"), "utf8");
   assert.match(text, /^unset .*WALLET_PASSWORD_FILE WALLET_SIGNER_PASSPHRASE_FILE WALLET_SIGNER_DEMO/m, "a shell that sourced an older env forgets them");
-  assert.doesNotMatch(readFileSync(join(LIVE, "live.py"), "utf8"), /token_hex|secrets\./, "live.py has no password generator");
+  const live = readFileSync(join(LIVE, "live.py"), "utf8");
+  assert.doesNotMatch(live, /password\s*=\s*secrets\./, "live.py does not generate the wallet password");
+  assert.match(live, /token\s*=\s*secrets\.token_hex\(16\)[\s\S]{0,200}WALLET_PASSWORD_TOKEN/, "the only generated secret is the one-use handoff token");
 });
 
 test("a wallet whose password Pi generated is moved aside (nothing deleted); a user-password wallet is kept", () => {

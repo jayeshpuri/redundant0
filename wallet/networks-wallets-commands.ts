@@ -393,7 +393,7 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("tor", {
-    description: "Show, enable, or disable Tor for wallet and sandbox traffic",
+    description: "Show, enable, or disable Tor for wallet, sandbox, and Pi's own LLM/Jev traffic",
     handler: async (rawArgs, ctx) => {
       const uiCtx = ctx as unknown as PickerCtx;
       if (!uiCtx.hasUI || uiCtx.mode !== "tui") {
@@ -447,8 +447,8 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
         const allowed = await requestPermission(uiCtx, {
           title: `${enabled ? "Enable" : "Disable"} Tor?`,
           description: enabled
-            ? "After restart, wallet and sandbox traffic use the configured Tor SOCKS proxy."
-            : "After restart, public wallet traffic may connect directly and shielded wallet operations are disabled.",
+            ? "After restart, wallet, sandbox and Pi's own LLM/Jev traffic use the configured Tor SOCKS proxy. Some providers block Tor exits."
+            : "After restart, public wallet and Pi's own traffic may connect directly and shielded wallet operations are disabled.",
           details: "This is a persistent security setting. Restart Pi and any running wallet MCP process for it to take effect.",
         });
         if (!allowed) {

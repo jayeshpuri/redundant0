@@ -4,6 +4,7 @@
  * a 0600 file, never from argv (shell history) and never through Pi or MCP.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { connect } from "node:net";
 
 import { loadConfig } from "../mcp/config.ts";
 import {
@@ -16,6 +17,7 @@ import {
   verifyWalletPassword,
   type AccountPaths,
 } from "../mcp/agent/accounts.ts";
+import { isLoopbackHost } from "../shielded/tor.ts";
 import { ask, CliError, EXIT, askSecret, option, print, requireTty, type Globals } from "./io.ts";
 
 export interface PublicStore {
@@ -23,22 +25,71 @@ export interface PublicStore {
   paths: AccountPaths;
 }
 
-let fdPassword: string | undefined;
+let launcherPassword: string | undefined;
+
+const PASSWORD_TIMEOUT_MS = 30_000;
+
+function passwordAddress(addr: string): { host: string; port: number } {
+  const at = addr.lastIndexOf(":");
+  const host = addr.slice(0, at).replace(/^\[|\]$/g, "");
+  const port = Number(addr.slice(at + 1));
+  if (at <= 0 || !host || !Number.isInteger(port) || port <= 0 || port > 65_535) {
+    throw new CliError(EXIT.usage, `invalid WALLET_PASSWORD_ADDR "${addr}" (use host:port)`);
+  }
+  if (!isLoopbackHost(host)) {
+    throw new CliError(EXIT.usage, "WALLET_PASSWORD_ADDR must be a loopback address");
+  }
+  return { host, port };
+}
+
+/** One-shot request to the launcher: prove the token, then read until EOF. */
+function receivePassword(addr: string, token: string): Promise<string> {
+  const { host, port } = passwordAddress(addr);
+  return new Promise((resolve, reject) => {
+    const socket = connect({ host, port });
+    let received = "";
+    let settled = false;
+    const timer = setTimeout(() => fail(new Error("timed out waiting for the wallet password")), PASSWORD_TIMEOUT_MS);
+    const close = () => {
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+    };
+    const fail = (error: Error) => {
+      if (settled) return;
+      close();
+      reject(new CliError(EXIT.usage, `wallet password handoff failed: ${error.message}`));
+    };
+    socket.once("connect", () => socket.write(`${token}\n`, "utf8"));
+    socket.on("data", (chunk) => {
+      received += chunk.toString("utf8");
+    });
+    socket.once("end", () => {
+      if (settled) return;
+      close();
+      resolve(received.replace(/\r?\n$/, ""));
+    });
+    socket.once("error", fail);
+  });
+}
 
 /**
  * The password `make demo` (live.py) asked the user for, handed to this child
- * process on an inherited pipe (WALLET_PASSWORD_FD): never a file, never argv,
- * never an environment variable. Read once; undefined when not set.
+ * over a one-shot loopback socket: only a random single-use token is in the
+ * environment, never the password itself (not a file, not argv, not an
+ * inherited fd). Works on Windows too. Read once; undefined when not set.
  */
-export function readPasswordFd(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  if (fdPassword !== undefined) return fdPassword;
-  const raw = env.WALLET_PASSWORD_FD;
-  if (!raw) return undefined;
-  const fd = Number(raw);
-  if (!Number.isSafeInteger(fd) || fd < 3) throw new CliError(EXIT.usage, "WALLET_PASSWORD_FD must be an inherited pipe (fd 3 or higher).");
-  fdPassword = readFileSync(fd, "utf8").replace(/\r?\n$/, "");
-  if (!fdPassword) throw new CliError(EXIT.usage, "No wallet password arrived on WALLET_PASSWORD_FD.");
-  return fdPassword;
+export async function readLauncherPassword(env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
+  if (launcherPassword !== undefined) return launcherPassword;
+  const addr = env.WALLET_PASSWORD_ADDR?.trim();
+  const token = env.WALLET_PASSWORD_TOKEN?.trim();
+  if (!addr && !token) return undefined;
+  if (!addr || !token) {
+    throw new CliError(EXIT.usage, "WALLET_PASSWORD_ADDR and WALLET_PASSWORD_TOKEN must be set together.");
+  }
+  launcherPassword = await receivePassword(addr, token);
+  if (!launcherPassword) throw new CliError(EXIT.usage, "No wallet password arrived from the launcher.");
+  return launcherPassword;
 }
 
 /** Ask for a NEW wallet password twice (hidden). The user chooses it; nothing generates it. */
@@ -56,7 +107,7 @@ export async function chooseWalletPassword(): Promise<string> {
  * Open the public account store with the user's wallet password, held in
  * memory only. The password is never written to disk: it comes from the
  * explicit WALLET_PASSWORD_FILE opt-in (headless tests), from make demo's
- * pipe, from `password`, or from a hidden prompt. With `create` and nothing
+ * loopback socket, from `password`, or from a hidden prompt. With `create` and nothing
  * encrypted yet, the user chooses a new password.
  */
 export async function openPublicStore(create: boolean, password?: string): Promise<PublicStore> {
@@ -66,7 +117,7 @@ export async function openPublicStore(create: boolean, password?: string): Promi
     return { store: new AccountStore(config, paths), paths };
   }
   const memoryPaths = { ...paths, passwordFile: undefined };
-  const given = password ?? readPasswordFd();
+  const given = password ?? await readLauncherPassword();
   if (given !== undefined) {
     if (!(await verifyWalletPassword(config, given, memoryPaths))) throw new CliError(EXIT.usage, "Wrong wallet password.");
     return { store: new AccountStore(config, memoryPaths, { password: given }), paths: memoryPaths };

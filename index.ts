@@ -24,12 +24,13 @@ import cybertron from "./cybertron/index.ts";
 import walletApprovalBridge from "./wallet/approval-bridge.ts";
 import walletStatusFooter from "./wallet/status-footer.ts";
 import networksWalletsCommands from "./wallet/networks-wallets-commands.ts";
-import { applyTorPreferenceToProcess } from "./wallet/src/tor-preference.ts";
+import { configurePiTor } from "./pi-tor.ts";
 
 export default function piIntegration(pi: ExtensionAPI): void {
-  // Apply the user's saved Tor choice before Cybertron reads its proxy config.
-  // The wallet MCP applies the same file independently at its own startup.
-  applyTorPreferenceToProcess();
+  // Apply the user's saved Tor choice before Cybertron reads its proxy config,
+  // and route Pi's own LLM/Jev traffic through the same SOCKS5 proxy. The wallet
+  // MCP applies the same file independently at its own startup.
+  configurePiTor();
   // Audit blocks ([egress], [optimus]). Registered first so its context
   // filter is in place before any other extension can add messages, and before
   // Optimus runs.

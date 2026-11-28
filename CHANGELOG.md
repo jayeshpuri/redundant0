@@ -4,6 +4,17 @@ This file records notable changes to the standalone repository.
 
 ## 2026-11-28
 
+- Fixed `make demo` failing with `EINVAL: invalid argument, read` when reading
+  the chosen wallet password, and made the handoff cross-platform (including
+  native Windows). `live.py` now runs Node with `--import tsx` and passes the
+  password over a one-shot loopback socket authenticated by a single-use token:
+  no inherited fd, no file, and the password is never in argv or an env var.
+- One `/tor` (or `pi-wallet tor`) switch now also routes Pi's own LLM provider
+  and Jev guardrail traffic through the same SOCKS5 proxy as the wallet and the
+  sandbox. Pi's fetch is replaced at extension load, after its own undici
+  dispatcher is installed; loopback stays direct and a dead proxy fails closed.
+  Some Pi transports (Codex WebSocket, Bedrock's AWS SDK) bypass fetch, and some
+  LLM providers block Tor exits.
 - The wallet password is the user's own. `make demo` no longer generates
   `~/.pi/wallet/password` or `signer.passphrase`: on the first run you choose
   one password (10+ characters) for the public wallet and the Railgun signer,

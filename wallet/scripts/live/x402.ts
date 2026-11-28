@@ -30,6 +30,7 @@ import { JsonRpcProvider, formatEther, parseEther } from "ethers";
 
 import { endpoints, type PaidEndpoint } from "../../../apis/src/registry.mjs";
 import { assertTestnetChain } from "../../src/testnet.ts";
+import { bootProcessTor } from "../../src/shielded/tor.ts";
 import { assertRpcChainId } from "../../src/rpc-chain.ts";
 import { MERCHANT_LABEL } from "./onboarding.ts";
 
@@ -309,6 +310,10 @@ async function main(): Promise<void> {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  // As a script (not when tests import it): the same whole-process Tor
+  // routing as the wallet server and CLI, before any connection opens. With
+  // make demo's env (WALLET_TOR=1) every RPC call goes through Tor or fails.
+  bootProcessTor();
   main().catch((error) => {
     console.error(`error: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);

@@ -279,3 +279,56 @@ test("env file points Pi's approval bridge into the wallet directory", () => {
   assert.equal(value.WALLET_APPROVAL_BRIDGE, join(dir, "approval.json"));
   assert.equal(value.WALLET_SIGNER_DIR, join(dir, "signer"));
 });
+
+test("setup RPC calls go through Tor (SOCKS5h, remote DNS) and fail closed without it", () => {
+  const { value } = py(walletDir(), `
+import socket, threading, http.server
+
+# A JSON-RPC node on loopback, reachable only through the fake proxy below.
+class Rpc(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        out = json.dumps({"jsonrpc": "2.0", "id": 1, "result": "0xaa36a7" if body["method"] == "eth_chainId" else "0x10"}).encode()
+        self.send_response(200); self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    def log_message(self, *args): pass
+node = http.server.HTTPServer(("127.0.0.1", 0), Rpc)
+threading.Thread(target=node.serve_forever, daemon=True).start()
+
+asked = []
+proxy = socket.socket(); proxy.bind(("127.0.0.1", 0)); proxy.listen(4)
+def serve():
+    while True:
+        client, _ = proxy.accept()
+        def handle(client=client):
+            assert client.recv(3) == b"\\x05\\x01\\x00"; client.sendall(b"\\x05\\x00")
+            head = client.recv(5); name = client.recv(head[4]); port = int.from_bytes(client.recv(2), "big")
+            asked.append([head[3], name.decode(), port])
+            upstream = socket.create_connection(node.server_address)
+            client.sendall(b"\\x05\\x00\\x00\\x01" + bytes(4) + b"\\x00\\x00")
+            def pump(a, b):
+                while (chunk := a.recv(65536)): b.sendall(chunk)
+                b.shutdown(socket.SHUT_WR)
+            threading.Thread(target=pump, args=(upstream, client), daemon=True).start()
+            pump(client, upstream)
+        threading.Thread(target=handle, daemon=True).start()
+threading.Thread(target=serve, daemon=True).start()
+socks = "127.0.0.1:%d" % proxy.getsockname()[1]
+
+chain = live.rpc_call("http://rpc.example.invalid:8545/v2/key?x=1", "eth_chainId", socks=socks)
+eth, usdc = live.balances("http://rpc.example.invalid:8545/", "0x" + "11" * 20, socks)
+
+dead = socket.socket(); dead.bind(("127.0.0.1", 0)); dead_port = dead.getsockname()[1]; dead.close()
+try:
+    live.rpc_call("http://rpc.example.invalid:8545/", "eth_chainId", socks="127.0.0.1:%d" % dead_port)
+    failed = None
+except live.DemoError as error:
+    failed = str(error)
+print(json.dumps({"chain": chain, "eth": eth, "usdc": usdc, "asked": asked, "failed": failed}))
+`);
+  assert.equal(value.chain, "0xaa36a7");
+  assert.deepEqual([value.eth, value.usdc], [16, 16], "the balance lookup (which names the address) goes through Tor too");
+  // ATYP 3 = domain name: the proxy (Tor) resolves it, no local DNS lookup leaks the RPC host.
+  assert.deepEqual(value.asked[0], [3, "rpc.example.invalid", 8545]);
+  assert.equal(value.asked.length, 3);
+  assert.match(value.failed, /through Tor.*not reachable/, "a dead Tor proxy fails closed, never falls back to direct");
+});

@@ -56,25 +56,13 @@ export async function resetRuntime(runtime: RuntimeHandle): Promise<void> {
   }
 }
 
+/** What isolates commands, for the "Sandbox enabled (...)" notice: the OS mechanism, not the library. */
 export function describeRuntime(): string {
-  if (process.platform === "darwin") {
-    // return "@carderne/sandbox-runtime (macOS sandbox-exec)";
-    return "macOS sandbox-exec";
-  }
-  if (process.platform === "win32") {
-    //return "@carderne/sandbox-runtime (Windows srt-win, alpha)";
-    return "Windows srt-win, alpha";
-  }
+  if (process.platform === "darwin") return "macOS sandbox-exec";
+  if (process.platform === "win32") return "Windows srt-win, alpha";
   const version = spawnSync("bwrap", ["--version"], {
     encoding: "utf8",
     timeout: 2_000,
   });
-  const bwrap = version.status === 0 ? version.stdout.trim() : undefined;
-  return bwrap
-    ? `${bwrap}`
-    : "";
-  // return bwrap
-  //  ? `@carderne/sandbox-runtime (${bwrap})`
-  //  : "@carderne/sandbox-runtime";
-  
+  return (version.status === 0 && version.stdout.trim()) || "bubblewrap";
 }

@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { Contract, ContractFactory, JsonRpcApiProvider, JsonRpcProvider, NonceManager, Wallet, formatEther, formatUnits, getAddress, isAddress, type Signer } from "ethers";
 
 import { assertTestnetChain } from "../../src/testnet.ts";
+import { bootProcessTor } from "../../src/shielded/tor.ts";
 // @ts-expect-error -- plain ESM script without type declarations
 import { DELEGATION_CONTRACTS, deployDelegation } from "./deploy-delegation.mjs";
 
@@ -254,6 +255,10 @@ async function main(): Promise<void> {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  // As a script (not when tests import it): the same whole-process Tor
+  // routing as the wallet server and CLI, before any connection opens. With
+  // make demo's env (WALLET_TOR=1) every RPC call goes through Tor or fails.
+  bootProcessTor();
   main().catch((error) => {
     console.error(`error: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);

@@ -177,7 +177,7 @@ History: `wallet_tx_history({})`. It may be hidden by the policy's
 
 | Symptom | Do |
 |---|---|
-| Shielded tool says the signer is disabled | Shielded tools need the demo: user runs `make demo` or `make demo-private`. |
+| Shielded tool says the signer is disabled | Shielded tools need the demo: user runs `make demo`. |
 | `unlocked: false` | The wallet is locked; the demo unlocks it on start. Tell the user. |
 | Tor not ready (private demo) | Private operations fail closed. Tell the user to check Tor; never suggest skipping it. |
 | `no valid signed policy` | Payments are blocked; the user runs `/policy sign`. |

@@ -33,7 +33,7 @@ export const TOPICS: Topic[] = [
     title: "1. Start and stop (terminal, repo root)",
     intro:
       "Run these first. Everything runs on live Sepolia with real Railgun ZK proofs and Tor. " +
-      "`make demo` creates your wallet on the first run (fund it from a Sepolia faucet) and opens Pi.",
+      "`make demo` first asks to create or import your wallet (later: continue or switch), then opens Pi; fund it from a Sepolia faucet.",
     rows: [
       ["nvm use", "Switch this terminal to Node 22 (.nvmrc); `nvm alias default 22` makes it permanent"],
       ["npm link", `Once: put \`${CLI}\` on your PATH (otherwise: npx ${CLI} ... or npm run wallet -- ...)`],

@@ -179,7 +179,9 @@ test("dependency probing returns a structured status", () => {
   assert.equal(status.supported, true);
   assert.ok(Array.isArray(status.errors));
   assert.ok(Array.isArray(status.warnings));
-  assert.match(describeRuntime(), /@carderne\/sandbox-runtime/);
+  const runtime = describeRuntime();
+  assert.ok(runtime.length > 0, "the Sandbox enabled notice never shows empty parentheses");
+  assert.doesNotMatch(runtime, /@carderne/, "the notice names the OS mechanism, not the library");
 });
 
 test("installed runtime assets are present", () => {

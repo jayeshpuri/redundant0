@@ -250,10 +250,14 @@ Sepolia). For Tor: `sudo apt install tor && sudo systemctl start tor` (macOS:
 **3. Optional: deploy the demo contracts directly.**
 
 ```bash
-set -a; source ~/.pi/wallet/env.sh; set +a
-npx tsx wallet/scripts/live/deploy.ts        # MockVault + 7702 Delegation Framework (y/N first)
-npx tsx wallet/scripts/live/deploy.ts --seed-vault # also deposit 5 USDC + 1 USDC yield
+forge build --root wallet/contracts                 # once: compiles MockVault
+set -a; . ~/.pi/wallet/env.sh; set +a               # the demo's RPC, wallet and Tor settings
+bash wallet/scripts/with-node22.sh npx tsx wallet/scripts/live/deploy.ts              # MockVault + 7702 Delegation Framework (y/N first)
+bash wallet/scripts/with-node22.sh npx tsx wallet/scripts/live/deploy.ts --seed-vault # also deposit 5 USDC + 1 USDC yield
 ```
+
+With the env sourced (`WALLET_TOR=1`) the deploy goes through Tor like the
+rest of the demo, and fails closed without it.
 
 Deploys cost well under 0.01 Sepolia ETH at normal testnet gas; the script
 prints the upper-bound cost and your balance before asking. They resume after

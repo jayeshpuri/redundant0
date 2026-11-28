@@ -180,8 +180,8 @@ result: [`references/wallet-playbook.md`](references/wallet-playbook.md).
 Common situations:
 
 - `privacy_status.unlocked: false` or `hasWallet: false` → the shielded wallet is
-  locked or missing. The user starts it with `make demo` or `make demo-private`.
-- `transport.tor: false` in the private demo → private operations fail closed
+  locked or missing. The user starts it with `make demo`.
+- `transport.tor: false` → private operations fail closed
   without Tor. Tell the user; do not look for a workaround.
 - `private0zk: null` → the shielded wallet is not created or unlocked yet.
 - No valid policy → `wallet_status` still works, payments do not. The user fixes it with `/policy sign`.
@@ -299,7 +299,7 @@ You cannot run slash commands or terminal commands. Tell the user the exact comm
 |---|---|
 | See every command | `/wallets` → Wallet help, or `pi-wallet help all` in a terminal |
 | Create / import a wallet | `npm run wallet -- init`, `npm run wallet -- import` (phrase), `npm run wallet -- import-key` (public only) |
-| Start the demo wallet | `make demo` (live Sepolia), `make demo-private` (same, through Tor) |
+| Start the demo wallet | `make demo` (live Sepolia through Tor; asks to create, import or switch the wallet first) |
 | Change the RPC | `/networks` → "Add or edit" → Sepolia, or `make demo RPC=<url>` |
 | Get test funds | a Sepolia ETH faucet, and faucet.circle.com (USDC, Ethereum Sepolia), to the wallet's 0x |
 | Change spending limits | Edit the policy, then `/policy sign` |

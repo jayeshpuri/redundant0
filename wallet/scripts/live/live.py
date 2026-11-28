@@ -27,12 +27,14 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import http.client
 import json
 import os
 import re
 import secrets
 import shlex
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -332,31 +334,100 @@ def redact(url: str) -> str:
     return f"{parsed.scheme}://{parsed.hostname}{port}/…"
 
 
-def rpc_call(url: str, method: str, params: list | None = None) -> object:
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or []}).encode()
-    request = urllib.request.Request(
-        url, data=body, headers={"content-type": "application/json", "user-agent": "pi-wallet-setup"}
-    )
+def recv_exact(sock: socket.socket, size: int) -> bytes:
+    data = b""
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise DemoError("the Tor SOCKS proxy closed the connection")
+        data += chunk
+    return data
+
+
+def socks_connect(socks: str, host: str, port: int, timeout: float) -> socket.socket:
+    """A TCP connection to host:port through the SOCKS5 proxy `socks`, with the
+    name resolved by Tor (SOCKS5h): no local DNS lookup leaks the RPC host."""
+    proxy_host, _, proxy_port = socks.rpartition(":")
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            data = json.loads(response.read().decode())
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
-        raise DemoError(f"RPC {redact(url)} did not answer {method}: {error}") from error
+        sock = socket.create_connection((proxy_host.strip("[]") or "127.0.0.1", int(proxy_port)), timeout=timeout)
+    except (OSError, ValueError) as error:
+        raise DemoError(f"Tor SOCKS proxy {socks} is not reachable: {error}") from error
+    try:
+        sock.sendall(b"\x05\x01\x00")  # SOCKS5, one method: no authentication
+        if recv_exact(sock, 2) != b"\x05\x00":
+            raise DemoError(f"Tor SOCKS proxy {socks} refused the handshake")
+        name = host.encode("idna")
+        if not 0 < len(name) < 256:
+            raise DemoError(f"cannot route {host!r} through Tor")
+        sock.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + port.to_bytes(2, "big"))
+        reply = recv_exact(sock, 4)
+        if reply[1] != 0:
+            raise DemoError(f"Tor could not reach {host}:{port} (SOCKS error {reply[1]})")
+        bound = {1: 4, 4: 16}.get(reply[3])
+        recv_exact(sock, (recv_exact(sock, 1)[0] if bound is None else bound) + 2)
+        return sock
+    except BaseException:
+        sock.close()
+        raise
+
+
+def post_via_tor(url: str, body: bytes, socks: str, timeout: float = 60) -> bytes:
+    """POST `body` to `url` through Tor. Fails closed: never falls back to a direct connection."""
+    parsed = urllib.parse.urlparse(url)
+    host = parsed.hostname or ""
+    secure = parsed.scheme == "https"
+    port = parsed.port or (443 if secure else 80)
+    sock = socks_connect(socks, host, port, timeout)
+    if secure:
+        sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+    conn.sock = sock  # already connected (and TLS-wrapped); http.client only frames the request
+    try:
+        path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+        conn.request("POST", path, body, {"content-type": "application/json", "user-agent": "pi-wallet-setup"})
+        response = conn.getresponse()
+        data = response.read()
+        if response.status >= 400:
+            raise DemoError(f"HTTP {response.status}")
+        return data
+    finally:
+        conn.close()
+
+
+def is_loopback(url: str) -> bool:
+    return urllib.parse.urlparse(url).hostname in ("127.0.0.1", "localhost", "::1")
+
+
+def rpc_call(url: str, method: str, params: list | None = None, socks: str | None = None) -> object:
+    """One JSON-RPC call. With `socks` (make demo's Tor), through Tor; a local node stays direct."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or []}).encode()
+    try:
+        if socks and not is_loopback(url):
+            data = json.loads(post_via_tor(url, body, socks).decode())
+        else:
+            request = urllib.request.Request(
+                url, data=body, headers={"content-type": "application/json", "user-agent": "pi-wallet-setup"}
+            )
+            with urllib.request.urlopen(request, timeout=15) as response:
+                data = json.loads(response.read().decode())
+    except (urllib.error.URLError, OSError, http.client.HTTPException, json.JSONDecodeError, DemoError) as error:
+        via = " through Tor" if socks and not is_loopback(url) else ""
+        raise DemoError(f"RPC {redact(url)} did not answer {method}{via}: {error}") from error
     if not isinstance(data, dict) or "result" not in data:
         raise DemoError(f"RPC {redact(url)} returned an error for {method}: {data.get('error') if isinstance(data, dict) else data}")
     return data["result"]
 
 
-def check_rpc(url: str) -> None:
+def check_rpc(url: str, socks: str | None = None) -> None:
     parsed = urllib.parse.urlparse(url)
     local = parsed.hostname in ("127.0.0.1", "localhost", "::1")
     if parsed.scheme not in ("https", "http") or (parsed.scheme == "http" and not local):
         raise DemoError("the RPC URL must be https:// (or http://127.0.0.1 for your own node)")
-    chain = int(str(rpc_call(url, "eth_chainId")), 16)
+    chain = int(str(rpc_call(url, "eth_chainId", socks=socks)), 16)
     if chain != CHAIN_ID:
         raise DemoError(f"RPC {redact(url)} is chain {chain}, not Sepolia ({CHAIN_ID})")
-    block = int(str(rpc_call(url, "eth_blockNumber")), 16)
-    log(f"RPC OK: {redact(url)} is Sepolia at block {block}")
+    block = int(str(rpc_call(url, "eth_blockNumber", socks=socks)), 16)
+    log(f"RPC OK: {redact(url)} is Sepolia at block {block}{' (through Tor)' if socks else ''}")
 
 
 def tor_up(socks: str) -> bool:
@@ -684,18 +755,18 @@ def start_sellers(values: dict[str, str]) -> None:
         warn("the x402 sellers did not start; x402 stays off for this session")
 
 
-def hex_balance(rpc: str, method: str, params: list) -> int | None:
+def hex_balance(rpc: str, method: str, params: list, socks: str | None = None) -> int | None:
     try:
-        value = rpc_call(rpc, method, params)
+        value = rpc_call(rpc, method, params, socks)
         return int(str(value), 16) if isinstance(value, str) and value not in ("", "0x") else 0
     except (DemoError, ValueError):
         return None
 
 
-def balances(rpc: str, address: str) -> tuple[int | None, int | None]:
-    eth = hex_balance(rpc, "eth_getBalance", [address, "latest"])
+def balances(rpc: str, address: str, socks: str | None = None) -> tuple[int | None, int | None]:
+    eth = hex_balance(rpc, "eth_getBalance", [address, "latest"], socks)
     data = "0x70a08231" + address[2:].lower().rjust(64, "0")
-    usdc = hex_balance(rpc, "eth_call", [{"to": SEPOLIA_USDC, "data": data}, "latest"])
+    usdc = hex_balance(rpc, "eth_call", [{"to": SEPOLIA_USDC, "data": data}, "latest"], socks)
     return eth, usdc
 
 
@@ -703,15 +774,19 @@ def cmd_setup(args: argparse.Namespace) -> None:
     wallet_dir = Path(args.wallet_dir).expanduser()
     p = live_paths(wallet_dir, Path(args.signer_dir).expanduser() if args.signer_dir else wallet_dir / "signer")
     rpc, source = resolve_rpc(p, args.rpc)
-    check_rpc(rpc)
 
+    # Tor first: even the RPC check and the balance lookup (which name your
+    # address) go through it, so nothing reaches the RPC before Tor is up.
     tor = not args.no_tor
     if tor and not tor_up(args.tor_socks):
         raise DemoError(
             f"Tor is not listening on {args.tor_socks}. `make demo` sends the signer's and the wallet's "
             "traffic through Tor and fails closed without it. Start it (Linux: sudo apt install tor && "
-            "sudo systemctl start tor; macOS: brew install tor && brew services start tor)."
+            "sudo systemctl start tor; macOS: brew install tor && brew services start tor; or "
+            "`bash wallet/scripts/tor.sh up`)."
         )
+    socks = args.tor_socks if tor else None
+    check_rpc(rpc, socks)
 
     # Only the default layout has older siblings to fold in; a custom --wallet-dir is left alone.
     if args.migrate and p["wallet"] == Path.home() / ".pi" / "wallet":
@@ -751,7 +826,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     write_mcp(values)
 
     address = wallet.get("signing") or wallet.get("address", "")
-    eth, usdc = balances(rpc, address) if address else (None, None)
+    eth, usdc = balances(rpc, address, socks) if address else (None, None)
     log("")
     log(f"=== Sepolia wallet ({'Tor ON' if tor else 'no Tor'}) ===")
     log(f"RPC:      {redact(rpc)} (chain {CHAIN_ID}; from {source}; change it with /networks in Pi)")

@@ -4,10 +4,21 @@ This file records notable changes to the standalone repository.
 
 ## 2026-11-28
 
-- Everything runs on live Sepolia. `make demo` sets up the
-  wallet in `~/.pi/wallet-sepolia` (created on the first run), start the x402
-  paid APIs, signs the policy and opens Pi through Tor. The default RPC is built in and editable from
-  `/networks`. The Anvil fork, fake POI node, devnet shielded backend, demo swap
+- One wallet directory: everything lives in `~/.pi/wallet/` (Railgun signer
+  data in `~/.pi/wallet/signer/`); `make demo` moves older
+  `~/.pi/wallet-sepolia`, `wallet-signer-sepolia` and `wallet-signer`
+  directories in without deleting anything. On a terminal it first asks:
+  create or import a wallet, or later continue, switch the signing account,
+  add an account or import a different wallet. Live policy caps raised for
+  test funds (1 ETH/tx, 5 ETH/day, 10k/50k USDC); every payment still needs
+  approval.
+- `make demo` always runs through Tor (`demo-private`, `demo-start`, `deploy`
+  and `help` targets removed; deploy with `wallet/scripts/live/deploy.ts`).
+  The setup's own RPC check and balance lookup, `deploy.ts` and `x402.ts`
+  now go through Tor too.
+- Everything runs on live Sepolia. `make demo` sets up the wallet, starts the
+  x402 paid APIs, signs the policy and opens Pi. The default RPC is built in
+  and editable from `/networks`. The Anvil fork, fake POI node, devnet shielded backend, demo swap
   router and stale-fork hints are gone; real POI is the default. Tests run
   offline on an in-process fake Sepolia chain, and `npm run test:sepolia` checks
   the live deployments.

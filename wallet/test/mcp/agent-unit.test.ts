@@ -33,8 +33,8 @@ const TOKEN = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
 
 function policy(agent: Policy["agent"]): Policy {
   return {
-    version: 1, chains: [31337], perTxCapWei: "1", dailyCapWei: "1", feeCapWei: "1",
-    tokens: [{ chainId: 31337, address: TOKEN, symbol: "USDC", decimals: 6, maxPerTx: "1", maxDaily: "1" }],
+    version: 1, chains: [84532], perTxCapWei: "1", dailyCapWei: "1", feeCapWei: "1",
+    tokens: [{ chainId: 84532, address: TOKEN, symbol: "USDC", decimals: 6, maxPerTx: "1", maxDaily: "1" }],
     autoApproveBelowWei: "0", sessions: [],
     disclosure: { showBalanceToModel: true, showHistoryToModel: true, maskAddressesInToolOutput: false },
     agent,
@@ -72,7 +72,7 @@ test("threat: calldata to an EOA and unlimited approval to an EOA are malicious"
 test("agent policy: guard denies, beast warns, unpriced and denylisted handled", () => {
   const ledger = new OutflowLedger(join(temp, "outflow.jsonl"));
   const agent = { mode: "guard" as const, allowlists: { addresses: [BOB], tokenRecipients: [] }, outflow: { windowHours: 24, limitUsd: "100" }, prices: { ETH: "2000" }, denylist: [CAROL] };
-  const input = { chainId: 31337, targets: [CAROL], tokenRecipients: [], tokens: [], outflows: [{ symbol: "ETH", amount: parseEther("0.1"), decimals: 18 }], savedContacts: [] };
+  const input = { chainId: 84532, targets: [CAROL], tokenRecipients: [], tokens: [], outflows: [{ symbol: "ETH", amount: parseEther("0.1"), decimals: 18 }], savedContacts: [] };
   const guard = checkAgentPolicy(policy(agent), input, ledger);
   assert.ok(guard.deny.some((d) => d.startsWith("denylisted_address")));
   assert.ok(guard.deny.some((d) => d.startsWith("address_not_allowlisted")));
@@ -104,13 +104,13 @@ test("request store persists, expires stale approvals on reload, and keeps termi
 test("EIP-7702: authorization recovers to the signer; type-4 tx round-trips and signs over its fields", () => {
   const wallet = Wallet.createRandom();
   const key = new SigningKey(wallet.privateKey);
-  const auth = signAuthorization(key, 31337n, CAROL, 5n);
-  assert.equal(recoverAddress(authorizationDigest(31337n, CAROL, 5n), { r: auth.r, s: auth.s, yParity: auth.yParity as 0 | 1 }), wallet.address);
-  const tx = { chainId: 31337n, nonce: 4n, maxPriorityFeePerGas: 1n, maxFeePerGas: 2n, gasLimit: 100_000n, to: wallet.address, value: 0n, data: "0x", authorizationList: [auth] };
+  const auth = signAuthorization(key, 84532n, CAROL, 5n);
+  assert.equal(recoverAddress(authorizationDigest(84532n, CAROL, 5n), { r: auth.r, s: auth.s, yParity: auth.yParity as 0 | 1 }), wallet.address);
+  const tx = { chainId: 84532n, nonce: 4n, maxPriorityFeePerGas: 1n, maxFeePerGas: 2n, gasLimit: 100_000n, to: wallet.address, value: 0n, data: "0x", authorizationList: [auth] };
   const { raw } = signSetCodeTx(key, tx);
   const decoded = decodeSetCodeTx(raw);
   assert.equal(decoded.to, wallet.address);
-  assert.deepEqual(decoded.authorizations, [{ chainId: 31337n, address: getAddress(CAROL), nonce: 5n }]);
+  assert.deepEqual(decoded.authorizations, [{ chainId: 84532n, address: getAddress(CAROL), nonce: 5n }]);
   assert.notEqual(signingHash(tx), signingHash({ ...tx, authorizationList: [{ ...auth, address: BOB }] }));
   assert.throws(() => Transaction.from(raw)); // ethers 6.13 cannot parse type 4: why this module exists
   assert.equal(delegatedTo(`0xef0100${CAROL.slice(2).toLowerCase()}`), getAddress(CAROL));
@@ -145,14 +145,14 @@ test("x402 helpers: only https or localhost http; network names map to chains", 
   assert.equal(urlAllowed("https://user:pass@example.com/"), undefined);
   assert.equal(urlAllowed("file:///etc/passwd"), undefined);
   assert.equal(chainIdForNetwork("base-sepolia"), 84532);
-  assert.equal(chainIdForNetwork("eip155:31337"), 31337);
+  assert.equal(chainIdForNetwork("eip155:84532"), 84532);
   assert.equal(chainIdForNetwork("mars"), undefined);
 });
 
 test("outflow reservations: a concurrent action sees in-flight outflow; release and record settle it", () => {
   const ledger = new OutflowLedger(join(temp, "reserve.jsonl"));
   const p = policy({ mode: "guard", allowlists: { addresses: [BOB], tokenRecipients: [] }, outflow: { windowHours: 24, limitUsd: "100" }, prices: { ETH: "2000" } });
-  const input = { chainId: 31337, targets: [BOB], tokenRecipients: [], tokens: [], outflows: [{ symbol: "ETH", amount: parseEther("0.03"), decimals: 18 }], savedContacts: [] };
+  const input = { chainId: 84532, targets: [BOB], tokenRecipients: [], tokens: [], outflows: [{ symbol: "ETH", amount: parseEther("0.03"), decimals: 18 }], savedContacts: [] };
   const first = checkAgentPolicy(p, input, ledger);
   assert.deepEqual(first.deny, []);
   ledger.reserve("a", first.outflowUsd!);
@@ -197,36 +197,36 @@ test("approval window: long lines wrap instead of being cut; overflow is detecte
 
 test("x402 domain: taken from the token and checked against DOMAIN_SEPARATOR; seller mismatches refused", async () => {
   const token = { address: TOKEN, symbol: "USDC" };
-  const real = { name: "USD Coin", version: "2", chainId: 31337, verifyingContract: getAddress(TOKEN) };
+  const real = { name: "USD Coin", version: "2", chainId: 84532, verifyingContract: getAddress(TOKEN) };
   const separator = TypedDataEncoder.hashDomain(real);
   const chain = { name: async () => "USD Coin", version: async () => "2", separator: async () => separator };
 
-  const ok = await resolveTokenDomain(chain, token, 31337, { name: "USD Coin", version: "2" });
+  const ok = await resolveTokenDomain(chain, token, 84532, { name: "USD Coin", version: "2" });
   assert.deepEqual(ok.deny, []);
   assert.equal(ok.verifiedBy, "DOMAIN_SEPARATOR");
   assert.deepEqual(ok.domain, real);
 
-  const lying = await resolveTokenDomain(chain, token, 31337, { name: "Totally USDC", version: "9" });
+  const lying = await resolveTokenDomain(chain, token, 84532, { name: "Totally USDC", version: "9" });
   assert.ok(lying.deny.some((d) => d.startsWith("x402_domain_name_mismatch")));
   assert.ok(lying.deny.some((d) => d.startsWith("x402_domain_version_mismatch")));
 
   // No name/version on-chain: seller values are used, but the separator still has to match.
   const noGetters = { separator: async () => separator };
-  assert.ok((await resolveTokenDomain(noGetters, token, 31337, { name: "Fake", version: "2" })).deny.includes("x402_domain_separator_mismatch"));
+  assert.ok((await resolveTokenDomain(noGetters, token, 84532, { name: "Fake", version: "2" })).deny.includes("x402_domain_separator_mismatch"));
 
   // Neither on-chain getter nor a signed pin: the seller's metadata alone is refused.
-  const unverifiable = await resolveTokenDomain({}, token, 31337, { name: "USD Coin", version: "2" });
+  const unverifiable = await resolveTokenDomain({}, token, 84532, { name: "USD Coin", version: "2" });
   assert.equal(unverifiable.verifiedBy, undefined);
   assert.ok(unverifiable.deny.includes("x402_domain_unverified"));
 
   // Pinned in the signed policy: accepted, and the seller must agree with the pin.
-  const pinned = await resolveTokenDomain({}, token, 31337, { name: "USD Coin", version: "2" }, { name: "USD Coin", version: "2" });
+  const pinned = await resolveTokenDomain({}, token, 84532, { name: "USD Coin", version: "2" }, { name: "USD Coin", version: "2" });
   assert.deepEqual(pinned.deny, []);
   assert.equal(pinned.verifiedBy, "policy");
   assert.deepEqual(pinned.domain, real);
-  const sellerDisagrees = await resolveTokenDomain({}, token, 31337, { name: "Other", version: "2" }, { name: "USD Coin", version: "2" });
+  const sellerDisagrees = await resolveTokenDomain({}, token, 84532, { name: "Other", version: "2" }, { name: "USD Coin", version: "2" });
   assert.ok(sellerDisagrees.deny.some((d) => d.startsWith("x402_domain_name_mismatch")));
   // A pin that contradicts the chain is refused too.
-  const wrongPin = await resolveTokenDomain(chain, token, 31337, undefined, { name: "Wrong", version: "2" });
+  const wrongPin = await resolveTokenDomain(chain, token, 84532, undefined, { name: "Wrong", version: "2" });
   assert.ok(wrongPin.deny.includes("x402_domain_policy_mismatch"));
 });

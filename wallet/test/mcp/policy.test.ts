@@ -196,14 +196,14 @@ test("savePolicy refuses an invalid body", () => {
 test("multi-chain policies require a session chainId", () => {
   const multi = {
     ...policy(),
-    chains: [11155111, 31337],
+    chains: [11155111, 84532],
     sessions: [{ ...session(), chainId: undefined }],
   };
   assert.equal(PolicySchema.safeParse(multi).success, false);
   assert.equal(
     PolicySchema.safeParse({
       ...multi,
-      sessions: [session({ chainId: 31337 })],
+      sessions: [session({ chainId: 84532 })],
     }).success,
     true,
   );

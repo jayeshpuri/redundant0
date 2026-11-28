@@ -184,10 +184,6 @@ async function createRuntime(): Promise<ShieldedRuntime> {
   if (process.env.WALLET_SHIELDED_BACKEND === "mock") {
     backend = new MockBackend();
     console.error("[pi-wallet-mcp] shielded backend: mock (no chain, no real keys)");
-  } else if (process.env.WALLET_SHIELDED_BACKEND === "devnet") {
-    const { createDevnetBackend } = await import("../shielded/wallet/factory.ts");
-    backend = await createDevnetBackend(cfg);
-    console.error("[pi-wallet-mcp] shielded backend: devnet simulation (local Anvil pool, no ZK proofs)");
   } else {
     transport = await assertTransport(cfg);
     console.error(
@@ -268,8 +264,8 @@ function getShielded(): Promise<ShieldedRuntime> {
   if (process.env.WALLET_SIGNER_ENABLED !== "1") {
     return Promise.reject(
       new Error(
-        "Shielded signer is disabled. Start the private demo with `make demo-private`, " +
-          "or set WALLET_SIGNER_ENABLED=1 with Tor and a local verifying RPC.",
+        "Shielded signer is disabled. Start the wallet with `make demo` (or `make demo-private` for Tor), " +
+          "or set WALLET_SIGNER_ENABLED=1 with a Sepolia RPC.",
       ),
     );
   }

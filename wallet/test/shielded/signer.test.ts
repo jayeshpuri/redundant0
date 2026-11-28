@@ -22,10 +22,9 @@ beforeEach(async () => {
     chainId: CHAIN,
     idleLockMs: 0,
     approvalTimeoutMs: 60_000,
-    rpcUrls: ["http://127.0.0.1:8545"],
-    simRpc: "http://127.0.0.1:8546",
+    rpcUrls: ["http://127.0.0.1:1"],
     poiNodes: [],
-    poiMode: "dev",
+    poiMode: "off",
     broadcastMode: "public_wallet",
     wakuFeeSigners: [],
     confirmations: 1,
@@ -197,7 +196,7 @@ test("break-glass (direct RPC): the disclosure never claims Tor, before approval
   const glass = new Signer(
     {
       dir: ":memory:", chainId: CHAIN, idleLockMs: 0, approvalTimeoutMs: 60_000,
-      rpcUrls: ["http://127.0.0.1:8545"], simRpc: "http://127.0.0.1:8546", poiNodes: [], poiMode: "dev",
+      rpcUrls: ["http://127.0.0.1:1"], poiNodes: [], poiMode: "off",
       broadcastMode: "public_wallet", wakuFeeSigners: [], confirmations: 1, receiptTimeoutMs: 1_000,
       torMode: "docker", torSocks: "127.0.0.1:9050", torBreakglass: true, release: false, railgunDebug: false,
     },
@@ -335,8 +334,8 @@ test("self-signing a private transfer always asks, even inside the auto-approve 
 
 // ---------- estimate failures ----------
 
-test("estimate failure on a stale fork names the RPC node's error and the fix, not just 'RPC connection error.'", async () => {
-  // What Railgun's sanitizeError throws when Anvil cannot read upstream state.
+test("estimate failure names the RPC node's own error, not just 'RPC connection error.'", async () => {
+  // What Railgun's sanitizeError throws when the RPC provider refuses a request.
   const ethersError = Object.assign(new Error('missing revert data (action="estimateGas", transaction={ "data": "0xd5774a28" })'), {
     code: "CALL_EXCEPTION",
     info: { error: { code: -32603, message: "failed to get account for 0x7e3d929EbD5bDC84d02Bd3205c777578f33A214D: HTTP error 403 with body: Archive requests require a personal token." } },
@@ -349,7 +348,7 @@ test("estimate failure on a stale fork names the RPC node's error and the fix, n
   assert.deepEqual(r.rules, ["estimate_failed"]);
   assert.match(r.message, /^Could not prepare: RPC connection error\. \(RPC node said: failed to get account for 0x7e3d929E/);
   assert.match(r.message, /Archive requests require a personal token/);
-  assert.match(r.message, /make demo-stop/);
+  assert.doesNotMatch(r.message, /make demo-stop|fork/, "no fork-era hint");
   assert.doesNotMatch(r.message, /0xd5774a28/, "the transaction payload stays out of the message");
 });
 
@@ -401,7 +400,7 @@ test("shortfall message still explains the route when the balance lookup fails",
   assert.match(r.message, /shield\(\{ recipient \}\)/);
 });
 
-test("estimate failure without a node error keeps the plain message and no stale-fork hint", async () => {
+test("estimate failure without a node error keeps the plain message", async () => {
   backend.estimate = async () => {
     throw new Error("public ETH balance 0 is below 0.0003");
   };

@@ -704,7 +704,7 @@ export class NormalWallet {
         }
       }
       // An RPC edit of the ACTIVE chain (e.g. /networks "edit RPC": swapping
-      // the local fork for a public endpoint) must reach the live provider
+      // the default Sepolia endpoint for your own) must reach the live provider
       // too, not only a restart: rebuild against the file's endpoint, with
       // the same wire verification any switch gets.
       const diskActive = file.networks.find((network) => network.chainId === this.active.chainId);

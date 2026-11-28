@@ -18,13 +18,13 @@ test("config defaults and environment overrides", () => {
 
   const custom = loadConfig({
     EVM_RPC_URL: "http://127.0.0.1:9999",
-    EVM_CHAIN_ID: "31337",
+    EVM_CHAIN_ID: "84532",
     WALLET_MAX_ETH_PER_TX: "0.25",
     WALLET_APPROVAL_MODE: "tty",
     WALLET_APPROVAL_TIMEOUT_MS: "5000",
   });
   assert.equal(custom.rpcUrl, "http://127.0.0.1:9999");
-  assert.equal(custom.chainId, 31337);
+  assert.equal(custom.chainId, 84532);
   assert.equal(custom.maxEthPerTx, "0.25");
   assert.equal(custom.approvalMode, "tty");
   assert.equal(custom.draftTtlMs, 65_000);

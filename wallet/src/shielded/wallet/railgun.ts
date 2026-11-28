@@ -7,8 +7,7 @@
  * Modes (see config.ts):
  * - broadcast: `public_wallet` (default, self-sign; links your 0x) or `waku`
  *   (broadcaster; DISABLED BY DEFAULT until we test with real wallets).
- * - POI: `dev` (default; local fake node on an Anvil fork), `real` (public
- *   POI node; DISABLED BY DEFAULT), or `off`.
+ * - POI: `real` (default; public POI nodes) or `off`.
  */
 import { join } from "node:path";
 import * as fs from "node:fs";
@@ -19,8 +18,6 @@ import {
   HDNodeWallet,
   Mnemonic,
   JsonRpcProvider,
-  getAddress,
-  isAddress,
   keccak256,
   type ContractTransaction,
 } from "ethers";
@@ -54,7 +51,7 @@ import { WalletBalanceBucket } from "@railgun-community/engine";
 
 import type { BroadcastMode, PoiMode } from "../config.ts";
 import type { ResolvedDraft } from "../intent.ts";
-import { formatAmount, listShieldedPools, listTokens, registerSwapRouter } from "../tokens.ts";
+import { formatAmount, listShieldedPools, listTokens } from "../tokens.ts";
 import { Interface } from "ethers";
 import type {
   Balance,
@@ -100,8 +97,8 @@ export function networkNameForChain(chainId: number): NetworkName {
     if (cfg && cfg.chain?.id === chainId && cfg.proxyContract) return name as NetworkName;
   }
   throw new Error(
-    `Railgun has no deployment for chain ${chainId}. Use a supported network, or the local Sepolia fork ` +
-      `(chain 11155111) from make demo-private.`,
+    `Railgun has no deployment for chain ${chainId}. Use a supported network such as ` +
+      `Sepolia (chain 11155111).`,
   );
 }
 
@@ -109,15 +106,12 @@ export interface RailgunBackendOptions {
   dir: string;
   chainId: number;
   rpcUrls: string[];
-  simRpc: string;
   poiNodes: string[];
   poiMode: PoiMode;
   broadcastMode: BroadcastMode;
   /** Trusted broadcaster fee signer(s) (WALLET_SIGNER_WAKU_FEE_SIGNER); required for "waku". */
   wakuFeeSigners?: string[];
   debug: boolean;
-  /** Demo only: private-swap router on a local Anvil fork (refused on any other RPC). */
-  swapRouter?: string;
 }
 
 /**
@@ -159,9 +153,9 @@ export class RailgunBackend implements WalletBackend {
     return new JsonRpcProvider(this.opts.rpcUrls[0], this.opts.chainId, { staticNetwork: true });
   }
 
-  /** Every distinct RPC this backend trusts: the SDK's fallback list and the simulation endpoint. */
+  /** Every distinct RPC this backend trusts: the SDK's fallback list. */
   private trustedRpcUrls(): string[] {
-    return [...new Set([...this.opts.rpcUrls, this.opts.simRpc].filter((url) => url))];
+    return [...new Set(this.opts.rpcUrls.filter((url) => url))];
   }
 
   /**
@@ -194,13 +188,8 @@ export class RailgunBackend implements WalletBackend {
     const db = new LevelDOWN(dbDir);
     const artifactStore = makeArtifactStore(join(this.opts.dir, "artifacts"));
     const poiNodeURLs = this.opts.poiMode === "off" ? [] : this.opts.poiNodes;
-    await this.refuseFakePOIOnRealChain(poiNodeURLs);
-    await this.pinDemoSwapRouter();
-    if (this.opts.poiMode === "real") {
-      // REAL POI: DISABLED BY DEFAULT (WALLET_SIGNER_POI=real). Talks to public
-      // POI nodes; use it only with real wallets on a real network.
-      console.warn(`[signer] POI: real mode, nodes ${poiNodeURLs.join(", ")}`);
-    }
+    await this.refuseFakePOI(poiNodeURLs);
+    if (this.opts.poiMode === "real") console.warn(`[signer] POI: real mode, nodes ${poiNodeURLs.join(", ")}`);
     // WALLET_SIGNER_RAILGUN_DEBUG=1 prints SDK logs and merkletree scan progress (first sync is slow).
     const debug = this.opts.debug;
     if (debug) setLoggers((m: string) => console.log("[railgun]", m), (e: Error | string) => console.error("[railgun]", e));
@@ -454,7 +443,7 @@ export class RailgunBackend implements WalletBackend {
   }
 
   async simulate(tx: PopulatedTx) {
-    const url = this.opts.simRpc || this.opts.rpcUrls[0];
+    const url = this.opts.rpcUrls[0];
     const provider = new JsonRpcProvider(url, this.opts.chainId, { staticNetwork: true });
     const host = describeHost(url);
     const raw = tx.raw as ContractTransaction & { from?: string };
@@ -463,14 +452,9 @@ export class RailgunBackend implements WalletBackend {
       // too, but simulate() must not depend on having been called after it.
       await this.assertRpcChain(url);
       if (tx.pre?.length) {
-        // The main tx depends on the prerequisite approvals. A stateless
-        // eth_call cannot see them, so on Anvil run them in a snapshot and
-        // revert. On other nodes the pre-tx is simulated alone by the signer.
-        const client = String(await provider.send("web3_clientVersion", []).catch(() => ""));
-        if (!client.toLowerCase().startsWith("anvil")) {
-          return { ok: true, reason: "not simulated: needs the prior exact approval (non-Anvil RPC)" };
-        }
-        return await this.simulateWithPre(provider, tx);
+        // The main tx depends on the prerequisite approvals, which a stateless
+        // eth_call cannot see; the signer simulates the approval itself.
+        return { ok: true, reason: "not simulated: needs the prior exact approval" };
       }
       await provider.call(raw);
       recordWalletEgress({ ts: nowIso(), dest: host, purpose: "shielded:simulate", status: "ok" });
@@ -486,32 +470,6 @@ export class RailgunBackend implements WalletBackend {
         detail: reason.replace(/\s+/g, " ").slice(0, 120),
       });
       return { ok: false, reason };
-    }
-  }
-
-  private async simulateWithPre(provider: JsonRpcProvider, tx: PopulatedTx) {
-    const raw = tx.raw as ContractTransaction & { from?: string };
-    const from = raw.from ?? (tx.pre?.[0]?.raw as { from?: string } | undefined)?.from;
-    if (!from) return { ok: true, reason: "not simulated: unknown sender" };
-    const snapshot = await provider.send("evm_snapshot", []);
-    try {
-      await provider.send("anvil_impersonateAccount", [from]);
-      for (const pre of tx.pre ?? []) {
-        const preRaw = pre.raw as ContractTransaction;
-        const hash = await provider.send("eth_sendTransaction", [
-          { from, to: preRaw.to, data: preRaw.data, value: preRaw.value ? `0x${BigInt(preRaw.value).toString(16)}` : "0x0" },
-        ]);
-        const receipt = await provider.waitForTransaction(hash, 1, 15_000);
-        if (!receipt || receipt.status !== 1) return { ok: false, reason: "prerequisite approval reverted" };
-      }
-      await provider.call({ ...raw, from });
-      return { ok: true };
-    } catch (e) {
-      const err = e as { shortMessage?: string; message?: string };
-      return { ok: false, reason: err.shortMessage ?? err.message ?? "revert" };
-    } finally {
-      await provider.send("anvil_stopImpersonatingAccount", [from]).catch(() => undefined);
-      await provider.send("evm_revert", [snapshot]).catch(() => undefined);
     }
   }
 
@@ -573,12 +531,7 @@ export class RailgunBackend implements WalletBackend {
       nodes: this.opts.poiNodes,
       pendingByToken,
       pendingSpentProofs,
-      note:
-        this.opts.poiMode === "dev"
-          ? "DEV POI: a local fake node approves everything (Anvil fork only)."
-          : this.opts.poiMode === "off"
-            ? "POI is off: notes that need POI stay unspendable."
-            : undefined,
+      note: this.opts.poiMode === "off" ? "POI is off: notes that need POI stay unspendable." : undefined,
     };
   }
 
@@ -765,8 +718,7 @@ export class RailgunBackend implements WalletBackend {
         gasEstimate = (await gasEstimateForShield(TXID, this.network, shieldPrivateKey, this.recipients(d), [], w.publicAddress)).gasEstimate;
       } else {
         // eth_estimateGas reverts until the exact approval is mined, so use a
-        // fixed cap; the shield itself is simulated after a snapshot approval
-        // on Anvil (see simulate()). On live Sepolia an ERC-20 shield used
+        // fixed cap (see simulate()). On live Sepolia an ERC-20 shield used
         // 947k gas, and the old 750k cap (900k after the SDK's 1.2x buffer)
         // reverted out of gas. Unused gas is refunded, so a generous cap
         // costs nothing beyond the up-front balance check.
@@ -789,9 +741,7 @@ export class RailgunBackend implements WalletBackend {
     if (!code || code === "0x") {
       throw new Error(
         `No Railgun contracts at ${this.contracts.proxy} on chain ${this.opts.chainId} (${this.network}). ` +
-          (this.opts.chainId === 31337
-            ? "A plain local Anvil chain (31337) has no Railgun deployment; `make demo` forks Sepolia instead (or use WALLET_SHIELDED_BACKEND=mock)."
-            : "Check WALLET_SIGNER_RPC_URLS points at the right network."),
+          "Check WALLET_SIGNER_RPC_URLS points at the right network.",
       );
     }
   }
@@ -815,69 +765,23 @@ export class RailgunBackend implements WalletBackend {
     cfg.supports7702 = false;
   }
 
-  private async isAnvil(url: string): Promise<{ anvil: boolean; client: string }> {
-    try {
-      const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "web3_clientVersion", params: [] }), signal: AbortSignal.timeout(5000) });
-      const client = String(((await r.json()) as { result?: unknown }).result ?? "");
-      return { anvil: client.toLowerCase().startsWith("anvil"), client };
-    } catch {
-      return { anvil: false, client: "" };
-    }
-  }
-
   /**
-   * `make demo` swaps on its own LocalSwap pool. Swap routers are a pinned
-   * security setting, so an override is accepted only when every chain RPC is
-   * a local Anvil node (the same rule as the fake POI node).
+   * A POI node that answers `dev_poi_stub` approves every proof: it is a fake
+   * test node and never acceptable for a real network, so refuse to start.
    */
-  private async pinDemoSwapRouter() {
-    const address = this.opts.swapRouter?.trim();
-    if (!address) return;
-    if (!isAddress(address)) throw new Error(`WALLET_SIGNER_SWAP_ROUTER is not an address: ${address}`);
-    for (const u of this.opts.rpcUrls) {
-      const { anvil, client } = await this.isAnvil(u);
-      if (!anvil) {
-        throw new Error(`Refusing WALLET_SIGNER_SWAP_ROUTER: chain RPC ${u} is not Anvil ("${client || "no answer"}"). It is for the local demo fork only.`);
-      }
-    }
-    registerSwapRouter(this.opts.chainId, { name: "LocalSwap (demo)", address: getAddress(address) });
-    console.warn(`[signer] DEV: private swaps use the demo router ${address} (local Anvil fork only).`);
-  }
-
-  /** scripts/dev-poi.ts approves everything. It is allowed only when every chain RPC is an Anvil node. */
-  private async refuseFakePOIOnRealChain(poiNodeURLs: string[]) {
-    const rpc = async (url: string, method: string) => {
+  private async refuseFakePOI(poiNodeURLs: string[]) {
+    for (const url of poiNodeURLs) {
+      let fake = false;
       try {
         const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [] }), signal: AbortSignal.timeout(5000) });
-        recordWalletEgress({
-          ts: nowIso(),
-          dest: describeHost(url),
-          purpose: `poi:${method}`,
-          status: "ok",
-        });
-        return ((await r.json()) as { result?: unknown }).result;
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "dev_poi_stub", params: [] }), signal: AbortSignal.timeout(5000) });
+        fake = ((await r.json()) as { result?: unknown }).result === true;
+        recordWalletEgress({ ts: nowIso(), dest: describeHost(url), purpose: "poi:dev_poi_stub", status: "ok" });
       } catch {
-        recordWalletEgress({
-          ts: nowIso(),
-          dest: describeHost(url),
-          purpose: `poi:${method}`,
-          status: "error",
-        });
-        return undefined;
+        recordWalletEgress({ ts: nowIso(), dest: describeHost(url), purpose: "poi:dev_poi_stub", status: "error" });
       }
-    };
-    const fakes = [];
-    for (const u of poiNodeURLs) if ((await rpc(u, "dev_poi_stub")) === true) fakes.push(u);
-    if (!fakes.length) return;
-    for (const u of this.opts.rpcUrls) {
-      const client = String((await rpc(u, "web3_clientVersion")) ?? "");
-      if (!client.toLowerCase().startsWith("anvil")) {
-        throw new Error(`Refusing to start: ${fakes.join(", ")} is the fake dev POI node, but chain RPC ${u} is not Anvil ("${client || "no answer"}"). Use it only with the local fork.`);
-      }
+      if (fake) throw new Error(`Refusing to start: ${describeHost(url)} is a fake POI node that approves everything.`);
     }
-    console.warn(`[signer] DEV: using FAKE POI node ${fakes.join(", ")} (approves everything). Local Anvil fork only.`);
   }
 
   private async shieldPrivateKey(encKeyHex: string, walletId: string): Promise<string> {

@@ -1,4 +1,5 @@
 import type { NetworkConfig } from "./networks.ts";
+import { DEFAULT_SEPOLIA_RPC_URL } from "../chains.ts";
 
 export interface CatalogToken {
   chainId: number;
@@ -13,15 +14,9 @@ export interface CatalogToken {
  */
 export const COMMON_NETWORKS: NetworkConfig[] = [
   {
-    name: "Local Anvil",
-    chainId: 31337,
-    rpcUrl: "http://127.0.0.1:8545",
-    nativeSymbol: "ETH",
-  },
-  {
     name: "Sepolia",
     chainId: 11155111,
-    rpcUrl: "https://ethereum-sepolia-rpc.publicnode.com",
+    rpcUrl: DEFAULT_SEPOLIA_RPC_URL,
     nativeSymbol: "ETH",
     explorer: "https://sepolia.etherscan.io",
   },

@@ -133,7 +133,7 @@ test("list_contacts returns every saved contact sorted by name", async () => {
         id: "bob",
         name: "Bob",
         address: bob,
-        chain: "eip155:31337",
+        chain: "eip155:84532",
         aliases: [],
         notes: "private note that must not be returned",
         createdAt: "2026-11-01T00:00:00.000Z",

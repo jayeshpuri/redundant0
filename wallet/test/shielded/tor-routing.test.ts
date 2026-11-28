@@ -147,7 +147,6 @@ test("processTorPlan: explicit opt-in, Railgun signer auto-on, and the off cases
     { WALLET_TOR: "0", WALLET_SIGNER_ENABLED: "1" },
     { WALLET_SIGNER_ENABLED: "0" },
     { WALLET_SIGNER_ENABLED: "1", WALLET_SHIELDED_BACKEND: "mock" },
-    { WALLET_SIGNER_ENABLED: "1", WALLET_SHIELDED_BACKEND: "devnet" },
     { WALLET_SIGNER_ENABLED: "1", WALLET_SIGNER_TOR_BREAKGLASS: "1" },
     { WALLET_TOR: "yes" },
   ]) {
@@ -250,7 +249,7 @@ test("routed fetch follows redirects, honors redirect:error, decodes gzip, and p
   }
 });
 
-test("loopback traffic stays direct (demo Anvil, approval bridge, local paid APIs)", async () => {
+test("loopback traffic stays direct (approval bridge, local paid APIs)", async () => {
   const origin = await originServer();
   const socks = await fakeSocks(origin.port);
   try {

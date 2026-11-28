@@ -1,19 +1,15 @@
-#!/usr/bin/env node
 /**
  * Deploy MetaMask's Delegation Framework from the pinned, published bytecode
  * in @metamask/delegation-abis (no viem, no bundler): EntryPoint,
  * DelegationManager, EIP7702StatelessDeleGator and the caveat enforcers the
  * wallet uses.
  *
- * CLI (the fork demo): prints the addresses as JSON on stdout.
- *   Env: DELEGATION_RPC_URL, DELEGATION_DEPLOYER_KEY (devnet key only).
- * Module (wallet/scripts/live/deploy.ts): `deployDelegation(signer, options)`.
+ * Module only (wallet/scripts/live/deploy.ts, `make deploy`):
+ * `deployDelegation(signer, options)`.
  */
-import { realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import * as abis from "@metamask/delegation-abis";
 import * as bytecode from "@metamask/delegation-abis/bytecode";
-import { ContractFactory, JsonRpcProvider, NonceManager, Wallet } from "ethers";
+import { ContractFactory } from "ethers";
 
 export const ENFORCERS = [
   "AllowedTargetsEnforcer",
@@ -73,25 +69,4 @@ export async function deployDelegation(signer, options = {}) {
   const enforcers = {};
   for (const name of ENFORCERS) enforcers[name] = await deploy(name);
   return { entryPoint, delegationManager, statelessDeleGator, enforcers };
-}
-
-function isMain() {
-  if (!process.argv[1]) return false;
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return false;
-  }
-}
-
-if (isMain()) {
-  const rpc = process.env.DELEGATION_RPC_URL ?? "http://127.0.0.1:8545";
-  const key = process.env.DELEGATION_DEPLOYER_KEY;
-  if (!key) {
-    console.error("DELEGATION_DEPLOYER_KEY is required");
-    process.exit(2);
-  }
-  const signer = new NonceManager(new Wallet(key, new JsonRpcProvider(rpc)));
-  const deployed = await deployDelegation(signer);
-  process.stdout.write(`${JSON.stringify(deployed)}\n`);
 }

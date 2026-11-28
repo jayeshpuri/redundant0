@@ -48,7 +48,7 @@ if (missing.length) {
 }
 
 if (!depsOnly) {
-  const absent = ["forge", "anvil"].filter((tool) => {
+  const absent = ["forge"].filter((tool) => {
     try {
       execFileSync(tool, ["--version"], { stdio: "ignore" });
       return false;
@@ -58,7 +58,7 @@ if (!depsOnly) {
   });
   if (absent.length) {
     problems.push(
-      `${absent.join(" and ")} (Foundry) not on PATH: the contract and on-chain wallet tests need it.\n` +
+      `${absent.join(" and ")} (Foundry) not on PATH: the contract tests and \`make deploy\` need it.\n` +
         "    fix: curl -L https://foundry.paradigm.xyz | bash && foundryup   (or: bash wallet/scripts/with-node22.sh npm test)",
     );
   }

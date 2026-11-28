@@ -2,8 +2,8 @@
  * Railgun broadcaster over Waku P2P.
  *
  * DISABLED BY DEFAULT. It is used only when WALLET_SIGNER_BROADCAST=waku. The
- * default `public_wallet` mode self-signs, which works on a local Anvil fork
- * with no network services but links your 0x address to the transaction.
+ * default `public_wallet` mode self-signs, which needs no extra network
+ * services but links your 0x address to the transaction.
  * Turn this on when testing with real wallets on a real network: a
  * broadcaster then signs and pays gas, and takes a fee in the sent token.
  *

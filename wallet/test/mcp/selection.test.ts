@@ -10,10 +10,10 @@ const USDC = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
 function usePolicy(): void {
   runtime.policy = {
     policy: {
-      chains: [31337],
+      chains: [84532],
       tokens: [
         {
-          chainId: 31337,
+          chainId: 84532,
           address: USDC,
           symbol: "USDC",
           decimals: 6,
@@ -30,7 +30,7 @@ function usePolicy(): void {
 
 test("the amount unit selects the token when token is omitted", () => {
   usePolicy();
-  const selected = tokenFor(amountUnit("20 USDC"), undefined, 31337, "ETH");
+  const selected = tokenFor(amountUnit("20 USDC"), undefined, 84532, "ETH");
   assert.equal(selected?.symbol, "USDC");
   assert.equal(selected?.kind, "transfer_erc20");
   assert.equal(selected?.token?.address, USDC);
@@ -38,14 +38,14 @@ test("the amount unit selects the token when token is omitted", () => {
 
 test("a bare amount still defaults to the native token", () => {
   usePolicy();
-  const selected = tokenFor(amountUnit("0.05"), undefined, 31337, "ETH");
+  const selected = tokenFor(amountUnit("0.05"), undefined, 84532, "ETH");
   assert.equal(selected?.symbol, "ETH");
   assert.equal(selected?.kind, "transfer_eth");
 });
 
 test("an explicit token is used when the amount has no unit", () => {
   usePolicy();
-  const selected = tokenFor("USDC", undefined, 31337, "ETH");
+  const selected = tokenFor("USDC", undefined, 84532, "ETH");
   assert.equal(selected?.kind, "transfer_erc20");
   assert.equal(selected?.symbol, "USDC");
 });

@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 
 import { default as networksWalletsCommands } from "../../networks-wallets-commands.ts";
+import { DEFAULT_SEPOLIA_RPC_URL } from "../../src/chains.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "networks-wallets-"));
 const saved = { ...process.env } as Record<string, string | undefined>;
@@ -48,6 +49,7 @@ interface Keyed {
 function makeTuiCtx({ keys }: Keyed, inputs: string[] = []) {
   const queue = [...keys];
   const notes: Array<{ message: string; type?: string }> = [];
+  const inputDefaults: Array<string | undefined> = [];
   const ctx = {
     hasUI: true,
     mode: "tui",
@@ -55,7 +57,8 @@ function makeTuiCtx({ keys }: Keyed, inputs: string[] = []) {
       notify(message: string, type?: string) {
         notes.push({ message, type });
       },
-      async input() {
+      async input(_title: string, placeholder?: string) {
+        inputDefaults.push(placeholder);
         return inputs.shift();
       },
       async custom(factory: (tui: unknown, theme: unknown, keybindings: unknown, done: (value?: unknown) => void) => { render?: (width: number) => string[]; handleInput?: (data: string) => void }) {
@@ -75,7 +78,7 @@ function makeTuiCtx({ keys }: Keyed, inputs: string[] = []) {
       },
     },
   };
-  return { ctx, notes };
+  return { ctx, notes, inputDefaults };
 }
 
 function createHarness(): Map<string, { description: string; handler: (args: string, ctx: unknown) => Promise<void> }> {
@@ -101,7 +104,7 @@ const DOWN = "tui.select.down";
 const ALLOW = ["\t", CONFIRM]; // the modal starts on Deny; Tab moves to Accept
 
 const SEPOLIA = { name: "Sepolia", chainId: 11155111, rpcUrl: "https://sepolia.example" };
-const ANVIL = { name: "Local Anvil", chainId: 31337, rpcUrl: "http://127.0.0.1:8545" };
+const BASE_SEPOLIA = { name: "Base Sepolia", chainId: 84532, rpcUrl: "http://127.0.0.1:9" };
 const ETHEREUM = { name: "Ethereum", chainId: 1, rpcUrl: "https://mainnet.example" };
 
 function writeNetworks(dir: string, networks: Array<Record<string, unknown>>, activeChainId: number): void {
@@ -122,21 +125,21 @@ test("/wallets opens a help topic without changing wallet state", async () => {
 
 test("/networks: an approved switch rewrites activeChainId and says to restart", async () => {
   const dir = setWalletEnv("switch");
-  writeNetworks(dir, [SEPOLIA, ANVIL], SEPOLIA.chainId);
+  writeNetworks(dir, [SEPOLIA, BASE_SEPOLIA], SEPOLIA.chainId);
   const commands = createHarness();
   const { ctx, notes } = makeTuiCtx({ keys: [[DOWN, CONFIRM], ALLOW] });
 
   await commands.get("networks")!.handler("", ctx);
 
   const file = JSON.parse(readFileSync(join(dir, "networks.json"), "utf8")) as { activeChainId: number };
-  assert.equal(file.activeChainId, ANVIL.chainId);
-  assert.ok(notes.some((note) => note.message.includes("Active network is now Local Anvil")));
+  assert.equal(file.activeChainId, BASE_SEPOLIA.chainId);
+  assert.ok(notes.some((note) => note.message.includes("Active network is now Base Sepolia")));
   assert.ok(notes.some((note) => note.message.includes("picks it up within seconds")));
 });
 
 test("/networks: a denied approval changes nothing", async () => {
   const dir = setWalletEnv("deny");
-  writeNetworks(dir, [SEPOLIA, ANVIL], SEPOLIA.chainId);
+  writeNetworks(dir, [SEPOLIA, BASE_SEPOLIA], SEPOLIA.chainId);
   const commands = createHarness();
   const { ctx, notes } = makeTuiCtx({ keys: [[DOWN, CONFIRM], [CANCEL]] });
 
@@ -233,13 +236,12 @@ test("/networks: '＋ Add a network' adds a known chain after approval, then off
   const dir = setWalletEnv("add");
   writeNetworks(dir, [SEPOLIA], SEPOLIA.chainId);
   const commands = createHarness();
-  // picker: [Sepolia, ＋ Add…]; add flow: chain picker (first entry), then
-  // the RPC input (scripted), then the approval, then Esc out of the reopened
-  // picker. The first chain in the add list that is not yet configured is
-  // Local Anvil (31337).
+  // picker: [Sepolia, ＋ Add…]; add flow: chain picker, then the RPC input
+  // (scripted), then the approval, then Esc out of the reopened picker. The add
+  // list starts with Sepolia (configured, index 0), then Base Sepolia (84532).
   const { ctx, notes } = makeTuiCtx(
-    { keys: [[DOWN, CONFIRM], [CONFIRM], ALLOW, [CANCEL]] },
-    ["http://127.0.0.1:8545"],
+    { keys: [[DOWN, CONFIRM], [DOWN, CONFIRM], ALLOW, [CANCEL]] },
+    ["http://127.0.0.1:9"],
   );
 
   await commands.get("networks")!.handler("", ctx);
@@ -249,8 +251,8 @@ test("/networks: '＋ Add a network' adds a known chain after approval, then off
     networks: Array<Record<string, unknown>>;
   };
   assert.equal(file.activeChainId, SEPOLIA.chainId, "adding does not switch");
-  assert.deepEqual(file.networks.map((network) => network.chainId), [SEPOLIA.chainId, 31337]);
-  assert.ok(notes.some((note) => note.message.includes("Added Local Anvil")));
+  assert.deepEqual(file.networks.map((network) => network.chainId), [SEPOLIA.chainId, 84532]);
+  assert.ok(notes.some((note) => note.message.includes("Added Base Sepolia")));
 });
 
 test("/networks: adding is refused when the approval is denied", async () => {
@@ -259,8 +261,8 @@ test("/networks: adding is refused when the approval is denied", async () => {
   const commands = createHarness();
   // A denied add loops back to the picker; the last group Escs out of it.
   const { ctx, notes } = makeTuiCtx(
-    { keys: [[DOWN, CONFIRM], [CONFIRM], [CANCEL], [CANCEL]] },
-    ["http://127.0.0.1:8545"],
+    { keys: [[DOWN, CONFIRM], [DOWN, CONFIRM], [CANCEL], [CANCEL]] },
+    ["http://127.0.0.1:9"],
   );
 
   await commands.get("networks")!.handler("", ctx);
@@ -275,10 +277,10 @@ test("/networks: '＋ Add or edit' also replaces the RPC of an already-configure
   const dir = setWalletEnv("edit-rpc");
   writeNetworks(dir, [SEPOLIA], SEPOLIA.chainId);
   const commands = createHarness();
-  // The add list starts with Local Anvil (31337, index 0); Sepolia
-  // (11155111) is configured and sits at index 2 as "[configured]".
+  // The add list starts with Sepolia (11155111, index 0), configured and
+  // shown as "[configured]".
   const { ctx, notes } = makeTuiCtx(
-    { keys: [[DOWN, CONFIRM], [DOWN, DOWN, CONFIRM], ALLOW, [CANCEL]] },
+    { keys: [[DOWN, CONFIRM], [CONFIRM], ALLOW, [CANCEL]] },
     ["https://ethereum-sepolia-rpc.example/v3"],
   );
 
@@ -293,12 +295,23 @@ test("/networks: '＋ Add or edit' also replaces the RPC of an already-configure
   assert.ok(notes.some((note) => note.message.includes("RPC of Sepolia")));
 });
 
+test("/networks: editing Sepolia's RPC offers the built-in default endpoint", async () => {
+  const dir = setWalletEnv("edit-default");
+  writeNetworks(dir, [SEPOLIA], SEPOLIA.chainId);
+  const commands = createHarness();
+  const { ctx, inputDefaults } = makeTuiCtx({ keys: [[DOWN, CONFIRM], [CONFIRM], [CANCEL], [CANCEL]] }, [DEFAULT_SEPOLIA_RPC_URL]);
+
+  await commands.get("networks")!.handler("", ctx);
+
+  assert.equal(inputDefaults[0], DEFAULT_SEPOLIA_RPC_URL, "the default Sepolia RPC is prefilled");
+});
+
 test("/networks: the custom path adds any chain ID with any RPC", async () => {
   const dir = setWalletEnv("custom");
   writeNetworks(dir, [SEPOLIA], SEPOLIA.chainId);
   const commands = createHarness();
-  // The add list: known chains (17) then "＋ Custom…" at index 17.
-  const customIndex = 17;
+  // The add list: known chains (15) then "＋ Custom…" at index 15.
+  const customIndex = 15;
   const down = Array.from({ length: customIndex }, () => DOWN);
   const { ctx, notes } = makeTuiCtx(
     { keys: [[DOWN, CONFIRM], [...down, CONFIRM], ALLOW, [CANCEL]] },
@@ -360,7 +373,7 @@ test("/networks and /wallets ask the footer to re-read immediately after a chang
   });
   try {
     const dir = setWalletEnv("footer-hook");
-    writeNetworks(dir, [SEPOLIA, ANVIL], SEPOLIA.chainId);
+    writeNetworks(dir, [SEPOLIA, BASE_SEPOLIA], SEPOLIA.chainId);
     const commands = createHarness();
     const { ctx } = makeTuiCtx({ keys: [[DOWN, CONFIRM], ALLOW] });
     await commands.get("networks")!.handler("", ctx);

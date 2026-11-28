@@ -325,8 +325,8 @@ export function socksConnect(
 
 /**
  * True for hosts that never leave the machine (localhost, 127.0.0.0/8, ::1).
- * Tor exits refuse loopback anyway, and local services (the demo's Anvil fork,
- * the approval bridge, the paid-API server) must keep working with Tor on.
+ * Tor exits refuse loopback anyway, and local services (the approval bridge, the
+ * paid-API servers) must keep working with Tor on.
  */
 export function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
@@ -679,7 +679,6 @@ export function processTorPlan(env: NodeJS.ProcessEnv = process.env): ProcessTor
   if (
     env.WALLET_SIGNER_ENABLED === "1" &&
     backend !== "mock" &&
-    backend !== "devnet" &&
     env.WALLET_SIGNER_TOR_BREAKGLASS !== "1"
   ) {
     return { enabled: true, socks, reason: "Railgun signer requires Tor" };

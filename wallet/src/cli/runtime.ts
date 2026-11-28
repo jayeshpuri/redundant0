@@ -45,9 +45,6 @@ export async function openRuntime(
     let transport: TransportStatus | undefined;
     if (process.env.WALLET_SHIELDED_BACKEND === "mock") {
       backend = new MockBackend();
-    } else if (process.env.WALLET_SHIELDED_BACKEND === "devnet") {
-      const { createDevnetBackend } = await import("../shielded/wallet/factory.ts");
-      backend = await createDevnetBackend(cfg);
     } else {
       transport = await assertTransport(cfg, { probeExit: false });
       const { createRailgunBackend } = await import("../shielded/wallet/factory.ts");

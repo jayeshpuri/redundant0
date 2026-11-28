@@ -1,5 +1,5 @@
 /**
- * Shared x402 seller/facilitator for the local paid APIs (devnet/demo only).
+ * Shared x402 seller/facilitator for the local paid APIs (Sepolia test funds).
  *
  * Extracted from the original single-endpoint `x402-server.mjs` so every
  * registered API in `apis/src/registry.mjs` shares one payment contract:
@@ -13,6 +13,9 @@
  * dummy env; nothing dials the RPC until verify/settle).
  */
 import { Contract, JsonRpcProvider, Signature, Wallet, getAddress, verifyTypedData } from "ethers";
+
+// Mirrors DEFAULT_SEPOLIA_RPC_URL in wallet/src/chains.ts (X402_RPC_URL overrides it).
+export const DEFAULT_SEPOLIA_RPC_URL = "https://eth-sepolia.g.alchemy.com/v2/qNkPWtpPRHTWTmsFdCvbQ";
 
 const TYPES = {
   TransferWithAuthorization: [
@@ -51,10 +54,10 @@ export function parsePayment(header, network) {
 }
 
 export function createFacilitator(env) {
-  const rpc = env.X402_RPC_URL ?? "http://127.0.0.1:8545";
+  const rpc = env.X402_RPC_URL || DEFAULT_SEPOLIA_RPC_URL;
   const usdcAddress = getAddress(requiredEnv(env, "X402_USDC"));
   const payTo = getAddress(requiredEnv(env, "X402_PAY_TO"));
-  const network = env.X402_NETWORK ?? "anvil";
+  const network = env.X402_NETWORK ?? "sepolia";
 
   const provider = new JsonRpcProvider(rpc);
   const facilitator = new Wallet(requiredEnv(env, "X402_FACILITATOR_KEY"), provider);
@@ -70,9 +73,9 @@ export function createFacilitator(env) {
     facilitator,
   );
 
-  let tokenName = "Mock USDC";
+  let tokenName = "USDC";
   let tokenVersion = "2";
-  let chainId = 31337;
+  let chainId = 11155111;
 
   function requirement({ resource, description, price }) {
     return {

@@ -432,7 +432,7 @@ export function registerTradeTools(server: McpServer): void {
 
         const me = wallet.address;
         const router = quote.venue.router;
-        // Chain time, not wall time: forks and devnets drift (the router compares block.timestamp).
+        // Chain time, not wall time: testnet clocks drift (the router compares block.timestamp).
         const chainNow = (await provider.getBlock("latest"))?.timestamp ?? Math.floor(Date.now() / 1000);
         const deadline = BigInt(chainNow + DEADLINE_S);
         const swapTo = quote.to.native ? router : me; // native out: the router unwraps WETH to us

@@ -69,7 +69,6 @@ user-level MCP config to change it for a session.
 | `WALLET_SIGNER_PASSPHRASE_FILE` | 0600 passphrase file for auto-unlock. |
 | `WALLET_SIGNER_CHAIN_ID` | Pinned shielded chain (default Sepolia). |
 | `WALLET_SIGNER_RPC_URLS` | Chain RPC, reached through Tor unless break-glass. |
-| `WALLET_SIGNER_SIM_RPC` | Simulation fork RPC. |
 | `WALLET_SIGNER_POI_NODES` | POI node URLs. |
 | `WALLET_SIGNER_TOR_MODE` | `docker`, `system`, or `external`. |
 | `WALLET_SIGNER_TOR_SOCKS` | SOCKS5 endpoint. |
@@ -79,7 +78,7 @@ user-level MCP config to change it for a session.
 | `WALLET_SHIELDED_BACKEND` | `mock` for tests only. |
 | `WALLET_SIGNER_DEMO` | `1` allows the demo passphrase and test auto-unlock. |
 | `EGRESS_ENABLED` | `0` disables the wallet MCP egress JSONL. |
-| `EGRESS_LOG_FILE` | JSONL file the wallet MCP writes and the host tails (devnet: `.demo/egress.jsonl`). |
+| `EGRESS_LOG_FILE` | JSONL file the wallet MCP writes and the host tails (`make demo`: `~/.pi/wallet-sepolia/egress.jsonl`). |
 | `EGRESS_CHAT` | `hidden` (default), `collapsed`, or `full` audit blocks in the TUI; `/export` always keeps them. |
 | `WALLET_X402_DEMO_URL`, `WALLET_X402_BLOGS_URL`, `WALLET_X402_ENDPOINTS` | Per-API x402 seller URLs (one port each). |
 

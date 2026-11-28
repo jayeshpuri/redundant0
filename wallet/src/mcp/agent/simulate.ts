@@ -1,6 +1,6 @@
 /**
  * Local simulation: eth_call + gas estimate, and on nodes that support it
- * (Anvil, geth) a `debug_traceCall` callTracer with logs, turned into a list
+ * (geth, Erigon, most providers' debug APIs) a `debug_traceCall` callTracer with logs, turned into a list
  * of expected native and ERC-20/721 movements. No remote simulation service.
  */
 import { AbiCoder, getAddress, type JsonRpcProvider } from "ethers";

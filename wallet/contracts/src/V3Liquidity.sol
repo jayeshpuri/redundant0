@@ -14,7 +14,7 @@ interface IERC20Pay {
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
 }
 
-/// @notice Local-devnet helper: adds full-range liquidity to a real Uniswap V3
+/// @notice Demo helper: adds full-range liquidity to a real Uniswap V3
 /// pool (no NonfungiblePositionManager needed). The caller approves this
 /// contract for both tokens; the position belongs to the caller. Only the pool
 /// being minted into may call the callback, and only during that mint.

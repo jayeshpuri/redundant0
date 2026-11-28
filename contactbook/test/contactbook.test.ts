@@ -290,7 +290,7 @@ test("approval card: warnings come first even after a long action list, and the 
   const { detailsFor } = await import("../../wallet/approval-bridge.ts");
   const details = detailsFor({
     kind: "agent_action", amount: "0", tokenSymbol: "ETH", contactName: "Uniswap", recipient: "0x" + "ab".repeat(20),
-    chainId: 11155111, networkName: "Sepolia fork", feeEth: "0.001", feeSymbol: "ETH", payloadHash: "0x" + "11".repeat(32),
+    chainId: 11155111, networkName: "Sepolia", feeEth: "0.001", feeSymbol: "ETH", payloadHash: "0x" + "11".repeat(32),
     policyReasons: ["above_auto_approve"], warnings: ["honeypot_suspected:MEME"],
     actionTitle: "Swap", actionLines: Array.from({ length: 12 }, (_, i) => `Step ${i}: ${"x".repeat(120)}`),
   } as never);

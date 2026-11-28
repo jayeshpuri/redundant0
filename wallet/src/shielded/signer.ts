@@ -4,7 +4,7 @@ import { approvalHash, isAddress, recipientKindError, type DraftInput, type Reso
 import type { Keystore } from "./keystore.ts";
 import { DEFAULT_POLICY, type Policy, type PolicyEngine } from "./policy.ts";
 import type { Store } from "./store.ts";
-import { isStaleForkError, rpcNodeError, STALE_FORK_HINT } from "../rpc-error.ts";
+import { rpcNodeError } from "../rpc-error.ts";
 import { assertTestnetChain } from "../testnet.ts";
 import { torRoutingEndpoint } from "./tor.ts";
 import { findToken, formatAmount, parseAmount, policySymbolFor, swapRouterFor } from "./tokens.ts";
@@ -123,7 +123,7 @@ export class Signer {
 
   /**
    * How this signer reaches its RPC, for the disclosure lines. "tor" only when
-   * Tor routing is actually installed in this process: devnet/mock backends
+   * Tor routing is actually installed in this process: the mock backend
    * and break-glass never get Tor, so they must never be described as Tor.
    */
   private rpcTransport(): RpcTransport {
@@ -339,7 +339,7 @@ export class Signer {
       maxGas: `${formatAmount(BigInt(d.maxFeeWei), 18)} ETH`,
       simulation:
         d.action === "shield" && !d.native
-          ? "simulated after the exact approval on an Anvil RPC; on other RPCs only the approval is simulated"
+          ? "only the exact approval is simulated (the shield needs it mined first)"
           : "simulated locally before sending",
       native: Boolean(d.native),
       broadcastMode: this.backend.broadcastMode,
@@ -658,14 +658,13 @@ function errorText(error: unknown): string {
 
 /**
  * Why an estimate failed, including the RPC node's own error. Railgun reports
- * e.g. a stale fork's upstream 403 only as "RPC connection error.".
+ * e.g. an RPC provider's 403 or rate limit only as "RPC connection error.".
  */
 function estimateFailure(error: unknown): string {
   const message = errorText(error);
   const node = rpcNodeError(error);
   let text = `Could not prepare: ${message}`;
   if (node && !message.includes(node)) text += ` (RPC node said: ${node})`;
-  if (isStaleForkError(`${message} ${node ?? ""}`)) text += ` ${STALE_FORK_HINT}`;
   return text;
 }
 
@@ -710,7 +709,7 @@ export type RpcTransport = "tor" | "breakglass" | "direct";
  * What leaves the device and who sees it, per action. Shown before approval,
  * logged after. `rpc` is how the signer reaches its RPC: "tor" only when Tor
  * routing is installed; "breakglass" under WALLET_SIGNER_TOR_BREAKGLASS=1
- * (e.g. `make demo`); "direct" otherwise (devnet/mock). Only "tor" may ever be
+ * (e.g. `make demo`); "direct" otherwise (mock). Only "tor" may ever be
  * described as Tor.
  */
 export function disclosure(

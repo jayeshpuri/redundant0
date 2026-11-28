@@ -8,7 +8,7 @@ interface IAsset {
     function decimals() external view returns (uint8);
 }
 
-/// @notice Minimal ERC-4626 vault for the local devnet "earn" flow. Yield is
+/// @notice Minimal ERC-4626 vault for the demo "earn" flow. Yield is
 /// simulated by `addYield`, which donates assets and raises the share price.
 /// Not audited; never deploy outside a throwaway chain.
 contract MockVault {

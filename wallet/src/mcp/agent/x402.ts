@@ -19,8 +19,6 @@ import { checkAgentPolicy } from "./policy-agent.ts";
 
 /** x402 network names (v1) and CAIP-2 ids. */
 const NETWORKS: Record<string, number> = {
-  anvil: 31337,
-  localhost: 31337,
   ethereum: 1,
   sepolia: 11155111,
   base: 8453,

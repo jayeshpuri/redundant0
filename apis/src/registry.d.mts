@@ -8,7 +8,7 @@ export interface PaidEndpoint {
   name: string;
   /** Legacy path on the same port (`/weather`, `/blogs`). */
   path: string;
-  /** Default port when `X402_PORT` is unset; the devnet moves it if busy. */
+  /** Default port when `X402_PORT` is unset; the launcher moves it if busy. */
   port?: number;
   description: string;
   /** Per-endpoint price in base units: `env` overrides `default`. */

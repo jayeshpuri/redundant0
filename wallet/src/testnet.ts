@@ -9,8 +9,6 @@
  */
 export const TESTNET_CHAIN_IDS: ReadonlySet<number> = new Set([
   11155111, // Ethereum Sepolia
-  31337, // Anvil
-  1337, // local dev
   17000, // Holesky
   560048, // Hoodi
   84532, // Base Sepolia
@@ -39,7 +37,7 @@ export function assertTestnetChain(chainId: number | bigint | undefined, where: 
   if (chainId === undefined || !isTestnetChain(chainId)) {
     throw new TestnetOnlyError(
       `${where}: chain ${chainId ?? "unspecified"} is not a test network. This wallet is locked to testnets ` +
-        "(Sepolia, Base Sepolia, Anvil, ...) and never signs or sends on mainnet.",
+        "(Sepolia, Base Sepolia, ...) and never signs or sends on mainnet.",
     );
   }
 }

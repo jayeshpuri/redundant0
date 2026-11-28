@@ -7,8 +7,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
-# foundryup installs anvil/cast to ~/.foundry/bin but only adds it to PATH in
-# the shell rc of the shell that ran it; make the demo find them regardless.
+# foundryup installs forge to ~/.foundry/bin but only adds it to PATH in the
+# shell rc of the shell that ran it; make the demo and tests find it regardless.
 FOUNDRY_BIN="${FOUNDRY_DIR:-$HOME/.foundry}/bin"
 if [ -d "$FOUNDRY_BIN" ]; then
   case ":$PATH:" in *":$FOUNDRY_BIN:"*) ;; *) export PATH="$PATH:$FOUNDRY_BIN" ;; esac

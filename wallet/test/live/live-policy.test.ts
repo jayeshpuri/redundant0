@@ -31,7 +31,7 @@ sys.path.insert(0, ${JSON.stringify(LIVE)})
 import live
 p = live.live_paths(Path(${JSON.stringify(dir)}), Path(${JSON.stringify(dir)}) / "signer")
 deployments = live.read_json(p["deployments"])
-x402 = live.read_json(p["x402"])
+x402 = live.read_json(p["wallet"] / "x402-weather.json")
 live.write_policy(p, live.live_policy(deployments, x402), refresh=${refresh ? "True" : "False"})
 `;
   const run = spawnSync("python3", ["-c", script], { encoding: "utf8" });
@@ -50,8 +50,8 @@ function resign(dir: string, edit: (policy: Record<string, any>) => void): void 
   const script = `
 import json, sys
 from pathlib import Path
-sys.path.insert(0, ${JSON.stringify(join(LIVE, "..", "devnet"))})
-from devnet_lib.common import sign_policy
+sys.path.insert(0, ${JSON.stringify(LIVE)})
+from live_lib import sign_policy
 d = Path(${JSON.stringify(dir)})
 policy = json.loads(sys.stdin.read())
 mac = sign_policy(policy, (d / "policy.key").read_text().strip())
@@ -80,14 +80,14 @@ test("generated live policy verifies in the wallet: V2 + V3 venues, Chainlink fe
   assert.equal(venues[1]!.routerVersion, "02");
   assert.equal(policy.agent?.priceFeeds?.[0]?.address, "0x694AA1769357215DE4FAC081bf1f309aDC325306");
   assert.ok(policy.agent?.tokenBuy);
-  assert.equal(policy.agent?.delegation, undefined, "no delegation before make live-deploy");
+  assert.equal(policy.agent?.delegation, undefined, "no delegation before make deploy");
   assert.deepEqual(policy.agent?.allowlists.tokenRecipients, []);
 });
 
 test("deployments and a running x402 seller are signed in: vault venue, delegation, payee allowlisted", () => {
   const dir = walletDir();
   writeFileSync(join(dir, "deployments.json"), JSON.stringify({ chainId: 11155111, vault: "0x00000000000000000000000000000000000000aa", delegation: DELEGATION }));
-  writeFileSync(join(dir, "x402.json"), JSON.stringify({ payTo: "0x00000000000000000000000000000000000000bb" }));
+  writeFileSync(join(dir, "x402-weather.json"), JSON.stringify({ payTo: "0x00000000000000000000000000000000000000bb" }));
   generate(dir);
   const policy = load(dir);
   assert.ok(policy.agent?.venues?.some((v) => v.kind === "erc4626" && v.address === "0x00000000000000000000000000000000000000aa"));
@@ -140,17 +140,17 @@ test("the first live.py version's policy is recognised as generated and upgraded
 test("malformed deployments/x402 files are ignored with a warning, not signed", () => {
   const dir = walletDir();
   writeFileSync(join(dir, "deployments.json"), "{not json");
-  writeFileSync(join(dir, "x402.json"), JSON.stringify(["0x00000000000000000000000000000000000000bb"]));
+  writeFileSync(join(dir, "x402-weather.json"), JSON.stringify(["0x00000000000000000000000000000000000000bb"]));
   const out = generate(dir);
   assert.match(out, /ignoring .*deployments\.json/);
-  assert.match(out, /ignoring .*x402\.json/);
+  assert.match(out, /ignoring .*x402-weather\.json/);
   const policy = load(dir);
   assert.ok(!policy.agent?.venues?.some((v) => v.kind === "erc4626"));
   assert.deepEqual(policy.agent?.allowlists.tokenRecipients, []);
   assert.ok(existsSync(join(dir, "policy.json")));
 });
 
-// ---------- what `make live-setup` trusts enough to sign ----------
+// ---------- what `make demo` trusts enough to sign ----------
 
 const SELLER = new URL("../../../apis/src/server.mjs", import.meta.url).pathname;
 const MERCHANT = "0x00000000000000000000000000000000000000Bb";
@@ -159,7 +159,7 @@ const children: ChildProcess[] = [];
 
 test("x402.ts: the live seller env names the endpoint it serves (issue #2)", () => {
   const options = {
-    rpcUrl: "http://127.0.0.1:8545",
+    rpcUrl: "http://127.0.0.1:1",
     chainId: 11155111,
     payTo: MERCHANT,
     facilitatorKey: `0x${"0".repeat(64)}`,
@@ -212,7 +212,7 @@ from pathlib import Path
 sys.path.insert(0, ${JSON.stringify(LIVE)})
 import live
 p = live.live_paths(Path(${JSON.stringify(dir)}), Path(${JSON.stringify(dir)}) / "signer")
-print(json.dumps({"x402": live.trusted_x402(p, live.read_json(p["x402"])), "deployments": live.trusted_deployments(p, live.read_json(p["deployments"]))}))
+print(json.dumps({"x402": live.trusted_x402(p, live.read_json(p["wallet"] / "x402-weather.json")), "deployments": live.trusted_deployments(p, live.read_json(p["deployments"]))}))
 `;
   const run = spawnSync("python3", ["-c", script], { encoding: "utf8" });
   if (run.status !== 0) throw new Error(`live.py failed (${run.status}):\n${run.stdout}${run.stderr}`);
@@ -223,7 +223,7 @@ test("x402: a running seller paying this wallet's merchant account is trusted", 
   const dir = walletDir();
   accounts(dir);
   const { pid, port } = await listener(true);
-  writeFileSync(join(dir, "x402.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: MERCHANT, chainId: 11155111 }));
+  writeFileSync(join(dir, "x402-weather.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: MERCHANT, chainId: 11155111 }));
   const result = trusted(dir);
   assert.equal(result.x402.payTo, MERCHANT, result.warnings);
 });
@@ -233,7 +233,7 @@ test("x402: a payee that is not this wallet's merchant account is never signed i
   accounts(dir);
   const { pid, port } = await listener(true);
   const attacker = "0x000000000000000000000000000000000000dEaD";
-  writeFileSync(join(dir, "x402.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: attacker, chainId: 11155111 }));
+  writeFileSync(join(dir, "x402-weather.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: attacker, chainId: 11155111 }));
   const result = trusted(dir);
   assert.deepEqual(result.x402, {});
   assert.match(result.warnings, /payTo 0x000000000000000000000000000000000000dEaD is not this wallet's "x402 merchant" account/);
@@ -241,12 +241,12 @@ test("x402: a payee that is not this wallet's merchant account is never signed i
   // The merchant must also differ from the signing account.
   const same = walletDir();
   accounts(same, SIGNING);
-  writeFileSync(join(same, "x402.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: SIGNING, chainId: 11155111 }));
+  writeFileSync(join(same, "x402-weather.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: SIGNING, chainId: 11155111 }));
   assert.deepEqual(trusted(same).x402, {});
 
   // No account list at all: nothing to bind to, so nothing is trusted.
   const bare = walletDir();
-  writeFileSync(join(bare, "x402.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: MERCHANT, chainId: 11155111 }));
+  writeFileSync(join(bare, "x402-weather.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: MERCHANT, chainId: 11155111 }));
   assert.match(trusted(bare).warnings, /no "x402 merchant" account/);
 });
 
@@ -254,19 +254,19 @@ test("x402: a stale file whose pid is now another process, or whose url points e
   const dir = walletDir();
   accounts(dir);
   const impostor = await listener(false); // alive and listening, but not the seller (reused pid)
-  writeFileSync(join(dir, "x402.json"), JSON.stringify({ pid: impostor.pid, port: impostor.port, url: `http://127.0.0.1:${impostor.port}/weather`, payTo: MERCHANT, chainId: 11155111 }));
+  writeFileSync(join(dir, "x402-weather.json"), JSON.stringify({ pid: impostor.pid, port: impostor.port, url: `http://127.0.0.1:${impostor.port}/weather`, payTo: MERCHANT, chainId: 11155111 }));
   let result = trusted(dir);
   assert.deepEqual(result.x402, {});
   assert.match(result.warnings, /seller is not running/);
 
   const { pid, port } = await listener(true);
   for (const url of ["https://evil.example/weather", `http://127.0.0.1:${port + 1}/weather`]) {
-    writeFileSync(join(dir, "x402.json"), JSON.stringify({ pid, port, url, payTo: MERCHANT, chainId: 11155111 }));
+    writeFileSync(join(dir, "x402-weather.json"), JSON.stringify({ pid, port, url, payTo: MERCHANT, chainId: 11155111 }));
     result = trusted(dir);
     assert.deepEqual(result.x402, {}, url);
-    assert.match(result.warnings, /url is not the local seller/);
+    assert.match(result.warnings, /seller url is not the local seller/);
   }
-  writeFileSync(join(dir, "x402.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: MERCHANT, chainId: 1 }));
+  writeFileSync(join(dir, "x402-weather.json"), JSON.stringify({ pid, port, url: `http://127.0.0.1:${port}/weather`, payTo: MERCHANT, chainId: 1 }));
   assert.match(trusted(dir).warnings, /is for chain 1, not Sepolia/);
 });
 

@@ -27,11 +27,12 @@ or `pi-wallet <command>` if it is installed).
 
 | Command | What it does |
 |---|---|
-| `make demo` | Local Sepolia fork, real Railgun ZK wallet with test funds, contacts, signed policy, then Pi. No Tor. |
-| `make demo-private` | The same, with the shielded signer through Tor; fails closed without Tor. |
-| `make demo SHIELDED=mock` / `SHIELDED=off` | Shielded tools on an in-process mock (no chain) / no shielded tools. |
-| `make demo WALLET=anvil` | Anvil test key #0 signs; shielded tools off. |
-| `make demo-stop` / `make demo-reset` | Stop the demo / stop it and archive `.demo` so the next run starts a fresh wallet. |
+| `make demo` | Live Sepolia: the wallet (created on the first run; fund it from a faucet), real Railgun ZK, x402 paid APIs, signed policy, then Pi. No Tor. |
+| `make demo RPC=<url>` | The same with your own Sepolia RPC (also editable with `/networks`). |
+| `make demo WALLET_PHRASE=<file>` | First run only: import your recovery phrase (0600 file). |
+| `make demo-private` | The same, with the signer and wallet traffic through Tor; fails closed without Tor. |
+| `make demo-stop` | Stop the x402 sellers. |
+| `make deploy [SEED_VAULT=1]` | Deploy the vault and 7702 Delegation Framework to Sepolia (asks first). |
 | `make help` | All make targets plus the wallet CLI guide. |
 
 ## Terminal: wallet CLI (`npm run wallet -- <command>`)

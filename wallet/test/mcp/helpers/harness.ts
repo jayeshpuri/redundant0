@@ -1,5 +1,4 @@
-/** Shared helpers for MCP tests that need Anvil and a fake Pi approval bridge. */
-import { spawn, type ChildProcess } from "node:child_process";
+/** Shared helpers for MCP tests: a fake Pi approval bridge and an MCP client for the wallet server. */
 import { writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
@@ -10,21 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { validApprovalRequest } from "../../../approval-bridge.ts";
 
-export const ANVIL_KEY_0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
-export const ANVIL_ADDR_0 = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
-export const ANVIL_ADDR_1 = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
-export const ANVIL_ADDR_2 = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
-export const ANVIL_ADDR_3 = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
-
-// Non-login shells may lack Foundry on PATH; use its standard install location.
-{
-  const { existsSync } = await import("node:fs");
-  const { homedir } = await import("node:os");
-  const bin = join(homedir(), ".foundry", "bin");
-  if (!(process.env.PATH ?? "").split(":").includes(bin) && existsSync(join(bin, "anvil"))) {
-    process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
-  }
-}
+export { TEST_ADDR_0, TEST_ADDR_1, TEST_ADDR_2, TEST_ADDR_3, TEST_KEY_0, TEST_KEY_1 } from "./fake-chain.ts";
 
 export async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -35,49 +20,6 @@ export async function freePort(): Promise<number> {
       server.close(() => resolve(address.port));
     });
   });
-}
-
-async function waitForRpc(url: string, timeoutMs = 15_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
-      });
-      if (response.ok) return;
-    } catch {
-      // still starting
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error("anvil did not become ready");
-}
-
-export async function startAnvil(chainId = 31337, extra: string[] = []): Promise<{ child: ChildProcess; url: string }> {
-  const port = await freePort();
-  const child = spawn("anvil", ["--port", String(port), "--chain-id", String(chainId), "--silent", ...extra], {
-    stdio: ["ignore", "ignore", "pipe"],
-  });
-  let stderr = "";
-  child.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
-  const url = `http://127.0.0.1:${port}`;
-  try {
-    await waitForRpc(url);
-  } catch (error) {
-    child.kill("SIGKILL");
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`);
-  }
-  return { child, url };
-}
-
-export async function stopAnvil(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null) return;
-  child.kill("SIGTERM");
-  await new Promise<void>((resolve) => child.once("exit", () => resolve()));
 }
 
 export interface FakeBridge {

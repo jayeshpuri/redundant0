@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
+import { DEFAULT_SEPOLIA_RPC_URL } from "../../src/chains.ts";
 import { loadConfig } from "../../src/mcp/config.ts";
 import {
   findNetwork,
@@ -23,21 +24,24 @@ function config(name: string) {
     walletDir: dir,
     networksFile: join(dir, "networks.json"),
     chainId: 11155111,
-    rpcUrl: "http://127.0.0.1:8545",
+    rpcUrl: DEFAULT_SEPOLIA_RPC_URL,
   };
 }
 
-test("missing networks file falls back to the env network", () => {
+test("missing networks file falls back to Sepolia on the default RPC", () => {
   const file = loadNetworks(config("missing"));
   assert.equal(file.activeChainId, 11155111);
   assert.deepEqual(file.networks, [
     {
-      name: "Chain 11155111",
+      name: "Sepolia",
       chainId: 11155111,
-      rpcUrl: "http://127.0.0.1:8545",
+      rpcUrl: DEFAULT_SEPOLIA_RPC_URL,
       nativeSymbol: "ETH",
     },
   ]);
+  // Another known chain from the environment gets its registry name.
+  const base = loadNetworks({ ...config("missing-base"), chainId: 84532, rpcUrl: "https://base-sepolia.example" });
+  assert.equal(base.networks[0]!.name, "Base Sepolia");
 });
 
 test("valid networks file selects its active chain", () => {
@@ -45,17 +49,17 @@ test("valid networks file selects its active chain", () => {
   writeFileSync(
     cfg.networksFile,
     JSON.stringify({
-      activeChainId: 31337,
+      activeChainId: 84532,
       networks: [
         { name: "Sepolia", chainId: 11155111, rpcUrl: "https://sepolia.example" },
-        { name: "Anvil", chainId: 31337, rpcUrl: "http://127.0.0.1:8545" },
+        { name: "Base Sepolia", chainId: 84532, rpcUrl: "https://base-sepolia.example" },
       ],
     }),
   );
   const file = loadNetworks(cfg);
-  assert.equal(file.activeChainId, 31337);
+  assert.equal(file.activeChainId, 84532);
   assert.equal(file.networks.length, 2);
-  assert.equal(findNetwork(file.networks, { name: "anvil" })?.chainId, 31337);
+  assert.equal(findNetwork(file.networks, { name: "base sepolia" })?.chainId, 84532);
   assert.equal(findNetwork(file.networks, { chainId: 11155111 })?.name, "Sepolia");
 });
 
@@ -79,7 +83,7 @@ test("duplicate chains and an unknown active chain are rejected", () => {
     cfg.networksFile,
     JSON.stringify({
       activeChainId: 999,
-      networks: [{ name: "A", chainId: 31337, rpcUrl: "http://127.0.0.1:1" }],
+      networks: [{ name: "A", chainId: 84532, rpcUrl: "http://127.0.0.1:1" }],
     }),
   );
   assert.throws(

@@ -13,7 +13,7 @@ const temp = mkdtempSync(join(tmpdir(), "cli-networks-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
 
 const SEPOLIA = { name: "Sepolia", chainId: 11155111, rpcUrl: "https://sepolia.example" };
-const ANVIL = { name: "Local Anvil", chainId: 31337, rpcUrl: "http://127.0.0.1:8545" };
+const BASE_SEPOLIA = { name: "Base Sepolia", chainId: 84532, rpcUrl: "https://base-sepolia.example" };
 const ETHEREUM = { name: "Ethereum", chainId: 1, rpcUrl: "https://mainnet.example" };
 
 function walletDir(name: string, networks: object[], activeChainId: number): string {
@@ -39,24 +39,24 @@ function activeChain(dir: string): number {
 }
 
 test("networks list shows the active network and marks mainnets", () => {
-  const dir = walletDir("list", [SEPOLIA, ANVIL, ETHEREUM], SEPOLIA.chainId);
+  const dir = walletDir("list", [SEPOLIA, BASE_SEPOLIA, ETHEREUM], SEPOLIA.chainId);
   const listed = run(dir, "", "networks", "list");
   assert.equal(listed.status, 0, listed.stderr);
   assert.match(listed.stdout, /\* Sepolia/);
-  assert.match(listed.stdout, /Local Anvil/);
+  assert.match(listed.stdout, /Base Sepolia/);
   assert.match(listed.stdout, /⚠MAINNET Ethereum/);
 });
 
 test("networks use switches testnets without ceremony", () => {
-  const dir = walletDir("use", [SEPOLIA, ANVIL], SEPOLIA.chainId);
-  const switched = run(dir, "", "networks", "use", "31337");
+  const dir = walletDir("use", [SEPOLIA, BASE_SEPOLIA], SEPOLIA.chainId);
+  const switched = run(dir, "", "networks", "use", "84532");
   assert.equal(switched.status, 0, switched.stderr);
-  assert.equal(activeChain(dir), 31337);
+  assert.equal(activeChain(dir), 84532);
   assert.match(switched.stdout, /adopts it within seconds/);
 });
 
 test("networks use refuses unknown chains and unconfigured chains", () => {
-  const dir = walletDir("refuse", [SEPOLIA, ANVIL], SEPOLIA.chainId);
+  const dir = walletDir("refuse", [SEPOLIA, BASE_SEPOLIA], SEPOLIA.chainId);
   const unknown = run(dir, "", "networks", "use", "999999");
   assert.notEqual(unknown.status, 0);
   assert.match(unknown.stderr + unknown.stdout, /neither a known network nor in/);
@@ -98,7 +98,7 @@ test("networks add adds any chain with any RPC; configured chains point to rpc i
 });
 
 test("networks rpc swaps an existing chain's endpoint after a typed confirm", () => {
-  const dir = walletDir("rpc-cli", [SEPOLIA, ANVIL], SEPOLIA.chainId);
+  const dir = walletDir("rpc-cli", [SEPOLIA, BASE_SEPOLIA], SEPOLIA.chainId);
 
   const declined = run(dir, "no\n", "networks", "rpc", "11155111", "https://ethereum-sepolia.example");
   assert.notEqual(declined.status, 0);

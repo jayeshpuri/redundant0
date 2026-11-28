@@ -12,7 +12,7 @@ import { Signer } from "../../src/shielded/signer.ts";
 import { Store } from "../../src/shielded/store.ts";
 import { MockBackend } from "../../src/shielded/wallet/mock.ts";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { startFakeBridge, type FakeBridge } from "./helpers/devchain.ts";
+import { startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "shielded-mcp-"));
 // Never fall through to the default ~/.pi bridge: that is a live Pi session's popup.
@@ -61,7 +61,7 @@ test("privacy_status reports the disabled signer actionably", async () => {
   try {
     const result = await call(client, "privacy_status", {});
     assert.equal(result.configured, false);
-    assert.match(String(result.error), /demo-private\.sh/);
+    assert.match(String(result.error), /make demo/);
   } finally {
     await client.close();
   }
@@ -87,7 +87,7 @@ test("shielded tools run in-process and fail closed while locked", async () => {
     // Broadcaster is off by default: the model must be told sends are linkable.
     assert.equal(status.broadcastMode, "public_wallet");
     assert.match(String(status.linkability), /links it to them on-chain/);
-    assert.equal((status.poi as { mode: string }).mode, "dev");
+    assert.equal((status.poi as { mode: string }).mode, "real", "real POI nodes by default");
 
     const balances = await call(client, "private_balances", {});
     assert.equal(balances.status, "locked");
@@ -147,7 +147,6 @@ test("a saved 0zk contact resolves before the signer sees it", async () => {
       idleLockMs: 0,
       approvalTimeoutMs: 60_000,
       rpcUrls: ["http://127.0.0.1:1"],
-      simRpc: ["http://127.0.0.1:1"],
       poiNodes: [],
       torMode: "docker",
       torSocks: "127.0.0.1:1",

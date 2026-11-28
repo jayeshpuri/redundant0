@@ -2,9 +2,8 @@
  * Swaps and yield (MetaMask `mm swap quote|execute|status`, `mm earn ...`).
  *
  * How a local swap works: the signed policy lists a Uniswap-V2-compatible
- * router (`agent.venues`, kind uniswap_v2). On `make demo` that router is the
- * devnet AMM seeded with a USDC/WETH pool; on a fork or testnet it can be a
- * real V2 router, because only the Router02 interface is used.
+ * router (`agent.venues`, kind uniswap_v2). On `make demo` (Sepolia) that is
+ * Uniswap's official V2 Router02; any router with the Router02 interface works.
  *   quote:   router.getAmountsOut(amountIn, path) on-chain -> amountOut,
  *            minOut = amountOut * (1 - slippage), price impact vs a tiny probe.
  *   execute: re-quote (refuse if below minOut), then exact-amount approve +

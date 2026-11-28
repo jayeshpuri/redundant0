@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -12,72 +10,22 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy } from "../../src/mcp/policy.ts";
-import { startFakeBridge, type FakeBridge } from "./helpers/devchain.ts";
+import { startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
+import { startFundedChain, type FakeChain } from "./helpers/fake-chain.ts";
 
 const CHAIN_A = 11155111;
-const CHAIN_B = 31337;
+const CHAIN_B = 84532; // Base Sepolia
 const OWNER_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 const RECIPIENT = getAddress("0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
 const temp = mkdtempSync(join(tmpdir(), "wallet-networks-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
 
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      server.close(() => {
-        if (address && typeof address === "object") resolve(address.port);
-        else reject(new Error("no port"));
-      });
-    });
-  });
+async function startChain(chainId: number): Promise<FakeChain> {
+  return startFundedChain(chainId);
 }
 
-async function waitForRpc(url: string, timeoutMs = 15_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
-      });
-      if (response.ok) return;
-    } catch {
-      // Anvil is still starting.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error("anvil did not become ready");
-}
-
-async function startAnvil(chainId: number): Promise<{ child: ChildProcess; url: string }> {
-  const port = await freePort();
-  const child = spawn(
-    "anvil",
-    ["--port", String(port), "--chain-id", String(chainId), "--silent"],
-    { stdio: ["ignore", "ignore", "pipe"] },
-  );
-  let stderr = "";
-  child.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
-  const url = `http://127.0.0.1:${port}`;
-  try {
-    await waitForRpc(url);
-  } catch (error) {
-    child.kill("SIGKILL");
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`);
-  }
-  return { child, url };
-}
-
-async function stopAnvil(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null) return;
-  child.kill("SIGTERM");
-  await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+async function stopChain(chain: FakeChain): Promise<void> {
+  await chain.close();
 }
 
 // Never fall through to the default ~/.pi bridge: that is a live Pi session's popup.
@@ -112,10 +60,10 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
 }
 
 test("network switching: policy-allowed chains pay, unknown/denied chains do not", async () => {
-  const anvilA = await startAnvil(CHAIN_A);
-  const anvilB = await startAnvil(CHAIN_B);
-  const providerA = new JsonRpcProvider(anvilA.url, CHAIN_A);
-  const providerB = new JsonRpcProvider(anvilB.url, CHAIN_B);
+  const chainA = await startChain(CHAIN_A);
+  const chainB = await startChain(CHAIN_B);
+  const providerA = new JsonRpcProvider(chainA.url, CHAIN_A);
+  const providerB = new JsonRpcProvider(chainB.url, CHAIN_B);
 
   const contactbook = join(temp, "contacts.json");
   writeFileSync(
@@ -151,20 +99,20 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
       JSON.stringify({
         activeChainId: CHAIN_A,
         networks: [
-          { name: "Alpha", chainId: CHAIN_A, rpcUrl: anvilA.url, nativeSymbol: "ETH" },
+          { name: "Alpha", chainId: CHAIN_A, rpcUrl: chainA.url, nativeSymbol: "ETH" },
           ...(includeBeta
-            ? [{ name: "Beta", chainId: CHAIN_B, rpcUrl: anvilB.url, nativeSymbol: "ETH" }]
+            ? [{ name: "Beta", chainId: CHAIN_B, rpcUrl: chainB.url, nativeSymbol: "ETH" }]
             : []),
           { name: "Ethereum", chainId: 1, rpcUrl: "http://127.0.0.1:1", nativeSymbol: "ETH" },
         ],
       }),
     );
   };
-  const flip = (activeChainId: number, alphaRpc = anvilA.url) => writeFileSync(networksFile, `${JSON.stringify({
+  const flip = (activeChainId: number, alphaRpc = chainA.url) => writeFileSync(networksFile, `${JSON.stringify({
     activeChainId,
     networks: [
       { name: "Alpha", chainId: CHAIN_A, rpcUrl: alphaRpc, nativeSymbol: "ETH" },
-      { name: "Beta", chainId: CHAIN_B, rpcUrl: anvilB.url, nativeSymbol: "ETH" },
+      { name: "Beta", chainId: CHAIN_B, rpcUrl: chainB.url, nativeSymbol: "ETH" },
       { name: "Ethereum", chainId: 1, rpcUrl: "http://127.0.0.1:1", nativeSymbol: "ETH" },
     ],
   }, null, 2)}
@@ -175,7 +123,7 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
     ...process.env,
     WALLET_DIR: temp,
     WALLET_PRIVATE_KEY: OWNER_KEY,
-    EVM_RPC_URL: anvilA.url,
+    EVM_RPC_URL: chainA.url,
     EVM_CHAIN_ID: String(CHAIN_A),
     WALLET_NETWORKS_FILE: networksFile,
     CONTACTBOOK_FILE: contactbook,
@@ -286,15 +234,15 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
     assert.equal(adopted.chainId, CHAIN_B);
 
     // /networks can also EDIT the active network's RPC (e.g. swapping the
-    // local fork for a public endpoint): the server adopts the new endpoint
+    // default endpoint for your own): the server adopts the new endpoint
     // on the next status poll, wire-verified, instead of keeping the old one
     // until a restart.
-    const anvilA2 = await startAnvil(CHAIN_A);
+    const chainA2 = await startChain(CHAIN_A);
     try {
-      flip(CHAIN_A, anvilA2.url);
+      flip(CHAIN_A, chainA2.url);
       adopted = await call(client, "wallet_status", {});
       assert.equal(adopted.chainId, CHAIN_A, "the file still activates Alpha");
-      assert.match(String((adopted as Record<string, unknown>).rpcUrl), new RegExp(`127\\.0\\.0\\.1:${anvilA2.url.split(":").pop()}`), "the wallet now reads balances through the NEW RPC");
+      assert.match(String((adopted as Record<string, unknown>).rpcUrl), new RegExp(`127\\.0\\.0\\.1:${chainA2.url.split(":").pop()}`), "the wallet now reads balances through the NEW RPC");
 
       // The payment path syncs from disk BEFORE building a draft: an edit that
       // just happened (no status poll in between) still routes the very next
@@ -305,11 +253,11 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
         sessionId: "demo-a",
       });
       assert.equal(paid.status, "sent", JSON.stringify(paid));
-      const onNewRpc = await new JsonRpcProvider(anvilA2.url, CHAIN_A, { staticNetwork: true }).getTransaction(paid.txHash as string);
-      assert.ok(onNewRpc, "the transaction went through the NEWLY chosen RPC, not the old fork");
+      const onNewRpc = await new JsonRpcProvider(chainA2.url, CHAIN_A, { staticNetwork: true }).getTransaction(paid.txHash as string);
+      assert.ok(onNewRpc, "the transaction went through the NEWLY chosen RPC, not the old one");
       assert.equal(onNewRpc.value, parseEther("0.01"));
     } finally {
-      await stopAnvil(anvilA2.child);
+      await stopChain(chainA2);
       flip(CHAIN_B);
       adopted = await call(client, "wallet_status", {});
       assert.equal(adopted.chainId, CHAIN_B);
@@ -341,7 +289,7 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
     assert.equal(denied.status, "denied");
     assert.deepEqual(denied.reasons, ["unknown_chain"]);
 
-    const unknown = await call(client, "wallet_switch_network", { chainId: 84532 }); // a testnet, but not configured
+    const unknown = await call(client, "wallet_switch_network", { chainId: 421614 }); // a testnet (Arbitrum Sepolia), but not configured
     assert.equal(unknown.status, "failed");
     assert.deepEqual(unknown.reasons, ["network_not_found"]);
 
@@ -357,7 +305,7 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
     await client?.close().catch(() => undefined);
     providerA.destroy();
     providerB.destroy();
-    await stopAnvil(anvilA.child);
-    await stopAnvil(anvilB.child);
+    await stopChain(chainA);
+    await stopChain(chainB);
   }
 });

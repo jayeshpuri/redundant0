@@ -2,6 +2,8 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { DEFAULT_SEPOLIA_RPC_URL, SEPOLIA_CHAIN_ID } from "../chains.ts";
+
 export type ApprovalMode = "auto" | "window" | "tty";
 
 export interface WalletMcpConfig {
@@ -37,8 +39,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WalletMcpConfi
     approvalModeRaw === "window" || approvalModeRaw === "tty" ? approvalModeRaw : "auto";
 
   return {
-    rpcUrl: env.EVM_RPC_URL ?? "http://127.0.0.1:8545",
-    chainId: Number(env.EVM_CHAIN_ID ?? "11155111"),
+    rpcUrl: env.EVM_RPC_URL || DEFAULT_SEPOLIA_RPC_URL,
+    chainId: Number(env.EVM_CHAIN_ID ?? String(SEPOLIA_CHAIN_ID)),
     keyFile: env.WALLET_KEY_FILE ?? join(walletDir, "key"),
     walletDir,
     networksFile: env.WALLET_NETWORKS_FILE ?? join(walletDir, "networks.json"),

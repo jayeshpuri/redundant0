@@ -64,7 +64,7 @@ async function loadFixture(path) {
 export const hackernews = {
   name: "blogs",
   path: "/blogs",
-  // Subdomain-style default port; the devnet moves it if the port is busy.
+  // Subdomain-style default port; the launcher moves it if the port is busy.
   port: 4022,
   description: "Top Hacker News stories (Algolia front page)",
   price: { env: "X402_PRICE_BLOGS", default: "10000" },

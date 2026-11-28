@@ -10,7 +10,8 @@ import { formatStatusRow } from "../../status-footer.ts";
 import type { WalletSnapshot, WalletStatusSource } from "../../src/bridge.ts";
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy, savePolicy } from "../../src/mcp/policy.ts";
-import { ANVIL_ADDR_0, ANVIL_KEY_0, call, connect, startAnvil, stopAnvil } from "./helpers/devchain.ts";
+import { TEST_ADDR_0, TEST_KEY_0, call, connect } from "./helpers/harness.ts";
+import { SEPOLIA, startFundedChain } from "./helpers/fake-chain.ts";
 
 interface Bridge {
   file: string;
@@ -89,7 +90,7 @@ async function withBridge(
 
 test("wallet display reads authenticated balances even when the model is denied", async () => {
   await withBridge(async ({ file, source }) => {
-    const anvil = await startAnvil();
+    const chain = await startFundedChain();
     try {
       const dir = dirname(file);
       const password = join(dir, "password");
@@ -100,11 +101,11 @@ test("wallet display reads authenticated balances even when the model is denied"
         WALLET_PASSWORD_FILE: password,
         WALLET_KEYSTORE_SCRYPT_N: "1024",
         WALLET_APPROVAL_MODE: "auto",
-        WALLET_PRIVATE_KEY: ANVIL_KEY_0,
+        WALLET_PRIVATE_KEY: TEST_KEY_0,
         WALLET_APPROVAL_BRIDGE: file,
         WALLET_SIGNER_ENABLED: "0",
-        EVM_CHAIN_ID: "31337",
-        EVM_RPC_URL: anvil.url,
+        EVM_CHAIN_ID: String(SEPOLIA),
+        EVM_RPC_URL: chain.url,
       };
       const config = loadConfig(env);
       const { policy } = initPolicy(config, { force: true });
@@ -127,7 +128,7 @@ test("wallet display reads authenticated balances even when the model is denied"
         const response = await fetch(url, { headers: { authorization: `Bearer ${statusSource.token}` } });
         assert.equal(response.status, 200);
         const snapshot = await response.json() as WalletSnapshot;
-        assert.equal(snapshot.account?.address, ANVIL_ADDR_0);
+        assert.equal(snapshot.account?.address, TEST_ADDR_0);
         assert.deepEqual(snapshot.public[0], { symbol: "ETH", amount: "10000.0" });
         assert.equal((await call(client, "wallet_balance")).hidden, true);
         const tools = await client.listTools();
@@ -146,7 +147,7 @@ test("wallet display reads authenticated balances even when the model is denied"
         await client.close();
       }
     } finally {
-      await stopAnvil(anvil.child);
+      await chain.close();
     }
   });
 });
@@ -155,12 +156,12 @@ test("wallet row gives security warnings priority on narrow terminals", () => {
   const theme = { fg: (_color: string, text: string) => text };
   const security = [{ text: "Sandbox ✓", warning: false }, { text: "Optimus disconnected", warning: true }];
   const snapshot = {
-    account: { address: ANVIL_ADDR_0, chainId: 31337, network: "Anvil" },
+    account: { address: TEST_ADDR_0, chainId: SEPOLIA, network: "Sepolia" },
     public: [{ symbol: "ETH", amount: "0.0000001" }, { symbol: "USDC", amount: "25.0" }],
     checkedAt: Date.now(),
   };
   const wide = formatStatusRow(100, security, snapshot, "ready", theme);
-  assert.match(wide, /^Sandbox ✓ · Optimus disconnected.*Anvil · 0xf39F…2266 · <0.0001 ETH · 25 USDC$/);
+  assert.match(wide, /^Sandbox ✓ · Optimus disconnected.*Sepolia · 0xf39F…2266 · <0.0001 ETH · 25 USDC$/);
   const narrow = formatStatusRow(25, security, snapshot, "stale", theme);
   assert.equal(narrow, "Optimus disconnected");
 });
@@ -175,7 +176,7 @@ function transferRequest(overrides: Record<string, unknown> = {}) {
     recipient: "0x" + "ab".repeat(20),
     contactName: "Alice",
     chainId: 11155111,
-    networkName: "Local Anvil",
+    networkName: "Sepolia",
     feeEth: "0.01",
     feeSymbol: "ETH",
     payloadHash: "0x" + "11".repeat(32),
@@ -211,8 +212,8 @@ test("Pi approval bridge prompts for a shield to a full-length 0zk address", asy
         recipient: zk,
         contactName: "your shielded address",
         recipientSource: "wallet",
-        chainId: 31337,
-        networkName: "Railgun chain 31337",
+        chainId: SEPOLIA,
+        networkName: "Railgun chain 11155111",
         payloadHash: "ab".repeat(32),
         policyReasons: ["above_auto_approve", "recipient_requires_review", "public_onchain_data"],
         warnings: [
@@ -288,8 +289,8 @@ test("bridge validation accepts the shielded requests the wallet sends (0zk reci
   const base = {
     approvalMode: "auto", kind: "transfer_erc20", amount: "100", tokenSymbol: "USDC", requestedAt: Date.now(),
     recipient: zk, contactName: "your shielded address", recipientSource: "wallet",
-    chainId: 31337, networkName: "Railgun chain 31337", feeEth: "0.00036", feeSymbol: "ETH",
-    simulation: "simulated after the exact approval on an Anvil RPC; on other RPCs only the approval is simulated",
+    chainId: SEPOLIA, networkName: "Railgun chain 11155111", feeEth: "0.00036", feeSymbol: "ETH",
+    simulation: "only the exact approval is simulated (the shield needs it mined first)",
     payloadHash: "a".repeat(64), policyReasons: ["above_auto_approve", "recipient_requires_review", "public_onchain_data"],
     warnings: [], timeoutMs: 120_000,
   };

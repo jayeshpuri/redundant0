@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-/// @notice Local-devnet USDC: 6 decimals, EIP-2612 permit and EIP-3009
+/// @notice Demo USDC: 6 decimals, EIP-2612 permit and EIP-3009
 /// transfer authorizations (what x402 "exact" payments use), plus an open
 /// demo `mint`. Never deploy outside a throwaway chain.
 contract MockUSDC {

@@ -5,40 +5,30 @@
  * RPC URL would be silently operated under the configured chain ID.
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { RailgunBackend, type RailgunBackendOptions } from "../../src/shielded/wallet/railgun.ts";
-import { startAnvil, stopAnvil } from "../mcp/helpers/devchain.ts";
+import { startFakeChain, type FakeChain } from "../mcp/helpers/fake-chain.ts";
 import { startFakeChainRpc, type FakeChainRpc } from "../mcp/helpers/fake-chain-rpc.ts";
 import { assertRpcChainId, readRpcChainId } from "../../src/rpc-chain.ts";
 
-const hasAnvil = (() => {
-  try {
-    execFileSync("anvil", ["--version"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-})();
-const skip = hasAnvil ? false : "anvil (Foundry) is not installed";
-
-let anvil: Awaited<ReturnType<typeof startAnvil>> | undefined;
+// "Wrong chain" in these tests is Base Sepolia (84532), configured as Sepolia.
+let wrongChain: FakeChain;
 let sepoliaStub: FakeChainRpc;
 let localStub: FakeChainRpc;
 const dir = mkdtempSync(join(tmpdir(), "rpc-chain-"));
 
 before(async () => {
-  if (hasAnvil) anvil = await startAnvil(31337);
+  wrongChain = await startFakeChain({ chainId: 84532 });
   sepoliaStub = await startFakeChainRpc(11155111);
-  localStub = await startFakeChainRpc(31337);
+  localStub = await startFakeChainRpc(84532);
 });
 
 after(async () => {
-  if (anvil) await stopAnvil(anvil.child);
+  await wrongChain.close();
   await sepoliaStub.close();
   await localStub.close();
   rmSync(dir, { recursive: true, force: true });
@@ -48,8 +38,7 @@ function backendOpts(overrides: Partial<RailgunBackendOptions>): RailgunBackendO
   return {
     dir,
     chainId: 11155111,
-    rpcUrls: [anvil?.url ?? ""],
-    simRpc: anvil?.url ?? "",
+    rpcUrls: [wrongChain.url],
     poiNodes: [],
     poiMode: "off",
     broadcastMode: "public_wallet",
@@ -58,15 +47,15 @@ function backendOpts(overrides: Partial<RailgunBackendOptions>): RailgunBackendO
   };
 }
 
-test("the Railgun backend refuses an RPC on a different chain, before the engine starts", { skip }, async () => {
-  // The RPC is a plain Anvil on 31337, the config claims Sepolia (11155111).
+test("the Railgun backend refuses an RPC on a different chain, before the engine starts", async () => {
+  // The RPC is a node on Base Sepolia (84532), the config claims Sepolia (11155111).
   const backend = new RailgunBackend(backendOpts({ chainId: 11155111 }));
   await assert.rejects(
     () => backend.start(),
     (error: unknown) => {
       assert.match(
         error instanceof Error ? error.message : String(error),
-        /reports chain 31337.*configured for 11155111/s,
+        /reports chain 84532.*configured for 11155111/s,
         "the mismatch is named clearly, before anything is signed",
       );
       return true;
@@ -74,7 +63,7 @@ test("the Railgun backend refuses an RPC on a different chain, before the engine
   );
 });
 
-test("the chain check runs before any heavy engine work", { skip }, async () => {
+test("the chain check runs before any heavy engine work", async () => {
   // start() must fail on the mismatch within a second: the engine boot
   // (merkletree DB, snark artifacts, POI) is far slower than eth_chainId.
   const backend = new RailgunBackend(backendOpts({ chainId: 11155111 }));
@@ -102,7 +91,7 @@ test("a chain mismatch names the RPC by host only: no userinfo, path or query (#
     () => assertRpcChainId(url, 11155111, "the signer"),
     (error: unknown) => {
       const text = messageOf(error);
-      assert.match(text, /reports chain 31337/);
+      assert.match(text, /reports chain 84532/);
       assert.match(text, /configured for 11155111/);
       assert.ok(text.includes(new URL(localStub.url).host), "the host still identifies the endpoint");
       for (const marker of MARKERS) assert.ok(!text.includes(marker), `${marker} leaked: ${text}`);
@@ -124,7 +113,7 @@ test("an unreachable RPC is reported without its credentials either", async () =
 });
 
 test("the Railgun start error carries no URL credentials (#29)", async () => {
-  const backend = new RailgunBackend(backendOpts({ chainId: 11155111, rpcUrls: [withMarkers(localStub.url)], simRpc: "" }));
+  const backend = new RailgunBackend(backendOpts({ chainId: 11155111, rpcUrls: [withMarkers(localStub.url)] }));
   await assert.rejects(
     () => backend.start(),
     (error: unknown) => {
@@ -136,35 +125,24 @@ test("the Railgun start error carries no URL credentials (#29)", async () => {
 
 test("a correct primary with a wrong-chain fallback RPC is refused at start (#30)", async () => {
   const backend = new RailgunBackend(
-    backendOpts({ chainId: 11155111, rpcUrls: [sepoliaStub.url, localStub.url], simRpc: "" }),
+    backendOpts({ chainId: 11155111, rpcUrls: [sepoliaStub.url, localStub.url] }),
   );
-  await assert.rejects(() => backend.start(), /reports chain 31337.*configured for 11155111/s);
+  await assert.rejects(() => backend.start(), /reports chain 84532.*configured for 11155111/s);
 });
 
-test("a correct primary with a wrong-chain simulation RPC is refused at start (#30)", async () => {
-  const backend = new RailgunBackend(
-    backendOpts({ chainId: 11155111, rpcUrls: [sepoliaStub.url], simRpc: localStub.url }),
-  );
-  await assert.rejects(() => backend.start(), /reports chain 31337.*configured for 11155111/s);
-});
-
-test("simulate() never trusts a result from a simulation RPC on another chain (#30)", async () => {
-  const backend = new RailgunBackend(
-    backendOpts({ chainId: 11155111, rpcUrls: [sepoliaStub.url], simRpc: localStub.url }),
-  );
+test("simulate() never trusts a result from an RPC on another chain (#30)", async () => {
+  const backend = new RailgunBackend(backendOpts({ chainId: 11155111, rpcUrls: [localStub.url] }));
   const before = localStub.methods.length;
   const result = await backend.simulate({
     raw: { to: "0x0000000000000000000000000000000000000001", data: "0x" },
   } as never);
   assert.equal(result.ok, false);
-  assert.match(result.reason ?? "", /reports chain 31337/);
+  assert.match(result.reason ?? "", /reports chain 84532/);
   assert.deepEqual(localStub.methods.slice(before), ["eth_chainId"], "no eth_call was sent to the wrong chain");
 });
 
-test("simulate() on a matching simulation RPC still runs the call", async () => {
-  const backend = new RailgunBackend(
-    backendOpts({ chainId: 11155111, rpcUrls: [sepoliaStub.url], simRpc: sepoliaStub.url }),
-  );
+test("simulate() on a matching RPC still runs the call", async () => {
+  const backend = new RailgunBackend(backendOpts({ chainId: 11155111, rpcUrls: [sepoliaStub.url] }));
   const result = await backend.simulate({
     raw: { to: "0x0000000000000000000000000000000000000001", data: "0x" },
   } as never);

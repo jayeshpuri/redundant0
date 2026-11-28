@@ -88,7 +88,7 @@ export type ReceiptResult =
   | { status: "timeout" };
 
 export interface PoiSummary {
-  mode: "dev" | "real" | "off";
+  mode: "real" | "off";
   nodes: string[];
   /** Base units per token still waiting on POI or shield clearing. */
   pendingByToken: Record<string, string>;

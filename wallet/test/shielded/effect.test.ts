@@ -205,7 +205,7 @@ test("two shield requests in one transaction are refused", () => {
 test("testnet lock: the Railgun engine and the signer refuse mainnet chains", async () => {
   const { RailgunBackend } = await import("../../src/shielded/wallet/railgun.ts");
   assert.throws(
-    () => new RailgunBackend({ dir: "/nonexistent", chainId: 1, rpcUrls: [], simRpc: "", poiNodes: [], poiMode: "off", broadcastMode: "public_wallet", debug: false }),
+    () => new RailgunBackend({ dir: "/nonexistent", chainId: 1, rpcUrls: [], poiNodes: [], poiMode: "off", broadcastMode: "public_wallet", debug: false }),
     /not a test network/,
   );
   const { Signer } = await import("../../src/shielded/signer.ts");

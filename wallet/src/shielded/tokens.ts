@@ -27,16 +27,8 @@ const SEPOLIA: TokenInfo[] = [
   { symbol: "ETH", address: SEPOLIA_WETH, decimals: 18, native: true, policySymbol: "WETH" },
 ];
 
-// Chain 31337 has no Railgun deployment; the real backend refuses it. This
-// list exists only for the mock backend used by tests and the no-chain demo.
-// USDC matches the MockUSDC that `make demo` deploys as its first contract.
-const HARDHAT: TokenInfo[] = [
-  { symbol: "USDC", address: "0x5FbDB2315678afecb367f032d93F642f64180aa3", decimals: 6 },
-];
-
 const LISTS: Record<number, TokenInfo[]> = {
   11155111: SEPOLIA,
-  31337: HARDHAT,
 };
 
 /**
@@ -49,16 +41,6 @@ const SWAP_ROUTERS: Record<number, { name: string; address: string }> = {
 
 export function swapRouterFor(chainId: number): { name: string; address: string } | undefined {
   return SWAP_ROUTERS[chainId];
-}
-
-/** Replace a chain's pinned tokens (devnet only: addresses come from the local deployment). */
-export function registerChainTokens(chainId: number, tokens: TokenInfo[]): void {
-  LISTS[chainId] = tokens;
-}
-
-/** Pin a swap router for a chain (devnet only). */
-export function registerSwapRouter(chainId: number, router: { name: string; address: string }): void {
-  SWAP_ROUTERS[chainId] = router;
 }
 
 /** Policy bucket for a token: ETH counts against the WETH limits. */

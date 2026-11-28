@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * One local x402 seller for one registered paid API (devnet only).
+ * One local x402 seller for one registered paid API (Sepolia test funds).
  *
  * Each endpoint runs as its own process on its own port, so it maps cleanly to
  * a subdomain (`http://host:4021/`, `http://host:4022/`, ...). The legacy

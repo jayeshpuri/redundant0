@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""Live Sepolia (11155111) setup: the wallet on the real test network, no fork.
+"""Sepolia (11155111) setup for `make demo`: the wallet on the real test network.
 
-    make live-setup      # asks for your Sepolia RPC URL, writes the files below
-    source ~/.pi/wallet-sepolia/env.sh && pi-wallet init  # creates the wallet
-    make live            # starts Pi on live Sepolia
+    make demo            # this setup (no Tor), then Pi
+    make demo-private    # the same with the signer and wallet traffic behind Tor
+    make demo-start      # this setup without opening Pi
 
-Everything lives outside the repo, apart from the fork's demo state:
+Everything lives outside the repo:
     ~/.pi/wallet-sepolia/          public wallet, signed policy, networks, contacts, env.sh
     ~/.pi/wallet-signer-sepolia/   shielded (Railgun) signer data
 
-What differs from `make demo`: no Anvil and no funding cheats; swaps use the
-official Uniswap V2/V3 deployments and prices the Chainlink ETH/USD feed; the
-vault and 7702 Delegation Framework exist once `make live-deploy` put them on
-Sepolia (deployments.json), and x402 while `make live-x402` runs a local seller
-(x402.json); real POI nodes instead of the fake one; and Tor in front of the
-signer's RPC (the RPC is not on localhost any more).
+The RPC is DEFAULT_SEPOLIA_RPC_URL unless you change it: RPC=<url> on `make
+demo`, or /networks in Pi ("edit RPC"), which this setup keeps on later runs.
+On the first run it creates the wallet (wallet.ts), then starts the x402
+paid-API sellers (x402.ts) and signs a policy with Uniswap V2/V3, the
+Chainlink ETH/USD feed, the vault and 7702 Delegation Framework once `make
+deploy` put them on Sepolia (deployments.json), and the running sellers' payee.
+Fund the 0x address from a Sepolia faucet: nothing is minted.
 Test funds only: the signer passphrase sits in a 0600 file (WALLET_SIGNER_DEMO=1)
 so Pi can unlock it.
 """
@@ -22,7 +23,6 @@ so Pi can unlock it.
 from __future__ import annotations
 
 import argparse
-import getpass
 import hmac
 import json
 import os
@@ -37,9 +37,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "devnet"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from devnet_lib.common import (  # noqa: E402
+from live_lib import (  # noqa: E402
+    DEFAULT_SEPOLIA_RPC_URL,
     PROJECT_MCP,
     ROOT,
     SEPOLIA_USDC,
@@ -47,7 +48,6 @@ from devnet_lib.common import (  # noqa: E402
     DemoError,
     atomic_write,
     backup,
-    canonical_json,
     ensure_dir,
     log,
     policy_hash,
@@ -67,7 +67,7 @@ UNISWAP_V3_QUOTER = "0xEd1f6473345F45b75F8179591dd5bA1888cf2FB3"
 CHAINLINK_ETH_USD = "0x694AA1769357215DE4FAC081bf1f309aDC325306"
 ETH_PRICE_USD = "2000"
 # Policies this script generated in earlier versions. A signed policy with one
-# of these hashes was never edited by hand, so `live-setup` may replace it.
+# of these hashes was never edited by hand, so setup may replace it.
 GENERATED_POLICY_HASHES_V1 = {"c160c85f0188366f93c023bfcc92110095768a2bb57e1f37fec8f0cfa1f87452"}
 # The seller x402.ts spawns, and the account it pays (MERCHANT_LABEL in x402.ts).
 SELLER_SCRIPT = ROOT / "apis" / "src" / "server.mjs"
@@ -91,9 +91,10 @@ def live_paths(wallet_dir: Path, signer_dir: Path) -> dict[str, Path]:
         "egress": wallet_dir / "egress.jsonl",
         # Hash of the policy this script last generated (see write_policy).
         "policy_generated": wallet_dir / "policy.generated.sha256",
-        # Written by deploy.ts (vault, Delegation Framework) and x402.ts (local seller).
+        # Written by deploy.ts (vault, Delegation Framework); x402.ts writes
+        # one x402-<endpoint>.json per running seller (see x402_states).
         "deployments": wallet_dir / "deployments.json",
-        "x402": wallet_dir / "x402.json",
+        "recovery": wallet_dir / "RECOVERY-PHRASE.txt",
         # The wallet's public account list (wallet/src/mcp/agent/accounts.ts).
         "accounts": wallet_dir / "wallets.json",
     }
@@ -188,23 +189,46 @@ def trusted_x402(p: dict[str, Path], state: dict) -> dict:
         return {}
 
     if not x402_running(state):
-        return reject("the live x402 seller is not running (make live-x402 starts it)")
+        return reject("the x402 seller is not running (make demo starts it)")
+    name = state.get("endpoint", "weather")
     if state.get("chainId") != CHAIN_ID:
-        return reject(f"{p['x402']} is for chain {state.get('chainId')}, not Sepolia ({CHAIN_ID})")
+        return reject(f"the {name} seller is for chain {state.get('chainId')}, not Sepolia ({CHAIN_ID})")
     pay_to, url = state.get("payTo"), state.get("url")
     if not isinstance(pay_to, str) or not ADDRESS_RE.match(pay_to):
-        return reject(f"{p['x402']} has no valid payTo address")
+        return reject(f"the {name} seller has no valid payTo address")
     if not isinstance(url, str) or not url.startswith(f"http://127.0.0.1:{state['port']}/"):
-        return reject(f"{p['x402']} url is not the local seller on port {state['port']}")
+        return reject(f"the {name} seller url is not the local seller on port {state['port']}")
     accounts, selected = wallet_accounts(p)
     merchant = next((a for a in accounts if a.get("label") == MERCHANT_LABEL and a.get("source") == "hd"), None)
     if merchant is None:
-        return reject(f'no "{MERCHANT_LABEL}" account in {p["accounts"]} (make live-x402 creates it)')
+        return reject(f'no "{MERCHANT_LABEL}" account in {p["accounts"]} (make demo creates it)')
     if merchant["address"].lower() != pay_to.lower():
         return reject(f'payTo {pay_to} is not this wallet\'s "{MERCHANT_LABEL}" account {merchant["address"]}')
     if selected and selected.lower() == pay_to.lower():
         return reject("payTo is the signing account; payer and payee must differ")
     return state
+
+
+def x402_states(p: dict[str, Path]) -> dict[str, dict]:
+    """Every x402 seller state file x402.ts wrote (x402-<endpoint>.json), by endpoint name."""
+    states: dict[str, dict] = {}
+    for path in sorted(p["wallet"].glob("x402-*.json")):
+        name = path.stem[len("x402-"):]
+        if re.fullmatch(r"[a-z0-9-]+", name):
+            state = read_json(path)
+            if state:
+                states[name] = {**state, "endpoint": name}
+    return states
+
+
+def trusted_sellers(p: dict[str, Path]) -> dict[str, dict]:
+    """The running sellers trusted_x402 accepts, by endpoint; all must pay one merchant."""
+    trusted = {name: state for name, state in x402_states(p).items() if trusted_x402(p, state)}
+    payees = {state["payTo"].lower() for state in trusted.values()}
+    if len(payees) > 1:
+        warn("the x402 sellers pay different addresses; x402 stays off for this session")
+        return {}
+    return trusted
 
 
 def trusted_deployments(p: dict[str, Path], deployments: dict) -> dict:
@@ -236,10 +260,10 @@ def redact(url: str) -> str:
     return f"{parsed.scheme}://{parsed.hostname}{port}/…"
 
 
-def rpc_call(url: str, method: str) -> object:
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": []}).encode()
+def rpc_call(url: str, method: str, params: list | None = None) -> object:
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or []}).encode()
     request = urllib.request.Request(
-        url, data=body, headers={"content-type": "application/json", "user-agent": "pi-wallet-live-setup"}
+        url, data=body, headers={"content-type": "application/json", "user-agent": "pi-wallet-setup"}
     )
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
@@ -259,9 +283,6 @@ def check_rpc(url: str) -> None:
     chain = int(str(rpc_call(url, "eth_chainId")), 16)
     if chain != CHAIN_ID:
         raise DemoError(f"RPC {redact(url)} is chain {chain}, not Sepolia ({CHAIN_ID})")
-    client = str(rpc_call(url, "web3_clientVersion") if local else "")
-    if client.lower().startswith("anvil"):
-        raise DemoError(f"{redact(url)} is the Anvil fork, not live Sepolia. Use `make demo` for the fork.")
     block = int(str(rpc_call(url, "eth_blockNumber")), 16)
     log(f"RPC OK: {redact(url)} is Sepolia at block {block}")
 
@@ -276,9 +297,8 @@ def tor_up(socks: str) -> bool:
 
 
 def agent_section(deployments: dict, x402: dict) -> dict:
-    """Agent controls for live Sepolia: official Uniswap V2/V3, Chainlink ETH/USD,
-    plus the vault, Delegation Framework and x402 payee once they exist.
-    Mirrors agent_section() in wallet/scripts/devnet/devnet_lib/policy.py."""
+    """Agent controls for Sepolia: official Uniswap V2/V3, Chainlink ETH/USD,
+    plus the vault, Delegation Framework and x402 payee once they exist."""
     venues = [
         {"chainId": CHAIN_ID, "kind": "uniswap_v2", "name": "Uniswap V2", "address": UNISWAP_V2_ROUTER},
         {
@@ -302,8 +322,8 @@ def agent_section(deployments: dict, x402: dict) -> dict:
         "venues": venues,
         # Sepolia's feed updates about hourly; older than 2h falls back to `prices`.
         "priceFeeds": [{"chainId": CHAIN_ID, "symbol": "ETH", "address": CHAINLINK_ETH_USD, "maxAgeSeconds": 7200}],
-        # Same limits as the fork demo. Testnet pools are not priced like the feed,
-        # so the impact/TWAP checks may refuse trades: that is the guard working.
+        # Testnet pools are not priced like the feed, so the impact/TWAP checks
+        # may refuse trades: that is the guard working.
         "tokenBuy": {
             "unlistedMaxUsd": "50",
             "maxTaxPct": 5,
@@ -368,7 +388,7 @@ def write_policy(p: dict[str, Path], policy: dict, refresh: bool = False) -> str
 
     A policy this script generated (its hash is in policy.generated.sha256, or in
     GENERATED_POLICY_HASHES_V1) is replaced when the generated content changes, e.g.
-    after `make live-deploy`. A validly signed policy with any other hash was edited
+    after `make deploy`. A validly signed policy with any other hash was edited
     by the user and is kept, with a warning, unless `refresh` (REFRESH_POLICY=1):
     then it is backed up and replaced.
     """
@@ -436,9 +456,8 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
         "WALLET_SIGNER_DEMO": "1",  # passphrase file = test funds only
         "WALLET_SIGNER_CHAIN_ID": str(CHAIN_ID),
         "WALLET_SIGNER_RPC_URLS": rpc,
-        "WALLET_SIGNER_SIM_RPC": "",
         "WALLET_SIGNER_BROADCAST": "public_wallet",  # self-signed: links your 0x (waku is untested)
-        "WALLET_SIGNER_POI": "real",  # real POI nodes; the fake dev node is refused off Anvil
+        "WALLET_SIGNER_POI": "real",  # real POI nodes
     }
     if tor:
         values.update({
@@ -447,27 +466,41 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
             # Public RPC, Uniswap, x402 and POI requests go through Tor too.
             "WALLET_TOR": "1",
             "WALLET_TOR_SOCKS": socks,
+            # The agent's sandboxed network access goes through Tor as well.
+            "SANDBOX_TOR_SOCKS_ENDPOINT": f"tor://{socks}",
         })
     else:
         values["WALLET_SIGNER_TOR_BREAKGLASS"] = "1"
     return values
 
 
+# Variables older setups (the retired Anvil fork demo) exported; a shell that
+# sourced one of those env files is cleaned up by this one.
+STALE_VARS = (
+    "WALLET_SIGNER_POI_NODES WALLET_SIGNER_SWAP_ROUTER WALLET_SIGNER_SIM_RPC WALLET_KEYSTORE_SCRYPT_N "
+    "WALLET_SIGNER_DEVNET_ESCROW_KEY WALLET_SIGNER_DEVNET_CONTRACTS WALLET_KEY_FILE WALLET_POLICY_KEY "
+    "WALLET_DEMO_MEME WALLET_DEMO_TRAP WALLET_DEMO_TAX WALLET_PASS WALLET_SIGNER_PASS WALLET_KEY"
+)
+OPTIONAL_VARS = (
+    "WALLET_X402_DEMO_URL", "WALLET_X402_BLOGS_URL", "WALLET_X402_ENDPOINTS",
+    "WALLET_SIGNER_TOR_BREAKGLASS", "WALLET_SIGNER_TOR_MODE", "WALLET_SIGNER_TOR_SOCKS",
+    "WALLET_TOR", "WALLET_TOR_SOCKS", "SANDBOX_TOR_SOCKS_ENDPOINT",
+)
+
+
 def write_env(p: dict[str, Path], values: dict[str, str]) -> None:
-    lines = ["# Generated by wallet/scripts/live/live.py (live Sepolia). Contains your RPC URL: keep private.", "set -a"]
+    lines = ["# Generated by wallet/scripts/live/live.py (Sepolia). Contains your RPC URL: keep private.", "set -a"]
     lines.extend(f"export {key}={shlex.quote(value)}" for key, value in values.items())
-    # Variables only the fork demo uses; unset so a shell that sourced .demo/env.sh is clean.
-    lines.append("unset WALLET_SIGNER_POI_NODES WALLET_SIGNER_SWAP_ROUTER WALLET_KEYSTORE_SCRYPT_N")
-    if "WALLET_X402_DEMO_URL" not in values:
-        lines.append("unset WALLET_X402_DEMO_URL")
-    if "WALLET_SIGNER_TOR_BREAKGLASS" not in values:
-        lines.append("unset WALLET_SIGNER_TOR_BREAKGLASS")
+    lines.append(f"unset {STALE_VARS}")
+    missing = [key for key in OPTIONAL_VARS if key not in values]
+    if missing:
+        lines.append(f"unset {' '.join(missing)}")
     lines.append("set +a")
     atomic_write(p["env"], "\n".join(lines) + "\n", 0o600)
 
 
 def write_mcp(values: dict[str, str]) -> None:
-    """Point Pi's project MCP entry `pi-wallet` at live Sepolia. `make demo` writes it back to the fork."""
+    """Point Pi's project MCP entry `pi-wallet` at the Sepolia wallet."""
     entry = {
         "command": "node",
         "args": [str(ROOT / "wallet" / "src" / "mcp" / "server.ts")],
@@ -497,83 +530,193 @@ def read_env(path: Path) -> dict[str, str]:
     return values
 
 
+def networks_rpc(p: dict[str, Path]) -> str:
+    """The Sepolia RPC in networks.json (where /networks "edit RPC" writes), or ""."""
+    networks = read_json(p["networks"]).get("networks")
+    if not isinstance(networks, list):
+        return ""
+    for entry in networks:
+        if isinstance(entry, dict) and entry.get("chainId") == CHAIN_ID and isinstance(entry.get("rpcUrl"), str):
+            return entry["rpcUrl"].strip()
+    return ""
+
+
+def resolve_rpc(p: dict[str, Path], explicit: str | None) -> tuple[str, str]:
+    """(rpc, source): RPC=<url>, else the networks.json Sepolia entry, else the default."""
+    if explicit and explicit.strip():
+        return explicit.strip(), "RPC="
+    configured = networks_rpc(p)
+    if configured:
+        return configured, f"{p['networks']} (/networks)"
+    return DEFAULT_SEPOLIA_RPC_URL, "default"
+
+
+def write_networks(p: dict[str, Path], rpc: str) -> None:
+    """Create networks.json, or set its Sepolia RPC; other networks and the active choice are kept."""
+    data = read_json(p["networks"])
+    networks = data.get("networks") if isinstance(data.get("networks"), list) else []
+    entries = [entry for entry in networks if isinstance(entry, dict)]
+    sepolia = next((entry for entry in entries if entry.get("chainId") == CHAIN_ID), None)
+    if sepolia is None:
+        entries.insert(0, {"name": "Sepolia", "chainId": CHAIN_ID, "rpcUrl": rpc, "nativeSymbol": "ETH"})
+    else:
+        sepolia["rpcUrl"] = rpc
+    active = data.get("activeChainId")
+    if not isinstance(active, int) or not any(entry.get("chainId") == active for entry in entries):
+        active = CHAIN_ID
+    atomic_write(p["networks"], f"{json.dumps({'activeChainId': active, 'networks': entries}, indent=2)}\n", 0o600)
+
+
+def run_node_script(script: str, args: list[str], env: dict[str, str], timeout: int) -> subprocess.CompletedProcess[str]:
+    tsx = ROOT / "node_modules" / ".bin" / "tsx"
+    if not tsx.exists():
+        raise DemoError("node_modules is missing; run `make setup` first")
+    try:
+        return subprocess.run(
+            [str(tsx), str(ROOT / "wallet" / "scripts" / "live" / script), *args],
+            cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=timeout, check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise DemoError(f"{script} timed out after {timeout}s") from error
+
+
+def ensure_wallet(values: dict[str, str], phrase_file: str | None) -> dict:
+    """Create the wallet on the first run (wallet.ts); reuse it afterwards."""
+    env = {**os.environ, **values}
+    if phrase_file:
+        env["WALLET_PHRASE_FILE"] = phrase_file
+    result = run_node_script("wallet.ts", [], env, timeout=1800)
+    if result.stderr.strip():
+        print(result.stderr.strip(), file=sys.stderr, flush=True)
+    if result.returncode != 0:
+        raise DemoError(f"creating the wallet failed (exit {result.returncode})")
+    try:
+        return json.loads(result.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError) as error:
+        raise DemoError(f"wallet.ts printed no result: {result.stdout.strip()}") from error
+
+
+def start_sellers(values: dict[str, str]) -> None:
+    """Start the x402 paid-API sellers; a failure only turns x402 off for the session."""
+    result = run_node_script("x402.ts", ["start"], {**os.environ, **values}, timeout=120)
+    for line in (result.stdout + result.stderr).strip().splitlines():
+        log(f"  {line}")
+    if result.returncode != 0:
+        warn("the x402 sellers did not start; x402 stays off for this session")
+
+
+def hex_balance(rpc: str, method: str, params: list) -> int | None:
+    try:
+        value = rpc_call(rpc, method, params)
+        return int(str(value), 16) if isinstance(value, str) and value not in ("", "0x") else 0
+    except (DemoError, ValueError):
+        return None
+
+
+def balances(rpc: str, address: str) -> tuple[int | None, int | None]:
+    eth = hex_balance(rpc, "eth_getBalance", [address, "latest"])
+    data = "0x70a08231" + address[2:].lower().rjust(64, "0")
+    usdc = hex_balance(rpc, "eth_call", [{"to": SEPOLIA_USDC, "data": data}, "latest"])
+    return eth, usdc
+
+
 def cmd_setup(args: argparse.Namespace) -> None:
     p = live_paths(Path(args.wallet_dir).expanduser(), Path(args.signer_dir).expanduser())
-    rpc = (args.rpc or os.environ.get("LIVE_RPC_URL") or "").strip()
-    if not rpc and p["env"].exists():
-        rpc = read_env(p["env"]).get("EVM_RPC_URL", "")
-        if rpc:
-            log(f"Reusing the RPC from {p['env']} ({redact(rpc)}). Pass RPC=... to change it.")
-    if not rpc:
-        rpc = getpass.getpass("Sepolia RPC URL (input hidden, e.g. https://lb.drpc.org/sepolia/<key>): ").strip()
-    if not rpc:
-        raise DemoError("no RPC URL given")
+    rpc, source = resolve_rpc(p, args.rpc)
     check_rpc(rpc)
 
     tor = not args.no_tor
     if tor and not tor_up(args.tor_socks):
         raise DemoError(
-            f"Tor is not listening on {args.tor_socks}. The signer sends its RPC traffic through Tor "
-            "and fails closed without it. Start it (Linux: sudo apt install tor && sudo systemctl start tor; "
-            "macOS: brew install tor && brew services start tor), or run with NO_TOR=1 (developer break-glass, "
-            "your IP is visible to the RPC provider)."
+            f"Tor is not listening on {args.tor_socks}. `make demo-private` sends the signer's and the wallet's "
+            "traffic through Tor and fails closed without it. Start it (Linux: sudo apt install tor && "
+            "sudo systemctl start tor; macOS: brew install tor && brew services start tor), or use `make demo`."
         )
-    if not tor:
-        warn("NO_TOR=1: the signer talks to the RPC directly (break-glass). The provider sees your IP.")
 
     ensure_dir(p["wallet"])
     os.chmod(p["wallet"], 0o700)
     secret_file(p["password"])
     secret_file(p["passphrase"])
-    networks = {
-        "activeChainId": CHAIN_ID,
-        "networks": [{"name": "Sepolia", "chainId": CHAIN_ID, "rpcUrl": rpc, "nativeSymbol": "ETH"}],
-    }
-    atomic_write(p["networks"], f"{json.dumps(networks, indent=2)}\n", 0o600)
+    if source != f"{p['networks']} (/networks)" or not p["networks"].exists():
+        write_networks(p, rpc)
     if not p["contacts"].exists():
         atomic_write(p["contacts"], "[]\n", 0o600)
-    deployments = trusted_deployments(p, read_json(p["deployments"]))
-    x402 = trusted_x402(p, read_json(p["x402"]))
-    seller = bool(x402)
-    policy_id = write_policy(p, live_policy(deployments, x402), refresh=args.refresh_policy)
+
     values = env_values(p, rpc, tor, args.tor_socks)
-    if seller and isinstance(x402.get("url"), str):
-        values["WALLET_X402_DEMO_URL"] = x402["url"]
+    # The wallet and seller scripts read the env file's values.
+    write_env(p, values)
+    wallet = ensure_wallet(values, args.wallet_phrase)
+    if not args.no_x402:
+        start_sellers(values)
+
+    deployments = trusted_deployments(p, read_json(p["deployments"]))
+    sellers = trusted_sellers(p)
+    payee = next(iter(sellers.values()))["payTo"] if sellers else None
+    policy_id = write_policy(p, live_policy(deployments, {"payTo": payee} if payee else {}), refresh=args.refresh_policy)
+    if sellers:
+        urls = {name: state["url"] for name, state in sellers.items()}
+        values["WALLET_X402_ENDPOINTS"] = json.dumps(urls, separators=(",", ":"))
+        if "weather" in urls:
+            values["WALLET_X402_DEMO_URL"] = urls["weather"]
+        if "blogs" in urls:
+            values["WALLET_X402_BLOGS_URL"] = urls["blogs"]
     write_env(p, values)
     write_mcp(values)
 
+    address = wallet.get("address", "")
+    eth, usdc = balances(rpc, address) if address else (None, None)
     log("")
-    log("=== live Sepolia wallet setup ===")
-    log(f"RPC:      {redact(rpc)} (chain {CHAIN_ID})")
-    log(f"Tor:      {'on, ' + args.tor_socks if tor else 'OFF (break-glass)'}")
-    log(f"Wallet:   {p['wallet']}")
-    log(f"Signer:   {p['signer']}")
+    log(f"=== Sepolia wallet ({'Tor ON' if tor else 'no Tor'}) ===")
+    log(f"RPC:      {redact(rpc)} (chain {CHAIN_ID}; from {source}; change it with /networks in Pi)")
+    log(f"Tor:      {'on, ' + args.tor_socks if tor else 'off (direct RPC; make demo-private uses Tor)'}")
+    log(f"Wallet:   {address}{' (new)' if wallet.get('created') else ''}")
+    if wallet.get("railgunAddress"):
+        log(f"Private:  {wallet['railgunAddress'][:24]}... (Railgun, real ZK proofs)")
+    if wallet.get("created") and not wallet.get("imported"):
+        log(f"Phrase:   {p['recovery']} (0600; back it up, test funds only)")
+    log(f"Balance:  {format_units(eth, 18)} ETH, {format_units(usdc, 6)} USDC")
     log(f"Policy:   {p['policy']} (sha256 {policy_id[:12]}…)")
     log(f"Venues:   Uniswap V2 + V3{', MockVault' if deployments.get('vault') else ''}; Chainlink ETH/USD feed")
-    manager = (deployments.get("delegation") or {}).get("delegationManager") if isinstance(deployments.get("delegation"), dict) else None
-    log(f"7702:     {'Delegation Framework ' + manager if isinstance(manager, str) else 'not deployed (make live-deploy)'}")
-    log(f"x402:     {x402['url'] if seller else 'off (make live-x402)'}")
-    log(f"Pi MCP:   {PROJECT_MCP} now points at live Sepolia (`make demo` switches it back)")
+    delegation = deployments.get("delegation")
+    manager = delegation.get("delegationManager") if isinstance(delegation, dict) else None
+    log(f"7702:     {'Delegation Framework ' + manager if isinstance(manager, str) else 'not deployed (make deploy)'}")
+    if sellers:
+        for name, state in sellers.items():
+            log(f"x402:     {name}: {state['url']} (0.01 USDC per request, paid to {state['payTo']})")
+    else:
+        log("x402:     off")
+    log(f"Pi MCP:   {PROJECT_MCP}")
+    log(f"Env:      {p['env']}")
+    if address and (not eth or not usdc):
+        log("")
+        log("Fund the wallet (test funds):")
+        if not eth:
+            log(f"  ETH:  a Sepolia faucet, e.g. https://cloud.google.com/application/web3/faucet/ethereum/sepolia -> {address}")
+        if not usdc:
+            log(f"  USDC: https://faucet.circle.com (Ethereum Sepolia) -> {address}")
     log("")
-    log("Next:")
-    live_env = shlex.quote(str(p["env"]))
-    log(f"  source {live_env} && pi-wallet init   # first time only; back up the recovery phrase")
-    log("  fund the 0x address from a Sepolia faucet (ETH) and faucet.circle.com (USDC, Ethereum Sepolia)")
-    log(f"  source {live_env} && pi-wallet balance")
-    log("  make live-deploy      optional: vault + 7702 Delegation Framework on Sepolia (asks first)")
-    log("  make live-x402        optional: x402 seller on this machine")
-    log("  make live             start Pi on live Sepolia")
+    log("Next: make deploy (optional: vault + 7702 Delegation Framework on Sepolia, asks first)")
+
+
+def format_units(value: int | None, decimals: int) -> str:
+    if value is None:
+        return "?"
+    whole, frac = divmod(value, 10**decimals)
+    text = f"{whole}.{str(frac).rjust(decimals, '0')[:6]}".rstrip("0").rstrip(".")
+    return text or "0"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    setup = sub.add_parser("setup", help="write the live Sepolia env, networks, signed policy and Pi MCP entry")
-    setup.add_argument("--rpc", help="Sepolia RPC URL (default: $LIVE_RPC_URL, the previous one, or a hidden prompt)")
+    setup = sub.add_parser("setup", help="create the wallet, start x402, write the env, networks, signed policy and Pi MCP entry")
+    setup.add_argument("--rpc", help="Sepolia RPC URL (default: the networks.json Sepolia entry, else the built-in default)")
     setup.add_argument("--wallet-dir", default="~/.pi/wallet-sepolia")
     setup.add_argument("--signer-dir", default="~/.pi/wallet-signer-sepolia")
-    setup.add_argument("--no-tor", action="store_true", help="developer break-glass: signer RPC without Tor")
+    setup.add_argument("--no-tor", action="store_true", help="direct RPC (make demo); without it Tor is required (make demo-private)")
     setup.add_argument("--tor-socks", default="127.0.0.1:9050")
+    setup.add_argument("--wallet-phrase", help="first run only: import this recovery phrase (0600 file) instead of generating one")
+    setup.add_argument("--no-x402", action="store_true", help="do not start the x402 paid-API sellers")
     setup.add_argument(
         "--refresh-policy", action="store_true",
         help="replace a hand-edited signed policy with the generated one (a backup is kept)",

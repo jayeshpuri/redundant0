@@ -76,7 +76,7 @@ export const AgentPolicySchema = z
     /**
      * Swap routers and yield vaults the agent may use, signed by the human so
      * the model can never substitute its own router. uniswap_v2: Router02
-     * interface (the local devnet AMM or a real V2 router). erc4626: a vault.
+     * interface (Uniswap V2 Router02 or a compatible router). erc4626: a vault.
      */
     venues: z
       .array(

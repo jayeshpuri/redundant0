@@ -4,6 +4,15 @@ This file records notable changes to the standalone repository.
 
 ## 2026-11-28
 
+- Everything runs on live Sepolia. `make demo` / `make demo-private` set up the
+  wallet in `~/.pi/wallet-sepolia` (created on the first run), start the x402
+  paid APIs, sign the policy and open Pi; `make deploy` replaces
+  `make live-deploy`. The default RPC is built in and editable from
+  `/networks`. The Anvil fork, fake POI node, devnet shielded backend, demo swap
+  router and stale-fork hints are gone; real POI is the default. Tests run
+  offline on an in-process fake Sepolia chain, and `npm run test:sepolia` checks
+  the live deployments.
+
 - Removed the PII guard, its commands, and redaction previews. Optimus still
   scrubs credentials before sending requests, and old audit entries remain
   excluded from model context.

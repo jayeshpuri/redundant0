@@ -151,7 +151,7 @@ export class MockBackend implements WalletBackend {
   }
 
   async poiSummary(): Promise<PoiSummary> {
-    return { mode: "dev", nodes: [], pendingByToken: { USDC: "10000000" }, pendingSpentProofs: 0, note: "mock backend" };
+    return { mode: "off", nodes: [], pendingByToken: { USDC: "10000000" }, pendingSpentProofs: 0, note: "mock backend" };
   }
 
   async rescan() { this.rescans += 1; }

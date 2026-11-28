@@ -6,8 +6,8 @@ The model proposes drafts; it never holds keys or approval tokens.
 
 ## Install
 
-Requires Node 22.18+ (`.nvmrc`) and Foundry (`forge`, `anvil`) for the tests
-and demos.
+Requires Node 22.18+ (`.nvmrc`), and Foundry's `forge` for the contract tests
+and `make deploy`. Everything runs on live Sepolia; there is no local chain.
 
 ```bash
 make setup
@@ -33,13 +33,18 @@ Type phrases and keys into the terminal, never into the Pi chat. State lives in
 `~/.pi/wallet/` (public) and `~/.pi/wallet-signer/` (shielded), outside the
 sandbox-readable project.
 
-For a disposable, funded wallet on a Sepolia fork with real Railgun ZK proofs:
+For a test wallet on live Sepolia with real Railgun ZK proofs:
 
 ```bash
-make demo            # open Pi with the demo wallet
+make demo            # create (first run) or reuse the wallet, start the x402 APIs, open Pi
 make demo-private    # same, with Tor (fails closed without it)
-make help            # all options, including SHIELDED=... and WALLET_PHRASE=...
+make help            # all options, including RPC=... and WALLET_PHRASE=...
 ```
+
+The first run writes a new recovery phrase to
+`~/.pi/wallet-sepolia/RECOVERY-PHRASE.txt` and prints the address; fund it from
+a Sepolia faucet (ETH) and faucet.circle.com (USDC). The default RPC is built in;
+change it with `/networks` in Pi or `make demo RPC=<url>`.
 
 A private key cannot create a shielded wallet; that needs a recovery phrase.
 See [`wallet/README.md`](wallet/README.md) for setup details, and run
@@ -55,9 +60,9 @@ pi-wallet networks use <chainId>     # switch; mainnets ask for confirmation
 ```
 
 In Pi, `/networks` is the interactive picker and `/wallets` manages accounts,
-balances, and Wallet help. The public wallet supports local, testnet, and
-mainnet RPCs, subject to the signed policy. Live Sepolia setup is
-`make live-setup [RPC=URL]`; run `make help` for the full list of targets.
+balances, and Wallet help. Sepolia is the default network; the public wallet
+also supports other testnet and mainnet RPCs, subject to the signed policy. Run
+`make help` for the full list of targets.
 
 ## 3. First approved action
 

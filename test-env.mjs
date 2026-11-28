@@ -2,8 +2,8 @@
  * Test preloader: strip the active demo's wallet/egress environment so no
  * test inherits live configuration (issue #7).
  *
- * `make demo` and `make live` write env files (.demo/env.sh,
- * ~/.pi/wallet-sepolia/env.sh) that export WALLET_*, EVM_*, EGRESS_*,
+ * `make demo` writes an env file (~/.pi/wallet-sepolia/env.sh; older
+ * setups: .demo/env.sh) that exports WALLET_*, EVM_*, EGRESS_*,
  * CONTACTBOOK_FILE, SANDBOX_* into the shell that sourced them. Without this
  * preloader, `npm test` and the processes its tests spawn silently pick that
  * configuration up: a wallet test could read the live demo's policy, an audit

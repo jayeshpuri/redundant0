@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { AbiCoder } from "ethers";
 
-import "./helpers/devchain.ts"; // puts Foundry on PATH
+import "./helpers/harness.ts"; // puts Foundry on PATH
 import { decodeCalldata, describeV3Path } from "../../src/mcp/agent/decode.ts";
 import { DEFAULT_TOKEN_BUY, ROUTER_02, ROUTER_V3, encodePath, pinnedTokenList, reversePath, revertText, sanitizeLabel, tickDeviationPct, type ProbeOutcome, type ResolvedToken } from "../../src/mcp/agent/market.ts";
 import { checkAgentPolicy, OutflowLedger, usdValue } from "../../src/mcp/agent/policy-agent.ts";
@@ -139,11 +139,11 @@ test("checkAgentPolicy: tool findings deny in guard, warn in beast; extraAllowed
   try {
     const ledger = new OutflowLedger(join(dir, "outflow.jsonl"));
     const base = {
-      version: 1, chains: [31337], perTxCapWei: "1", dailyCapWei: "1", feeCapWei: "1", tokens: [], autoApproveBelowWei: "0", sessions: [],
+      version: 1, chains: [84532], perTxCapWei: "1", dailyCapWei: "1", feeCapWei: "1", tokens: [], autoApproveBelowWei: "0", sessions: [],
       disclosure: { showBalanceToModel: true, showHistoryToModel: true, maskAddressesInToolOutput: false },
       agent: { mode: "guard", allowlists: { addresses: [], tokenRecipients: [] }, outflow: { windowHours: 24, limitUsd: "100" }, prices: {} },
     } as Policy;
-    const input = { chainId: 31337, targets: [], tokenRecipients: [], tokens: [A], outflows: [], savedContacts: [], extraFindings: ["buy_tax_above_max:10%>5%"] };
+    const input = { chainId: 84532, targets: [], tokenRecipients: [], tokens: [A], outflows: [], savedContacts: [], extraFindings: ["buy_tax_above_max:10%>5%"] };
     const guard = checkAgentPolicy(base, input, ledger);
     assert.deepEqual(guard.deny, [`token_not_in_policy:${A}`, "buy_tax_above_max:10%>5%"]);
     const vetted = checkAgentPolicy(base, { ...input, extraAllowed: [A] }, ledger);

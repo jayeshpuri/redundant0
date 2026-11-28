@@ -1,6 +1,6 @@
 /**
- * `make live-deploy`: put the demo's vault and MetaMask's Delegation Framework
- * on live Sepolia, deployed from the wallet's own selected account.
+ * `make deploy`: put the demo's vault and MetaMask's Delegation Framework
+ * on Sepolia, deployed from the wallet's own selected account.
  *
  *   MockVault (ERC-4626 over Sepolia USDC)       wallet/contracts/out (forge build)
  *   EntryPoint, DelegationManager, EIP7702StatelessDeleGator + 9 enforcers
@@ -10,11 +10,11 @@
  * and never printed or written. Deployments bypass the wallet's policy engine, so
  * the human confirms them on the terminal first (y/N, TTY only). Progress goes to
  * <WALLET_DIR>/deployments.json after every contract, so an interrupted run
- * resumes; a second run deploys nothing. `make live-setup` / `make live` then
- * sign the vault venue and the delegation section into the live policy.
+ * resumes; a second run deploys nothing. The next `make demo` then signs the
+ * vault venue and the delegation section into the policy.
  *
  *   npx tsx wallet/scripts/live/deploy.ts [--seed-vault]
- *   (with the live env sourced: ~/.pi/wallet-sepolia/env.sh)
+ *   (with the env sourced: ~/.pi/wallet-sepolia/env.sh)
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +24,7 @@ import { Contract, ContractFactory, JsonRpcApiProvider, JsonRpcProvider, NonceMa
 
 import { assertTestnetChain } from "../../src/testnet.ts";
 // @ts-expect-error -- plain ESM script without type declarations
-import { DELEGATION_CONTRACTS, deployDelegation } from "../devnet/deploy-delegation.mjs";
+import { DELEGATION_CONTRACTS, deployDelegation } from "./deploy-delegation.mjs";
 
 export const SEPOLIA_USDC = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
 const VAULT_ARTIFACT = fileURLToPath(new URL("../../contracts/out/MockVault.sol/MockVault.json", import.meta.url));
@@ -216,7 +216,7 @@ export async function runLiveDeploy(options: LiveDeployOptions): Promise<Deploym
     writeDeployments(options.deploymentsFile, state);
     log(`Seeded the vault with ${formatUnits(SEED_DEPOSIT, 6)} USDC + ${formatUnits(SEED_YIELD, 6)} USDC yield`);
   }
-  log(`Saved ${options.deploymentsFile}. Run \`make live\` (or make live-setup) to sign these into the live policy.`);
+  log(`Saved ${options.deploymentsFile}. Run \`make demo\` to sign these into the policy.`);
   return state;
 }
 

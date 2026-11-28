@@ -10,6 +10,16 @@
  */
 import { TESTNET_CHAIN_IDS } from "./testnet.ts";
 
+/** Ethereum Sepolia: the network this wallet runs on by default. */
+export const SEPOLIA_CHAIN_ID = 11155111;
+
+/**
+ * Default Sepolia RPC. Every component (public wallet, shielded signer, x402
+ * seller, setup scripts) starts here; change it at runtime with /networks
+ * ("edit RPC"), or with RPC=<url> on `make demo`.
+ */
+export const DEFAULT_SEPOLIA_RPC_URL = "https://eth-sepolia.g.alchemy.com/v2/qNkPWtpPRHTWTmsFdCvbQ";
+
 /** Well-known mainnet EVM chains the public wallet may use. */
 export const MAINNET_CHAIN_IDS: ReadonlySet<number> = new Set([
   1, // Ethereum
@@ -37,7 +47,7 @@ export function assertKnownChain(chainId: number | bigint | undefined, where: st
   if (chainId === undefined || !isKnownChain(chainId)) {
     throw new Error(
       `${where}: chain ${chainId ?? "unspecified"} is not a known network. ` +
-        `This wallet uses known testnets and mainnets only (Sepolia, Base, Anvil, Ethereum, Base mainnet, ...) ` +
+        `This wallet uses known testnets and mainnets only (Sepolia, Base Sepolia, Ethereum, Base, ...) ` +
         "and never operates on an unrecognized chain.",
     );
   }
@@ -51,8 +61,6 @@ export const MAINNET_WARNING =
 export const CHAIN_NAMES: Readonly<Record<number, string>> = {
   // Testnets (mirrors TESTNET_CHAIN_IDS in testnet.ts)
   11155111: "Ethereum Sepolia",
-  31337: "Local Anvil",
-  1337: "Local dev chain",
   17000: "Holesky",
   560048: "Hoodi",
   84532: "Base Sepolia",
@@ -71,12 +79,11 @@ export const CHAIN_NAMES: Readonly<Record<number, string>> = {
 };
 
 /**
- * Known chains in picker order: local chains, then testnets, then mainnets.
+ * Known chains in picker order: testnets (Sepolia first), then mainnets.
  * (Objects with integer keys iterate numerically ascending, so the order is
  * stated explicitly.)
  */
 export const KNOWN_CHAIN_ORDER: readonly number[] = [
-  31337, 1337, // local
   11155111, 84532, 421614, 11155420, 80002, 17000, 560048, 97, // testnets
   1, 8453, 42161, 10, 137, 43114, 56, // mainnets
 ];

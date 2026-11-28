@@ -175,7 +175,7 @@ result: [`references/wallet-playbook.md`](references/wallet-playbook.md).
 | `needs_clarification` | Recipient unknown, ambiguous, or wrong kind | Show the options; ask the user. |
 | `expired` | Prompt timed out | Tell the user; they can ask again. |
 | `failed` | Error while building, proving, or sending | Report `message`. Do not retry automatically. |
-| `failed` with a `built_tx_mismatch:<fields>` rule | The wallet's safety check refused to send: the transaction it built does not match what was approved (the listed fields differ). Nothing was sent. | Report it as a wallet bug or tampering. **Never retry**: it fails the same way every time, after a slow proof. It is not a stale fork or a balance problem. |
+| `failed` with a `built_tx_mismatch:<fields>` rule | The wallet's safety check refused to send: the transaction it built does not match what was approved (the listed fields differ). Nothing was sent. | Report it as a wallet bug or tampering. **Never retry**: it fails the same way every time, after a slow proof. It is not an RPC or a balance problem. |
 
 Common situations:
 
@@ -187,19 +187,14 @@ Common situations:
 - No valid policy → `wallet_status` still works, payments do not. The user fixes it with `/policy sign`.
 - Balances or history missing from a result → hidden by the policy's
   disclosure settings, not empty.
-- **Stale demo fork.** The message says "Archive requests require a personal
-  token", "failed to get account for", or "local Sepolia fork cannot read chain
-  state" (typically `denied` with `rules: ["estimate_failed"]`), or
-  `wallet_doctor`'s `rpc` check says "stale fork". The demo's local Sepolia
-  fork can no longer read chain state from its upstream RPC. That happens
-  within about an hour on the public RPC. Calls that touch already-loaded
-  accounts (e.g. public payments) may still work, while others (e.g. shielding
-  ETH) fail every time. Do not retry. Tell the user to restart the demo
-  (`make demo-stop`, then `make demo`; demo state on the old fork is lost) or
-  to set `SEPOLIA_UPSTREAM_RPC` to an archive RPC.
+- **RPC provider refusal.** The message carries the provider's own error after
+  "RPC node said:" (rate limit, "403", "Archive requests require a personal
+  token", an invalid API key). Do not retry. Tell the user to set another
+  Sepolia RPC with `/networks` → "Add or edit" → Sepolia (or
+  `make demo RPC=<url>`), then restart with `make demo`.
 - A bare "RPC connection error." is Railgun's name for a transaction that
   reverted with no reason. It does not by itself mean the connection is down.
-  Run `wallet_doctor({})` once: if it reports a stale fork, use the fix above;
+  Run `wallet_doctor({})` once: if its `rpc` check fails, use the fix above;
   otherwise report the message as is and do not retry.
 
 ## Approval prompts
@@ -304,7 +299,9 @@ You cannot run slash commands or terminal commands. Tell the user the exact comm
 |---|---|
 | See every command | `/wallets` → Wallet help, or `pi-wallet help all` in a terminal |
 | Create / import a wallet | `npm run wallet -- init`, `npm run wallet -- import` (phrase), `npm run wallet -- import-key` (public only) |
-| Start the demo wallet | `make demo` (local Sepolia fork), `make demo-private` (same, through Tor) |
+| Start the demo wallet | `make demo` (live Sepolia), `make demo-private` (same, through Tor) |
+| Change the RPC | `/networks` → "Add or edit" → Sepolia, or `make demo RPC=<url>` |
+| Get test funds | a Sepolia ETH faucet, and faucet.circle.com (USDC, Ethereum Sepolia), to the wallet's 0x |
 | Change spending limits | Edit the policy, then `/policy sign` |
 | Add / edit contacts | `/contacts` → Manage contacts; selecting a contact inserts its reference |
 | Sandbox grants | `/sandbox-allow <read\|write\|domain> <value>`, `/sandbox-enable`, `/sandbox-disable` |
@@ -314,11 +311,10 @@ Full command list: [`references/user-commands.md`](references/user-commands.md).
 
 ## Demo facts (say them if asked about privacy)
 
-`make demo` and `make demo-private` run the real Railgun engine on a local
-fork of Sepolia: real ZK proofs, test funds only, and a fake local POI node
-that approves everything. Only `make demo-private` routes the signer through
-Tor. With `SHIELDED=mock` the shielded tools use an in-process mock with no
-chain, so nothing is private.
+`make demo` and `make demo-private` run the real Railgun engine on live
+Sepolia: real ZK proofs, real POI nodes, test funds only (from faucets; nothing
+is minted). Only `make demo-private` routes the signer and wallet traffic
+through Tor. Self-signed private sends still link the public 0x on-chain.
 
 ## References
 

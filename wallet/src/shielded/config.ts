@@ -1,13 +1,15 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { DEFAULT_SEPOLIA_RPC_URL, SEPOLIA_CHAIN_ID } from "../chains.ts";
+
 export type TorMode = "docker" | "system" | "external";
 
 /**
  * How a proved transaction leaves the device.
- * - public_wallet (DEFAULT): the wallet's own 0x signs and pays gas. Works on
- *   a local Anvil fork with no network services, but links your public
- *   address to the Railgun transaction.
+ * - public_wallet (DEFAULT): the wallet's own 0x signs and pays gas. Needs no
+ *   extra network services, but links your public address to the Railgun
+ *   transaction.
  * - waku: a Railgun broadcaster found over the Waku P2P network signs and
  *   pays gas for a fee in the sent token. Needed for real privacy on real
  *   networks. DISABLED BY DEFAULT until we run against real wallets.
@@ -16,16 +18,13 @@ export type BroadcastMode = "public_wallet" | "waku";
 
 /**
  * Private Proof of Innocence.
- * - dev (DEFAULT): use WALLET_SIGNER_POI_NODES as given (scripts/dev-poi.ts on
- *   the local fork; refused unless every RPC is Anvil). No POI proof work is
- *   started by the wallet itself.
- * - real: talk to real POI nodes, generate spent POIs after each send and
- *   refresh received POIs before balances. DISABLED BY DEFAULT until we run
- *   against real wallets.
+ * - real (DEFAULT): talk to real POI nodes (REAL_POI_NODE, or
+ *   WALLET_SIGNER_POI_NODES), generate spent POIs after each send and refresh
+ *   received POIs before balances.
  * - off: start the engine with no POI node (balances scan, spends that need
  *   POI will not work).
  */
-export type PoiMode = "dev" | "real" | "off";
+export type PoiMode = "real" | "off";
 
 export interface SignerConfig {
   dir: string;              // everything the signer owns lives here (chmod 700)
@@ -33,7 +32,6 @@ export interface SignerConfig {
   idleLockMs: number;       // lock and wipe keys after this much idle time
   approvalTimeoutMs: number;// a pending approval expires (= declined) after this
   rpcUrls: string[];        // chain RPC(s); reached through Tor unless break-glass
-  simRpc: string;           // local Anvil fork used only for eth_call ("" = use rpcUrls[0])
   poiNodes: string[];       // self-hosted or user-chosen POI nodes
   poiMode: PoiMode;
   broadcastMode: BroadcastMode;
@@ -45,32 +43,27 @@ export interface SignerConfig {
   torBreakglass: boolean;   // developer-only direct-RPC escape; refused in release builds
   release: boolean;
   railgunDebug: boolean;
-  swapRouter?: string;      // demo only: private-swap router on a local Anvil fork ("" = pinned router)
 }
 
 export const REAL_POI_NODE = "https://ppoi.fdi.network";
-export const DEV_POI_NODE = "http://127.0.0.1:8547";
 
 export function loadConfig(env = process.env): SignerConfig {
-  const poiMode: PoiMode =
-    env.WALLET_SIGNER_POI === "real" || env.WALLET_SIGNER_POI === "off" ? env.WALLET_SIGNER_POI : "dev";
+  const poiMode: PoiMode = env.WALLET_SIGNER_POI === "off" ? "off" : "real";
   // DISABLED BY DEFAULT: set WALLET_SIGNER_BROADCAST=waku for real wallets.
   const broadcastMode: BroadcastMode = env.WALLET_SIGNER_BROADCAST === "waku" ? "waku" : "public_wallet";
-  const defaultPoi = poiMode === "real" ? REAL_POI_NODE : poiMode === "dev" ? DEV_POI_NODE : "";
+  const defaultPoi = poiMode === "real" ? REAL_POI_NODE : "";
   const mode = env.WALLET_SIGNER_TOR_MODE;
   const torMode: TorMode =
     mode === "docker" || mode === "external" ? mode : "system";
   return {
     dir: env.WALLET_SIGNER_DIR ?? join(homedir(), ".pi", "wallet-signer"),
-    chainId: Number(env.WALLET_SIGNER_CHAIN_ID ?? 11155111), // Sepolia (an Anvil fork of Sepolia keeps this id)
+    chainId: Number(env.WALLET_SIGNER_CHAIN_ID ?? SEPOLIA_CHAIN_ID),
     idleLockMs: Number(env.WALLET_SIGNER_IDLE_LOCK_MS ?? 15 * 60_000),
     approvalTimeoutMs: Number(env.WALLET_SIGNER_APPROVAL_TIMEOUT_MS ?? 120_000),
-    rpcUrls: (env.WALLET_SIGNER_RPC_URLS ?? "http://127.0.0.1:8545")
+    rpcUrls: (env.WALLET_SIGNER_RPC_URLS || DEFAULT_SEPOLIA_RPC_URL)
       .split(",")
       .map((url) => url.trim())
       .filter(Boolean),
-    // Empty = simulate on rpcUrls[0]. A separate fork only works if it shares state.
-    simRpc: env.WALLET_SIGNER_SIM_RPC ?? "",
     poiNodes:
       poiMode === "off"
         ? []
@@ -91,6 +84,5 @@ export function loadConfig(env = process.env): SignerConfig {
     torBreakglass: env.WALLET_SIGNER_TOR_BREAKGLASS === "1",
     release: env.WALLET_SIGNER_RELEASE === "1",
     railgunDebug: env.WALLET_SIGNER_RAILGUN_DEBUG === "1",
-    swapRouter: env.WALLET_SIGNER_SWAP_ROUTER ?? "",
   };
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-/// @notice Local-devnet Chainlink AggregatorV3 stand-in (for chains without a
+/// @notice Demo Chainlink AggregatorV3 stand-in (for chains without a
 /// real feed). Same read interface the wallet uses on real networks.
 contract MockAggregator {
     uint8 public immutable decimals;

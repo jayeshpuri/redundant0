@@ -155,10 +155,10 @@ test("the demo signer passphrase and signer state are denied even without env", 
   ]) {
     assert.equal(isBuiltinDeniedPath(secret), true, secret);
   }
-  assert.equal(isBuiltinDeniedPath(join(demo, "anvil.log")), false, "demo logs stay readable");
+  assert.equal(isBuiltinDeniedPath(join(demo, "x402.log")), false, "demo logs stay readable");
 });
 
-test("an archived demo (.demo.bak.<stamp> from make demo-reset) keeps its secrets denied", () => {
+test("an archived fork demo (.demo.bak.<stamp>) keeps its secrets denied", () => {
   const archive = join(process.cwd(), ".demo.bak.20261127-101500");
   for (const secret of [
     join(archive, "wallet", "key"),
@@ -171,7 +171,7 @@ test("an archived demo (.demo.bak.<stamp> from make demo-reset) keeps its secret
   ]) {
     assert.equal(isBuiltinDeniedPath(secret), true, secret);
   }
-  assert.equal(isBuiltinDeniedPath(join(archive, "anvil.log")), false, "archived demo logs stay readable");
+  assert.equal(isBuiltinDeniedPath(join(archive, "x402.log")), false, "archived demo logs stay readable");
 });
 
 test("demo test accounts, recovery phrases, keystores and signer DBs are denied anywhere", () => {
@@ -190,7 +190,7 @@ test("demo test accounts, recovery phrases, keystores and signer DBs are denied 
     assert.equal(isBuiltinDeniedPath(secret), true, secret);
   }
   assert.equal(isBuiltinDeniedPath(join(cwd, "package.json")), false);
-  assert.equal(isBuiltinDeniedPath(join(cwd, ".demo", "anvil.log")), false);
+  assert.equal(isBuiltinDeniedPath(join(cwd, ".demo", "x402.log")), false);
 });
 
 test("paths outside the allowlist prompt rather than silently allow", () => {

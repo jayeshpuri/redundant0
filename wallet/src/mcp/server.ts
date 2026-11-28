@@ -231,7 +231,7 @@ server.registerTool(
         .positive()
         .optional()
         .describe(
-          "EVM chain ID to inspect tokens for (e.g., 11155111 for Sepolia, 31337 for Anvil). " +
+          "EVM chain ID to inspect tokens for (e.g., 11155111 for Sepolia, 84532 for Base Sepolia). " +
           "Thought process: If omitted, defaults to the currently active wallet network chain."
         ),
     },
@@ -289,7 +289,7 @@ server.registerTool(
     description:
       "Switch the active EVM network to another configured network that is explicitly allowed by the signed security policy.\n\n" +
       "WHEN TO USE:\n" +
-      "- Trigger when the user asks to switch networks (e.g., 'switch to Sepolia', 'change network to Local Anvil'), or when a requested transfer must take place on a chain different from the current active chain.\n\n" +
+      "- Trigger when the user asks to switch networks (e.g., 'switch to Sepolia', 'change network to Base Sepolia'), or when a requested transfer must take place on a chain different from the current active chain.\n\n" +
       "AGENT THOUGHT PROCESS:\n" +
       "1. Pre-Switch Check: Ensure the target network is configured and has `policyAllowed: true` (run `wallet_networks` first if uncertain).\n" +
       "2. Identify Target: Provide either `chainId` (preferred for precision) or `name` (case-insensitive).\n" +
@@ -302,14 +302,14 @@ server.registerTool(
         .positive()
         .optional()
         .describe(
-          "EVM Chain ID to switch to (e.g., 11155111, 31337). " +
+          "EVM Chain ID to switch to (e.g., 11155111, 84532). " +
           "Thought process: Verify via wallet_networks that this chain has policyAllowed=true before calling."
         ),
       name: z
         .string()
         .optional()
         .describe(
-          "Configured network name to switch to (e.g., 'Sepolia', 'Local Anvil'). " +
+          "Configured network name to switch to (e.g., 'Sepolia', 'Base Sepolia'). " +
           "Thought process: Case-insensitive match against networks.json entries."
         ),
     },

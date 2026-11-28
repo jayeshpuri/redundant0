@@ -11,7 +11,7 @@ import { dirname } from "node:path";
 import { z } from "zod";
 
 import type { WalletMcpConfig } from "./config.ts";
-import { isKnownChain } from "../chains.ts";
+import { CHAIN_NAMES, isKnownChain, SEPOLIA_CHAIN_ID } from "../chains.ts";
 
 const RpcUrl = z.string().min(1).refine((value) => {
   try {
@@ -85,7 +85,7 @@ export function loadNetworks(config: WalletMcpConfig): NetworksFile {
       activeChainId: config.chainId,
       networks: [
         {
-          name: `Chain ${config.chainId}`,
+          name: config.chainId === SEPOLIA_CHAIN_ID ? "Sepolia" : CHAIN_NAMES[config.chainId] ?? `Chain ${config.chainId}`,
           chainId: config.chainId,
           rpcUrl: config.rpcUrl,
           nativeSymbol: "ETH",

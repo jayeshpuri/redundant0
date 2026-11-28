@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const server = join(here, "..", "..", "src", "mcp", "server.ts");
-const chainId = Number(process.env.EVM_CHAIN_ID ?? "31337");
+const chainId = Number(process.env.EVM_CHAIN_ID ?? "11155111");
 
 let stderr = "";
 const transport = new StdioClientTransport({
@@ -20,7 +20,7 @@ transport.stderr?.on("data", (chunk) => {
   stderr += chunk.toString();
 });
 
-const client = new Client({ name: "devnet-probe", version: "0.1.0" });
+const client = new Client({ name: "wallet-probe", version: "0.1.0" });
 try {
   await client.connect(transport);
   const tools = await client.listTools();

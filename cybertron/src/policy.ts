@@ -65,7 +65,7 @@ export function builtinDenyReadPaths(): string[] {
     // runs outside the sandbox; model tool calls must never read or write them.
     join(home, ".pi", "wallet"),
     join(home, ".pi", "wallet-signer"),
-    // `make live-setup` keeps the live Sepolia wallet and signer here.
+    // `make demo` keeps the Sepolia wallet and signer here.
     join(home, ".pi", "wallet-sepolia"),
     join(home, ".pi", "wallet-signer-sepolia"),
     join(home, ".pi", "contactbook"),
@@ -120,21 +120,21 @@ export const BUILTIN_DENY_READ_GLOBS = [
   // wallet private key and is not matched by `**/*.key`.
   "**/.demo/wallet/**",
   "**/wallet/key",
-  // Demo signer state and its auto-unlock passphrase (`make demo` writes these
-  // next to the project, outside WALLET_DIR).
+  // Signer auto-unlock passphrases, and the retired fork demo's signer state
+  // (.demo/ next to the project) that may still be on disk.
   "**/*.passphrase",
   "**/.demo/**/passphrase",
   "**/.demo/signer/**",
   "**/.demo/signer.*/**",
   "**/.demo/private/**",
-  // `make demo-reset` archives .demo to .demo.bak.<stamp> with the same layout;
-  // the archived wallet key, passphrases and signer state are just as secret.
+  // Archived fork-demo state (.demo.bak.<stamp>) has the same layout; its
+  // wallet key, passphrases and signer state are just as secret.
   "**/.demo.bak.*/wallet/**",
   "**/.demo.bak.*/**/passphrase",
   "**/.demo.bak.*/signer/**",
   "**/.demo.bak.*/signer.*/**",
   "**/.demo.bak.*/private/**",
-  // The demo's funded test accounts (private keys) and the wallet's own
+  // The fork demo's test accounts (private keys) and the wallet's own
   // recovery phrase, keystore and signer database, wherever they end up.
   "**/.demo/accounts.json",
   "**/.demo.bak.*/accounts.json",

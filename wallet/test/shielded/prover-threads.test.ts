@@ -1,5 +1,5 @@
 /**
- * #20: after a real proof, the Railgun fork test passed and then never
+ * #20: after a real proof, the Railgun end-to-end test passed and then never
  * exited. snarkjs builds ffjavascript's multi-threaded bn128 curve (cached on
  * globalThis.curve_bn128, one worker thread per CPU) and never terminates it,
  * and those workers hold the event loop open. RailgunBackend.stop() must
@@ -35,7 +35,7 @@ const curve = await buildBn128(); // what snarkjs' groth16 prover does
 if (!(curve as { tm?: { workers?: unknown[] } }).tm?.workers?.length) throw new Error("expected a multi-threaded curve");
 if (${callStop}) {
   const backend = new RailgunBackend({
-    dir: ${JSON.stringify(dir)}, chainId: 11155111, rpcUrls: ["http://127.0.0.1:1"], simRpc: "",
+    dir: ${JSON.stringify(dir)}, chainId: 11155111, rpcUrls: ["http://127.0.0.1:1"],
     poiNodes: [], poiMode: "off", broadcastMode: "public_wallet", debug: false,
   });
   await backend.stop();

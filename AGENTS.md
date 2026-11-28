@@ -41,14 +41,22 @@ npm run test:optimus        # run Optimus guard tests (fetch mocked, no API key 
 npm run test:integration    # whole plugin (root index.ts) composed on one fake Pi
 npm run test:notifications  # run notification tests
 npm run test:apis          # run the x402 paid-APIs tests (offline, no RPC needed)
-make demo                   # Sepolia fork + real Railgun ZK wallet demo and Pi (demo-private: + Tor)
-make demo-stop              # stop its Anvil process
+npm run test:sepolia        # live Sepolia checks (SEPOLIA_TEST_KEY_FILE=<funded key> adds spends)
+make demo                   # live Sepolia wallet + real Railgun ZK + x402 APIs + Pi (demo-private: + Tor)
+make demo-stop              # stop the x402 sellers
+make deploy                 # vault + 7702 Delegation Framework on Sepolia (asks first)
 ```
 
-Node 22.18 or newer is required (`.nvmrc`), and the tests need Foundry (`forge`,
-`anvil`) on PATH; `npm test` checks both first (`wallet/scripts/check-env.mjs`),
-and `bash wallet/scripts/with-node22.sh npm test` picks them up from nvm and
-`~/.foundry/bin`. `package-lock.json` is committed;
+Everything runs on live Sepolia (11155111); there is no local fork or Anvil.
+The default RPC is `DEFAULT_SEPOLIA_RPC_URL` in `wallet/src/chains.ts` (mirrored
+in `wallet/scripts/live/live_lib.py` and `apis/src/facilitator.mjs`); users change
+it with `/networks` in Pi or `make demo RPC=<url>`. Demo state lives in
+`~/.pi/wallet-sepolia/` and `~/.pi/wallet-signer-sepolia/`.
+
+Node 22.18 or newer is required (`.nvmrc`), and the contract tests and
+`make deploy` need Foundry's `forge` on PATH; `npm test` checks both first
+(`wallet/scripts/check-env.mjs`), and `bash wallet/scripts/with-node22.sh npm test`
+picks them up from nvm and `~/.foundry/bin`. `package-lock.json` is committed;
 change dependencies with `npm install <pkg>` and commit both files. Use the narrower test command while iterating,
 then run the full affected suite before handing off changes.
 
@@ -58,8 +66,11 @@ Use two-space indentation, ESM imports, `camelCase` variables/functions,
 `PascalCase` types/classes, and `const` by default. Match adjacent code and keep
 security decisions explicit. Tests use Node's test runner and follow
 `*.test.ts`; add success, denial, malformed-input, and lifecycle coverage for
-payment, privacy, or sandbox changes. Prefer local fake providers and Anvil over
-live services.
+payment, privacy, or sandbox changes. `npm test` stays offline: use local fake
+providers (`wallet/test/mcp/helpers/fake-chain.ts`, an in-process fake Sepolia
+node with balances, nonces, receipts and ERC-20/EIP-3009 transfers). Behavior
+that needs real contract execution belongs in `wallet/test/sepolia/`
+(`npm run test:sepolia`), with spending steps gated on `SEPOLIA_TEST_KEY_FILE`.
 
 ## Git and Pull Requests
 

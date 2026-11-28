@@ -13,7 +13,7 @@ const walletDist = dirname(require.resolve("@railgun-community/wallet"));
 
 // Railgun rotated its transaction circuit keys on-chain. Wallet SDK 10.4.0
 // still proved with the old set, so every private send and unshield reverted
-// with "RailgunSmartWallet: Invalid Snark Proof" (fork and live Sepolia alike).
+// with "RailgunSmartWallet: Invalid Snark Proof" (on Sepolia).
 // SDK 11.x pins the current set: these are its hashes for the 1x2 circuit, and
 // the matching verification key equals the one stored on the Sepolia and
 // mainnet Railgun contracts.
@@ -59,7 +59,7 @@ test("the backend turns off the SDK's RelayAdapt7702 routing so native-ETH unshi
   assert.equal(routes7702(), true, "the SDK would take the 7702 path by default");
 
   const backend = new RailgunBackend({
-    dir: ":memory:", chainId: 11155111, rpcUrls: ["http://127.0.0.1:1"], simRpc: "",
+    dir: ":memory:", chainId: 11155111, rpcUrls: ["http://127.0.0.1:1"],
     poiNodes: [], poiMode: "off", broadcastMode: "public_wallet", debug: false,
   });
   (backend as unknown as { useClassicRelayAdapt(): void }).useClassicRelayAdapt();

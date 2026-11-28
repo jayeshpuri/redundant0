@@ -4,8 +4,8 @@
  *
  * Feeds are signed into the policy (`agent.priceFeeds`), so the model cannot
  * point the wallet at its own "oracle". A feed is used only when its answer is
- * positive and younger than maxAgeSeconds by *block* time (fork and testnet
- * clocks drift from wall time); otherwise the signed `agent.prices` entry is
+ * positive and younger than maxAgeSeconds by *block* time (testnet clocks
+ * drift from wall time); otherwise the signed `agent.prices` entry is
  * used and the caller gets a warning. WETH falls back to the ETH feed (1:1).
  */
 import { Contract, formatUnits, getAddress, type JsonRpcProvider } from "ethers";

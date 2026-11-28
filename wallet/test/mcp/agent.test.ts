@@ -1,5 +1,5 @@
 /**
- * Agent-wallet tools end to end: real Anvil, real MCP server, fake Pi
+ * Agent-wallet tools end to end: in-process fake Sepolia chain, real MCP server, fake Pi
  * approval bridge. Covers success, denial, malformed input and lifecycle for
  * signatures, raw transactions, guard/beast policy, outflow, accounts and
  * the request queue.
@@ -15,30 +15,29 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy, savePolicy } from "../../src/mcp/policy.ts";
 import {
-  ANVIL_ADDR_0,
-  ANVIL_ADDR_1,
-  ANVIL_ADDR_2,
-  ANVIL_KEY_0,
+  TEST_ADDR_0,
+  TEST_ADDR_1,
+  TEST_ADDR_2,
+  TEST_KEY_0,
   call,
   connect,
-  startAnvil,
   startFakeBridge,
-  stopAnvil,
   type FakeBridge,
-} from "./helpers/devchain.ts";
+} from "./helpers/harness.ts";
+import { SEPOLIA, TEST_KEY_1, startFundedChain, type FakeChain } from "./helpers/fake-chain.ts";
 
-const BOB = ANVIL_ADDR_1; // allowlisted
-const CAROL = ANVIL_ADDR_2; // not allowlisted
+const BOB = TEST_ADDR_1; // allowlisted
+const CAROL = TEST_ADDR_2; // not allowlisted
 const temp = mkdtempSync(join(tmpdir(), "agent-wallet-"));
-let anvil: Awaited<ReturnType<typeof startAnvil>>;
+let chain: FakeChain;
 let bridge: FakeBridge;
 let client: Client;
 let env: Record<string, string | undefined>;
 let provider: JsonRpcProvider;
 
 before(async () => {
-  anvil = await startAnvil(31337);
-  provider = new JsonRpcProvider(anvil.url, 31337);
+  chain = await startFundedChain();
+  provider = new JsonRpcProvider(chain.url, SEPOLIA);
   bridge = await startFakeBridge(temp);
   const walletDir = join(temp, "wallet");
   env = {
@@ -56,15 +55,15 @@ before(async () => {
     WALLET_APPROVAL_TIMEOUT_MS: "10000",
     WALLET_NOTIFICATIONS: "0",
     WALLET_SIGNER_ENABLED: "0",
-    EVM_RPC_URL: anvil.url,
-    EVM_CHAIN_ID: "31337",
+    EVM_RPC_URL: chain.url,
+    EVM_CHAIN_ID: String(SEPOLIA),
     WALLET_KEYSTORE_SCRYPT_N: "1024",
   };
   const config = loadConfig(env as NodeJS.ProcessEnv);
   const { mkdirSync } = await import("node:fs");
   mkdirSync(walletDir, { recursive: true, mode: 0o700 });
-  writeFileSync(config.keyFile, `${ANVIL_KEY_0}\n`, { mode: 0o600 });
-  writeFileSync(config.networksFile, JSON.stringify({ networks: [{ name: "Local Anvil", chainId: 31337, rpcUrl: anvil.url, nativeSymbol: "ETH" }] }));
+  writeFileSync(config.keyFile, `${TEST_KEY_0}\n`, { mode: 0o600 });
+  writeFileSync(config.networksFile, JSON.stringify({ networks: [{ name: "Sepolia", chainId: SEPOLIA, rpcUrl: chain.url, nativeSymbol: "ETH" }] }));
   writeFileSync(env.CONTACTBOOK_FILE!, "[]");
   const base = initPolicy(config, { force: true }).policy;
   savePolicy(config, {
@@ -83,7 +82,8 @@ before(async () => {
 after(async () => {
   await client?.close().catch(() => undefined);
   await bridge?.close();
-  if (anvil) await stopAnvil(anvil.child);
+  provider?.destroy();
+  await chain?.close();
   rmSync(temp, { recursive: true, force: true });
 });
 
@@ -96,7 +96,7 @@ test("sign message: approve returns a valid signature, deny returns none", async
   bridge.decisions.push(true);
   const signed = await call(client, "wallet_sign_message", { message: "hello agent", intent: "login to example.app" });
   assert.equal(signed.state, "signed");
-  assert.equal(verifyMessage("hello agent", String(signed.signature)), ANVIL_ADDR_0);
+  assert.equal(verifyMessage("hello agent", String(signed.signature)), TEST_ADDR_0);
   const shown = bridge.seen.at(-1)!;
   assert.equal(shown.kind, "agent_action");
   assert.ok((shown.actionLines as string[]).some((line) => line.includes("hello agent")));
@@ -113,20 +113,20 @@ test("sign typed data: wrong chain is refused without a window; a permit is flag
     { name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" },
     { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" },
   ] };
-  const message = { owner: ANVIL_ADDR_0, spender: CAROL, value: MaxUint256.toString(), nonce: "0", deadline: "9999999999" };
+  const message = { owner: TEST_ADDR_0, spender: CAROL, value: MaxUint256.toString(), nonce: "0", deadline: "9999999999" };
   const before = bridge.seen.length;
   const wrong = await call(client, "wallet_sign_typed_data", { typedData: JSON.stringify({ domain, types, primaryType: "Permit", message }) });
   assert.equal(wrong.state, "denied");
   assert.ok((wrong.reasons as string[]).some((r) => r.includes("typed_data_chain_mismatch")));
   assert.equal(bridge.seen.length, before);
 
-  const local = { ...domain, chainId: 31337 };
+  const local = { ...domain, chainId: SEPOLIA };
   bridge.decisions.push(true);
   const ok = await call(client, "wallet_sign_typed_data", { typedData: JSON.stringify({ domain: local, types, primaryType: "Permit", message }) });
   assert.equal(ok.state, "signed", JSON.stringify(ok));
   assert.ok((ok.warnings as string[]).includes("unlimited_permit"));
   assert.ok((ok.warnings as string[]).some((w) => w.startsWith("permit_spender_not_allowlisted")));
-  assert.equal(verifyTypedData(local, types, message, String(ok.signature)), ANVIL_ADDR_0);
+  assert.equal(verifyTypedData(local, types, message, String(ok.signature)), TEST_ADDR_0);
 });
 
 test("chain gates: typed data without a chainId and switching to an unknown chain are refused", async () => {
@@ -251,7 +251,7 @@ test("blind signing: binary messages are shown in full; typed data too large for
 
   const before = bridge.seen.length;
   const typedData = JSON.stringify({
-    domain: { name: "Big", version: "1", chainId: 31337, verifyingContract: "0x" + "11".repeat(20) },
+    domain: { name: "Big", version: "1", chainId: SEPOLIA, verifyingContract: "0x" + "11".repeat(20) },
     types: { Note: [{ name: "text", type: "string" }] },
     primaryType: "Note",
     message: { text: "z".repeat(7_500) },
@@ -264,11 +264,11 @@ test("blind signing: binary messages are shown in full; typed data too large for
 
 test("account switch: a transaction prepared for one account is never signed by another", async () => {
   const { NormalWallet, SignedFieldMismatchError } = await import("../../src/mcp/wallet.ts");
-  const BOB_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"; // anvil #1
-  const wallet = await NormalWallet.connect(loadConfig(env as NodeJS.ProcessEnv), ANVIL_KEY_0);
+  const BOB_KEY = TEST_KEY_1;
+  const wallet = await NormalWallet.connect(loadConfig(env as NodeJS.ProcessEnv), TEST_KEY_0);
   try {
     const prepared = await wallet.prepare({ kind: "transfer_eth", to: CAROL, amount: "0.001", tokenSymbol: "ETH", tokenDecimals: 18 });
-    assert.equal(prepared.from, ANVIL_ADDR_0);
+    assert.equal(prepared.from, TEST_ADDR_0);
     wallet.useKey(BOB_KEY);
     await assert.rejects(wallet.sendApproved(prepared), (error: unknown) => error instanceof SignedFieldMismatchError && error.field === "from");
     // Relabelling the draft does not help: the signer is bound into the approved hash.
@@ -307,7 +307,7 @@ test("accounts: create needs WALLET_PASSWORD_FILE; with it, create + select swit
     const created = await call(second, "wallet_account_create", { label: "trading" });
     assert.equal(created.state, "applied", JSON.stringify(created));
     const address = (created.result as { address: string }).address;
-    assert.notEqual(address, ANVIL_ADDR_0);
+    assert.notEqual(address, TEST_ADDR_0);
     const list = await call(second, "wallet_accounts");
     assert.equal((list.accounts as unknown[]).length, 2);
 

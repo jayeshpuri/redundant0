@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -12,71 +10,21 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy } from "../../src/mcp/policy.ts";
-import { startFakeBridge, type FakeBridge } from "./helpers/devchain.ts";
+import { startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
+import { startFundedChain, type FakeChain } from "./helpers/fake-chain.ts";
 
 const CHAIN_ID = 11155111;
 const OWNER_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 const RECIPIENT = getAddress("0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
-const temp = mkdtempSync(join(tmpdir(), "wallet-anvil-"));
+const temp = mkdtempSync(join(tmpdir(), "wallet-payment-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
 
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      server.close(() => {
-        if (address && typeof address === "object") resolve(address.port);
-        else reject(new Error("no port"));
-      });
-    });
-  });
+async function startChain(): Promise<FakeChain> {
+  return startFundedChain(CHAIN_ID);
 }
 
-async function waitForRpc(url: string, timeoutMs = 15_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
-      });
-      if (response.ok) return;
-    } catch {
-      // Anvil is still starting.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error("anvil did not become ready");
-}
-
-async function startAnvil(): Promise<{ child: ChildProcess; url: string }> {
-  const port = await freePort();
-  const child = spawn(
-    "anvil",
-    ["--port", String(port), "--chain-id", String(CHAIN_ID), "--silent"],
-    { stdio: ["ignore", "ignore", "pipe"] },
-  );
-  let stderr = "";
-  child.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
-  const url = `http://127.0.0.1:${port}`;
-  try {
-    await waitForRpc(url);
-  } catch (error) {
-    child.kill("SIGKILL");
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`);
-  }
-  return { child, url };
-}
-
-async function stopAnvil(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null) return;
-  child.kill("SIGTERM");
-  await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+async function stopChain(chain: FakeChain): Promise<void> {
+  await chain.close();
 }
 
 // Never fall through to the default ~/.pi bridge: that is a live Pi session's popup.
@@ -98,7 +46,7 @@ async function connect(env: Record<string, string>): Promise<Client> {
     env: { WALLET_APPROVAL_BRIDGE: denyBridge.file, ...env },
     stderr: "pipe",
   });
-  const client = new Client({ name: "wallet-anvil-test", version: "0.1.0" });
+  const client = new Client({ name: "wallet-payment-test", version: "0.1.0" });
   await client.connect(transport);
   return client;
 }
@@ -126,7 +74,7 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
 
 function sessionEnv(
   dir: string,
-  anvilUrl: string,
+  chainUrl: string,
   options: {
     sessionCap: string;
     autoApprove: string;
@@ -156,7 +104,7 @@ function sessionEnv(
     ...process.env,
     WALLET_DIR: dir,
     WALLET_PRIVATE_KEY: OWNER_KEY,
-    EVM_RPC_URL: anvilUrl,
+    EVM_RPC_URL: chainUrl,
     EVM_CHAIN_ID: String(CHAIN_ID),
     CONTACTBOOK_FILE: contactbook,
     WALLET_POLICY_FILE: join(dir, "policy.json"),
@@ -197,9 +145,9 @@ function sessionEnv(
   return env;
 }
 
-test("Anvil: a session payment broadcasts, and a restart cannot reset the cap", async () => {
-  const anvil = await startAnvil();
-  const provider = new JsonRpcProvider(anvil.url, CHAIN_ID);
+test("a session payment broadcasts, and a restart cannot reset the cap", async () => {
+  const chain = await startChain();
+  const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
 
   const contactbook = join(temp, "contacts.json");
   writeFileSync(
@@ -222,7 +170,7 @@ test("Anvil: a session payment broadcasts, and a restart cannot reset the cap", 
     ...process.env,
     WALLET_DIR: temp,
     WALLET_PRIVATE_KEY: OWNER_KEY,
-    EVM_RPC_URL: anvil.url,
+    EVM_RPC_URL: chain.url,
     EVM_CHAIN_ID: String(CHAIN_ID),
     CONTACTBOOK_FILE: contactbook,
     WALLET_POLICY_FILE: join(temp, "policy.json"),
@@ -317,14 +265,14 @@ test("Anvil: a session payment broadcasts, and a restart cannot reset the cap", 
     await first?.close().catch(() => undefined);
     await second?.close().catch(() => undefined);
     provider.destroy();
-    await stopAnvil(anvil.child);
+    await stopChain(chain);
   }
 });
 
 test("concurrent session drafts cannot exceed the session cap", async () => {
-  const anvil = await startAnvil();
-  const provider = new JsonRpcProvider(anvil.url, CHAIN_ID);
-  const env = sessionEnv(join(temp, "concurrent-cap"), anvil.url, {
+  const chain = await startChain();
+  const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
+  const env = sessionEnv(join(temp, "concurrent-cap"), chain.url, {
     sessionCap: parseEther("0.1").toString(),
     autoApprove: parseEther("0.1").toString(),
     perTx: parseEther("0.5").toString(),
@@ -344,14 +292,14 @@ test("concurrent session drafts cannot exceed the session cap", async () => {
   } finally {
     await client.close();
     provider.destroy();
-    await stopAnvil(anvil.child);
+    await stopChain(chain);
   }
 });
 
 test("serialized sends take distinct nonces", async () => {
-  const anvil = await startAnvil();
-  const provider = new JsonRpcProvider(anvil.url, CHAIN_ID);
-  const env = sessionEnv(join(temp, "serialized-send"), anvil.url, {
+  const chain = await startChain();
+  const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
+  const env = sessionEnv(join(temp, "serialized-send"), chain.url, {
     sessionCap: parseEther("0.1").toString(),
     autoApprove: parseEther("0.1").toString(),
     perTx: parseEther("0.5").toString(),
@@ -373,14 +321,14 @@ test("serialized sends take distinct nonces", async () => {
   } finally {
     await client.close();
     provider.destroy();
-    await stopAnvil(anvil.child);
+    await stopChain(chain);
   }
 });
 
 test("showHistoryToModel=false hides aggregate spend and disclosure history", async () => {
-  const anvil = await startAnvil();
-  const provider = new JsonRpcProvider(anvil.url, CHAIN_ID);
-  const env = sessionEnv(join(temp, "disclosure-hidden"), anvil.url, {
+  const chain = await startChain();
+  const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
+  const env = sessionEnv(join(temp, "disclosure-hidden"), chain.url, {
     sessionCap: parseEther("0.1").toString(),
     autoApprove: parseEther("0.1").toString(),
     perTx: parseEther("0.5").toString(),
@@ -408,16 +356,16 @@ test("showHistoryToModel=false hides aggregate spend and disclosure history", as
   } finally {
     await client.close();
     provider.destroy();
-    await stopAnvil(anvil.child);
+    await stopChain(chain);
   }
 });
 
 test("an auto-approved payment makes no outbound network call", async () => {
-  const anvil = await startAnvil();
-  const provider = new JsonRpcProvider(anvil.url, CHAIN_ID);
+  const chain = await startChain();
+  const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
   const dir = join(temp, "no-network");
   const marker = join(dir, "outbound-marker");
-  const env = sessionEnv(dir, anvil.url, {
+  const env = sessionEnv(dir, chain.url, {
     sessionCap: parseEther("0.1").toString(),
     autoApprove: parseEther("0.1").toString(),
     perTx: parseEther("0.5").toString(),
@@ -434,14 +382,14 @@ test("an auto-approved payment makes no outbound network call", async () => {
   } finally {
     await client.close();
     provider.destroy();
-    await stopAnvil(anvil.child);
+    await stopChain(chain);
   }
 });
 
 test("unit-suffixed amounts are accepted", async () => {
-  const anvil = await startAnvil();
-  const provider = new JsonRpcProvider(anvil.url, CHAIN_ID);
-  const env = sessionEnv(join(temp, "unit-amount"), anvil.url, {
+  const chain = await startChain();
+  const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
+  const env = sessionEnv(join(temp, "unit-amount"), chain.url, {
     sessionCap: parseEther("0.1").toString(),
     autoApprove: parseEther("0.1").toString(),
     perTx: parseEther("0.5").toString(),
@@ -466,14 +414,14 @@ test("unit-suffixed amounts are accepted", async () => {
   } finally {
     await client.close();
     provider.destroy();
-    await stopAnvil(anvil.child);
+    await stopChain(chain);
   }
 });
 
 test("contact names are not payment inputs", async () => {
-  const anvil = await startAnvil();
-  const provider = new JsonRpcProvider(anvil.url, CHAIN_ID);
-  const env = sessionEnv(join(temp, "names-rejected"), anvil.url, {
+  const chain = await startChain();
+  const provider = new JsonRpcProvider(chain.url, CHAIN_ID);
+  const env = sessionEnv(join(temp, "names-rejected"), chain.url, {
     sessionCap: parseEther("0.1").toString(),
     autoApprove: parseEther("0.1").toString(),
     perTx: parseEther("0.5").toString(),
@@ -494,6 +442,6 @@ test("contact names are not payment inputs", async () => {
   } finally {
     await client.close();
     provider.destroy();
-    await stopAnvil(anvil.child);
+    await stopChain(chain);
   }
 });

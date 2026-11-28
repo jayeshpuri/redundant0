@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-/// @notice A minimal constant-product AMM for the local devnet. Function names,
+/// @notice A minimal constant-product AMM for the demo. Function names,
 /// arguments and the 0.3% fee follow Uniswap V2 (Router02 subset), so the
-/// wallet's swap code works unchanged against a real V2 router on a fork.
+/// wallet's swap code works unchanged against a real V2 router on Sepolia.
 /// Not audited; never deploy outside a throwaway chain.
 
 interface IERC20Like {

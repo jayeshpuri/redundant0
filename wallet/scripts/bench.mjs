@@ -212,7 +212,7 @@ const lines = [
   "",
   "## Railgun proof time",
   "",
-  "Real Groth16 proofs need the Sepolia fork, so they are not part of this offline run. To time them: `RAILGUN_FORK_TEST=1 npx tsx --test --test-reporter=spec wallet/test/shielded/railgun-fork.test.ts` reports each test's duration (each test proves and sends one shielded transaction).",
+  "Real Groth16 proofs need live Sepolia and a funded test key, so they are not part of this offline run. To time them: `SEPOLIA_TEST_KEY_FILE=<0600 file> npm run test:sepolia` reports each test's duration.",
   "",
 ];
 writeFileSync(out, lines.join("\n"));

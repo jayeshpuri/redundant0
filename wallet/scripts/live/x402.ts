@@ -1,14 +1,14 @@
 /**
- * `make live-x402` / `make live-stop`: the x402 demo seller on this machine,
- * settling real USDC payments on live Sepolia.
+ * The x402 paid-API sellers on this machine, settling real USDC payments on
+ * Sepolia. `make demo` starts them; `make demo-stop` stops them.
  *
  *   npx tsx wallet/scripts/live/x402.ts start [endpoint] | stop | status
- *   (with the live env sourced: ~/.pi/wallet-sepolia/env.sh)
+ *   (with the env sourced: ~/.pi/wallet-sepolia/env.sh)
  *
- * The seller (apis/src/server.mjs, the same paid APIs as `make demo`) listens
- * on 127.0.0.1 only. Since the per-endpoint split each process serves one
- * registry entry, selected by `X402_ENDPOINT`; this launcher defaults to
- * "weather" and accepts any registry name (`start blogs`, ...). Its payee and facilitator is the wallet's "x402 merchant"
+ * Each seller (apis/src/server.mjs) listens on 127.0.0.1 only and serves one
+ * registry entry, selected by `X402_ENDPOINT`. `start` with no name starts
+ * every registry entry (weather, blogs, ...); `start blogs` starts one. Its
+ * payee and facilitator is the wallet's "x402 merchant"
  * account: the next HD account of the same recovery phrase, created on first
  * start and never selected, so payer (your main account) and payee differ.
  * The facilitator key is decrypted here and handed only to the child process
@@ -16,12 +16,13 @@
  * merchant gas, so it needs a little Sepolia ETH; this script says how much
  * and does not move funds itself.
  *
- * State: <WALLET_DIR>/x402.json (pid, port, url, payTo); log: <WALLET_DIR>/x402.log.
- * `make live` reads x402.json: while the seller runs, WALLET_X402_DEMO_URL is set
- * and the payee is signed into the policy's token-recipient allowlist.
+ * State: <WALLET_DIR>/x402-<endpoint>.json (pid, port, url, payTo); log:
+ * <WALLET_DIR>/x402.log. `make demo` reads those files: while a seller runs,
+ * WALLET_X402_ENDPOINTS lists its URL and the payee is signed into the
+ * policy's token-recipient allowlist.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -149,14 +150,14 @@ async function waitForExit(pid: number, timeoutMs = 5_000): Promise<void> {
 export function stopSeller(file: string, log: (message: string) => void = console.log): boolean {
   const state = readState(file);
   if (!state) {
-    log("The live x402 seller is not running.");
+    log("The x402 seller is not running.");
     return false;
   }
   if (pidAlive(state.pid) && isOurSeller(state.pid)) {
     process.kill(state.pid, "SIGTERM");
-    log(`Stopped the live x402 seller (pid ${state.pid}).`);
+    log(`Stopped the x402 "${state.endpoint ?? DEFAULT_ENDPOINT}" seller (pid ${state.pid}).`);
   } else {
-    log("The live x402 seller had already exited.");
+    log(`The x402 "${state.endpoint ?? DEFAULT_ENDPOINT}" seller had already exited.`);
   }
   rmSync(file, { force: true });
   return true;
@@ -184,7 +185,7 @@ export async function startSeller(options: StartOptions): Promise<SellerState> {
   // State written before the per-endpoint split has no endpoint: it was weather.
   const runningEndpoint = existing?.endpoint ?? DEFAULT_ENDPOINT;
   if (running && runningEndpoint === endpoint.name) {
-    log(`The live x402 "${endpoint.name}" seller is already running on ${existing!.url}`);
+    log(`The x402 "${endpoint.name}" seller is already running on ${existing!.url}`);
     return existing!;
   }
   // Ask the wire before stopping, spawning or writing anything: a
@@ -193,7 +194,7 @@ export async function startSeller(options: StartOptions): Promise<SellerState> {
   if (running) {
     // One state file, one seller: a different endpoint replaces the running
     // one rather than being reported as started on the wrong API (#28).
-    log(`Replacing the running live x402 "${runningEndpoint}" seller with "${endpoint.name}".`);
+    log(`Replacing the running x402 "${runningEndpoint}" seller with "${endpoint.name}".`);
     stopSeller(options.stateFile, log);
     await waitForExit(existing!.pid);
   }
@@ -229,7 +230,7 @@ export async function startSeller(options: StartOptions): Promise<SellerState> {
       const temp = `${options.stateFile}.${process.pid}.tmp`;
       writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
       renameSync(temp, options.stateFile);
-      log(`Live x402 "${endpoint.name}" seller on ${state.url} (0.01 USDC per request, paid to ${options.payTo}); log ${options.logFile}`);
+      log(`x402 "${endpoint.name}" seller on ${state.url} (0.01 USDC per request, paid to ${options.payTo}); log ${options.logFile}`);
       return state;
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -238,44 +239,72 @@ export async function startSeller(options: StartOptions): Promise<SellerState> {
   throw new Error(`x402 "${endpoint.name}" seller did not start within 15s; see ${options.logFile}`);
 }
 
+/** Per-endpoint state file. */
+export function stateFileFor(walletDir: string, endpoint: string): string {
+  return join(walletDir, `x402-${endpoint}.json`);
+}
+
+/** Every seller state file in `walletDir`, including the pre-split `x402.json`. */
+export function stateFiles(walletDir: string): string[] {
+  let names: string[] = [];
+  try {
+    names = readdirSync(walletDir);
+  } catch {
+    return [];
+  }
+  return names.filter((name) => name === "x402.json" || /^x402-[a-z0-9-]+\.json$/.test(name)).map((name) => join(walletDir, name));
+}
+
 async function main(): Promise<void> {
   const command = process.argv[2] ?? "start";
   const { loadConfig } = await import("../../src/mcp/config.ts");
   const config = loadConfig();
-  const stateFile = join(config.walletDir, "x402.json");
   if (command === "stop") {
-    stopSeller(stateFile);
+    const files = stateFiles(config.walletDir);
+    if (!files.length) console.log("No x402 seller is running.");
+    for (const file of files) stopSeller(file);
     return;
   }
   if (command === "status") {
-    const state = readState(stateFile);
-    console.log((await sellerRunning(state)) ? `running on ${state!.url} (pid ${state!.pid}, payee ${state!.payTo})` : "not running");
+    const files = stateFiles(config.walletDir);
+    if (!files.length) console.log("not running");
+    for (const file of files) {
+      const state = readState(file);
+      const name = state?.endpoint ?? DEFAULT_ENDPOINT;
+      console.log((await sellerRunning(state)) ? `${name}: running on ${state!.url} (pid ${state!.pid}, payee ${state!.payTo})` : `${name}: not running`);
+    }
     return;
   }
   if (command !== "start") throw new Error(`usage: x402.ts start [endpoint] | stop | status (got "${command}")`);
-  const endpointName = process.argv[3] ?? DEFAULT_ENDPOINT;
-  resolveEndpoint(endpointName); // fail fast, before any account or state work
+  const names = process.argv[3] ? [process.argv[3]] : endpoints.map((entry) => entry.name);
+  for (const name of names) resolveEndpoint(name); // fail fast, before any account or state work
+
+  // The seller from before the per-endpoint split (x402.json) is replaced.
+  const legacy = join(config.walletDir, "x402.json");
+  if (existsSync(legacy)) stopSeller(legacy, () => {});
 
   const { openPublicStore } = await import("../../src/cli/accounts.ts");
   const { store } = await openPublicStore(false);
   const signing = store.selected();
-  if (!signing) throw new Error("no wallet account yet: source the live environment and run `pi-wallet init` first");
+  if (!signing) throw new Error("no wallet account yet: run `make demo` (it creates the wallet) first");
   let merchant = store.list().find((account) => account.label === MERCHANT_LABEL && account.source === "hd");
   if (!merchant) {
     merchant = { ...(await store.create(MERCHANT_LABEL)), selected: false };
     console.log(`Created the "${MERCHANT_LABEL}" account ${merchant.address} (HD index ${merchant.index}); your signing account is unchanged.`);
   }
   if (merchant.address === signing.address) throw new Error("the merchant account must differ from the signing account");
-  await startSeller({
-    rpcUrl: config.rpcUrl,
-    chainId: config.chainId,
-    payTo: merchant.address,
-    facilitatorKey: await store.privateKeyFor(merchant.address),
-    stateFile,
-    logFile: join(config.walletDir, "x402.log"),
-    endpoint: endpointName,
-  });
-  console.log("Run `make live` (it re-reads x402.json) so the agent can pay this API.");
+  const facilitatorKey = await store.privateKeyFor(merchant.address);
+  for (const name of names) {
+    await startSeller({
+      rpcUrl: config.rpcUrl,
+      chainId: config.chainId,
+      payTo: merchant.address,
+      facilitatorKey,
+      stateFile: stateFileFor(config.walletDir, name),
+      logFile: join(config.walletDir, "x402.log"),
+      endpoint: name,
+    });
+  }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

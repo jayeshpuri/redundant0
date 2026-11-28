@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-/// @notice Local-devnet ERC-20 with the misbehaviours the buy-any-token safety
+/// @notice Demo ERC-20 with the misbehaviours the buy-any-token safety
 /// checks must catch. Never deploy outside a throwaway chain.
 ///   mode 0: normal token
 ///   mode 1: honeypot: anyone may buy, but transfers INTO a registered pool

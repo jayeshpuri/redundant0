@@ -17,7 +17,7 @@ async function main() {
     },
     approvalReasons: ["This payment exceeds your auto-approval limit."],
     details: [
-      "Network: Local Anvil (eip155:31337)",
+      "Network: Sepolia (eip155:11155111)",
       "Gas, at most: 0.0001 ETH",
       "Approval code: 0xa1b2c3d4e5f67890123456789abcdef0",
       "Memo (stays local): Standalone UI preview test",

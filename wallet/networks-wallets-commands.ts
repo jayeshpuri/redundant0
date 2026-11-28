@@ -23,7 +23,7 @@ import { requestPermission } from "../contactbook/src/index.ts";
 import { AccountStore } from "./src/mcp/agent/accounts.ts";
 import { loadConfig } from "./src/mcp/config.ts";
 import { loadNetworks, redactRpcUrl, saveNetworks, type NetworkConfig } from "./src/mcp/networks.ts";
-import { CHAIN_NAMES, isMainnetChain, isKnownChain, KNOWN_CHAIN_ORDER, MAINNET_WARNING } from "./src/chains.ts";
+import { CHAIN_NAMES, DEFAULT_SEPOLIA_RPC_URL, isMainnetChain, isKnownChain, KNOWN_CHAIN_ORDER, MAINNET_WARNING, SEPOLIA_CHAIN_ID } from "./src/chains.ts";
 import { readRpcChainId } from "./src/rpc-chain.ts";
 import { renderHelp, TOPICS } from "./src/help.ts";
 import { requestFooterRefresh, statusSource } from "./src/status-source.ts";
@@ -124,7 +124,7 @@ async function ensurePasswordFile(ctx: PickerCtx, passwordFile: string): Promise
 
 export default function networksWalletsCommands(pi: ExtensionAPI): void {
   pi.registerCommand("networks", {
-    description: "Switch the public wallet between networks, or add/edit any RPC (local, testnets, mainnets, custom)",
+    description: "Switch the public wallet between networks, or add/edit any RPC (Sepolia, other testnets, mainnets, custom)",
     handler: async (_args, ctx) => {
       const uiCtx = ctx as unknown as PickerCtx;
       if (!uiCtx.hasUI || uiCtx.mode !== "tui") {
@@ -182,8 +182,8 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
 
           // "＋ Add or edit a network…": every known chain is offered, plus a
           // fully custom path. Already-configured chains are not hidden (the
-          // same chain often needs a different RPC, e.g. the demo's Sepolia
-          // fork vs. public Sepolia); picking one edits its RPC.
+          // same chain often needs a different RPC, e.g. your own provider
+          // instead of the default Sepolia endpoint); picking one edits its RPC.
           const configured = new Map(file.networks.map((network) => [network.chainId, network]));
           const known = KNOWN_CHAIN_ORDER.filter(isKnownChain);
           const addLines = known.map((chainId) => {
@@ -278,7 +278,7 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
           const editing = configured.get(chainId);
           // An edit keeps the entry's own name; a new add uses the registry name.
           const name = editing ? editing.name : CHAIN_NAMES[chainId] ?? `Chain ${chainId}`;
-          const suggested = chainId === 31337 || chainId === 1337 ? "http://127.0.0.1:8545" : "";
+          const suggested = chainId === SEPOLIA_CHAIN_ID && editing?.rpcUrl !== DEFAULT_SEPOLIA_RPC_URL ? DEFAULT_SEPOLIA_RPC_URL : "";
           const rpcUrl = (await uiCtx.ui.input(
             editing ? `New RPC URL for ${name} (current: ${redactRpcUrl(editing.rpcUrl)})` : `RPC URL for ${name} (http/https)`,
             suggested,
@@ -525,7 +525,7 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
         // /wallet command, folded in here so one command owns the wallet).
         const source = statusSource();
         if (!source) {
-          uiCtx.ui.notify("The wallet server is not connected (start `make demo`, `make live` or pi-wallet mcp), so live balances are unavailable.", "warning");
+          uiCtx.ui.notify("The wallet server is not connected (start `make demo` or pi-wallet mcp), so live balances are unavailable.", "warning");
           return;
         }
         try {

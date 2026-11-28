@@ -5,7 +5,8 @@ what to do with the result. In `codemode`, call `tools.mcp__pi_wallet__<tool>(ar
 once per step. Each result is an MCP envelope: the JSON payload is in
 `result.content[0].text`, so use the `wallet()` helper from `SKILL.md` instead
 of `JSON.parse(result)`. Amounts are decimal strings in token units. Call a
-money-moving tool exactly once: each call can open a prompt.
+money-moving tool exactly once: each call can open a prompt. Show the etherscan link
+of every public transaction that you make so that we can audit.
 
 ---
 

@@ -309,19 +309,9 @@ You cannot run slash commands or terminal commands. Tell the user the exact comm
 
 Full command list: [`references/user-commands.md`](references/user-commands.md).
 
-## Demo facts (say them if asked about privacy)
-
-`make demo` and `make demo-private` run the real Railgun engine on live
-Sepolia: real ZK proofs, real POI nodes, test funds only (from faucets; nothing
-is minted). Only `make demo-private` routes the signer and wallet traffic
-through Tor. Self-signed private sends still link the public 0x on-chain.
-
 ## References
 
 - [`references/wallet-playbook.md`](references/wallet-playbook.md): step-by-step workflows with example calls.
 - [`references/tool-reference.md`](references/tool-reference.md): every wallet tool, its arguments, and whether it opens an approval.
 - [`references/user-commands.md`](references/user-commands.md): slash commands and terminal commands.
 - [`references/source-map.md`](references/source-map.md): where each tool and command is defined (for changing them).
-
-When you add, rename, or remove a tool or command, update this file and the
-references, then run `npm test` and `npm run typecheck`.

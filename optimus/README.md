@@ -35,7 +35,7 @@ untrusted data that redirect the task count as an injection.
    `structuredContent`, `details`, and a note for every non-text part. A hit
    prepends a warning banner to the text, replaces `details` with a
    "flagged" marker, and by default **taints the session**: every later tool
-   call asks until `/optimus-reset`, since a planted instruction earlier in
+   call asks until you choose **Clear session review flag** in `/optimus`, since a planted instruction earlier in
    the transcript can resurface in later, otherwise-innocent-looking calls.
    Read-only wallet lookups skip the pre-call check, but the ones whose
    output carries attacker-reachable text (`resolve_recipient`,
@@ -119,7 +119,7 @@ Optimus resolves an OpenRouter API key in this order:
    it in memory for the rest of the session — it is never written to a config
    file or the repo. If you decline, or there's no key entered, every tool
    call falls back to asking for approval instead of auto-checking with Jev,
-   and Optimus won't ask again until you run `/optimus-connect`.
+   and Optimus won't ask again until you choose **Connect or retry OpenRouter** in `/optimus`.
 
 No TypeSafe account or separate key either way — the Decisions API is billed
 to the same OpenRouter account as any chat model you already use.
@@ -165,12 +165,11 @@ bundled Pi plugin loads. Set `OPTIMUS_ENABLED=0` to disable it for a session.
 
 ## Commands
 
-- `/optimus` — shows whether OpenRouter is connected, the taint flag, and the
-  buffered conversation size.
-- `/optimus-reset` — clears the taint flag for this session.
-- `/optimus-connect` — (re)connect OpenRouter: re-checks Pi's configured
-  credential, and prompts for a key if none is found, even if you previously
-  declined.
+Open `/optimus` and choose:
+
+- **View status** shows the OpenRouter connection, session review flag, and buffered conversation size.
+- **Connect or retry OpenRouter** checks Pi's configured credential and prompts for a key if needed, even if you previously declined.
+- **Clear session review flag** clears the flag for this session.
 
 ## Why Jev instead of a general chat model
 

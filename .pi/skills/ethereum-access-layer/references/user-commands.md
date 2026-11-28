@@ -17,9 +17,7 @@ or `pi-wallet <command>` if it is installed).
 | `/sandbox` | Sandbox status: runtime, filesystem and network policy, session grants. | They ask why a command was blocked. |
 | `/sandbox-allow <domain\|read\|write> <value>` | Grant a domain or path for the session, project, or globally. | `sandbox_request_access` is not enough or they want a lasting grant. |
 | `/sandbox-enable` / `/sandbox-disable` | Turn the sandbox on or off for the session (`Alt+S` toggles). Disabling asks for confirmation. | Only if they ask. Never suggest disabling it to get around a block. |
-| `/optimus` | Optimus guard status. | They ask why a tool call was blocked or asked. |
-| `/optimus-reset` | Clear the session's taint flag (set when a tool output looked like an injected instruction). | Every call now asks because the session is tainted, and they have checked it is safe. |
-| `/optimus-connect` | Connect or reconnect the OpenRouter key Optimus uses. | Every call asks because no key is connected. |
+| `/optimus` | View guard status, connect OpenRouter, or clear the session review flag. | They ask about the guard, need to connect a key, or want to clear a review flag after checking the session. |
 | `/permission-test` | Show the approval dialog without doing anything. | They want to test the prompt. |
 | `/notify-test` | Send a test desktop notification. | They want to test notifications. |
 | `/mcp` | Show MCP servers (including `pi-wallet`), tool counts, and exposure. | Wallet tools seem missing. |

@@ -149,10 +149,10 @@ const userRun = (prompt: string) => ({
 
 test("every extension registers on the one plugin, in the documented order", async () => {
   const { commands, handlers } = await startSession();
-  for (const command of ["contacts", "networks", "wallets", "policy", "optimus", "optimus-reset"]) {
+  for (const command of ["contacts", "networks", "wallets", "policy", "optimus"]) {
     assert.ok(commands.has(command), `missing /${command}`);
   }
-  for (const command of ["help", "wallet-help", "contactbook", "pii-status", "pii-clear"]) {
+  for (const command of ["help", "wallet-help", "contactbook", "pii-status", "pii-clear", "optimus-reset", "optimus-connect"]) {
     assert.ok(!commands.has(command), `unexpected /${command}`);
   }
   assert.ok((handlers.get("context") ?? []).length >= 1);

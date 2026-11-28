@@ -97,7 +97,7 @@ rebuilt against OpenRouter instead of TypeSafe's direct API. It is wired into
 `index.ts` and runs whenever the plugin loads. It uses whatever OpenRouter
 credential Pi already has configured (`OPENROUTER_API_KEY`, or an OpenRouter
 provider already set up in Pi); if neither exists, it prompts once per
-session to connect one (`/optimus-connect` to retry). Until connected, it
+session to connect one (`/optimus` → **Connect or retry OpenRouter** to retry). Until connected, it
 fails closed and asks before every tool call.
 
 ```bash
@@ -105,7 +105,7 @@ npm run test:optimus
 ```
 
 See [`optimus/README.md`](./optimus/README.md) for the full threshold
-reference and the `/optimus` and `/optimus-reset` commands.
+reference and the `/optimus` menu.
 
 ## Run
 

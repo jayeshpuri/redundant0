@@ -11,7 +11,7 @@
  * - `tool_result`: tool output is screened for text that tries to instruct
  *                   an AI agent rather than report data. A hit taints the
  *                   session: every later tool call asks until
- *                   `/optimus-reset`.
+ *                   the user clears the review flag in `/optimus`.
  * - `message_end`: a finished assistant reply is screened for harmful
  *                   content or for relaying an instruction that came from
  *                   tool output rather than the user; a flagged reply's
@@ -288,7 +288,7 @@ export default function optimus(pi: ExtensionAPI): void {
     if (TAINT_ON_INJECTION) {
       taint(state, result.reason);
       updateStatus(ctx);
-      ctx.ui.notify(`Optimus: ${result.reason}. Every tool call will ask until /optimus-reset.`, "warning");
+      ctx.ui.notify(`Optimus: ${result.reason}. Every tool call will ask until you clear the review flag in /optimus.`, "warning");
     } else {
       ctx.ui.notify(`Optimus: ${result.reason}`, "warning");
     }
@@ -355,34 +355,35 @@ export default function optimus(pi: ExtensionAPI): void {
   // --------------------------------------------------------------- commands
 
   pi.registerCommand("optimus", {
-    description: "Show Optimus guard status",
+    description: "View guard status, connect OpenRouter, or clear the session review flag",
     handler: async (_args, ctx) => {
+      if (!ctx.hasUI) return;
+      const status = "View status";
+      const connect = "Connect or retry OpenRouter";
+      const reset = "Clear session review flag";
+      const action = await ctx.ui.select("Optimus", [status, connect, reset]);
+
+      if (action === connect) {
+        state.declinedConnect = false;
+        state.apiKey = undefined;
+        const key = await resolveApiKey(ctx, state);
+        updateStatus(ctx);
+        if (!key) ctx.ui.notify("Optimus: still not connected.", "warning");
+        return;
+      }
+      if (action === reset) {
+        clearTaint(state);
+        updateStatus(ctx);
+        ctx.ui.notify("Optimus: session review flag cleared.", "info");
+        return;
+      }
+      if (action !== status) return;
       const lines = [
-        `openrouter: ${state.apiKey ? "connected" : "not connected (run /optimus-connect)"}`,
+        `openrouter: ${state.apiKey ? "connected" : "not connected"}`,
         `taint: ${state.tainted ? `yes (${state.taintReason})` : "no"}`,
         `recent turns buffered: ${state.recentConversation.length}`,
       ];
       ctx.ui.notify(lines.join(" | "), state.tainted ? "warning" : "info");
-    },
-  });
-
-  pi.registerCommand("optimus-reset", {
-    description: "Clear the Optimus taint flag for this session",
-    handler: async (_args, ctx) => {
-      clearTaint(state);
-      updateStatus(ctx);
-      ctx.ui.notify("Optimus: taint cleared", "info");
-    },
-  });
-
-  pi.registerCommand("optimus-connect", {
-    description: "Connect or reconnect Optimus's OpenRouter API key",
-    handler: async (_args, ctx) => {
-      state.declinedConnect = false;
-      state.apiKey = undefined;
-      const key = await resolveApiKey(ctx, state);
-      updateStatus(ctx);
-      if (!key) ctx.ui.notify("Optimus: still not connected.", "warning");
     },
   });
 }

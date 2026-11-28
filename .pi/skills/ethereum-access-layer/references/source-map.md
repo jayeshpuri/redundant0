@@ -32,7 +32,7 @@ code, or when changing one.
 | Policy schema and evaluation | `wallet/src/mcp/policy.schema.ts`, `wallet/src/mcp/policy.ts` |
 | Contacts resolution and masking; `addressKind` (0x vs 0zk) matching | `wallet/src/mcp/contacts.ts` |
 | Wallet help in `/wallets` (also `npm run wallet -- help`) | `wallet/src/help.ts`, `wallet/networks-wallets-commands.ts` |
-| Optimus commands (`/optimus`, `/optimus-reset`, `/optimus-connect`) | `optimus/src/index.ts` |
+| Optimus menu (`/optimus`) | `optimus/src/index.ts` |
 | Approval bridge (3 s prompt gap) | `wallet/approval-bridge.ts`, `wallet/src/mcp/approval.ts` |
 | `[egress]` / `[optimus]` audit blocks, context filter, wallet JSONL tail | `audit/index.ts`, `audit/format.ts`, `audit/tail.ts`, `wallet/src/mcp/egress.ts` |
 | Jev decision subscription and outbound fetch egress | `optimus/src/state.ts` (`onDecision`), `optimus/src/client.ts` (`setOptimusEgressSink`) |

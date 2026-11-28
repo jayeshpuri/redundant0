@@ -38,7 +38,7 @@ export async function resolveApiKey(ctx: ExtensionContext, state: OptimusState):
     state.declinedConnect = true;
     ctx.ui.notify(
       "Optimus: no OpenRouter key. Tool calls will ask for approval instead of auto-checking with Jev. " +
-        "Run /optimus-connect any time to add one.",
+        "Choose Connect or retry OpenRouter in /optimus to add one.",
       "warning",
     );
     return undefined;

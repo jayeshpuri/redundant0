@@ -193,9 +193,10 @@ export const COMMANDS: Record<string, CommandHelp> = {
     usage: `${CLI} init [--shielded-only]`,
     summary: "Create a new wallet and show its recovery phrase once.",
     details: [
-      "Creates the shielded signer (asks for a signer passphrase, 10+ characters).",
+      "Asks you to choose your wallet password (10+ characters); it is never stored, and Pi asks for it at every signature.",
+      "Creates the shielded signer under that password.",
       "Puts the same recovery phrase into the public account keystore, so your public 0x is the same on both sides.",
-      "If the public keystore has no password file yet, asks for a wallet password (8+ characters) and saves it 0600.",
+      "The public keystore uses the same password (one password for both).",
       "--shielded-only skips the public account.",
     ],
     examples: [`${CLI} init`],

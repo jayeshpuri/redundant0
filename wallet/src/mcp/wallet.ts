@@ -14,7 +14,7 @@ import {
 } from "ethers";
 
 import { decodeSetCodeTx, delegatedTo, signAuthorization, signSetCodeTx } from "./agent/eip7702.ts";
-import { AccountStore, readSelectedPrivateKey } from "./agent/accounts.ts";
+import { AccountStore } from "./agent/accounts.ts";
 import type { WalletMcpConfig } from "./config.ts";
 import { describeHost, nowIso, recordWalletEgress } from "./egress.ts";
 import {
@@ -23,6 +23,7 @@ import {
   redactRpcUrl,
   type NetworkConfig,
 } from "./networks.ts";
+import type { KeyUnlocker } from "./unlock.ts";
 
 const ERC20 = new Interface([
   "function transfer(address to, uint256 amount) returns (bool)",
@@ -156,14 +157,28 @@ export function paymentPayloadHash(
   );
 }
 
+/**
+ * The public EVM wallet. It holds the signing ADDRESS only: no key is kept in
+ * memory. Each signature calls `unlock`, which asks the user for the wallet
+ * password they chose (see unlock.ts), decrypts the key for that signature,
+ * and lets it go.
+ */
+/** The lines of the password prompt for a prepared transaction: what is being signed. */
+export function signPurpose(prepared: PreparedPayment): string[] {
+  const lines =
+    prepared.kind === "contract_call"
+      ? [`Contract call to ${prepared.transactionTo}`, ...(prepared.transactionValue > 0n ? [`Value: ${formatEther(prepared.transactionValue)} ${prepared.nativeSymbol}`] : [])]
+      : [`Send ${prepared.amount} ${prepared.tokenSymbol} to ${prepared.to}`];
+  return [...lines, `Gas, at most: ${formatEther(prepared.feeWei)} ${prepared.nativeSymbol}`, `Approval code: ${prepared.payloadHash}`];
+}
+
 export class NormalWallet {
   private readonly config: WalletMcpConfig;
-  private privateKey: string;
+  private readonly unlock: KeyUnlocker;
   private addressValue: string;
   private networks: NetworkConfig[];
   private active: NetworkConfig;
   private provider: JsonRpcProvider | undefined;
-  private wallet: Wallet | undefined;
   private connectionError: string | undefined;
   private nextNonce: number | undefined;
   private sendLock: Promise<unknown> = Promise.resolve();
@@ -174,23 +189,23 @@ export class NormalWallet {
 
   private constructor(
     config: WalletMcpConfig,
-    privateKey: string,
+    account: { address: string; unlock: KeyUnlocker },
     networks: NetworkConfig[],
     active: NetworkConfig,
   ) {
     this.config = config;
-    this.privateKey = privateKey.startsWith("0x") ? privateKey : `0x${privateKey}`;
+    this.unlock = account.unlock;
     this.networks = networks;
     this.active = active;
-    this.addressValue = new Wallet(this.privateKey).address;
+    this.addressValue = getAddress(account.address);
   }
 
-  static async connect(config: WalletMcpConfig, privateKey: string): Promise<NormalWallet> {
+  static async connect(config: WalletMcpConfig, account: { address: string; unlock: KeyUnlocker }): Promise<NormalWallet> {
     const file = loadNetworks(config);
     const active =
       file.networks.find((network) => network.chainId === file.activeChainId) ??
       file.networks[0]!;
-    const instance = new NormalWallet(config, privateKey, file.networks, active);
+    const instance = new NormalWallet(config, account, file.networks, active);
     instance.lastSeenDiskChain = file.activeChainId;
     try {
       await instance.switchNetwork(active.chainId);
@@ -209,7 +224,7 @@ export class NormalWallet {
   }
 
   get connected(): boolean {
-    return this.provider !== undefined && this.wallet !== undefined;
+    return this.provider !== undefined;
   }
 
   get activeNetwork(): NetworkConfig {
@@ -289,7 +304,6 @@ export class NormalWallet {
 
     const previous = this.provider;
     this.provider = provider;
-    this.wallet = new Wallet(this.privateKey, provider);
     this.active = network;
     this.connectionError = undefined;
     this.nextNonce = undefined;
@@ -297,13 +311,22 @@ export class NormalWallet {
     return network;
   }
 
-  /** Switch the signing account (wallet_account_select). Keeps the network. */
-  useKey(privateKey: string): string {
-    this.privateKey = privateKey.startsWith("0x") ? privateKey : `0x${privateKey}`;
-    this.addressValue = new Wallet(this.privateKey).address;
-    if (this.provider) this.wallet = new Wallet(this.privateKey, this.provider);
+  /** Switch the signing account (wallet_account_select). Keeps the network; no key is read. */
+  useAccount(address: string): string {
+    this.addressValue = getAddress(address);
     this.nextNonce = undefined;
     return this.addressValue;
+  }
+
+  /**
+   * The key of the signing account for ONE signature: asks the user for the
+   * wallet password (unlock.ts) and checks the key really is this account's.
+   */
+  private async signingKey(purpose: string[]): Promise<string> {
+    const address = this.addressValue;
+    const key = await this.unlock(address, purpose);
+    if (new Wallet(key).address !== address) throw new SignedFieldMismatchError("from");
+    return key;
   }
 
   /** Read-only RPC access for balances, simulation and decoding helpers. */
@@ -311,15 +334,16 @@ export class NormalWallet {
     return this.requireProvider();
   }
 
-  async signMessage(message: string | Uint8Array): Promise<string> {
+  async signMessage(message: string | Uint8Array, purpose: string[] = ["Sign a message"]): Promise<string> {
     this.requireProvider();
-    return this.wallet!.signMessage(message);
+    return new Wallet(await this.signingKey(purpose)).signMessage(message);
   }
 
   async signTypedData(
     domain: Record<string, unknown>,
     types: Record<string, Array<{ name: string; type: string }>>,
     message: Record<string, unknown>,
+    purpose: string[] = ["Sign typed data (EIP-712)"],
   ): Promise<string> {
     this.requireProvider();
     // A domain without a chainId could be replayed on any chain.
@@ -331,7 +355,7 @@ export class NormalWallet {
       throw new Error(`typed data is for chain ${String(raw)}, but the active chain is ${this.active.chainId}`);
     }
     const { EIP712Domain: _domain, ...rest } = types;
-    return this.wallet!.signTypedData(domain as never, rest, message);
+    return new Wallet(await this.signingKey(purpose)).signTypedData(domain as never, rest, message);
   }
 
   /**
@@ -421,7 +445,13 @@ export class NormalWallet {
     const feeData = await provider.getFeeData();
     const maxFeePerGas = feeData.maxFeePerGas ?? feeData.gasPrice;
     if (!maxFeePerGas) throw new Error("RPC returned no usable gas price");
-    const key = new SigningKey(this.privateKey);
+    const key = new SigningKey(
+      await this.signingKey([
+        "EIP-7702: change the code of your account",
+        `Delegate to: ${target}`,
+        `Approval code: ${approvedHash}`,
+      ]),
+    );
     // The sender is also the authority, so the authorization uses nonce + 1.
     const authorization = signAuthorization(key, chainId, target, nonce + 1n);
     const { raw, hash } = signSetCodeTx(key, {
@@ -606,7 +636,6 @@ export class NormalWallet {
       throw new SignedFieldMismatchError("from");
     }
     const provider = this.requireProvider();
-    const wallet = this.wallet!;
     const request = {
       to: prepared.transactionTo,
       value: prepared.transactionValue,
@@ -638,6 +667,9 @@ export class NormalWallet {
       prepared.from,
     );
     if (currentHash !== prepared.payloadHash) throw new SignedFieldMismatchError("payloadHash");
+
+    // Checks passed: now the user confirms with the wallet password.
+    const wallet = new Wallet(await this.signingKey(signPurpose(prepared)), provider);
 
     const nonce =
       this.nextNonce ??
@@ -723,16 +755,15 @@ export class NormalWallet {
     try {
       const selected = new AccountStore(this.config).selected();
       if (selected && selected.address.toLowerCase() !== this.addressValue.toLowerCase()) {
-        const key = await readSelectedPrivateKey(this.config);
-        if (key) this.useKey(key);
+        this.useAccount(selected.address);
       }
     } catch {
-      // No password file / unreadable wallets.json: keep the current account.
+      // Unreadable wallets.json: keep the current account.
     }
   }
 
   private requireProvider(): JsonRpcProvider {
-    if (!this.provider || !this.wallet) {
+    if (!this.provider) {
       throw new Error(
         `Wallet is not connected to ${this.active.name} (chain ${this.active.chainId}): ${
           this.connectionError ?? "RPC unavailable"

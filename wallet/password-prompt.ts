@@ -1,0 +1,88 @@
+/**
+ * Pi-side masked password card. Used when the wallet signs (approval bridge
+ * POST /password) and by /wallets to create or confirm the wallet password.
+ * Input is shown as bullets, never echoed; the typed value goes only to the
+ * caller (the wallet process), never into the conversation or a log.
+ */
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+
+export interface PasswordCard {
+  title: string;
+  /** What the password is for, one fact per line. */
+  lines: string[];
+  /** Shown in red above the input, e.g. after a wrong attempt. */
+  error?: string;
+}
+
+const MAX_PASSWORD = 1024;
+
+function printable(value: string, max: number): string {
+  return value.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, max);
+}
+
+/**
+ * Show the card and resolve to the typed password, or undefined on Esc,
+ * Ctrl+C or no interactive UI (fail closed: nothing is signed).
+ */
+export async function askPassword(ctx: any, card: PasswordCard): Promise<string | undefined> {
+  if (ctx?.mode !== "tui" || !ctx?.hasUI) return undefined;
+  const answer = await ctx.ui.custom(
+    (tui: any, theme: any, _keybindings: any, done: (value: string | undefined) => void) => {
+      let value = "";
+      const fg = (token: string, text: string) => (typeof theme?.fg === "function" ? theme.fg(token, text) : text);
+      const bold = (text: string) => (typeof theme?.bold === "function" ? theme.bold(text) : text);
+      return {
+        render(width: number): string[] {
+          const cardW = Math.min(width, 100);
+          const innerW = Math.max(10, cardW - 2);
+          const left = " ".repeat(Math.max(0, Math.floor((width - cardW) / 2)));
+          const border = (text: string) => fg("borderAccent", text);
+          const row = (content = "") =>
+            truncateToWidth(left + border("│") + content + " ".repeat(Math.max(0, innerW - visibleWidth(content))) + border("│"), width);
+          const wrap = (text: string, color: string) =>
+            wrapTextWithAnsi(printable(text, 400), innerW - 4).map((chunk) => row("  " + fg(color, chunk)));
+          const title = ` ${bold(printable(card.title, 80))} `;
+          const out = [left + border("╭") + title + border("─".repeat(Math.max(0, innerW - visibleWidth(title)))) + border("╮"), row()];
+          for (const line of card.lines) out.push(...wrap(line, "text"));
+          out.push(row());
+          if (card.error) out.push(...wrap(card.error, "error"), row());
+          const dots = "•".repeat(Math.min(value.length, innerW - 16));
+          out.push(row("  " + fg("muted", "Password: ") + dots + fg("accent", "▏")));
+          out.push(row());
+          out.push(row("  " + fg("dim", "Enter confirm · Esc cancel · typed input is hidden")));
+          out.push(row("  " + fg("dim", "The model cannot see or type this password")));
+          out.push(left + border("╰" + "─".repeat(innerW) + "╯"));
+          return out;
+        },
+        handleInput(data: string): void {
+          if (data === "\x1b" || data === "\x03") return done(undefined);
+          if (data === "\r" || data === "\n") return done(value);
+          if (data === "\x7f" || data === "\b") {
+            value = value.slice(0, -1);
+          } else if (data === "\x15") {
+            value = ""; // Ctrl+U
+          } else if (!/[\x00-\x1f\x7f]/.test(data) && !data.startsWith("\x1b")) {
+            // Printable input, including a paste.
+            value = (value + data).slice(0, MAX_PASSWORD);
+          }
+          tui.requestRender();
+        },
+        invalidate(): void {},
+      };
+    },
+    { overlay: true, overlayOptions: { anchor: "center", width: "80%", minWidth: 50, margin: 2 } },
+  );
+  return typeof answer === "string" ? answer : undefined;
+}
+
+/** Validation for the bridge's POST /password body. Exported for tests. */
+export function validPasswordCard(value: unknown): value is PasswordCard {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Partial<PasswordCard>;
+  return (
+    typeof v.title === "string" && v.title.length > 0 && v.title.length <= 80 &&
+    Array.isArray(v.lines) && v.lines.length <= 10 &&
+    v.lines.every((line) => typeof line === "string" && line.length <= 300) &&
+    (v.error === undefined || (typeof v.error === "string" && v.error.length <= 200))
+  );
+}

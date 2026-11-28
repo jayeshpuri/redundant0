@@ -28,6 +28,8 @@ import { loadNetworks } from "../networks.ts";
 import { drafts, serializeDraft } from "../payment.ts";
 import { savePolicy } from "../policy.ts";
 import { auditBase, maybeMask, policySummary, refreshPolicy, runtime, safeAudit } from "../state.ts";
+import { askPasswordViaPi, withPassword } from "../unlock.ts";
+import { AccountStore, accountPaths } from "./accounts.ts";
 import { addressSummary } from "../addresses.ts";
 import {
   accounts,
@@ -178,7 +180,7 @@ export function registerAgentTools(server: McpServer): void {
     "wallet_account_create",
     {
       description:
-        "Derive a new HD account from the encrypted keystore (MetaMask `mm wallet create`). Needs WALLET_PASSWORD_FILE set by the user. Opens an approval window. The recovery phrase is never shown to the model.",
+        "Derive a new HD account from the encrypted keystore (MetaMask `mm wallet create`). Opens an approval window, then asks the user for their wallet password (the model never sees or supplies it). The recovery phrase is never shown to the model.",
       inputSchema: { label: z.string().max(40).optional().describe("Optional label, e.g. 'trading'."), intent: Intent },
     },
     async ({ label, intent }) => {
@@ -195,7 +197,15 @@ export function registerAgentTools(server: McpServer): void {
       });
       if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.reason }), true);
       try {
-        const entry = await accounts.create(label ?? "");
+        // The keystore is encrypted under the user's own password: ask for it
+        // (unlock.ts) unless the explicit headless password file is set.
+        const entry = accounts.hasPassword()
+          ? await accounts.create(label ?? "")
+          : await withPassword(
+              askPasswordViaPi,
+              { title: "Wallet password", lines: [request.summary, "Enter your wallet password to derive the new account."], timeoutMs: runtime.config.approvalTimeoutMs },
+              (password) => new AccountStore(runtime.config, accountPaths(runtime.config), { password }).create(label ?? ""),
+            );
         safeAudit({ ...auditBase(request.pollingId), event: "account_change", proposal: { action: "create", address: entry.address } });
         return reply(requests.update(request.pollingId, { state: "applied", result: { address: entry.address, label: entry.label, index: entry.index } }));
       } catch (error) {
@@ -226,9 +236,9 @@ export function registerAgentTools(server: McpServer): void {
       });
       if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.reason }), true);
       try {
-        const key = await accounts.privateKeyFor(target.address);
+        // Only the address changes: the next signature asks for the password.
         accounts.select(target.address);
-        wallet.useKey(key);
+        wallet.useAccount(target.address);
         safeAudit({ ...auditBase(request.pollingId), event: "account_change", proposal: { action: "select", address: target.address } });
         return reply(requests.update(request.pollingId, { state: "applied", result: { address: target.address } }));
       } catch (error) {
@@ -415,7 +425,12 @@ export function registerAgentTools(server: McpServer): void {
       if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.details ?? approval.reason }), true);
       const moved = signerChanged(wallet, signer);
       if (moved) return reply(requests.update(request.pollingId, { state: "failed", error: moved }), true);
-      const signature = await wallet.signMessage(bytes ? Buffer.from(bytes.slice(2), "hex") : message);
+      let signature: string;
+      try {
+        signature = await wallet.signMessage(bytes ? Buffer.from(bytes.slice(2), "hex") : message, [`Sign a message (${shown.length} chars)`, `Message hash: ${hashMessage(bytes ? Buffer.from(bytes.slice(2), "hex") : message)}`]);
+      } catch (error) {
+        return reply(requests.update(request.pollingId, { state: "failed", error: errorText(error) }), true);
+      }
       safeAudit({ ...auditBase(request.pollingId), event: "agent_signed", proposal: { kind: "sign_message", length: shown.length } });
       return reply({ ...requests.update(request.pollingId, { state: "signed" }), signature, signer: wallet.address });
     },
@@ -489,7 +504,12 @@ export function registerAgentTools(server: McpServer): void {
       if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.details ?? approval.reason }), true);
       const moved = signerChanged(wallet, signer);
       if (moved) return reply(requests.update(request.pollingId, { state: "failed", error: moved }), true);
-      const signature = await wallet.signTypedData(payload.domain, payload.types, payload.message);
+      let signature: string;
+      try {
+        signature = await wallet.signTypedData(payload.domain, payload.types, payload.message, [`Sign typed data: ${primaryTypeOf(payload)}`, `Approval code: ${digest}`]);
+      } catch (error) {
+        return reply(requests.update(request.pollingId, { state: "failed", error: errorText(error) }), true);
+      }
       safeAudit({ ...auditBase(request.pollingId), event: "agent_signed", proposal: { kind: "sign_typed_data", primaryType: decoded.primaryType } });
       return reply({ ...requests.update(request.pollingId, { state: "signed" }), signature, signer: wallet.address, decoded });
     },

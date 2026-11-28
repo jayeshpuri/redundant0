@@ -5,8 +5,12 @@
  *   already -> continue, switch the signing account, add an account, or import
  *   a different wallet. Without a terminal it creates on the first run and
  *   reuses afterwards, as before;
+ * - the password: the one the user chose when live.py asked (never generated,
+ *   never written to disk), handed over on an inherited pipe (WALLET_PASSWORD_FD);
+ *   one password for the public keystore and the Railgun signer. With an
+ *   existing wallet it must decrypt it, else this exits with code 3;
  * - the public account: HD account 0 in an encrypted keystore
- *   (WALLET_DIR/keystore.json, password in WALLET_PASSWORD_FILE), from a new
+ *   (WALLET_DIR/keystore.json, under that password), from a new
  *   recovery phrase written to WALLET_DIR/RECOVERY-PHRASE.txt (0600), or from
  *   your own phrase (the prompt, or WALLET_PHRASE_FILE: `make demo WALLET_PHRASE=<0600 file>`);
  * - the shielded wallet: the same seed imported into the Railgun signer
@@ -25,7 +29,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { HDNodeWallet, JsonRpcProvider, Wallet } from "ethers";
 
-import { AccountStore, accountPaths, normalizePhrase } from "../../src/mcp/agent/accounts.ts";
+import { AccountStore, accountPaths, normalizePhrase, verifyWalletPassword } from "../../src/mcp/agent/accounts.ts";
+import { readPasswordFd } from "../../src/cli/accounts.ts";
 import { ask, askSecret } from "../../src/cli/io.ts";
 import { loadConfig as loadWalletConfig } from "../../src/mcp/config.ts";
 import { loadConfig as loadSignerConfig } from "../../src/shielded/config.ts";
@@ -45,10 +50,19 @@ function readPhraseFile(file: string): string {
   return normalizePhrase(readFileSync(file, "utf8"));
 }
 
+/** Exit code live.py reads as "wrong password: ask again". */
+const WRONG_PASSWORD = 3;
+
 const walletConfig = loadWalletConfig();
-const paths = accountPaths(walletConfig);
-if (!paths.passwordFile) throw new Error("WALLET_PASSWORD_FILE is required");
-const accounts = new AccountStore(walletConfig, paths);
+// Never a password file here: only the password the user typed into live.py.
+const paths = { ...accountPaths(walletConfig), passwordFile: undefined };
+const password = readPasswordFd();
+if (!password) throw new Error("make demo passes your wallet password on WALLET_PASSWORD_FD; run it through `make demo`");
+if (!(await verifyWalletPassword(walletConfig, password, paths))) {
+  console.error(`[wallet] wrong wallet password for ${walletConfig.walletDir}`);
+  process.exit(WRONG_PASSWORD);
+}
+const accounts = new AccountStore(walletConfig, paths, { password });
 
 const rawPhraseFile = process.env.WALLET_PHRASE_FILE?.trim();
 const phraseFile = rawPhraseFile ? resolve(rawPhraseFile.replace(/^~(?=$|\/)/, homedir())) : undefined;
@@ -99,9 +113,8 @@ const recovery = join(walletConfig.walletDir, "RECOVERY-PHRASE.txt");
 let railgunAddress = "";
 
 if (process.env.WALLET_SIGNER_ENABLED === "1" && process.env.WALLET_SHIELDED_BACKEND !== "mock") {
-  const passphraseFile = process.env.WALLET_SIGNER_PASSPHRASE_FILE;
-  if (!passphraseFile) throw new Error("WALLET_SIGNER_PASSPHRASE_FILE is required");
-  const passphrase = readFileSync(passphraseFile, "utf8").trim();
+  // One password: the Railgun signer is encrypted under the same one.
+  const passphrase = password;
   let store = new Store(signerConfig.dir);
   let keys = new Keystore(store, 0);
   // hasWallet()/publicAddress() are local reads: no engine start for a wallet that already exists.
@@ -121,12 +134,16 @@ if (process.env.WALLET_SIGNER_ENABLED === "1" && process.env.WALLET_SHIELDED_BAC
     keys = new Keystore(store, 0);
     probe = new Signer(signerConfig, store, keys, new PolicyEngine(store, keys), undefined as never);
   }
+  if (probe.hasWallet() && !probe.verifyPassphrase(passphrase)) {
+    store.db.close();
+    throw new Error(
+      `the shielded wallet in ${signerConfig.dir} is encrypted under a different password than your wallet. ` +
+        "Move that directory aside (or run make demo again after removing it) so it is re-created under your password.",
+    );
+  }
   railgunAddress = probe.railgunAddress() ?? "";
   if (!probe.hasWallet()) {
-    const decrypted = (await Wallet.fromEncryptedJson(
-      readFileSync(paths.keystoreFile, "utf8"),
-      readFileSync(paths.passwordFile, "utf8").trim(),
-    )) as HDNodeWallet;
+    const decrypted = (await Wallet.fromEncryptedJson(readFileSync(paths.keystoreFile, "utf8"), password)) as HDNodeWallet;
     const phrase = decrypted.mnemonic!.phrase;
     // Only a phrase this script generated is written down; your own phrase is not copied.
     if (created && !imported && !existsSync(recovery)) {
@@ -151,10 +168,7 @@ if (process.env.WALLET_SIGNER_ENABLED === "1" && process.env.WALLET_SHIELDED_BAC
     }
   }
 } else if (created && !imported && !existsSync(recovery)) {
-  const decrypted = (await Wallet.fromEncryptedJson(
-    readFileSync(paths.keystoreFile, "utf8"),
-    readFileSync(paths.passwordFile, "utf8").trim(),
-  )) as HDNodeWallet;
+  const decrypted = (await Wallet.fromEncryptedJson(readFileSync(paths.keystoreFile, "utf8"), password)) as HDNodeWallet;
   writeFileSync(recovery, `TEST FUNDS ONLY (Sepolia). Keep this phrase private.\n${decrypted.mnemonic!.phrase}\n`, { mode: 0o600 });
 }
 

@@ -2,6 +2,9 @@
  * Pi-side approval bridge. The MCP server cannot reach Pi's TUI directly, so it
  * writes a request to a local token-protected socket. This extension shows the
  * same modal Deny/Allow prompt used by /policy and never returns a link or key.
+ * POST /password shows the masked wallet-password card when the wallet signs
+ * and returns what the user typed to the wallet process only (the password
+ * the user chose; it is never stored, and the model never sees this card).
  */
 import { randomBytes } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -15,6 +18,7 @@ import { requestPermission } from "../contactbook/src/index.ts";
 import { approvalBridgeFile, hasBridgeToken, isLocalBridgeRequest, type WalletStatusSource } from "./src/bridge.ts";
 import { isMainnetChain, MAINNET_WARNING } from "./src/chains.ts";
 import type { ApprovalRequest } from "./src/mcp/approval.ts";
+import { askPassword, validPasswordCard, type PasswordCard } from "./password-prompt.ts";
 
 const MAX_BODY = 32_768;
 /**
@@ -71,6 +75,22 @@ export default function walletApprovalBridge(
     return result;
   };
 
+  // Same queue as approvals: a password card never overlaps an approval card.
+  const askPass = (card: PasswordCard): Promise<string | undefined> => {
+    const result = queue.then(async () => {
+      const wait = lastPromptAt + MIN_PROMPT_GAP_MS - Date.now();
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      const password = await askPassword(uiContext, card);
+      lastPromptAt = Date.now();
+      return password;
+    });
+    queue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
+
   pi.on("session_start", async (_event, ctx) => {
     uiContext = ctx;
     close();
@@ -80,7 +100,7 @@ export default function walletApprovalBridge(
     mkdirSync(dirname(bridgeFile), { recursive: true, mode: 0o700 });
 
     server = createServer((req, res) => {
-      void handle(req, res, token, ask, onStatusSource);
+      void handle(req, res, token, ask, onStatusSource, askPass);
     });
     await new Promise<void>((resolve, reject) => {
       server!.once("error", reject);
@@ -109,6 +129,7 @@ async function handle(
   token: string,
   ask: (request: ApprovalRequest) => Promise<boolean>,
   registerStatusSource?: (source: WalletStatusSource) => void,
+  askPass?: (card: PasswordCard) => Promise<string | undefined>,
 ): Promise<void> {
   const send = (status: number, body: unknown) => {
     res.writeHead(status, {
@@ -119,7 +140,7 @@ async function handle(
     res.end(JSON.stringify(body));
   };
 
-  if (req.method !== "POST" || (req.url !== "/approve" && req.url !== "/wallet-status-source")) {
+  if (req.method !== "POST" || (req.url !== "/approve" && req.url !== "/wallet-status-source" && req.url !== "/password")) {
     return send(404, { error: "not found" });
   }
   if (!isLocalBridgeRequest(req)) {
@@ -149,6 +170,23 @@ async function handle(
     if (!match || port < 1 || port > 65535) return send(400, { error: "invalid status source" });
     registerStatusSource({ port, token: match[2] });
     return send(200, { ok: true });
+  }
+
+  if (req.url === "/password") {
+    if (!askPass) return send(404, { error: "not found" });
+    let card: PasswordCard;
+    try {
+      card = JSON.parse(body) as PasswordCard;
+    } catch {
+      return send(400, { error: "invalid JSON" });
+    }
+    if (!validPasswordCard(card)) return send(400, { error: "invalid password request" });
+    try {
+      const password = await askPass({ title: card.title, lines: card.lines, error: card.error });
+      return send(200, password === undefined ? { cancelled: true } : { password });
+    } catch (error) {
+      return send(500, { error: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   let request: ApprovalRequest;

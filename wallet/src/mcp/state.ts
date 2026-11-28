@@ -1,8 +1,9 @@
 import { appendAudit, type AuditEntry } from "./audit.ts";
-import { readSelectedPrivateKey } from "./agent/accounts.ts";
+import { readSelectedAddress } from "./agent/accounts.ts";
 import { loadConfig } from "./config.ts";
 import { Ledger } from "./ledger.ts";
 import { loadPolicy, PolicyError, type LoadedPolicy } from "./policy.ts";
+import { keyUnlocker } from "./unlock.ts";
 import { NormalWallet } from "./wallet.ts";
 
 export interface Runtime {
@@ -18,12 +19,14 @@ const config = loadConfig();
 export const runtime: Runtime = { config, ledger: new Ledger(config.ledgerFile) };
 
 try {
-  // Selected account from wallets.json (HD accounts need WALLET_PASSWORD_FILE), else the key file.
-  const privateKey = await readSelectedPrivateKey(config);
-  if (!privateKey) {
-    runtime.startupError = `No wallet key. Set WALLET_PRIVATE_KEY or create ${config.keyFile} (0600).`;
+  // The selected account's public address (wallets.json, else the key file).
+  // No key is decrypted here: every signature asks the user for the wallet
+  // password they chose (unlock.ts), so the server starts locked.
+  const address = readSelectedAddress(config);
+  if (!address) {
+    runtime.startupError = "No wallet key or account yet. Run `make demo` (or `pi-wallet init`) to create one.";
   } else {
-    runtime.wallet = await NormalWallet.connect(config, privateKey);
+    runtime.wallet = await NormalWallet.connect(config, { address, unlock: keyUnlocker(config) });
   }
 } catch (error) {
   runtime.startupError = error instanceof Error ? error.message : String(error);

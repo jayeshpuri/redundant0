@@ -14,13 +14,17 @@
  * Secrets typed here never reach a log, an audit block, or a notification:
  * they are used once and dropped. If you prefer masked TTY input, use
  * `pi-wallet import` / `pi-wallet import-key` instead.
+ *
+ * The wallet password is the user's own: chosen here (masked) when nothing is
+ * encrypted yet, otherwise typed and checked against the wallet. It is never
+ * written to a file; the wallet server asks for it again at every signature.
  */
-import { existsSync, writeFileSync } from "node:fs";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { requestPermission } from "../contactbook/src/index.ts";
-import { AccountStore } from "./src/mcp/agent/accounts.ts";
+import { AccountStore, MIN_PASSWORD_LENGTH, accountPaths, verifyWalletPassword } from "./src/mcp/agent/accounts.ts";
+import { askPassword } from "./password-prompt.ts";
 import { loadConfig } from "./src/mcp/config.ts";
 import { loadNetworks, redactRpcUrl, saveNetworks, type NetworkConfig } from "./src/mcp/networks.ts";
 import { CHAIN_NAMES, DEFAULT_SEPOLIA_RPC_URL, isMainnetChain, isKnownChain, KNOWN_CHAIN_ORDER, MAINNET_WARNING, SEPOLIA_CHAIN_ID } from "./src/chains.ts";
@@ -100,26 +104,42 @@ function short(address: string): string {
   return `${address.slice(0, 8)}…${address.slice(-4)}`;
 }
 
-/** The wallet password file, created from TUI input when missing (NOT masked). */
-async function ensurePasswordFile(ctx: PickerCtx, passwordFile: string): Promise<string | undefined> {
-  if (existsSync(passwordFile)) return passwordFile;
-  const proceed = await requestPermission(ctx, {
-    title: "Choose a wallet password",
-    description: "The wallet password encrypts every account's keystore.",
-    details: "A password file will be created (0600) in your wallet directory.\nChoose it now; you will type it once, unmasked, after allowing.",
-  });
-  if (!proceed) return undefined;
-  ctx.ui.notify(SECRET_INPUT_WARNING, "warning");
-  const password = await ctx.ui.input("New wallet password (not masked)", "");
-  if (password === undefined || !password.trim()) return undefined;
-  const repeat = await ctx.ui.input("Repeat the password", "");
-  if (repeat === undefined || repeat !== password) {
-    ctx.ui.notify("Passwords did not match. Nothing was written.", "error");
-    return undefined;
+/**
+ * A store holding the user's wallet password in memory (masked input, never
+ * written anywhere). With nothing encrypted yet the user chooses it (twice);
+ * otherwise it must decrypt the wallet, so every keystore shares the one
+ * password. undefined when cancelled or wrong three times.
+ */
+async function storeWithUserPassword(ctx: PickerCtx, config: ReturnType<typeof loadConfig>, why: string): Promise<AccountStore | undefined> {
+  const paths = { ...accountPaths(config), passwordFile: undefined };
+  const probe = new AccountStore(config, paths);
+  const nothingEncrypted = !probe.hasKeystore() && !probe.list().some((account) => account.keystore);
+  if (nothingEncrypted) {
+    const password = await askPassword(ctx, {
+      title: "Choose your wallet password",
+      lines: [why, `At least ${MIN_PASSWORD_LENGTH} characters. Pi asks for it at every payment or signature.`, "It is not stored anywhere: do not lose it."],
+    });
+    if (password === undefined) return undefined;
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      ctx.ui.notify(`The wallet password must be at least ${MIN_PASSWORD_LENGTH} characters. Nothing was changed.`, "error");
+      return undefined;
+    }
+    const repeat = await askPassword(ctx, { title: "Repeat your wallet password", lines: [why] });
+    if (repeat !== password) {
+      ctx.ui.notify("Passwords did not match. Nothing was changed.", "error");
+      return undefined;
+    }
+    return new AccountStore(config, paths, { password });
   }
-  writeFileSync(passwordFile, `${password.trim()}\n`, { mode: 0o600 });
-  ctx.ui.notify(`Password file written to ${passwordFile}. Keep it secret; losing it loses the keystore.`, "info");
-  return passwordFile;
+  let error: string | undefined;
+  for (let tries = 0; tries < 3; tries += 1) {
+    const password = await askPassword(ctx, { title: "Wallet password", lines: [why], error });
+    if (password === undefined) return undefined;
+    if (await verifyWalletPassword(config, password, paths)) return new AccountStore(config, paths, { password });
+    error = `Wrong password. ${2 - tries} ${2 - tries === 1 ? "try" : "tries"} left.`;
+  }
+  ctx.ui.notify("Wrong wallet password 3 times. Nothing was changed.", "error");
+  return undefined;
 }
 
 export default function networksWalletsCommands(pi: ExtensionAPI): void {
@@ -424,7 +444,9 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
             description: "Derives the next account from your recovery phrase. No funds move.",
             details: `Label: ${label || "(default label)"}`,
           }))) return;
-          const entry = await store.create(label);
+          const withPassword = await storeWithUserPassword(uiCtx, config, `Create account${label ? ` "${label}"` : ""}`);
+          if (!withPassword) return;
+          const entry = await withPassword.create(label);
           footerRefresh();
           uiCtx.ui.notify(`Created ${short(entry.address)} (${entry.label}). Select it from this menu when you want it to sign.`, "info");
           return;
@@ -432,10 +454,8 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
 
         if (action === 2 || action === 3) {
           const asPhrase = action === 2;
-          const passwordPath = process.env.WALLET_PASSWORD_FILE ?? `${config.walletDir}/password`;
-          const ensured = await ensurePasswordFile(uiCtx, passwordPath);
-          if (!ensured) return;
-          const storeWithPassword = new AccountStore(loadConfig({ ...process.env, WALLET_PASSWORD_FILE: ensured } as NodeJS.ProcessEnv));
+          const storeWithPassword = await storeWithUserPassword(uiCtx, config, asPhrase ? "Import a recovery phrase" : "Import a private key");
+          if (!storeWithPassword) return;
           uiCtx.ui.notify(SECRET_INPUT_WARNING, "warning");
           if (asPhrase) {
             const phrase = await uiCtx.ui.input("Recovery phrase (12/24 words, not masked)", "");

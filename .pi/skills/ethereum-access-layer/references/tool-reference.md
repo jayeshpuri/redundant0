@@ -83,7 +83,7 @@ then poll the matching status tool.
 
 | Tool | Arguments | Effect | Use for |
 |---|---|---|---|
-| `wallet_account_create` | `label?`, `intent?` | prompt | New HD account. Needs the user's password file. |
+| `wallet_account_create` | `label?`, `intent?` | prompt | New HD account. After Accept, Pi asks the user for their wallet password (never the model). |
 | `wallet_account_select` | `address`, `intent?` | prompt | Switch the signing account. |
 | `wallet_decode` | `payload?` or `typedData?` | read | Decode calldata or EIP-712 data and list risks. Use before signing foreign data. |
 | `wallet_sign_message` | `message`, `chainId?`, `intent?` | prompt | EIP-191 signature. Refused if the full message does not fit the window (~6,000 chars). |

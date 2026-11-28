@@ -5,7 +5,7 @@
  * the request queue.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -264,15 +264,21 @@ test("blind signing: binary messages are shown in full; typed data too large for
 
 test("account switch: a transaction prepared for one account is never signed by another", async () => {
   const { NormalWallet, SignedFieldMismatchError } = await import("../../src/mcp/wallet.ts");
-  const BOB_KEY = TEST_KEY_1;
-  const wallet = await NormalWallet.connect(loadConfig(env as NodeJS.ProcessEnv), TEST_KEY_0);
+  const keys: Record<string, string> = { [TEST_ADDR_0]: TEST_KEY_0, [new Wallet(TEST_KEY_1).address]: TEST_KEY_1 };
+  const unlocked: string[] = [];
+  const unlock = async (address: string) => {
+    unlocked.push(address);
+    return keys[address]!;
+  };
+  const wallet = await NormalWallet.connect(loadConfig(env as NodeJS.ProcessEnv), { address: TEST_ADDR_0, unlock });
   try {
     const prepared = await wallet.prepare({ kind: "transfer_eth", to: CAROL, amount: "0.001", tokenSymbol: "ETH", tokenDecimals: 18 });
     assert.equal(prepared.from, TEST_ADDR_0);
-    wallet.useKey(BOB_KEY);
+    wallet.useAccount(new Wallet(TEST_KEY_1).address);
     await assert.rejects(wallet.sendApproved(prepared), (error: unknown) => error instanceof SignedFieldMismatchError && error.field === "from");
     // Relabelling the draft does not help: the signer is bound into the approved hash.
     await assert.rejects(wallet.sendApproved({ ...prepared, from: wallet.address }), (error: unknown) => error instanceof SignedFieldMismatchError && error.field === "payloadHash");
+    assert.deepEqual(unlocked, [], "a refused transaction never asks for the password or decrypts a key");
   } finally {
     wallet.readProvider().destroy();
   }
@@ -293,32 +299,65 @@ test("history shows this wallet's requests with tx hashes", async () => {
   assert.ok((history.requests as unknown[]).length >= 2);
 });
 
-test("accounts: create needs WALLET_PASSWORD_FILE; with it, create + select switch the signer", async () => {
+test("accounts: the user's own password is asked at create and at every signature; nothing is stored", async () => {
+  const PASSWORD = "correct horse battery staple";
+  const walletDir = env.WALLET_DIR!;
+  // Cancelled password card: nothing created.
   bridge.decisions.push(true);
-  const noPassword = await call(client, "wallet_account_create", { label: "trading" });
-  assert.equal(noPassword.state, "failed");
-  assert.match(String(noPassword.error), /WALLET_PASSWORD_FILE/);
+  const cancelled = await call(client, "wallet_account_create", { label: "trading" });
+  assert.equal(cancelled.state, "failed");
+  assert.match(String(cancelled.error), /cancelled/);
+  assert.equal(existsSync(join(walletDir, "keystore.json")), false);
 
-  const passwordFile = join(temp, "keystore-password");
-  writeFileSync(passwordFile, "correct horse battery staple", { mode: 0o600 });
-  const second = await connect({ ...env, WALLET_PASSWORD_FILE: passwordFile, WALLET_REQUESTS_FILE: join(temp, "requests-2.jsonl") });
-  try {
-    bridge.decisions.push(true);
-    const created = await call(second, "wallet_account_create", { label: "trading" });
-    assert.equal(created.state, "applied", JSON.stringify(created));
-    const address = (created.result as { address: string }).address;
-    assert.notEqual(address, TEST_ADDR_0);
-    const list = await call(second, "wallet_accounts");
-    assert.equal((list.accounts as unknown[]).length, 2);
-
-    bridge.decisions.push(true);
-    const selected = await call(second, "wallet_account_select", { address });
-    assert.equal(selected.state, "applied", JSON.stringify(selected));
-    assert.equal((await call(second, "wallet_address")).address, address);
-
-    const unknown = await call(second, "wallet_account_select", { address: Wallet.createRandom().address });
-    assert.equal(unknown.state, "denied");
-  } finally {
-    await second.close();
+  // Nothing encrypted yet: the password the user types becomes the wallet password.
+  bridge.decisions.push(true);
+  bridge.passwords.push(PASSWORD);
+  const created = await call(client, "wallet_account_create", { label: "trading" });
+  assert.equal(created.state, "applied", JSON.stringify(created));
+  const address = (created.result as { address: string }).address;
+  assert.notEqual(address, TEST_ADDR_0);
+  assert.equal((await call(client, "wallet_accounts")).accounts instanceof Array, true);
+  for (const name of readdirSync(walletDir)) {
+    assert.ok(!/password|passphrase/i.test(name), `no password file is written (found ${name})`);
+    if (statSync(join(walletDir, name)).isFile()) {
+      assert.ok(!readFileSync(join(walletDir, name), "utf8").includes(PASSWORD), `${name} does not hold the password`);
+    }
   }
+
+  // Wrong three times: refused.
+  bridge.decisions.push(true);
+  bridge.passwords.push("wrong password 1", "wrong password 2", "wrong password 3");
+  const wrong = await call(client, "wallet_account_create", { label: "third" });
+  assert.equal(wrong.state, "failed");
+  assert.match(String(wrong.error), /Wrong wallet password 3 times/);
+
+  // Selecting changes only the address: no password card.
+  const promptsBefore = bridge.passwordPrompts.length;
+  bridge.decisions.push(true);
+  const selected = await call(client, "wallet_account_select", { address });
+  assert.equal(selected.state, "applied", JSON.stringify(selected));
+  assert.equal((await call(client, "wallet_address")).address, address);
+  assert.equal(bridge.passwordPrompts.length, promptsBefore);
+
+  // Signing as the HD account: Accept, then the password card says what is signed; a wrong try is retried.
+  bridge.decisions.push(true);
+  bridge.passwords.push("not my password", PASSWORD);
+  const signed = await call(client, "wallet_sign_message", { message: "with my password" });
+  assert.equal(signed.state, "signed", JSON.stringify(signed));
+  assert.equal(verifyMessage("with my password", String(signed.signature)), address);
+  const cards = bridge.passwordPrompts.slice(promptsBefore);
+  assert.equal(cards.length, 2);
+  assert.ok((cards[0]!.lines as string[]).some((line) => line.includes("Sign a message")));
+  assert.ok((cards[0]!.lines as string[]).some((line) => line.includes(address)));
+  assert.match(String(cards[1]!.error), /Wrong password/);
+
+  // Accept without the password: nothing is signed.
+  bridge.decisions.push(true);
+  const unsigned = await call(client, "wallet_sign_message", { message: "no password" });
+  assert.equal(unsigned.state, "failed");
+  assert.equal(unsigned.signature, undefined);
+  assert.match(String(unsigned.error), /Nothing was signed/);
+
+  const unknown = await call(client, "wallet_account_select", { address: Wallet.createRandom().address });
+  assert.equal(unknown.state, "denied");
 });

@@ -331,3 +331,58 @@ test("zk wallet: both addresses are reported, routes pick the right address kind
     await client.close();
   }
 });
+
+test("no passphrase file: the user's own password unlocks Railgun on first use and is asked again after Accept", async () => {
+  const PASSWORD = "my own wallet password";
+  const signerDir = join(temp, "signer-user-password");
+  const store = new Store(signerDir);
+  const keys = new Keystore(store, 0);
+  const signer = new Signer(
+    { dir: signerDir, chainId: 11155111, idleLockMs: 0, approvalTimeoutMs: 60_000 } as never,
+    store,
+    keys,
+    new PolicyEngine(store, keys),
+    new MockBackend(),
+  );
+  await signer.createWallet(PASSWORD);
+  signer.lock();
+  store.db.close();
+  const now = new Date().toISOString();
+  const contactFile = join(temp, "contacts-user-password.json");
+  writeFileSync(contactFile, JSON.stringify([{
+    id: "alice-private", name: "Alice", address: "0zk1" + "q".repeat(120), chain: "eip155:11155111",
+    aliases: [], notes: "", createdAt: now, updatedAt: now,
+  }]));
+
+  const client = await connect({ WALLET_SIGNER_ENABLED: "1", WALLET_SIGNER_DIR: signerDir, CONTACTBOOK_FILE: contactFile });
+  try {
+    // Locked and the user cancels the unlock card: nothing is drafted.
+    const promptsBefore = bridge.passwordPrompts.length;
+    const seenBefore = bridge.seen.length;
+    const locked = await call(client, "private_transfer", { token: "USDC", amount: "5", recipient: "Alice" });
+    assert.equal(locked.status, "locked", JSON.stringify(locked));
+    assert.match(String(locked.message), /cancelled/);
+    assert.equal(bridge.seen.length, seenBefore, "no approval card while locked");
+
+    // Wrong then right unlocks; Accept; the confirm card gets a wrong password three times: declined.
+    bridge.passwords.push("not it", PASSWORD, "bad 1", "bad 2", "bad 3");
+    bridge.decisions.push(true);
+    const refused = await call(client, "private_transfer", { token: "USDC", amount: "5", recipient: "Alice" });
+    assert.equal(refused.status, "declined", JSON.stringify(refused));
+    const cards = bridge.passwordPrompts.slice(promptsBefore);
+    assert.ok((cards[1]!.lines as string[]).some((line) => /Unlocks your private \(Railgun\) wallet/.test(line)));
+    assert.match(String(cards[2]!.error), /Wrong password/);
+    assert.ok((cards.at(-1)!.lines as string[]).some((line) => line.includes("5 USDC to Alice")));
+
+    // Still unlocked for the session: only the confirm card, with the right password, and it is approved.
+    const count = bridge.passwordPrompts.length;
+    bridge.passwords.push(PASSWORD);
+    bridge.decisions.push(true);
+    const sent = await call(client, "private_transfer", { token: "USDC", amount: "5", recipient: "Alice" });
+    assert.notEqual(sent.status, "declined", JSON.stringify(sent));
+    assert.notEqual(sent.status, "locked", JSON.stringify(sent));
+    assert.equal(bridge.passwordPrompts.length, count + 1, "one password card per spend once unlocked");
+  } finally {
+    await client.close();
+  }
+});

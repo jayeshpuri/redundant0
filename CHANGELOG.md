@@ -4,6 +4,18 @@ This file records notable changes to the standalone repository.
 
 ## 2026-11-28
 
+- The wallet password is the user's own. `make demo` no longer generates
+  `~/.pi/wallet/password` or `signer.passphrase`: on the first run you choose
+  one password (10+ characters) for the public wallet and the Railgun signer,
+  and later runs ask for it. It is never written to disk (setup hands it to its
+  child scripts on a pipe). The wallet server starts locked and Pi shows a
+  masked password card after every Accept (payments, x402, signatures, swaps,
+  7702, delegations, new accounts); the key is decrypted for that one signature.
+  Railgun unlocks on the first private action and still asks for the password
+  before each private spend. A wallet whose password Pi generated is moved to
+  `~/.pi/wallet/legacy/<time>/` (nothing deleted) and a fresh one is made.
+  `/wallets` and `pi-wallet` ask for the password masked instead of writing a
+  password file.
 - One wallet directory: everything lives in `~/.pi/wallet/` (Railgun signer
   data in `~/.pi/wallet/signer/`); `make demo` moves older
   `~/.pi/wallet-sepolia`, `wallet-signer-sepolia` and `wallet-signer`

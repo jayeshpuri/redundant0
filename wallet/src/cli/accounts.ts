@@ -4,57 +4,87 @@
  * a 0600 file, never from argv (shell history) and never through Pi or MCP.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 
 import { loadConfig } from "../mcp/config.ts";
 import {
   AccountStore,
   AccountsError,
   accountPaths,
+  MIN_PASSWORD_LENGTH,
   normalizePhrase,
   normalizePrivateKey,
+  verifyWalletPassword,
   type AccountPaths,
 } from "../mcp/agent/accounts.ts";
 import { ask, CliError, EXIT, askSecret, option, print, requireTty, type Globals } from "./io.ts";
 
 export interface PublicStore {
   store: AccountStore;
-  paths: AccountPaths & { passwordFile: string };
-  /** Set when this run created the password file; the MCP server needs to be told. */
-  createdPasswordFile: boolean;
+  paths: AccountPaths;
+}
+
+let fdPassword: string | undefined;
+
+/**
+ * The password `make demo` (live.py) asked the user for, handed to this child
+ * process on an inherited pipe (WALLET_PASSWORD_FD): never a file, never argv,
+ * never an environment variable. Read once; undefined when not set.
+ */
+export function readPasswordFd(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (fdPassword !== undefined) return fdPassword;
+  const raw = env.WALLET_PASSWORD_FD;
+  if (!raw) return undefined;
+  const fd = Number(raw);
+  if (!Number.isSafeInteger(fd) || fd < 3) throw new CliError(EXIT.usage, "WALLET_PASSWORD_FD must be an inherited pipe (fd 3 or higher).");
+  fdPassword = readFileSync(fd, "utf8").replace(/\r?\n$/, "");
+  if (!fdPassword) throw new CliError(EXIT.usage, "No wallet password arrived on WALLET_PASSWORD_FD.");
+  return fdPassword;
+}
+
+/** Ask for a NEW wallet password twice (hidden). The user chooses it; nothing generates it. */
+export async function chooseWalletPassword(): Promise<string> {
+  requireTty();
+  const password = await askSecret(`Choose your wallet password (${MIN_PASSWORD_LENGTH}+ characters; Pi asks for it at every signature): `);
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    throw new CliError(EXIT.usage, `Wallet password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+  }
+  if ((await askSecret("Again: ")) !== password) throw new CliError(EXIT.usage, "Passwords do not match.");
+  return password;
 }
 
 /**
- * Open the public account store. Without WALLET_PASSWORD_FILE the password
- * lives in <walletDir>/password; `create` asks for a new one when missing.
+ * Open the public account store with the user's wallet password, held in
+ * memory only. The password is never written to disk: it comes from the
+ * explicit WALLET_PASSWORD_FILE opt-in (headless tests), from make demo's
+ * pipe, from `password`, or from a hidden prompt. With `create` and nothing
+ * encrypted yet, the user chooses a new password.
  */
-export async function openPublicStore(create: boolean): Promise<PublicStore> {
+export async function openPublicStore(create: boolean, password?: string): Promise<PublicStore> {
   const config = loadConfig();
   const paths = accountPaths(config);
-  const passwordFile = paths.passwordFile ?? join(config.walletDir, "password");
-  let createdPasswordFile = false;
-  if (!existsSync(passwordFile)) {
-    if (!create) {
-      throw new CliError(
-        EXIT.usage,
-        `No wallet password file at ${passwordFile}. Run \`pi-wallet init\` or \`pi-wallet import\` first ` +
-          "(or `source ~/.pi/wallet/env.sh` to use the demo's settings).",
-      );
-    }
-    requireTty();
-    const password = await askSecret("New wallet password for your public accounts (8+ characters): ");
-    if (password.length < 8) throw new CliError(EXIT.usage, "Wallet password must be at least 8 characters.");
-    if ((await askSecret("Again: ")) !== password) throw new CliError(EXIT.usage, "Passwords do not match.");
-    mkdirSync(dirname(passwordFile), { recursive: true, mode: 0o700 });
-    writeFileSync(passwordFile, `${password}\n`, { mode: 0o600, flag: "wx" });
-    createdPasswordFile = true;
+  if (paths.passwordFile && password === undefined) {
+    return { store: new AccountStore(config, paths), paths };
   }
-  return {
-    store: new AccountStore(config, { ...paths, passwordFile }),
-    paths: { ...paths, passwordFile },
-    createdPasswordFile,
-  };
+  const memoryPaths = { ...paths, passwordFile: undefined };
+  const given = password ?? readPasswordFd();
+  if (given !== undefined) {
+    if (!(await verifyWalletPassword(config, given, memoryPaths))) throw new CliError(EXIT.usage, "Wrong wallet password.");
+    return { store: new AccountStore(config, memoryPaths, { password: given }), paths: memoryPaths };
+  }
+  const probe = new AccountStore(config, memoryPaths);
+  const nothingEncrypted = !probe.hasKeystore() && !probe.list().some((account) => account.keystore);
+  if (create && nothingEncrypted) {
+    return { store: new AccountStore(config, memoryPaths, { password: await chooseWalletPassword() }), paths: memoryPaths };
+  }
+  requireTty();
+  for (let tries = 0; tries < 3; tries += 1) {
+    const typed = await askSecret("Wallet password: ");
+    if (await verifyWalletPassword(config, typed, memoryPaths)) {
+      return { store: new AccountStore(config, memoryPaths, { password: typed }), paths: memoryPaths };
+    }
+    process.stderr.write("Wrong password.\n");
+  }
+  throw new CliError(EXIT.locked, "Wrong wallet password 3 times.");
 }
 
 /** Secret from --file (must be 0600) or hidden paste. Never from argv. */
@@ -91,21 +121,18 @@ function accountsError(error: unknown): never {
   throw error;
 }
 
-export function restartNote(store: PublicStore): string[] {
+export function restartNote(_store: PublicStore): string[] {
   return [
-    ...(store.createdPasswordFile
-      ? [`Saved the wallet password to ${store.paths.passwordFile} (0600). Set WALLET_PASSWORD_FILE to this path for the wallet MCP server.`]
-      : []),
-    "Restart Pi (or the wallet MCP server) so it signs with this account.",
+    "Restart Pi (or the wallet MCP server) so it signs with this account; it asks for your wallet password at each signature.",
   ];
 }
 
 /** Put a recovery phrase into the public keystore. Shared by `import` and `init`. */
 export async function importPublicPhrase(
   phrase: string,
-  options: { label?: string; replace?: boolean },
+  options: { label?: string; replace?: boolean; password?: string },
 ): Promise<{ address: string; notes: string[] }> {
-  const store = await openPublicStore(true);
+  const store = await openPublicStore(true, options.password);
   try {
     const entry = await store.store.importPhrase(phrase, options);
     return { address: entry.address, notes: restartNote(store) };

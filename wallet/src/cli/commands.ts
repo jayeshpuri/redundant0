@@ -124,7 +124,8 @@ async function init(args: string[], globals: Globals): Promise<number> {
     let note: string | undefined;
     if (!args.includes("--shielded-only")) {
       try {
-        const imported = await importPublicPhrase(mnemonic, { label: "main" });
+        // One password for both: the public keystore uses the passphrase just chosen.
+        const imported = await importPublicPhrase(mnemonic, { label: "main", password: pass });
         publicAccount = imported.address;
         note = imported.notes.join(" ");
       } catch (error) {

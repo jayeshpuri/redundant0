@@ -64,8 +64,19 @@ npm run wallet -- status
 
 `init` prints the recovery phrase once. To restore an existing shielded wallet,
 run `pi-wallet import --shielded`, optionally with `--file <0600-file>`.
-Automatic unlocking from `WALLET_SIGNER_PASSPHRASE_FILE` requires
-`WALLET_SIGNER_DEMO=1` and is for test funds only.
+## Wallet password
+
+The wallet password is chosen by you, never generated, and never written to
+disk. `make demo` asks you to choose it on the first run (10+ characters) and
+to type it on later runs; one password protects the public keystore and the
+Railgun signer. In Pi the wallet server starts locked: after you Accept a
+payment or signature, a masked password card shows what is being signed, and
+the key is decrypted for that one signature only (3 tries, Esc cancels and
+nothing is signed). The Railgun signer unlocks on the first private action and
+asks again before every private spend. The model never sees the card or the
+password. `WALLET_PASSWORD_FILE` and `WALLET_SIGNER_PASSPHRASE_FILE`
+(`WALLET_SIGNER_DEMO=1`) remain only as headless opt-ins for automated tests;
+`make demo` never sets them.
 
 ## Human CLI
 
@@ -127,7 +138,7 @@ MetaMask Delegation Framework permissions. From a terminal:
 |---|---|---|
 | `WALLET_SIGNER_ENABLED` | unset | expose the shielded tools |
 | `WALLET_SIGNER_DIR` | `<WALLET_DIR>/signer` (`~/.pi/wallet/signer`) | keystore, SQLite, artifacts |
-| `WALLET_SIGNER_PASSPHRASE_FILE` | unset | 0600 passphrase for auto-unlock |
+| `WALLET_SIGNER_PASSPHRASE_FILE` | unset | headless tests only: 0600 passphrase for auto-unlock (`make demo` never sets it) |
 | `WALLET_SIGNER_CHAIN_ID` | `11155111` | pinned chain |
 | `WALLET_SIGNER_RPC_URLS` | built-in Sepolia RPC | chain RPC (through Tor unless break-glass) |
 | `WALLET_SIGNER_BROADCAST` | `public_wallet` | `public_wallet` (self-sign) or `waku` (broadcaster; **disabled by default**) |
@@ -145,7 +156,7 @@ MetaMask Delegation Framework permissions. From a terminal:
 | `WALLET_SIGNER_RELEASE` | unset | `1` refuses the break-glass |
 | `WALLET_SHIELDED_BACKEND` | real | `railgun` (both demos) or `mock` (tests, no chain) |
 | `WALLET_APPROVAL_MODE` | `auto` | `auto` (Pi bridge, then tty) or `tty` |
-| `WALLET_SIGNER_DEMO` | unset | `1` allows the demo passphrase file and test auto-unlock |
+| `WALLET_SIGNER_DEMO` | unset | `1` allows the headless passphrase file (tests only) |
 | `WALLET_SIGNER_WAKU_FEE_SIGNER` | unset | trusted broadcaster fee signer(s), comma-separated 0zk addresses; required by `WALLET_SIGNER_BROADCAST=waku` |
 
 ## Railgun: what is real, what is off by default
@@ -187,10 +198,10 @@ off (notes that need POI then stay unspendable).
 - The signer runs in-process inside the MCP server for the hackathon. The
   propose/approve boundary is logical, not procedural; split it into its own
   process before holding real funds.
-- The passphrase file is demo-only (`WALLET_SIGNER_DEMO=1`), test funds only,
-  kept in `~/.pi/wallet/signer.passphrase`.
-- Same OS user can read the encrypted files and passphrase file; run the MCP
-  server as a separate user/container for a stronger boundary.
+- No password is stored, but the same OS user can read the encrypted files
+  and, while you type it, the password passes from Pi to the wallet process
+  over the token-protected local bridge; run the MCP server as a separate
+  user/container for a stronger boundary.
 - The Railgun SDK takes the encryption key as a JS hex string, which cannot be
   wiped from memory.
 - Tor routing is process-wide (`installTorProcessRouting`): ethers JSON-RPC,

@@ -5,8 +5,12 @@
  *   "imported" account. Existing setups and `make demo` keep working.
  * - `keystore.json`: an ethers JSON keystore (scrypt + AES) holding one HD
  *   mnemonic, created on the first `wallet_account_create`. Accounts are
- *   derived at m/44'/60'/0'/0/i. Its password comes from WALLET_PASSWORD_FILE
- *   (0600), never from a tool argument.
+ *   derived at m/44'/60'/0'/0/i. Its password is the one the user chose at
+ *   setup: it is never generated and never written to disk. The wallet server
+ *   asks the human for it (Pi's masked prompt) at every signature and passes
+ *   it in memory (`{ password }`); it never comes from a tool argument.
+ *   WALLET_PASSWORD_FILE (0600) remains only as an explicit opt-in for
+ *   headless test runs; `make demo` never writes one.
  * - `wallets.json`: account list and the selected account (no secrets).
  * - `imported/<address>.json`: one ethers JSON keystore per private key the
  *   user pasted with `pi-wallet import-key` (same password as keystore.json).
@@ -39,6 +43,7 @@ export interface AccountsFile {
 export class AccountsError extends Error {
   readonly code:
     | "no_password"
+    | "wrong_password"
     | "bad_password_file"
     | "unknown_account"
     | "no_accounts"
@@ -109,11 +114,24 @@ function cleanLabel(label: string | undefined, fallback: string): string {
   return (label ?? "").replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 40) || fallback;
 }
 
-function readPassword(paths: AccountPaths): string {
+/** The user-chosen wallet password must be at least this long when it is created. */
+export const MIN_PASSWORD_LENGTH = 10;
+
+/** Was this a wrong password (ethers' keystore decryption), as opposed to a broken file? */
+export function isWrongPassword(error: unknown): boolean {
+  if (error instanceof AccountsError) return error.code === "wrong_password";
+  return /incorrect password|invalid password/i.test(error instanceof Error ? error.message : String(error));
+}
+
+function readPassword(paths: AccountPaths, inMemory?: string): string {
+  if (inMemory !== undefined) {
+    if (inMemory.length < 8) throw new AccountsError("wrong_password", "wrong wallet password");
+    return inMemory;
+  }
   if (!paths.passwordFile) {
     throw new AccountsError(
       "no_password",
-      "HD accounts need WALLET_PASSWORD_FILE (a 0600 file with the keystore password). The model never supplies it.",
+      "This needs your wallet password; the wallet asks you for it when it signs. The model never supplies it.",
     );
   }
   if (!existsSync(paths.passwordFile)) throw new AccountsError("bad_password_file", `${paths.passwordFile} does not exist`);
@@ -128,11 +146,24 @@ function readPassword(paths: AccountPaths): string {
 export class AccountStore {
   private readonly config: WalletMcpConfig;
   private readonly paths: AccountPaths;
+  private readonly password: string | undefined;
   private root: HDNodeWallet | undefined;
 
-  constructor(config: WalletMcpConfig, paths: AccountPaths = accountPaths(config)) {
+  /**
+   * `password`: the user's wallet password, held only by this instance (keep
+   * the instance short-lived: it caches the decrypted HD root). Without it the
+   * explicit WALLET_PASSWORD_FILE opt-in is used, else password-needing calls
+   * throw `no_password`. Listing and selecting accounts never need it.
+   */
+  constructor(config: WalletMcpConfig, paths: AccountPaths = accountPaths(config), options: { password?: string } = {}) {
     this.config = config;
     this.paths = paths;
+    this.password = options.password;
+  }
+
+  /** True when a password is available without asking (in memory or the opt-in file). */
+  hasPassword(): boolean {
+    return this.password !== undefined || Boolean(this.paths.passwordFile);
   }
 
   /** Accounts file, synthesizing the legacy key-file account when needed. */
@@ -177,7 +208,7 @@ export class AccountStore {
 
   private async hdRoot(createIfMissing: boolean): Promise<HDNodeWallet> {
     if (this.root) return this.root;
-    const password = readPassword(this.paths);
+    const password = readPassword(this.paths, this.password);
     if (!existsSync(this.paths.keystoreFile)) {
       if (!createIfMissing) throw new AccountsError("keystore", "no HD keystore yet; create an account first");
       const mnemonic = Mnemonic.fromEntropy(randomBytes(16));
@@ -205,6 +236,7 @@ export class AccountStore {
       return decrypted;
     } catch (error) {
       if (error instanceof AccountsError) throw error;
+      if (isWrongPassword(error)) throw new AccountsError("wrong_password", "wrong wallet password");
       throw new AccountsError("keystore", `cannot decrypt ${this.paths.keystoreFile}: ${(error as Error).message}`);
     }
   }
@@ -240,7 +272,7 @@ export class AccountStore {
    */
   async importPhrase(phrase: string, options: { label?: string; replace?: boolean } = {}): Promise<AccountEntry> {
     const normalized = normalizePhrase(phrase);
-    const password = readPassword(this.paths);
+    const password = readPassword(this.paths, this.password);
     const file = this.read();
     if (existsSync(this.paths.keystoreFile)) {
       if (!options.replace) {
@@ -306,8 +338,9 @@ export class AccountStore {
   }
 
   /** Encrypt a pasted private key under the wallet password and select it. */
-  async importKey(privateKey: string, options: { label?: string } = {}): Promise<AccountEntry> {    const key = normalizePrivateKey(privateKey);
-    const password = readPassword(this.paths);
+  async importKey(privateKey: string, options: { label?: string } = {}): Promise<AccountEntry> {
+    const key = normalizePrivateKey(privateKey);
+    const password = readPassword(this.paths, this.password);
     const wallet = new Wallet(key);
     const file = this.read();
     const existing = file.accounts.find((account) => account.address === wallet.address);
@@ -352,11 +385,12 @@ export class AccountStore {
         throw new AccountsError("keystore", `refusing keystore path outside ${this.importedDir()}`);
       }
       try {
-        const decrypted = await Wallet.fromEncryptedJson(readFileSync(path, "utf8"), readPassword(this.paths));
+        const decrypted = await Wallet.fromEncryptedJson(readFileSync(path, "utf8"), readPassword(this.paths, this.password));
         if (decrypted.address !== entry.address) throw new Error("address mismatch");
         return decrypted.privateKey;
       } catch (error) {
         if (error instanceof AccountsError) throw error;
+        if (isWrongPassword(error)) throw new AccountsError("wrong_password", "wrong wallet password");
         throw new AccountsError("keystore", `cannot decrypt ${path}: ${(error as Error).message}`);
       }
     }
@@ -389,10 +423,33 @@ function safeLegacyKey(config: WalletMcpConfig): string | undefined {
   }
 }
 
-/** Startup: key of the selected account (HD needs the password file), else the key file. */
-export async function readSelectedPrivateKey(config: WalletMcpConfig): Promise<string | undefined> {
-  const store = new AccountStore(config);
-  const selected = store.selected();
-  if (!selected) return readPrivateKey(config);
-  return store.privateKeyFor(selected.address);
+/**
+ * Startup: the selected account's ADDRESS (public, from wallets.json or the
+ * legacy key file). No key is decrypted: the wallet starts locked and asks
+ * the user for the password at each signature.
+ */
+export function readSelectedAddress(config: WalletMcpConfig): string | undefined {
+  return new AccountStore(config).selected()?.address;
+}
+
+/**
+ * Check a password against the wallet: it must decrypt the HD keystore (or,
+ * without one, the selected imported key). Used when re-entering the password
+ * for an import, so every keystore stays under the one user-chosen password.
+ */
+export async function verifyWalletPassword(config: WalletMcpConfig, password: string, paths: AccountPaths = accountPaths(config)): Promise<boolean> {
+  const store = new AccountStore(config, { ...paths, passwordFile: undefined }, { password });
+  try {
+    if (store.hasKeystore()) {
+      await Wallet.fromEncryptedJson(readFileSync(paths.keystoreFile, "utf8"), password);
+      return true;
+    }
+    const encrypted = store.list().find((account) => account.source === "imported" && account.keystore);
+    if (!encrypted) return true; // nothing encrypted yet: this password becomes the wallet password
+    await store.privateKeyFor(encrypted.address);
+    return true;
+  } catch (error) {
+    if (isWrongPassword(error)) return false;
+    throw error;
+  }
 }

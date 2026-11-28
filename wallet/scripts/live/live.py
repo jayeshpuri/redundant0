@@ -19,19 +19,24 @@ paid-API sellers (x402.ts) and signs a policy with Uniswap V2/V3, the
 Chainlink ETH/USD feed, the vault and 7702 Delegation Framework once `make
 deploy` put them on Sepolia (deployments.json), and the running sellers' payee.
 Fund the 0x address from a Sepolia faucet: nothing is minted.
-Test funds only: the signer passphrase sits in a 0600 file (WALLET_SIGNER_DEMO=1)
-so Pi can unlock it.
+The wallet password is yours: on the first run you choose it (10+ characters),
+afterwards you type it to unlock the wallet for setup. It is never generated
+and never written to disk: child scripts get it on an inherited pipe
+(WALLET_PASSWORD_FD), and Pi asks for it again at every signature. One
+password protects the public keystore and the Railgun signer. A wallet from an
+older setup, whose password Pi generated into ~/.pi/wallet/password, is moved
+to ~/.pi/wallet/legacy/<time>/ (nothing deleted) and a fresh wallet is made.
 """
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import hmac
 import http.client
 import json
 import os
 import re
-import secrets
 import shlex
 import socket
 import ssl
@@ -92,6 +97,7 @@ def live_paths(wallet_dir: Path, signer_dir: Path) -> dict[str, Path]:
         "ledger": wallet_dir / "ledger.jsonl",
         "audit": wallet_dir / "audit.jsonl",
         "contacts": wallet_dir / "contacts.json",
+        # Written by older setups only (a password Pi generated); retire_generated_password moves them.
         "password": wallet_dir / "password",
         "passphrase": wallet_dir / "signer.passphrase",
         "egress": wallet_dir / "egress.jsonl",
@@ -572,9 +578,76 @@ def write_policy(p: dict[str, Path], policy: dict, refresh: bool = False) -> str
     return new_hash
 
 
-def secret_file(path: Path) -> None:
-    if not path.exists():
-        atomic_write(path, f"{secrets.token_hex(24)}\n", 0o600)
+MIN_PASSWORD_LENGTH = 10
+PASSWORD_ATTEMPTS = 3
+# wallet.ts exits with this when the password does not decrypt the wallet.
+WRONG_PASSWORD_EXIT = 3
+# The wallet a generated password protected: moved aside together with it.
+GENERATED_WALLET_FILES = (
+    "password", "signer.passphrase", "keystore.json", "wallets.json", "imported", "key",
+    "RECOVERY-PHRASE.txt", "signer",
+)
+
+
+def retire_generated_password(p: dict[str, Path]) -> list[str]:
+    """Older setups generated the wallet password (and the Railgun passphrase)
+    into 0600 files, so the user never chose it. Start fresh: move that wallet
+    and its password files into <wallet>/legacy/<time>/ (nothing is deleted;
+    the old test funds stay recoverable from there). Returns "src -> dst" lines.
+    """
+    if not p["password"].exists() and not p["passphrase"].exists():
+        return []
+    for directory in (p["signer"], p["wallet"]):
+        pid = lock_holder(directory)
+        if pid is not None:
+            raise DemoError(
+                f"{directory} is open in pid {pid} (Pi or pi-wallet). Quit it, then run this again: the wallet "
+                "with the generated password is being moved aside."
+            )
+    archive = p["wallet"] / "legacy" / time.strftime("%Y%m%d-%H%M%S")
+    moves: list[str] = []
+    names = {name: p["wallet"] / name for name in GENERATED_WALLET_FILES}
+    names["signer"] = p["signer"]
+    for name, src in names.items():
+        for path in sorted(src.parent.glob(src.name + "*")) if name == "keystore.json" else [src]:
+            if not path.exists():
+                continue
+            dst = archive / ("signer" if name == "signer" else path.name)
+            if dst.exists():
+                raise DemoError(f"cannot move {path} to {dst}: it already exists (nothing was overwritten)")
+            dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path.rename(dst)
+            moves.append(f"{path} -> {dst}")
+    return moves
+
+
+def wallet_exists(p: dict[str, Path]) -> bool:
+    """Is there an encrypted wallet already (so the user types, not chooses, the password)?"""
+    return p["wallet"].joinpath("keystore.json").exists() or p["wallet"].joinpath("imported").exists()
+
+
+def ask_password(p: dict[str, Path], error: str | None = None) -> str:
+    """The user's wallet password from the terminal (hidden). Never stored."""
+    if not (sys.stdin.isatty() and sys.stderr.isatty()):
+        raise DemoError(
+            "make demo needs a terminal: it asks you for your wallet password (it is never generated or stored)."
+        )
+    if error:
+        warn(error)
+    if wallet_exists(p):
+        return getpass.getpass("Wallet password: ", stream=sys.stderr)
+    log("Choose a wallet password. It protects your wallet and your private (Railgun) signer;")
+    log("Pi asks for it at every payment or signature. It is not stored anywhere: do not lose it.")
+    for _ in range(PASSWORD_ATTEMPTS):
+        password = getpass.getpass(f"New wallet password ({MIN_PASSWORD_LENGTH}+ characters): ", stream=sys.stderr)
+        if len(password) < MIN_PASSWORD_LENGTH:
+            warn(f"the password must be at least {MIN_PASSWORD_LENGTH} characters")
+            continue
+        if getpass.getpass("Repeat the password: ", stream=sys.stderr) != password:
+            warn("the passwords did not match")
+            continue
+        return password
+    raise DemoError("no wallet password chosen")
 
 
 def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str, str]:
@@ -586,7 +659,6 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
         "WALLET_LEDGER_FILE": str(p["ledger"]),
         "WALLET_AUDIT_FILE": str(p["audit"]),
         "CONTACTBOOK_FILE": str(p["contacts"]),
-        "WALLET_PASSWORD_FILE": str(p["password"]),
         "EVM_RPC_URL": rpc,
         "EVM_CHAIN_ID": str(CHAIN_ID),
         "WALLET_APPROVAL_MODE": "auto",
@@ -599,8 +671,7 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
         "WALLET_SIGNER_ENABLED": "1",
         "WALLET_SHIELDED_BACKEND": "railgun",
         "WALLET_SIGNER_DIR": str(p["signer"]),
-        "WALLET_SIGNER_PASSPHRASE_FILE": str(p["passphrase"]),
-        "WALLET_SIGNER_DEMO": "1",  # passphrase file = test funds only
+        # No password or passphrase file: Pi asks the user for their password.
         "WALLET_SIGNER_CHAIN_ID": str(CHAIN_ID),
         "WALLET_SIGNER_RPC_URLS": rpc,
         "WALLET_SIGNER_BROADCAST": "public_wallet",  # self-signed: links your 0x (waku is untested)
@@ -626,7 +697,9 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
 STALE_VARS = (
     "WALLET_SIGNER_POI_NODES WALLET_SIGNER_SWAP_ROUTER WALLET_SIGNER_SIM_RPC WALLET_KEYSTORE_SCRYPT_N "
     "WALLET_SIGNER_DEVNET_ESCROW_KEY WALLET_SIGNER_DEVNET_CONTRACTS WALLET_KEY_FILE WALLET_POLICY_KEY "
-    "WALLET_DEMO_MEME WALLET_DEMO_TRAP WALLET_DEMO_TAX WALLET_PASS WALLET_SIGNER_PASS WALLET_KEY"
+    "WALLET_DEMO_MEME WALLET_DEMO_TRAP WALLET_DEMO_TAX WALLET_PASS WALLET_SIGNER_PASS WALLET_KEY "
+    # Generated-password files of older setups: the user's password is asked for instead.
+    "WALLET_PASSWORD_FILE WALLET_SIGNER_PASSPHRASE_FILE WALLET_SIGNER_DEMO"
 )
 OPTIONAL_VARS = (
     "WALLET_X402_DEMO_URL", "WALLET_X402_BLOGS_URL", "WALLET_X402_ENDPOINTS",
@@ -715,40 +788,62 @@ def write_networks(p: dict[str, Path], rpc: str) -> None:
 
 
 def run_node_script(
-    script: str, args: list[str], env: dict[str, str], timeout: int, terminal: bool = False
+    script: str, args: list[str], env: dict[str, str], timeout: int, terminal: bool = False,
+    password: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Runs a live script; stdout is captured. `terminal`: stderr (and stdin) stay
-    on this terminal, so the script can ask questions."""
+    on this terminal, so the script can ask questions. `password`: handed to the
+    child on an inherited pipe named by WALLET_PASSWORD_FD (not argv, not env, not a file)."""
     tsx = ROOT / "node_modules" / ".bin" / "tsx"
     if not tsx.exists():
         raise DemoError("node_modules is missing; run `make setup` first")
+    env = {key: value for key, value in env.items() if key != "WALLET_PASSWORD_FD"}
+    read_fd = None
+    if password is not None:
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(write_fd, "w", encoding="utf-8") as pipe:
+            pipe.write(password)
+        env["WALLET_PASSWORD_FD"] = str(read_fd)
     try:
         return subprocess.run(
             [str(tsx), str(ROOT / "wallet" / "scripts" / "live" / script), *args],
             cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=None if terminal else subprocess.PIPE,
-            text=True, timeout=timeout, check=False,
+            text=True, timeout=timeout, check=False, pass_fds=(read_fd,) if read_fd is not None else (),
         )
     except subprocess.TimeoutExpired as error:
         raise DemoError(f"{script} timed out after {timeout}s") from error
+    finally:
+        if read_fd is not None:
+            os.close(read_fd)
 
 
-def ensure_wallet(values: dict[str, str], phrase_file: str | None) -> dict:
-    """Create, import or reuse the wallet (wallet.ts; on a terminal it asks which)."""
+def ensure_wallet(values: dict[str, str], phrase_file: str | None, p: dict[str, Path]) -> tuple[dict, str]:
+    """Create, import or reuse the wallet (wallet.ts; on a terminal it asks which)
+    under the password the user types here. Returns (result, password)."""
     env = {**os.environ, **values}
     if phrase_file:
         env["WALLET_PHRASE_FILE"] = phrase_file
-    result = run_node_script("wallet.ts", [], env, timeout=1800, terminal=True)
+    error = None
+    for _ in range(PASSWORD_ATTEMPTS):
+        password = ask_password(p, error)
+        result = run_node_script("wallet.ts", [], env, timeout=1800, terminal=True, password=password)
+        if result.returncode != WRONG_PASSWORD_EXIT:
+            break
+        error = "wrong wallet password"
+    else:
+        raise DemoError(f"wrong wallet password {PASSWORD_ATTEMPTS} times")
     if result.returncode != 0:
         raise DemoError(f"creating the wallet failed (exit {result.returncode})")
     try:
-        return json.loads(result.stdout.strip().splitlines()[-1])
+        return json.loads(result.stdout.strip().splitlines()[-1]), password
     except (IndexError, json.JSONDecodeError) as error:
         raise DemoError(f"wallet.ts printed no result: {result.stdout.strip()}") from error
 
 
-def start_sellers(values: dict[str, str]) -> None:
-    """Start the x402 paid-API sellers; a failure only turns x402 off for the session."""
-    result = run_node_script("x402.ts", ["start"], {**os.environ, **values}, timeout=120)
+def start_sellers(values: dict[str, str], password: str) -> None:
+    """Start the x402 paid-API sellers; a failure only turns x402 off for the session.
+    The merchant account's key is decrypted with the user's password (pipe, not file)."""
+    result = run_node_script("x402.ts", ["start"], {**os.environ, **values}, timeout=120, password=password)
     for line in (result.stdout + result.stderr).strip().splitlines():
         log(f"  {line}")
     if result.returncode != 0:
@@ -797,8 +892,14 @@ def cmd_setup(args: argparse.Namespace) -> None:
                 log(f"  {line}")
     ensure_dir(p["wallet"])
     os.chmod(p["wallet"], 0o700)
-    secret_file(p["password"])
-    secret_file(p["passphrase"])
+    retired = retire_generated_password(p)
+    if retired:
+        # The old sellers settle with the retired merchant key: stop them (no password needed).
+        run_node_script("x402.ts", ["stop"], {**os.environ, **env_values(p, rpc, tor, args.tor_socks)}, timeout=60)
+        log("Your wallet was protected by a password Pi generated, not one you chose. It was moved aside")
+        log("(nothing deleted; the old test funds stay recoverable from there) and a fresh wallet is made:")
+        for line in retired:
+            log(f"  {line}")
     if source != f"{p['networks']} (/networks)" or not p["networks"].exists():
         write_networks(p, rpc)
     if not p["contacts"].exists():
@@ -807,9 +908,10 @@ def cmd_setup(args: argparse.Namespace) -> None:
     values = env_values(p, rpc, tor, args.tor_socks)
     # The wallet and seller scripts read the env file's values.
     write_env(p, values)
-    wallet = ensure_wallet(values, args.wallet_phrase)
+    wallet, password = ensure_wallet(values, args.wallet_phrase, p)
     if not args.no_x402:
-        start_sellers(values)
+        start_sellers(values, password)
+    del password
 
     deployments = trusted_deployments(p, read_json(p["deployments"]))
     sellers = trusted_sellers(p)

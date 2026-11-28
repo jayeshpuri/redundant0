@@ -66,7 +66,7 @@ user-level MCP config to change it for a session.
 | `WALLET_NOTIFICATIONS` | `0` disables wallet notifications. |
 | `WALLET_SIGNER_ENABLED` | Exposes shielded tools. |
 | `WALLET_SIGNER_DIR` | Keystore, SQLite, and proof artifacts. |
-| `WALLET_SIGNER_PASSPHRASE_FILE` | 0600 passphrase file for auto-unlock. |
+| `WALLET_SIGNER_PASSPHRASE_FILE` | Headless tests only: 0600 passphrase file (`make demo` asks the user instead). |
 | `WALLET_SIGNER_CHAIN_ID` | Pinned shielded chain (default Sepolia). |
 | `WALLET_SIGNER_RPC_URLS` | Chain RPC, reached through Tor unless break-glass. |
 | `WALLET_SIGNER_POI_NODES` | POI node URLs. |
@@ -76,7 +76,7 @@ user-level MCP config to change it for a session.
 | `WALLET_TOR` / `WALLET_TOR_SOCKS` | `1` routes all wallet traffic (public RPC, Uniswap, x402, Railgun POI) through Tor; auto-on with the Railgun signer. `wallet_status.transport` reports it. |
 | `WALLET_SIGNER_RELEASE` | `1` refuses the break-glass path. |
 | `WALLET_SHIELDED_BACKEND` | `mock` for tests only. |
-| `WALLET_SIGNER_DEMO` | `1` allows the demo passphrase and test auto-unlock. |
+| `WALLET_SIGNER_DEMO` | `1` allows the headless passphrase file (tests only). |
 | `EGRESS_ENABLED` | `0` disables the wallet MCP egress JSONL. |
 | `EGRESS_LOG_FILE` | JSONL file the wallet MCP writes and the host tails (`make demo`: `~/.pi/wallet/egress.jsonl`). |
 | `EGRESS_CHAT` | `hidden` (default), `collapsed`, or `full` audit blocks in the TUI; `/export` always keeps them. |

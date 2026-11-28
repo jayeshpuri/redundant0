@@ -57,6 +57,23 @@ export class Keystore {
     this.set(enc, mac);
   }
 
+  /**
+   * Check a passphrase against the stored verifier without changing the lock
+   * state (the user re-confirms their password before each private spend).
+   */
+  verify(passphrase: string): boolean {
+    const salt = this.store.getMeta("salt");
+    const verifier = this.store.getMeta("verifier");
+    if (!salt || !verifier) return false;
+    const { enc, mac } = derive(passphrase, salt);
+    try {
+      return timingSafeEqual(Buffer.from(hmac(mac, "wallet-signer-verifier"), "hex"), Buffer.from(verifier, "hex"));
+    } finally {
+      enc.fill(0);
+      mac.fill(0);
+    }
+  }
+
   lock(): void {
     this.encKey?.fill(0);
     this.macKey?.fill(0);

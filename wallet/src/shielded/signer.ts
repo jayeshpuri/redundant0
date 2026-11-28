@@ -109,6 +109,11 @@ export class Signer {
     this.store.setMeta("railgunAddress", this.wallet.railgunAddress);
   }
 
+  /** True when `passphrase` is this signer's passphrase. Does not unlock or lock. */
+  verifyPassphrase(passphrase: string): boolean {
+    return this.keys.verify(passphrase);
+  }
+
   /** Public 0x of the shielded wallet (not secret); readable while locked. */
   publicAddress(): string | undefined {
     return this.store.getMeta("publicAddress");

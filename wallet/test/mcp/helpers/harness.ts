@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 import { validApprovalRequest } from "../../../approval-bridge.ts";
+import { validPasswordCard } from "../../../password-prompt.ts";
 
 export { TEST_ADDR_0, TEST_ADDR_1, TEST_ADDR_2, TEST_ADDR_3, TEST_KEY_0, TEST_KEY_1 } from "./fake-chain.ts";
 
@@ -30,6 +31,10 @@ export interface FakeBridge {
   decisions: boolean[];
   /** Requests the real Pi bridge would reject as malformed (answered 400, no decision used). */
   rejected: Array<Record<string, unknown>>;
+  /** Next answers to the masked wallet-password card (POST /password); undefined or empty = the user cancels. */
+  passwords: Array<string | undefined>;
+  /** Password cards the wallet asked Pi to show, in order (never the answers). */
+  passwordPrompts: Array<Record<string, unknown>>;
   /** Runs (once, then cleared) while the window is "open", before the decision is returned. */
   beforeDecision?: () => Promise<void> | void;
   close(): Promise<void>;
@@ -38,7 +43,9 @@ export interface FakeBridge {
 /** Fake Pi approval bridge: answers from `decisions` and records every request. */
 export async function startFakeBridge(dir: string): Promise<FakeBridge> {
   const token = "test-bridge-token";
-  const bridge: FakeBridge = { file: join(dir, "approval-bridge.json"), seen: [], decisions: [], rejected: [], close: async () => {} };
+  const bridge: FakeBridge = {
+    file: join(dir, "approval-bridge.json"), seen: [], decisions: [], rejected: [], passwords: [], passwordPrompts: [], close: async () => {},
+  };
   const server: Server = createHttpServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => {
@@ -52,8 +59,19 @@ export async function startFakeBridge(dir: string): Promise<FakeBridge> {
       } catch {
         // recorded as empty
       }
-      bridge.seen.push(parsed);
       res.setHeader("content-type", "application/json");
+      if (req.url === "/password") {
+        if (!ok || !validPasswordCard(parsed)) {
+          res.statusCode = ok ? 400 : 401;
+          res.end(JSON.stringify({ error: "invalid password request" }));
+          return;
+        }
+        bridge.passwordPrompts.push(parsed);
+        const answer = bridge.passwords.shift();
+        res.end(JSON.stringify(answer === undefined ? { cancelled: true } : { password: answer }));
+        return;
+      }
+      bridge.seen.push(parsed);
       // Same validation as the real Pi bridge, so a request it would refuse
       // (e.g. an over-long 0zk recipient) fails here instead of passing silently.
       if (!validApprovalRequest(parsed)) {

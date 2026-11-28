@@ -314,7 +314,14 @@ export function registerSmartAccountTools(server: McpServer): void {
           safeAudit({ ...auditBase(request.pollingId), event: "agent_denied", error: `post_approval_recheck:${recheck.deny.join(",")}` });
           return reply(requests.update(request.pollingId, { state: "denied", reasons: recheck.deny, error: "refused by the policy re-check after approval; nothing was signed" }), true);
         }
-        delegation.signature = await wallet.signTypedData(domain, DELEGATION_TYPES, delegationMessage(delegation));
+        try {
+          delegation.signature = await wallet.signTypedData(domain, DELEGATION_TYPES, delegationMessage(delegation), [
+            `Grant a delegation to ${delegate}`,
+            `Approval code: ${TypedDataEncoder.hash(domain, DELEGATION_TYPES, delegationMessage(delegation))}`,
+          ]);
+        } catch (error) {
+          return reply(requests.update(request.pollingId, { state: "failed", error: `${errorText(error)} (nothing was signed)` }), true);
+        }
         outflow.record(request.pollingId, exposureUsd ?? 0);
         saveDelegation({ hash, chainId: wallet.chainId, createdAt: Date.now(), summary, delegation: serializeDelegation(delegation) });
         safeAudit({ ...auditBase(request.pollingId), event: "agent_signed", proposal: { kind: "delegation", delegate, hash, type: permission.type } });

@@ -179,8 +179,15 @@ result: [`references/wallet-playbook.md`](references/wallet-playbook.md).
 
 Common situations:
 
-- `privacy_status.unlocked: false` or `hasWallet: false` → the shielded wallet is
-  locked or missing. The user starts it with `make demo`.
+- `privacy_status.unlocked: false` → normal before the first private action:
+  the wallet asks the user for their password when you call a private tool.
+  `hasWallet: false` → the shielded wallet is missing; the user creates it with
+  `make demo`.
+- Every payment or signature asks the USER for their wallet password in Pi
+  after they Accept. You never ask for, see or pass the password; never ask
+  the user to type it in chat. `failed`/`locked` with "cancelled" or "Wrong
+  wallet password" → nothing was signed or paid; tell the user, do not retry
+  on your own.
 - `transport.tor: false` → private operations fail closed
   without Tor. Tell the user; do not look for a workaround.
 - `private0zk: null` → the shielded wallet is not created or unlocked yet.

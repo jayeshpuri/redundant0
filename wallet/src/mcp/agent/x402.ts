@@ -367,7 +367,16 @@ export function registerX402Tools(server: McpServer): void {
           return reply(requests.update(request.pollingId, { state: "denied", reasons: recheckDeny, error: "refused by the policy re-check after approval; nothing was signed" }), true);
         }
 
-        const signature = await wallet.signTypedData(domain, types, authorization);
+        let signature: string;
+        try {
+          signature = await wallet.signTypedData(domain, types, authorization, [
+            `x402 payment: ${human} ${token.symbol} to ${target.hostname}`,
+            `Pay to: ${payTo}`,
+            `Approval code: ${TypedDataEncoder.hash(domain, types, authorization)}`,
+          ]);
+        } catch (error) {
+          return reply(requests.update(request.pollingId, { state: "failed", error: `${errorText(error)} (nothing was paid)` }), true);
+        }
         Signature.from(signature); // throws on a malformed signature before it leaves the process
         const header = Buffer.from(
           JSON.stringify({ x402Version: 1, scheme: "exact", network: requirement.network, payload: { signature, authorization } }),

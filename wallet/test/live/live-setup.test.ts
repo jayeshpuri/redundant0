@@ -332,3 +332,58 @@ print(json.dumps({"chain": chain, "eth": eth, "usdc": usdc, "asked": asked, "fai
   assert.equal(value.asked.length, 3);
   assert.match(value.failed, /through Tor.*not reachable/, "a dead Tor proxy fails closed, never falls back to direct");
 });
+
+test("the wallet password is the user's: no generated password or passphrase file in the env, MCP entry or env.sh", () => {
+  const dir = walletDir();
+  const { value } = py(dir, `
+values = live.env_values(p, "https://rpc.example/key", True, "127.0.0.1:9050")
+live.write_env(p, values)
+print(json.dumps({"values": values, "files": sorted(x.name for x in p["wallet"].iterdir())}))
+`);
+  for (const key of ["WALLET_PASSWORD_FILE", "WALLET_SIGNER_PASSPHRASE_FILE", "WALLET_SIGNER_DEMO"]) {
+    assert.equal(value.values[key], undefined, `${key} is not set`);
+  }
+  assert.deepEqual(value.files, ["env.sh"], "setup writes no password or passphrase file");
+  const text = readFileSync(join(dir, "env.sh"), "utf8");
+  assert.match(text, /^unset .*WALLET_PASSWORD_FILE WALLET_SIGNER_PASSPHRASE_FILE WALLET_SIGNER_DEMO/m, "a shell that sourced an older env forgets them");
+  assert.doesNotMatch(readFileSync(join(LIVE, "live.py"), "utf8"), /token_hex|secrets\./, "live.py has no password generator");
+});
+
+test("a wallet whose password Pi generated is moved aside (nothing deleted); a user-password wallet is kept", () => {
+  const dir = walletDir();
+  const files: Record<string, string> = {
+    "password": "a".repeat(48), "signer.passphrase": "b".repeat(48), "keystore.json": "old keystore",
+    "keystore.json.replaced-1": "older keystore", "wallets.json": "old accounts", "imported/0xA.json": "old key",
+    "RECOVERY-PHRASE.txt": "old phrase", "signer/signer.db": "old signer",
+    "policy.json": "policy", "policy.key": "policy key", "contacts.json": "[]", "networks.json": "{}",
+  };
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(join(dir, name, ".."), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
+  const { value } = py(dir, `print(json.dumps(live.retire_generated_password(p)))`);
+  assert.equal(value.length, 8);
+  const left = readdirSync(dir).sort();
+  assert.deepEqual(left, ["contacts.json", "legacy", "networks.json", "policy.json", "policy.key"]);
+  const [stamp] = readdirSync(join(dir, "legacy"));
+  const archived = (name: string) => readFileSync(join(dir, "legacy", stamp!, name), "utf8");
+  assert.equal(archived("password"), "a".repeat(48));
+  assert.equal(archived("keystore.json"), "old keystore");
+  assert.equal(archived("keystore.json.replaced-1"), "older keystore");
+  assert.equal(archived("imported/0xA.json"), "old key");
+  assert.equal(archived("signer/signer.db"), "old signer");
+  assert.equal(archived("RECOVERY-PHRASE.txt"), "old phrase");
+
+  // A wallet under the user's own password has no password file: untouched.
+  writeFileSync(join(dir, "keystore.json"), "user keystore");
+  assert.deepEqual(py(dir, `print(json.dumps(live.retire_generated_password(p)))`).value, []);
+  assert.equal(readFileSync(join(dir, "keystore.json"), "utf8"), "user keystore");
+});
+
+test("make demo asks for the password on a terminal and refuses to run without one", () => {
+  const dir = walletDir();
+  assert.throws(
+    () => py(dir, `live.ask_password(p)`),
+    /needs a terminal: it asks you for your wallet password/,
+  );
+});

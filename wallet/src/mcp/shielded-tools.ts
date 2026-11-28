@@ -8,6 +8,7 @@ import { serializedApproval } from "./approval.ts";
 import type { ApprovalMode } from "./config.ts";
 import { loadContacts, resolveRecipient } from "./contacts.ts";
 import { runtime as mcpRuntime } from "./state.ts";
+import { askPasswordViaPi, withPassword } from "./unlock.ts";
 import { loadConfig, type SignerConfig } from "../shielded/config.ts";
 import type { DraftInput } from "../shielded/intent.ts";
 import { Keystore } from "../shielded/keystore.ts";
@@ -113,7 +114,50 @@ async function waitForOutcome(runtime: ShieldedRuntime, first: DraftReply): Prom
   return current;
 }
 
+/**
+ * The Railgun signer is unlocked with the wallet password the user chose (one
+ * password for the 0x wallet and Railgun). It is never stored: the first
+ * private action of a Pi session asks for it, and the signer stays unlocked
+ * until it idles out (loading the Railgun wallet is slow). Each private spend
+ * still asks again (confirmSpend). WALLET_SIGNER_PASSPHRASE_FILE is the
+ * demo-only headless opt-in; `make demo` no longer sets it.
+ */
+const passphraseFromFile = () => Boolean(process.env.WALLET_SIGNER_PASSPHRASE_FILE);
+const wrongPassphrase = (error: unknown) => error instanceof Error && error.message === "wrong passphrase";
+
+async function ensureUnlocked(runtime: ShieldedRuntime, why: string): Promise<void> {
+  if (runtime.signer.isUnlocked() || !runtime.signer.hasWallet() || passphraseFromFile()) return;
+  await withPassword(
+    askPasswordViaPi,
+    {
+      title: "Wallet password",
+      lines: [why, "Unlocks your private (Railgun) wallet for this Pi session."],
+      timeoutMs: runtime.cfg.approvalTimeoutMs,
+    },
+    (password) => runtime.signer.unlock(password),
+    wrongPassphrase,
+  );
+}
+
+/** After the user clicked Accept: confirm with the wallet password before anything is proved or signed. */
+async function confirmSpend(runtime: ShieldedRuntime, lines: string[]): Promise<void> {
+  if (passphraseFromFile()) return;
+  await withPassword(
+    askPasswordViaPi,
+    { title: "Wallet password", lines, timeoutMs: runtime.cfg.approvalTimeoutMs },
+    async (password) => {
+      if (!runtime.signer.verifyPassphrase(password)) throw new Error("wrong passphrase");
+    },
+    wrongPassphrase,
+  );
+}
+
 async function submitAndMaybeWait(runtime: ShieldedRuntime, input: DraftInput, wait: boolean) {
+  try {
+    await ensureUnlocked(runtime, `Private action: ${input.action}`);
+  } catch (error) {
+    return reply({ status: "locked", message: error instanceof Error ? error.message : String(error) }, true);
+  }
   const submitted = await runtime.signer.submit(input);
   return reply(wait ? await waitForOutcome(runtime, submitted) : submitted);
 }
@@ -322,6 +366,15 @@ async function approveDraft(runtime: ShieldedRuntime, id: string): Promise<void>
   }));
 
   if (approval.allowed) {
+    try {
+      await confirmSpend(runtime, [
+        `${d.action.replaceAll("_", " ")}: ${amount} ${tokenSymbol} to ${d.recipientLabel}`,
+        `Approval code: ${d.hash}`,
+      ]);
+    } catch (error) {
+      runtime.signer.decline(id, { reason: "password", details: error instanceof Error ? error.message : String(error) });
+      return;
+    }
     await runtime.signer.approve(id, d.hash);
   } else {
     if (approval.reason !== "denied") {
@@ -499,6 +552,11 @@ async function submitDraft(
 async function privateBalances() {
   try {
     const runtime = await getShielded();
+    try {
+      await ensureUnlocked(runtime, "Show your private (Railgun) balances");
+    } catch (error) {
+      return reply({ status: "locked", message: error instanceof Error ? error.message : String(error) }, true);
+    }
     if (!runtime.signer.isUnlocked()) {
       return reply({ status: "locked", message: "Ask the user to unlock the shielded signer first." }, true);
     }

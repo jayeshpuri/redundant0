@@ -58,10 +58,12 @@ export async function resetRuntime(runtime: RuntimeHandle): Promise<void> {
 
 export function describeRuntime(): string {
   if (process.platform === "darwin") {
-    return "@carderne/sandbox-runtime (macOS sandbox-exec)";
+    // return "@carderne/sandbox-runtime (macOS sandbox-exec)";
+    return "macOS sandbox-exec";
   }
   if (process.platform === "win32") {
-    return "@carderne/sandbox-runtime (Windows srt-win, alpha)";
+    //return "@carderne/sandbox-runtime (Windows srt-win, alpha)";
+    return "Windows srt-win, alpha";
   }
   const version = spawnSync("bwrap", ["--version"], {
     encoding: "utf8",
@@ -69,6 +71,10 @@ export function describeRuntime(): string {
   });
   const bwrap = version.status === 0 ? version.stdout.trim() : undefined;
   return bwrap
-    ? `@carderne/sandbox-runtime (${bwrap})`
-    : "@carderne/sandbox-runtime";
+    ? `${bwrap}`
+    : "";
+  // return bwrap
+  //  ? `@carderne/sandbox-runtime (${bwrap})`
+  //  : "@carderne/sandbox-runtime";
+  
 }

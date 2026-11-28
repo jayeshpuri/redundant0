@@ -37,7 +37,7 @@ wallet/
 Run from the repository root:
 
 ```bash
-make demo        # live Sepolia through Tor: wallet + real Railgun ZK + x402 sellers + Pi
+make demo        # live Sepolia; Tor on by default, with the saved /tor preference respected
 make demo-stop   # stop the x402 sellers
 ```
 
@@ -49,6 +49,7 @@ npm run test:wallet                 # both suites
 npm run typecheck:wallet
 npm run test:sepolia                # live Sepolia checks (SEPOLIA_TEST_KEY_FILE adds spends)
 bash wallet/scripts/tor.sh up       # public Tor network, SOCKS on 9050
+pi-wallet tor status|on|off         # shared Pi/CLI preference; restart to apply
 make demo-stop
 ```
 
@@ -77,6 +78,12 @@ asks again before every private spend. The model never sees the card or the
 password. `WALLET_PASSWORD_FILE` and `WALLET_SIGNER_PASSPHRASE_FILE`
 (`WALLET_SIGNER_DEMO=1`) remain only as headless opt-ins for automated tests;
 `make demo` never sets them.
+
+Tor routing is user-configurable from `/tor` in Pi or `pi-wallet tor
+status|on|off`. The choice is stored in `~/.pi/wallet/tor.json` and is shared by
+the wallet MCP, CLI, sandbox, and live setup after restart. With Tor off, the
+public wallet may connect directly; shielded/Railgun operations are disabled
+and never fall back to direct networking.
 
 ## Human CLI
 
@@ -243,7 +250,7 @@ through `/networks`, subject to the signed wallet policy.
 **2. Start.**
 
 ```bash
-make demo                     # signer + wallet traffic through Tor (fails closed without it)
+make demo                     # Tor by default; saved /tor off gives public-only direct mode
 make demo WALLET_PHRASE=<file> # first run only: import your recovery phrase (0600 file), no prompt
 ```
 

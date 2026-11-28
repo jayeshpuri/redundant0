@@ -668,8 +668,9 @@ export interface ProcessTorPlan {
  * On when WALLET_TOR=1, or when the real Railgun signer is enabled without
  * break-glass (that signer requires Tor anyway; routing from startup keeps
  * the public RPC, Uniswap and x402 traffic from leaking before it boots).
- * WALLET_TOR=0 turns off the public opt-in only; the Railgun signer still
- * installs routing when it starts.
+ * WALLET_TOR=0 selects direct public-wallet routing. The CLI and MCP refuse
+ * to start Railgun while it is set, so shielded traffic never falls back to
+ * direct networking.
  */
 export function processTorPlan(env: NodeJS.ProcessEnv = process.env): ProcessTorPlan {
   const socks = env.WALLET_TOR_SOCKS?.trim() || env.WALLET_SIGNER_TOR_SOCKS?.trim() || "127.0.0.1:9050";

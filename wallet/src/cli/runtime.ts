@@ -46,6 +46,12 @@ export async function openRuntime(
     if (process.env.WALLET_SHIELDED_BACKEND === "mock") {
       backend = new MockBackend();
     } else {
+      if (process.env.WALLET_TOR === "0") {
+        throw new CliError(
+          EXIT.transport,
+          "Shielded wallet operations require Tor. Run `pi-wallet tor on`, restart, and try again.",
+        );
+      }
       transport = await assertTransport(cfg, { probeExit: false });
       const { createRailgunBackend } = await import("../shielded/wallet/factory.ts");
       backend = await createRailgunBackend(cfg);

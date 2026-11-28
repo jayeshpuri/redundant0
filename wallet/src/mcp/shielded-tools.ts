@@ -19,6 +19,8 @@ import { Store } from "../shielded/store.ts";
 import {
   assertTransport,
   checkTransport,
+  socksHandshake,
+  torRoutingEndpoint,
   type TransportStatus,
 } from "../shielded/tor.ts";
 import type { WalletBackend } from "../shielded/wallet/backend.ts";
@@ -38,9 +40,25 @@ let runtimePromise: Promise<ShieldedRuntime> | undefined;
 /** Set once the runtime has started, so address lookups never wait on engine start-up. */
 let startedRuntime: ShieldedRuntime | undefined;
 
+/** True only while wallet routing is on and its Tor SOCKS proxy answers. */
+export async function torConnectedForTui(): Promise<boolean> {
+  const runtime = startedRuntime;
+  const endpoint = torRoutingEndpoint();
+  if (!endpoint) return false;
+  // A started signer has stronger knowledge than the process-wide routing
+  // plan: never label its bypassed/degraded transport as Tor.
+  if (runtime?.transport && runtime.transport.exit !== "tor") return false;
+  try {
+    return (await socksHandshake(endpoint)).ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function shieldedStatusForTui(): Promise<WalletSnapshot["shielded"]> {
   if (process.env.WALLET_SIGNER_ENABLED !== "1") return undefined;
   const chainId = startedRuntime?.cfg.chainId ?? loadConfig().chainId;
+  if (process.env.WALLET_TOR === "0") return { chainId, state: "unavailable", balances: [] };
   if (!startedRuntime?.signer.isUnlocked()) return { chainId, state: "locked", balances: [] };
   try {
     const balances = (await startedRuntime.signer.balances())
@@ -305,6 +323,11 @@ function linkabilityWarning(cfg: SignerConfig): string | undefined {
 }
 
 function getShielded(): Promise<ShieldedRuntime> {
+  if (process.env.WALLET_TOR === "0") {
+    return Promise.reject(
+      new Error("Shielded wallet operations require Tor. Run /tor or `pi-wallet tor on`, then restart Pi."),
+    );
+  }
   if (process.env.WALLET_SIGNER_ENABLED !== "1") {
     return Promise.reject(
       new Error(

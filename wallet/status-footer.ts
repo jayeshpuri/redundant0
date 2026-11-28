@@ -12,6 +12,7 @@ const snapshotSchema = z.object({
   account: z.object({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), chainId: z.int().positive(), network: z.string() }).nullable(),
   public: z.array(balanceLine),
   checkedAt: z.int().positive(),
+  torConnected: z.boolean().optional(),
   shielded: z.object({ chainId: z.int().positive(), state: z.enum(["locked", "unavailable", "ready"]), balances: z.array(balanceLine) }).optional(),
 });
 
@@ -50,7 +51,10 @@ export function formatStatusRow(
   state: "loading" | "stale" | "ready",
   theme: Pick<Theme, "fg">,
 ): string {
-  const left = (warningsOnly: boolean) => security
+  const indicators = wallet?.torConnected
+    ? [...security, { text: "Tor ✓", warning: false }]
+    : security;
+  const left = (warningsOnly: boolean) => indicators
     .filter(({ warning }) => !warningsOnly || warning)
     .map(({ text, warning }) => theme.fg(warning ? "warning" : "dim", text))
     .join(" · ");

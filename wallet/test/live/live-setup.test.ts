@@ -124,15 +124,31 @@ print(json.dumps({"direct": values, "tor": tor}))
   assert.equal(value.direct.WALLET_SIGNER_RPC_URLS, "https://rpc.example/key");
   assert.equal(value.direct.EVM_CHAIN_ID, "11155111");
   assert.equal(value.direct.WALLET_SIGNER_POI, "real");
-  assert.equal(value.direct.WALLET_SIGNER_TOR_BREAKGLASS, "1");
+  assert.equal(value.direct.WALLET_TOR, "0");
+  assert.equal(value.direct.WALLET_SIGNER_ENABLED, "1", "turning Tor back on only needs a restart");
+  assert.equal(value.direct.WALLET_SIGNER_TOR_BREAKGLASS, undefined);
   assert.equal(value.direct.WALLET_SIGNER_SIM_RPC, undefined);
   assert.equal(value.tor.WALLET_TOR, "1");
+  assert.equal(value.tor.WALLET_SIGNER_ENABLED, "1");
   assert.equal(value.tor.SANDBOX_TOR_SOCKS_ENDPOINT, "tor://127.0.0.1:9050");
   assert.equal(value.tor.WALLET_SIGNER_TOR_BREAKGLASS, undefined);
   const text = readFileSync(join(dir, "env.sh"), "utf8");
   assert.match(text, /^unset .*WALLET_SIGNER_SWAP_ROUTER.*WALLET_SIGNER_SIM_RPC/m, "a shell that sourced the old fork env is cleaned");
-  assert.match(text, /^unset .*WALLET_TOR .*SANDBOX_TOR_SOCKS_ENDPOINT/m, "direct mode clears Tor variables");
+  assert.match(text, /^export WALLET_TOR=0$/m, "direct mode is explicit");
+  assert.match(text, /^unset .*WALLET_TOR_SOCKS .*SANDBOX_TOR_SOCKS_ENDPOINT/m, "direct mode clears Tor endpoints");
   assert.equal(statSync(join(dir, "env.sh")).mode & 0o777, 0o600);
+});
+
+test("live setup reads the same persisted Tor preference as Pi and the CLI", () => {
+  const dir = walletDir();
+  let result = py(dir, "print(json.dumps(live.saved_tor_preference(p['wallet'])))");
+  assert.equal(result.value, null);
+  writeFileSync(join(dir, "tor.json"), JSON.stringify({ version: 1, enabled: false }), { mode: 0o600 });
+  result = py(dir, "print(json.dumps(live.saved_tor_preference(p['wallet'])))");
+  assert.equal(result.value, false);
+  writeFileSync(join(dir, "tor.json"), JSON.stringify({ version: 1, enabled: true }), { mode: 0o600 });
+  result = py(dir, "print(json.dumps(live.saved_tor_preference(p['wallet'])))");
+  assert.equal(result.value, true);
 });
 
 test("Pi MCP entry: pi-wallet is replaced, other servers and an invalid file are handled", () => {

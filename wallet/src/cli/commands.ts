@@ -1,6 +1,7 @@
 
 import type { Balance } from "../shielded/wallet/backend.ts";
-import { checkTransport } from "../shielded/tor.ts";
+import { checkTransport, socksHandshake } from "../shielded/tor.ts";
+import { saveTorPreference, torSetting } from "../tor-preference.ts";
 import { renderCommand, renderHelp } from "../help.ts";
 import { accountsCommand, importKeyCommand, importPhraseCommand, importPublicPhrase } from "./accounts.ts";
 import { approveDraft } from "./approve.ts";
@@ -68,7 +69,7 @@ export async function runCommand(
     case "inspect":
       return inspect(args, globals);
     case "tor":
-      return torStatus(globals);
+      return torCommand(args, globals);
     case "poi":
       return poiStatus(globals);
     case "rescan":
@@ -167,11 +168,14 @@ async function status(globals: Globals): Promise<number> {
   const { Keystore } = await import("../shielded/keystore.ts");
   const store = new Store(cfg.dir);
   const keys = new Keystore(store, cfg.idleLockMs);
-  let transport;
-  try {
-    transport = await checkTransport(cfg);
-  } catch (error) {
-    transport = { ready: false, detail: error instanceof Error ? error.message : String(error) };
+  const setting = torSetting();
+  let transport: unknown = { ready: false, enabled: false, detail: "Tor is disabled by user preference" };
+  if (setting.enabled) {
+    try {
+      transport = await checkTransport(cfg);
+    } catch (error) {
+      transport = { ready: false, enabled: true, detail: error instanceof Error ? error.message : String(error) };
+    }
   }
   const lock = await readLockInfo(cfg.dir);
   print(
@@ -184,6 +188,7 @@ async function status(globals: Globals): Promise<number> {
       railgunAddress: store.getMeta("railgunAddress") ?? null,
       initialised: keys.isInitialised(),
       lockedBy: lock,
+      torPreference: { enabled: setting.enabled, source: setting.source },
       transport,
     },
     globals.json,
@@ -412,11 +417,67 @@ async function inspect(args: string[], globals: Globals): Promise<number> {
   });
 }
 
-async function torStatus(globals: Globals): Promise<number> {
+async function torCommand(args: string[], globals: Globals): Promise<number> {
+  const action = (args[0] ?? "status").toLowerCase();
+  if (action === "on" || action === "off") {
+    const enabled = action === "on";
+    const file = saveTorPreference(enabled);
+    const cfg = configFor(globals);
+    const proxy = enabled ? await socksHandshake(cfg.torSocks) : undefined;
+    print(
+      {
+        ok: true,
+        enabled,
+        savedTo: file,
+        ...(proxy ? { proxyReachable: proxy.ok, proxyDetail: proxy.detail } : {}),
+        shieldedWallet: enabled ? "available after restart when Tor is reachable" : "disabled after restart",
+        restartRequired: true,
+        next: "Restart Pi and any running pi-wallet MCP process.",
+      },
+      globals.json,
+    );
+    return EXIT.ok;
+  }
+  if (action !== "status") throw new CliError(EXIT.usage, "tor status|on|off");
+  const setting = torSetting();
+  if (!setting.enabled) {
+    print(
+      {
+        enabled: false,
+        source: setting.source,
+        preferenceFile: setting.file,
+        ...(setting.error ? { preferenceError: setting.error } : {}),
+        shieldedWallet: "disabled while Tor is off",
+      },
+      globals.json,
+    );
+    return EXIT.ok;
+  }
   const cfg = configFor(globals);
-  const status = await checkTransport(cfg);
-  print(status, globals.json);
-  return status.ready ? EXIT.ok : EXIT.transport;
+  try {
+    const status = await checkTransport(cfg);
+    print({
+      enabled: true,
+      source: setting.source,
+      preferenceFile: setting.file,
+      ...(setting.error ? { preferenceError: setting.error } : {}),
+      ...status,
+    }, globals.json);
+    return status.ready ? EXIT.ok : EXIT.transport;
+  } catch (error) {
+    print(
+      {
+        enabled: true,
+        source: setting.source,
+        preferenceFile: setting.file,
+        ...(setting.error ? { preferenceError: setting.error } : {}),
+        ready: false,
+        detail: error instanceof Error ? error.message : String(error),
+      },
+      globals.json,
+    );
+    return EXIT.transport;
+  }
 }
 
 async function restoreGuide(globals: Globals): Promise<number> {

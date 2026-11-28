@@ -36,7 +36,7 @@ state lives in one directory, `~/.pi/wallet/` (shielded signer data in
 For a test wallet on live Sepolia with real Railgun ZK proofs:
 
 ```bash
-make demo  # asks about the wallet, starts the x402 APIs, then opens Pi through Tor
+make demo  # asks about the wallet, starts x402, opens Pi (Tor on by default; respects /tor)
 ```
 
 The first run asks whether to create a new wallet or import your recovery
@@ -60,7 +60,10 @@ pi-wallet networks use <chainId>     # switch; mainnets ask for confirmation
 ```
 
 In Pi, `/networks` is the interactive picker and `/wallets` manages accounts,
-balances, and Wallet help. Sepolia is the default network; the public wallet
+balances, and Wallet help. `/tor` shows or changes Tor routing; the same setting
+is available as `pi-wallet tor status|on|off` and applies after restarting Pi.
+Turning Tor off disables shielded operations instead of sending them directly.
+Sepolia is the default network; the public wallet
 also supports other testnet and mainnet RPCs, subject to the signed policy.
 
 ## 3. First approved action

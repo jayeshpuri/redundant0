@@ -130,6 +130,7 @@ test("wallet display reads authenticated balances even when the model is denied"
         const snapshot = await response.json() as WalletSnapshot;
         assert.equal(snapshot.account?.address, TEST_ADDR_0);
         assert.deepEqual(snapshot.public[0], { symbol: "ETH", amount: "10000.0" });
+        assert.equal(snapshot.torConnected, false);
         assert.equal((await call(client, "wallet_balance")).hidden, true);
         const tools = await client.listTools();
         assert.ok(!tools.tools.some(({ name }) => name === "wallet_tui_status"));
@@ -159,9 +160,10 @@ test("wallet row gives security warnings priority on narrow terminals", () => {
     account: { address: TEST_ADDR_0, chainId: SEPOLIA, network: "Sepolia" },
     public: [{ symbol: "ETH", amount: "0.0000001" }, { symbol: "USDC", amount: "25.0" }],
     checkedAt: Date.now(),
+    torConnected: true,
   };
   const wide = formatStatusRow(100, security, snapshot, "ready", theme);
-  assert.match(wide, /^Sandbox ✓ · Optimus disconnected.*Sepolia · 0xf39F…2266 · <0.0001 ETH · 25 USDC$/);
+  assert.match(wide, /^Sandbox ✓ · Optimus disconnected · Tor ✓.*Sepolia · 0xf39F…2266 · <0.0001 ETH · 25 USDC$/);
   const narrow = formatStatusRow(25, security, snapshot, "stale", theme);
   assert.equal(narrow, "Optimus disconnected");
 });

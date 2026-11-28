@@ -4,5 +4,8 @@
  * See processTorPlan in shielded/tor.ts for when it is on.
  */
 import { bootProcessTor } from "./shielded/tor.ts";
+import { applyTorPreferenceToProcess } from "./tor-preference.ts";
 
+export const torSetting = applyTorPreferenceToProcess();
+if (torSetting.error) console.error(`[pi-wallet] Tor preference invalid; forcing Tor on: ${torSetting.error}`);
 export const torPlan = bootProcessTor();

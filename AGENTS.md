@@ -42,7 +42,7 @@ npm run test:integration    # whole plugin (root index.ts) composed on one fake 
 npm run test:notifications  # run notification tests
 npm run test:apis          # run the x402 paid-APIs tests (offline, no RPC needed)
 npm run test:sepolia        # live Sepolia checks (SEPOLIA_TEST_KEY_FILE=<funded key> adds spends)
-make demo                   # live Sepolia wallet + real Railgun ZK + x402 APIs + Pi through Tor
+make demo                   # live Sepolia wallet + real Railgun ZK + x402 APIs + Pi (Tor default; respects /tor)
 make demo-stop              # stop the x402 sellers
 ```
 

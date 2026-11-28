@@ -37,6 +37,7 @@ const cfg: SignerConfig = {
 
 const env = {
   ...process.env,
+  WALLET_DIR: temp,
   WALLET_SHIELDED_BACKEND: "mock",
   WALLET_SIGNER_DIR: temp,
   WALLET_SIGNER_CHAIN_ID: "11155111",
@@ -124,11 +125,8 @@ test("CLI status/whoami/balance work with the mock backend", async () => {
 
 });
 
-test("CLI lock, tor failure, and unknown commands use stable exit codes", async () => {
+test("CLI lock and unknown commands use stable exit codes", async () => {
   await seed();
-
-  const tor = run("tor", "status", "--json");
-  assert.equal(tor.status, 5, tor.stderr);
 
   writeFileSync(
     join(temp, "wallet.lock"),
@@ -141,6 +139,25 @@ test("CLI lock, tor failure, and unknown commands use stable exit codes", async 
 
   const unknown = run("nope", "--json");
   assert.equal(unknown.status, 2, unknown.stderr);
+});
+
+test("CLI persists Tor on/off and reports unavailable transport", () => {
+  const off = run("tor", "off", "--json");
+  assert.equal(off.status, 0, off.stdout + off.stderr);
+  assert.equal(JSON.parse(off.stdout).enabled, false);
+  const offStatus = run("tor", "status", "--json");
+  assert.equal(offStatus.status, 0, offStatus.stdout + offStatus.stderr);
+  assert.equal(JSON.parse(offStatus.stdout).enabled, false);
+
+  const on = run("tor", "on", "--json");
+  assert.equal(on.status, 0, on.stdout + on.stderr);
+  assert.equal(JSON.parse(on.stdout).restartRequired, true);
+  const onStatus = run("tor", "status", "--json");
+  assert.equal(onStatus.status, 5, onStatus.stdout + onStatus.stderr);
+  assert.equal(JSON.parse(onStatus.stdout).enabled, true);
+
+  const reset = run("tor", "off", "--json");
+  assert.equal(reset.status, 0, reset.stdout + reset.stderr);
 });
 
 test("top-level --help/-h and shell --help print help without opening the wallet", () => {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sepolia (11155111) setup for `make demo`: the wallet on the real test network.
 
-    make demo            # setup through Tor, then Pi
+    make demo            # setup (Tor by default; respects tor.json), then Pi
 
 Everything lives outside the repo, in one directory:
     ~/.pi/wallet/          public wallet, signed policy, networks, contacts, env.sh
@@ -650,6 +650,19 @@ def ask_password(p: dict[str, Path], error: str | None = None) -> str:
     raise DemoError("no wallet password chosen")
 
 
+def saved_tor_preference(wallet_dir: Path) -> bool | None:
+    """The shared TypeScript/Pi Tor preference, or None before the user chooses."""
+    path = wallet_dir / "tor.json"
+    if not path.exists():
+        return None
+    if os.name != "nt" and path.stat().st_mode & 0o077:
+        raise DemoError(f"{path} must be private; run chmod 600 {path}")
+    value = read_json(path)
+    if value.get("version") != 1 or not isinstance(value.get("enabled"), bool):
+        raise DemoError(f"{path} is not a valid Tor preference file")
+    return value["enabled"]
+
+
 def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str, str]:
     values = {
         "WALLET_DIR": str(p["wallet"]),
@@ -668,6 +681,8 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
         # Pi writes the approval bridge address here and the wallet server reads it.
         "WALLET_APPROVAL_BRIDGE": str(p["wallet"] / "approval.json"),
         # Shielded signer on the real Railgun deployment on Sepolia.
+        # The signer remains configured so turning Tor back on only needs a
+        # restart. WALLET_TOR=0 makes every shielded entry point fail closed.
         "WALLET_SIGNER_ENABLED": "1",
         "WALLET_SHIELDED_BACKEND": "railgun",
         "WALLET_SIGNER_DIR": str(p["signer"]),
@@ -688,7 +703,9 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
             "SANDBOX_TOR_SOCKS_ENDPOINT": f"tor://{socks}",
         })
     else:
-        values["WALLET_SIGNER_TOR_BREAKGLASS"] = "1"
+        # Public-wallet direct mode. Shielded operations stay disabled rather
+        # than using the old developer break-glass direct path.
+        values["WALLET_TOR"] = "0"
     return values
 
 
@@ -873,6 +890,9 @@ def cmd_setup(args: argparse.Namespace) -> None:
     # Tor first: even the RPC check and the balance lookup (which name your
     # address) go through it, so nothing reaches the RPC before Tor is up.
     tor = not args.no_tor
+    saved_tor = saved_tor_preference(wallet_dir)
+    if not args.no_tor and saved_tor is not None:
+        tor = saved_tor
     if tor and not tor_up(args.tor_socks):
         raise DemoError(
             f"Tor is not listening on {args.tor_socks}. `make demo` sends the signer's and the wallet's "

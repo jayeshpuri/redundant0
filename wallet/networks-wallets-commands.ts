@@ -29,6 +29,8 @@ import { loadConfig } from "./src/mcp/config.ts";
 import { loadNetworks, redactRpcUrl, saveNetworks, type NetworkConfig } from "./src/mcp/networks.ts";
 import { CHAIN_NAMES, DEFAULT_SEPOLIA_RPC_URL, isMainnetChain, isKnownChain, KNOWN_CHAIN_ORDER, MAINNET_WARNING, SEPOLIA_CHAIN_ID } from "./src/chains.ts";
 import { readRpcChainId } from "./src/rpc-chain.ts";
+import { socksHandshake } from "./src/shielded/tor.ts";
+import { saveTorPreference, torSetting } from "./src/tor-preference.ts";
 import { renderHelp, TOPICS } from "./src/help.ts";
 import { requestFooterRefresh, statusSource } from "./src/status-source.ts";
 import { fetchWalletSnapshot } from "./status-footer.ts";
@@ -386,6 +388,87 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
         }
       } catch (error) {
         uiCtx.ui.notify(`Networks unavailable: ${error instanceof Error ? error.message : String(error)}`, "error");
+      }
+    },
+  });
+
+  pi.registerCommand("tor", {
+    description: "Show, enable, or disable Tor for wallet and sandbox traffic",
+    handler: async (rawArgs, ctx) => {
+      const uiCtx = ctx as unknown as PickerCtx;
+      if (!uiCtx.hasUI || uiCtx.mode !== "tui") {
+        uiCtx.ui.notify("/tor needs the interactive TUI. Use `pi-wallet tor status|on|off` from a terminal.", "warning");
+        return;
+      }
+      try {
+        const current = torSetting();
+        let action = rawArgs.trim().toLowerCase();
+        if (!action) {
+          const choice = await pick(uiCtx, `Tor is ${current.enabled ? "ON" : "OFF"} (${current.source})`, [
+            "Show current status",
+            "Enable Tor",
+            "Disable Tor",
+          ]);
+          if (choice === undefined) return;
+          action = ["status", "on", "off"][choice]!;
+        }
+        if (!new Set(["status", "on", "off"]).has(action)) {
+          uiCtx.ui.notify("Usage: /tor [status|on|off]", "warning");
+          return;
+        }
+        if (action === "status") {
+          let connected = false;
+          const source = statusSource();
+          if (source) {
+            try {
+              connected = (await fetchWalletSnapshot(source, "status", AbortSignal.timeout(5_000))).torConnected === true;
+            } catch {
+              // The saved setting is still useful when the wallet server is not running.
+            }
+          }
+          uiCtx.ui.notify(
+            [
+              `Tor preference: ${current.enabled ? "on" : "off"} (${current.source})`,
+              `Connected now: ${connected ? "yes" : "no"}`,
+              `Preference file: ${current.file}`,
+              ...(current.error ? [`Preference error: ${current.error}`] : []),
+              current.enabled ? "Shielded wallet: enabled when Tor is connected" : "Shielded wallet: disabled",
+            ].join("\n"),
+            connected ? "info" : "warning",
+          );
+          return;
+        }
+
+        const enabled = action === "on";
+        if (enabled === current.enabled && current.source === "saved") {
+          uiCtx.ui.notify(`Tor is already configured ${enabled ? "on" : "off"}.`, "info");
+          return;
+        }
+        const allowed = await requestPermission(uiCtx, {
+          title: `${enabled ? "Enable" : "Disable"} Tor?`,
+          description: enabled
+            ? "After restart, wallet and sandbox traffic use the configured Tor SOCKS proxy."
+            : "After restart, public wallet traffic may connect directly and shielded wallet operations are disabled.",
+          details: "This is a persistent security setting. Restart Pi and any running wallet MCP process for it to take effect.",
+        });
+        if (!allowed) {
+          uiCtx.ui.notify("Tor preference unchanged.", "warning");
+          return;
+        }
+        const file = saveTorPreference(enabled);
+        let proxyNote = "";
+        if (enabled) {
+          const endpoint = process.env.WALLET_TOR_SOCKS?.trim() || process.env.WALLET_SIGNER_TOR_SOCKS?.trim() || "127.0.0.1:9050";
+          const proxy = await socksHandshake(endpoint);
+          proxyNote = proxy.ok ? " Tor is reachable now." : ` Tor is not reachable yet: ${proxy.detail}.`;
+        }
+        uiCtx.ui.notify(
+          `Tor configured ${enabled ? "on" : "off"} in ${file}.${proxyNote} Restart Pi and any wallet MCP process to apply it.` +
+            (enabled ? "" : " Shielded wallet operations will remain disabled while Tor is off."),
+          enabled ? "info" : "warning",
+        );
+      } catch (error) {
+        uiCtx.ui.notify(`Tor configuration unavailable: ${error instanceof Error ? error.message : String(error)}`, "error");
       }
     },
   });

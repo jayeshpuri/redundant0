@@ -112,7 +112,11 @@ if (!accounts.selected()) accounts.select(main.address);
 const recovery = join(walletConfig.walletDir, "RECOVERY-PHRASE.txt");
 let railgunAddress = "";
 
-if (process.env.WALLET_SIGNER_ENABLED === "1" && process.env.WALLET_SHIELDED_BACKEND !== "mock") {
+if (
+  process.env.WALLET_SIGNER_ENABLED === "1" &&
+  process.env.WALLET_TOR !== "0" &&
+  process.env.WALLET_SHIELDED_BACKEND !== "mock"
+) {
   // One password: the Railgun signer is encrypted under the same one.
   const passphrase = password;
   let store = new Store(signerConfig.dir);

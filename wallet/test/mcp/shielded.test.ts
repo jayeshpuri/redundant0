@@ -67,6 +67,22 @@ test("privacy_status reports the disabled signer actionably", async () => {
   }
 });
 
+test("user-disabled Tor keeps every shielded tool unavailable without direct fallback", async () => {
+  const client = await connect({ WALLET_SIGNER_ENABLED: "1", WALLET_TOR: "0" });
+  try {
+    const status = await call(client, "privacy_status", {});
+    assert.equal(status.configured, false);
+    assert.match(String(status.error), /require Tor.*tor on.*restart/i);
+
+    const shield = await call(client, "shield", { token: "USDC", amount: "20" });
+    assert.equal(shield.status, "failed");
+    assert.deepEqual(shield.reasons, ["shielded_unavailable"]);
+    assert.match(String(shield.message), /require Tor/i);
+  } finally {
+    await client.close();
+  }
+});
+
 test("shielded tools run in-process and fail closed while locked", async () => {
   const client = await connect({ WALLET_SIGNER_ENABLED: "1" });
   try {

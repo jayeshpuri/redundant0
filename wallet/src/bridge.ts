@@ -42,6 +42,8 @@ export interface WalletSnapshot {
   account: { address: string; chainId: number; network: string } | null;
   public: BalanceLine[];
   checkedAt: number;
+  /** Wallet routing is enabled and its local Tor SOCKS proxy is reachable. */
+  torConnected?: boolean;
   shielded?: {
     chainId: number;
     state: "locked" | "unavailable" | "ready";

@@ -111,10 +111,27 @@ function writeNetworks(dir: string, networks: Array<Record<string, unknown>>, ac
   writeFileSync(join(dir, "networks.json"), `${JSON.stringify({ activeChainId, networks }, null, 2)}\n`, { mode: 0o600 });
 }
 
-test("registers /networks and /wallets", () => {
+test("registers /networks, /wallets, and /tor", () => {
   const commands = createHarness();
   assert.ok(commands.has("networks"));
   assert.ok(commands.has("wallets"));
+  assert.ok(commands.has("tor"));
+});
+
+test("/tor persists an approved choice and keeps a denied change", async () => {
+  const dir = setWalletEnv("tor-choice");
+  process.env.WALLET_TOR_SOCKS = "127.0.0.1:1";
+  const commands = createHarness();
+  const enabled = makeTuiCtx({ keys: [ALLOW] });
+  await commands.get("tor")!.handler("on", enabled.ctx);
+  const file = join(dir, "tor.json");
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).enabled, true);
+  assert.ok(enabled.notes.some(({ message }) => message.includes("Restart Pi")));
+
+  const denied = makeTuiCtx({ keys: [[CANCEL]] });
+  await commands.get("tor")!.handler("off", denied.ctx);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).enabled, true);
+  assert.ok(denied.notes.some(({ message }) => message.includes("unchanged")));
 });
 
 test("/wallets opens a help topic without changing wallet state", async () => {

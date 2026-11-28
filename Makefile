@@ -10,8 +10,8 @@ MODEL_FLAG = $(if $(strip $(TEST_MODEL)),--model $(TEST_MODEL))
 PI_FLAGS ?=
 # The demo runs on live Sepolia (11155111): the wallet (created on the first
 # run, fund it from a faucet), the real Railgun engine and POI nodes, and the
-# x402 paid-API sellers on this machine. Wallet traffic is routed through Tor
-# and fails closed without it.
+# x402 paid-API sellers on this machine. Wallet traffic uses Tor by default;
+# a saved `/tor off` preference selects public-only direct mode.
 # State: one directory, ~/.pi/wallet (Railgun signer data in ~/.pi/wallet/signer);
 # older ~/.pi/wallet-sepolia / wallet-signer(-sepolia) directories are moved in.
 # On a terminal, setup first asks: create or import a wallet (first run), or
@@ -58,7 +58,7 @@ define START_PI
 endef
 
 # Live Sepolia: wallet + real Railgun ZK + x402 sellers + signed policy and Pi.
-# Wallet traffic goes through Tor and fails closed when Tor is unavailable.
+# Wallet traffic uses Tor and fails closed unless the user saved `/tor off`.
 demo: setup
 	$(DEMO_SETUP)
 	$(call START_PI,$(MODEL_FLAG))

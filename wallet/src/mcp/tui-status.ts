@@ -5,7 +5,7 @@ import { Contract, formatUnits } from "ethers";
 
 import { approvalBridgeFile, hasBridgeToken, isLocalBridgeRequest, type WalletSnapshot } from "../bridge.ts";
 import { knownTokens } from "./agent/context.ts";
-import { shieldedStatusForTui } from "./shielded-tools.ts";
+import { shieldedStatusForTui, torConnectedForTui } from "./shielded-tools.ts";
 import { runtime } from "./state.ts";
 
 const ERC20_BALANCE = ["function balanceOf(address) view returns (uint256)"];
@@ -43,11 +43,15 @@ async function snapshot(details: boolean): Promise<WalletSnapshot> {
       })),
     ]);
   };
-  const [balances, shielded] = await Promise.all([publicBalances(), details ? shieldedStatusForTui() : undefined]);
+  const [balances, torConnected, shielded] = await Promise.all([
+    publicBalances(),
+    torConnectedForTui(),
+    details ? shieldedStatusForTui() : undefined,
+  ]);
   if (account && wallet && (account.address !== wallet.address || account.chainId !== wallet.chainId)) {
     throw new Error("Wallet changed during refresh");
   }
-  return { account, public: balances, checkedAt: Date.now(), shielded };
+  return { account, public: balances, checkedAt: Date.now(), torConnected, shielded };
 }
 
 /** Publish a local, read-only source without exposing it as an MCP tool. */

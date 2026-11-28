@@ -2,7 +2,7 @@
 """Live Sepolia (11155111) setup: the wallet on the real test network, no fork.
 
     make live-setup      # asks for your Sepolia RPC URL, writes the files below
-    make live-init       # creates the wallet (recovery phrase shown once)
+    source ~/.pi/wallet-sepolia/env.sh && pi-wallet init  # creates the wallet
     make live            # starts Pi on live Sepolia
 
 Everything lives outside the repo, apart from the fork's demo state:
@@ -556,9 +556,10 @@ def cmd_setup(args: argparse.Namespace) -> None:
     log(f"Pi MCP:   {PROJECT_MCP} now points at live Sepolia (`make demo` switches it back)")
     log("")
     log("Next:")
-    log("  make live-init        first time only: create the wallet; write the recovery phrase down")
+    live_env = shlex.quote(str(p["env"]))
+    log(f"  source {live_env} && pi-wallet init   # first time only; back up the recovery phrase")
     log("  fund the 0x address from a Sepolia faucet (ETH) and faucet.circle.com (USDC, Ethereum Sepolia)")
-    log(f"  source {p['env']} && pi-wallet balance")
+    log(f"  source {live_env} && pi-wallet balance")
     log("  make live-deploy      optional: vault + 7702 Delegation Framework on Sepolia (asks first)")
     log("  make live-x402        optional: x402 seller on this machine")
     log("  make live             start Pi on live Sepolia")

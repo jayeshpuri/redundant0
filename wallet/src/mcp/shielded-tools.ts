@@ -206,7 +206,7 @@ async function createRuntime(): Promise<ShieldedRuntime> {
     if (process.env.WALLET_SIGNER_DEMO !== "1") {
       throw new Error(
         "WALLET_SIGNER_PASSPHRASE_FILE is demo-only. Set WALLET_SIGNER_DEMO=1 for test funds, " +
-          "or run `npm run wallet:setup -- create/import` and unlock manually.",
+          "or use `pi-wallet init` or `pi-wallet import --shielded` without that variable.",
       );
     }
     if (keys.isInitialised() && signer.hasWallet()) {
@@ -268,7 +268,7 @@ function getShielded(): Promise<ShieldedRuntime> {
   if (process.env.WALLET_SIGNER_ENABLED !== "1") {
     return Promise.reject(
       new Error(
-        "Shielded signer is disabled. Start the private demo with `bash wallet/scripts/demo-private.sh start`, " +
+        "Shielded signer is disabled. Start the private demo with `make demo-private`, " +
           "or set WALLET_SIGNER_ENABLED=1 with Tor and a local verifying RPC.",
       ),
     );

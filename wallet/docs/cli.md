@@ -91,5 +91,4 @@ hold the lock for their lifetime.
 ## Demo-only auto-unlock
 
 `WALLET_SIGNER_PASSPHRASE_FILE` is refused unless `WALLET_SIGNER_DEMO=1`. The
-demo writes it with mode 0600 and deletes it on `demo-private.sh stop`. Never
-reuse that passphrase with real funds.
+demo writes it with mode 0600. Never reuse that passphrase with real funds.

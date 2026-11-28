@@ -60,16 +60,14 @@ There is no web setup page. Use the terminal CLI:
 
 ```bash
 export WALLET_SIGNER_DIR="$HOME/.pi/wallet-signer"
-export WALLET_SIGNER_PASSPHRASE_FILE="$HOME/.pi/wallet-signer/passphrase"  # 0600
-
-npm run wallet:setup -- create
-npm run wallet:setup -- status
+npm run wallet -- init --shielded-only
+npm run wallet -- status
 ```
 
-`create` prints the recovery phrase once. Import with
-`WALLET_SIGNER_MNEMONIC_FILE` (0600) and `npm run wallet:setup -- import`.
-The MCP process auto-unlocks from `WALLET_SIGNER_PASSPHRASE_FILE`; without it,
-the wallet stays locked and every shielded proposal is denied.
+`init` prints the recovery phrase once. To restore an existing shielded wallet,
+run `pi-wallet import --shielded`, optionally with `--file <0600-file>`.
+Automatic unlocking from `WALLET_SIGNER_PASSPHRASE_FILE` requires
+`WALLET_SIGNER_DEMO=1` and is for test funds only.
 
 ## Human CLI
 
@@ -256,7 +254,8 @@ break-glass that shows your IP to the RPC provider.
 
 ```bash
 make live-setup               # asks for the RPC URL (hidden), checks it is Sepolia, signs the policy
-make live-init                # first time: 0x + 0zk from one recovery phrase (shown once)
+source ~/.pi/wallet-sepolia/env.sh
+pi-wallet init                 # first time: 0x + 0zk from one recovery phrase (shown once)
 # fund the 0x: Sepolia ETH (Google Cloud Web3 faucet), USDC (faucet.circle.com, Ethereum Sepolia)
 source ~/.pi/wallet-sepolia/env.sh && pi-wallet tor status && pi-wallet balance && pi-wallet poi
 ```

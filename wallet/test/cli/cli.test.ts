@@ -58,8 +58,12 @@ async function seed(): Promise<void> {
 }
 
 function run(...args: string[]) {
+  return runWithEnv(env, ...args);
+}
+
+function runWithEnv(cliEnv: NodeJS.ProcessEnv, ...args: string[]) {
   const result = spawnSync(process.execPath, ["--import", "tsx", cli, ...args], {
-    env,
+    env: cliEnv,
     encoding: "utf8",
     timeout: 20_000,
   });
@@ -69,6 +73,31 @@ function run(...args: string[]) {
     stderr: result.stderr,
   };
 }
+
+test("the CLI restores and unlocks a demo signer using the configured passphrase file", () => {
+  const dir = mkdtempSync(join(temp, "setup-"));
+  const passphraseFile = join(dir, "passphrase");
+  const recoveryFile = join(dir, "recovery");
+  const badFile = join(dir, "bad-passphrase");
+  writeFileSync(passphraseFile, PASS + "\n", { mode: 0o600 });
+  writeFileSync(recoveryFile, "test test test test test test test test test test test junk\n", { mode: 0o600 });
+  writeFileSync(badFile, PASS, { mode: 0o644 });
+  const demoEnv = { ...env, WALLET_SIGNER_PASSPHRASE: "stale inline passphrase", WALLET_SIGNER_PASSPHRASE_FILE: passphraseFile };
+  const restored = runWithEnv(demoEnv, "--dir", dir, "import", "--shielded", "--file", recoveryFile, "--json");
+  assert.equal(restored.status, 0, restored.stdout + restored.stderr);
+  assert.match(JSON.parse(restored.stdout).shielded.railgunAddress, /^0zk1/);
+  const unlocked = runWithEnv(demoEnv, "--dir", dir, "whoami", "--json");
+  assert.equal(unlocked.status, 0, unlocked.stdout + unlocked.stderr);
+  assert.doesNotMatch(unlocked.stdout + unlocked.stderr, new RegExp(PASS));
+
+  const production = runWithEnv({ ...demoEnv, WALLET_SIGNER_DEMO: "0" }, "--dir", dir, "whoami", "--json");
+  assert.notEqual(production.status, 0, "a non-demo signer must ask for a passphrase");
+  if (process.platform !== "win32") {
+    const permissions = runWithEnv({ ...demoEnv, WALLET_SIGNER_PASSPHRASE_FILE: badFile }, "--dir", dir, "whoami", "--json");
+    assert.equal(permissions.status, 2);
+    assert.match(permissions.stdout, /private regular file/);
+  }
+});
 
 test("CLI status/whoami/balance work with the mock backend", async () => {
   await seed();

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 
 import { loadConfig, type SignerConfig } from "../shielded/config.ts";
 import { Keystore } from "../shielded/keystore.ts";
@@ -62,19 +62,31 @@ export async function openRuntime(
   }
 }
 
+/** Automated passphrase input is reserved for funded test environments. */
+export function readDemoPassphrase(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (env.WALLET_SIGNER_DEMO !== "1") return undefined;
+  const file = env.WALLET_SIGNER_PASSPHRASE_FILE;
+  if (!file) return env.WALLET_SIGNER_PASSPHRASE || undefined;
+  try {
+    const stat = statSync(file);
+    if (!stat.isFile() || (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
+      throw new CliError(EXIT.usage, "The demo passphrase file must be a private regular file (chmod 600).");
+    }
+    const passphrase = readFileSync(file, "utf8").trim();
+    if (!passphrase) throw new CliError(EXIT.usage, "The demo passphrase file is empty.");
+    return passphrase;
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError(EXIT.usage, "Could not read the demo passphrase file. Check WALLET_SIGNER_PASSPHRASE_FILE.");
+  }
+}
+
 export async function unlock(signer: Signer, keys: Keystore): Promise<void> {
   if (signer.isUnlocked()) return;
   if (!keys.isInitialised()) {
     throw new CliError(EXIT.locked, "No wallet yet. Run `pi-wallet init` or `pi-wallet import --file ...`.");
   }
-  const demo = process.env.WALLET_SIGNER_DEMO === "1";
-  const inline = demo ? process.env.WALLET_SIGNER_PASSPHRASE : undefined;
-  const file = demo ? process.env.WALLET_SIGNER_PASSPHRASE_FILE : undefined;
-  const passphrase =
-    inline ??
-    (file && existsSync(file)
-      ? readFileSync(file, "utf8").trim()
-      : await askSecret("Passphrase: "));
+  const passphrase = readDemoPassphrase() ?? (await askSecret("Passphrase: "));
   if (!passphrase) throw new CliError(EXIT.locked, "No passphrase supplied.");
   try {
     await signer.unlock(passphrase);

@@ -259,7 +259,7 @@ async function main(): Promise<void> {
   const { openPublicStore } = await import("../../src/cli/accounts.ts");
   const { store } = await openPublicStore(false);
   const signing = store.selected();
-  if (!signing) throw new Error("no wallet account yet: run `make live-init` first");
+  if (!signing) throw new Error("no wallet account yet: source the live environment and run `pi-wallet init` first");
   let merchant = store.list().find((account) => account.label === MERCHANT_LABEL && account.source === "hd");
   if (!merchant) {
     merchant = { ...(await store.create(MERCHANT_LABEL)), selected: false };

@@ -231,7 +231,7 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const { store } = await openPublicStore(false);
   const account = store.selected();
-  if (!account) throw new Error("no wallet account yet: run `make live-init` first");
+  if (!account) throw new Error("no wallet account yet: source the live environment and run `pi-wallet init` first");
   const provider = new JsonRpcProvider(config.rpcUrl, config.chainId, { staticNetwork: true, cacheTimeout: -1 });
   const signer = new Wallet(await store.privateKeyFor(account.address), provider);
 

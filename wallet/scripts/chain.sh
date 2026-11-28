@@ -6,7 +6,7 @@
 # Sepolia's Railgun contracts are on the fork, and the Anvil test accounts have free ETH.
 #
 # Usage: scripts/chain.sh up | fresh | down | restart | status | logs
-#   fresh: start if down, restart only if stale (what demo-private.sh and the fork tests use)
+#   fresh: start if down, restart only if stale (used by the fork tests)
 #
 # A fork reads untouched state from its upstream lazily. Public RPCs such as
 # publicnode only serve recent blocks without a token, so a fork left running
@@ -23,7 +23,7 @@ CHAIN_PORT="${SIGNER_CHAIN_PORT:-8555}"
 SIM_PORT="${SIGNER_SIM_PORT:-8556}"
 CHAIN_PID="$STATE/chain.pid"
 SIM_PID="$STATE/sim.pid"
-# Marker so callers (demo-private.sh) know when old fork state is gone.
+# Marker so callers know when old fork state is gone.
 FORK_STAMP="${FORK_STAMP:-$ROOT/.demo/fork-started-at}"
 
 rpc_chain_id() { # port -> decimal chain id or empty
@@ -131,7 +131,7 @@ fork_stale() { # port: true when the fork can no longer read upstream state
 restart_fork() {
   down >/dev/null
   up
-  # Marker so callers (demo-private.sh) know old fork state is gone.
+  # Marker so callers know old fork state is gone.
   mkdir -p "$(dirname "$FORK_STAMP")" && date +%s > "$FORK_STAMP"
 }
 

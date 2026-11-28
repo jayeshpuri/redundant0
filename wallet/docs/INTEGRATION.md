@@ -50,13 +50,12 @@ Contact aliases are handled by the contact book, not the wallet. A raw address a
 There is no signup UI. Use the terminal:
 
 ```bash
-export WALLET_SIGNER_PASSPHRASE_FILE="$HOME/.pi/wallet-signer/passphrase"
-npm run wallet:setup -- create
+pi-wallet init --shielded-only
 ```
 
 The recovery phrase is printed once (requires a TTY). The MCP process
 auto-unlocks from the passphrase file only when `WALLET_SIGNER_DEMO=1`; the file
-is demo/test-funds only and is deleted by `demo-private.sh stop`.
+is for test funds only.
 
 ## Failure behavior
 
@@ -76,13 +75,12 @@ Requires the system Tor client: `brew install tor` (macOS) or
 cannot be confirmed.
 
 ```bash
-bash wallet/scripts/tor.sh up
-bash wallet/scripts/demo-private.sh start
-bash wallet/scripts/demo-private.sh status
-bash wallet/scripts/demo-private.sh stop
+make demo-private
+python3 wallet/scripts/devnet/devnet.py status
+make demo-stop
 ```
 
-`make demo-private` runs the same flow end to end. `demo-private` starts Tor,
+`make demo-private` starts Tor,
 the Sepolia fork, the fake POI, creates the shielded demo wallet, writes the MCP
 environment, and starts Pi. The fake POI is development-only and refuses
 non-Anvil chains.

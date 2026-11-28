@@ -144,7 +144,6 @@ make demo WALLET=anvil         # Anvil test account #0 signs; shielded tools off
 make demo SHIELDED=mock        # zk tools on the in-process mock (no chain)
 make demo SHIELDED=off         # zk/shielded tools disabled
 make demo-private              # the same demo with the signer behind Tor; fails closed if Tor is down
-make simple                    # reuse the last demo env, start Pi only with opencode/hy4-flash-free (SIMPLE_MODEL= to change)
 make demo-start [TOR=1]        # set the demo up without opening Pi
 make demo-stop                 # stop the fork, fake POI node, x402 seller and Tor
 make demo-reset                # stop and archive .demo; the next make demo starts a fresh wallet
@@ -212,7 +211,7 @@ policy (`$50` in the demo, `0` = refused by default; see
 The advanced devnet commands are available directly:
 `python3 wallet/scripts/devnet/devnet.py {status|reset|logs|token|accounts}`.
 
-`make demo`, `make demo-private` and `make test` take `SHIELDED=railgun|mock|off`
+`make demo` and `make demo-private` take `SHIELDED=railgun|mock|off`
 (default `railgun` with `WALLET=ours`, `off` with `WALLET=anvil`):
 
 - `railgun` — the real Railgun wallet on the Sepolia fork (real ZK proofs, fake

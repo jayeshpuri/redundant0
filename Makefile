@@ -1,9 +1,9 @@
 PYTHON ?= python3
 PI ?= pi
 NPM ?= npm
-# Pi model for the demos and `make test`. Empty = Pi's own default (whatever
+# Pi model for demo-private and live. Empty = Pi's own default (whatever
 # provider you are logged in to; set it in Pi with /model). To pin one, pass
-# TEST_MODEL=provider/model, e.g. make test TEST_MODEL=opencode/hy4-flash-free.
+# TEST_MODEL=provider/model, e.g. make demo-private TEST_MODEL=opencode/hy4-flash-free.
 # Use provider/model: a bare name is ambiguous when several providers serve it.
 TEST_MODEL ?=
 MODEL_FLAG = $(if $(strip $(TEST_MODEL)),--model $(TEST_MODEL))
@@ -31,7 +31,7 @@ WALLET_PHRASE ?=
 # clone (or a dependency bump) never needs a manual `npm install`.
 STAMP := node_modules/.install-stamp
 
-.PHONY: help setup deps demo-start demo demo-private test simple demo-stop demo-reset live-setup live-init live-deploy live-x402 live-stop live
+.PHONY: help setup deps demo-start demo demo-private demo-stop demo-reset live-setup live-deploy live-x402 live-stop live
 
 setup: deps
 
@@ -46,12 +46,10 @@ help:
 	@echo "  make demo WALLET_PHRASE=FILE  same, but import your recovery phrase (0600 file) on the first run"
 	@echo "  make demo WALLET=anvil        Anvil test key #0, shielded tools off"
 	@echo "  make demo-private             the same demo with Tor (fails closed without Tor)"
-	@echo "  make simple                   reuse the last demo env, start Pi only (opencode/hy4-flash-free; SIMPLE_MODEL= to change)"
 	@echo "  make demo-start [TOR=1]       set the demo up without opening Pi"
 	@echo "  make demo-stop                stop the fork, POI node, x402 seller and Tor"
 	@echo "  make demo-reset               stop and archive .demo (fresh wallet next time)"
 	@echo "  make live-setup [RPC=URL]     live Sepolia (no fork): env, networks, signed policy in ~/.pi/wallet-sepolia"
-	@echo "  make live-init                first time only: create the live Sepolia wallet (recovery phrase shown once)"
 	@echo "  make live-deploy [SEED_VAULT=1]  vault + 7702 Delegation Framework on Sepolia from your wallet (asks first)"
 	@echo "  make live-x402                x402 seller on this machine against live Sepolia (make live-stop stops it)"
 	@echo "  make live                     start Pi on live Sepolia (make demo switches Pi back to the fork)"
@@ -106,34 +104,6 @@ demo-private: deps
 	DEMO_TOR=1 $(DEMO_SETUP)
 	$(call START_PI,$(MODEL_FLAG))
 
-test: deps
-	DEMO_TOR=$(TOR) $(DEMO_SETUP)
-	$(call START_PI,$(MODEL_FLAG))
-
-# `make simple` defaults to this model; override with SIMPLE_MODEL=provider/model
-# or TEST_MODEL=provider/model.
-SIMPLE_MODEL ?= $(if $(strip $(TEST_MODEL)),$(TEST_MODEL),opencode/hy4-flash-free)
-
-# Fast UI iteration: reuse the last demo env and start Pi only. No fork,
-# contracts, POI, Tor or wallet setup; run `make demo` once first.
-simple: deps
-	@if [ ! -f "$(DEMO_ENV)" ]; then \
-		echo "[simple] no demo env yet; setting one up..."; \
-		$(MAKE) --no-print-directory demo-start || exit 1; \
-	fi
-	@set -a; . "$(DEMO_ENV)"; set +a; \
-		if ! curl -sf -m 1 -X POST "$$EVM_RPC_URL" -H 'content-type: application/json' \
-			-d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' >/dev/null; then \
-			echo "[simple] demo RPC is down; starting it (this takes a little longer)..."; \
-			$(MAKE) --no-print-directory demo-start || exit 1; \
-		fi
-	@set -a; . "$(DEMO_ENV)"; set +a; \
-		node wallet/scripts/mcp/probe.mjs 2>/dev/null \
-		| node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{process.exit(JSON.parse(d).status?.policy?.available?0:1)}catch{process.exit(1)}})' \
-		|| echo "warning: the demo policy is invalid or stale; run 'make demo-start' to re-sign it."
-	$(call START_PI,--model $(SIMPLE_MODEL))
-
-
 # Stop the fork, POI node, x402 seller and Tor started by `make demo` or `make demo-private`.
 demo-stop:
 	$(PYTHON) wallet/scripts/devnet/devnet.py stop
@@ -157,19 +127,12 @@ live-setup: deps
 		$(if $(strip $(RPC)),--rpc "$(RPC)") $(if $(filter 1,$(NO_TOR)),--no-tor) \
 		$(if $(filter 1,$(REFRESH_POLICY)),--refresh-policy)
 
-# Creates the shielded signer wallet and the public account from one recovery phrase.
-live-init: deps
-	@test -f "$(LIVE_ENV)" || { echo "error: run 'make live-setup' first."; exit 1; }
-	@set -a; . "$(LIVE_ENV)"; set +a; \
-		WALLET_SIGNER_PASSPHRASE="$$(cat "$$WALLET_SIGNER_PASSPHRASE_FILE")" \
-		$(WITH_NODE) node wallet/scripts/pi-wallet.mjs init
-
 # Deploys the vault and the 7702 Delegation Framework to Sepolia from the wallet's
 # selected account, after a y/N on the terminal. SEED_VAULT=1 also deposits 5 USDC
 # + 1 USDC yield. Resumable; a second run deploys nothing.
 SEED_VAULT ?= 0
 live-deploy: deps
-	@test -f "$(LIVE_ENV)" || { echo "error: run 'make live-setup' and 'make live-init' first."; exit 1; }
+	@test -f "$(LIVE_ENV)" || { echo "error: run 'make live-setup' first."; exit 1; }
 	@test -f wallet/contracts/out/MockVault.sol/MockVault.json || $(WITH_NODE) forge build --root wallet/contracts
 	@set -a; . "$(LIVE_ENV)"; set +a; \
 		$(WITH_NODE) npx tsx wallet/scripts/live/deploy.ts $(if $(filter 1,$(SEED_VAULT)),--seed-vault)
@@ -177,7 +140,7 @@ live-deploy: deps
 # The x402 seller on this machine (127.0.0.1), settling on live Sepolia; payee is
 # the wallet's "x402 merchant" account. `make live` picks it up while it runs.
 live-x402: deps
-	@test -f "$(LIVE_ENV)" || { echo "error: run 'make live-setup' and 'make live-init' first."; exit 1; }
+	@test -f "$(LIVE_ENV)" || { echo "error: run 'make live-setup' first."; exit 1; }
 	@set -a; . "$(LIVE_ENV)"; set +a; $(WITH_NODE) npx tsx wallet/scripts/live/x402.ts start
 
 live-stop:

@@ -18,7 +18,7 @@ import {
   type Globals,
 } from "./io.ts";
 import { acquireWalletLock } from "./lock.ts";
-import { configFor, openRuntime, requireTransport, unlock, type CliRuntime } from "./runtime.ts";
+import { configFor, openRuntime, readDemoPassphrase, requireTransport, unlock, type CliRuntime } from "./runtime.ts";
 
 export async function runCommand(
   command: string,
@@ -110,11 +110,11 @@ async function init(args: string[], globals: Globals): Promise<number> {
   if (globals.json) {
     throw new CliError(EXIT.usage, "init cannot use --json; the recovery phrase is TTY-only.");
   }
+  const demoPass = readDemoPassphrase();
   return withRuntime(globals, "init", async (runtime) => {
-    const demo = process.env.WALLET_SIGNER_DEMO === "1";
-    const pass = (demo ? process.env.WALLET_SIGNER_PASSPHRASE : undefined) ?? (await askSecret("New passphrase: "));
+    const pass = demoPass ?? (await askSecret("New passphrase: "));
     if (pass.length < 10) throw new CliError(EXIT.usage, "Passphrase must be at least 10 characters.");
-    if (!(process.env.WALLET_SIGNER_DEMO === "1" && process.env.WALLET_SIGNER_PASSPHRASE)) {
+    if (demoPass === undefined) {
       const again = await askSecret("Again: ");
       if (again !== pass) throw new CliError(EXIT.usage, "Passphrases do not match.");
     }
@@ -149,9 +149,8 @@ async function init(args: string[], globals: Globals): Promise<number> {
 
 /** Shielded half of `pi-wallet import`; the phrase is already validated. */
 async function importShielded(phrase: string, globals: Globals): Promise<Record<string, unknown>> {
+  const demoPass = readDemoPassphrase();
   return withRuntime(globals, "import", async (runtime) => {
-    const demo = process.env.WALLET_SIGNER_DEMO === "1";
-    const demoPass = demo ? process.env.WALLET_SIGNER_PASSPHRASE : undefined;
     const pass = demoPass ?? (await askSecret("New shielded signer passphrase (10+ characters): "));
     if (!demoPass && (await askSecret("Again: ")) !== pass) {
       throw new CliError(EXIT.usage, "Passphrases do not match.");

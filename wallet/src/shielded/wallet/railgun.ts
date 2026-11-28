@@ -101,7 +101,7 @@ export function networkNameForChain(chainId: number): NetworkName {
   }
   throw new Error(
     `Railgun has no deployment for chain ${chainId}. Use a supported network, or the local Sepolia fork ` +
-      `(chain 11155111) from wallet/scripts/demo-private.sh.`,
+      `(chain 11155111) from make demo-private.`,
   );
 }
 

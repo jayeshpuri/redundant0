@@ -432,7 +432,7 @@ async function restoreGuide(globals: Globals): Promise<number> {
           "Import it into Railway wallet (desktop) or Ender; both derive the same Railgun 0zk.",
           `Confirm the restored 0zk matches: ${info.railgunAddress}`,
           "Send only test funds until the separate-signer design is in place.",
-          "Full guide: wallet/docs/restore.md",
+          "Full guide: run `pi-wallet help` for import and restore commands.",
         ],
       },
       globals.json,

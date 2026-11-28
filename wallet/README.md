@@ -26,7 +26,6 @@ wallet/
   scripts/          devnet, Tor, chain, fake POI, setup, private demo
   test/mcp/         public wallet and MCP tests
   test/shielded/    policy/approval/tamper/Tor tests
-  docs/             integration, ADR, residual-risk notes
   examples/         policy/networks/MCP examples
 ```
 
@@ -38,9 +37,6 @@ Run from the repository root:
 make demo        # Sepolia fork + real Railgun ZK + your own new wallet + Pi (no Tor)
 make demo-stop   # stop the fork, POI node, x402 seller and Tor
 ```
-
-For a manual pass over every locally testable tool, follow
-[`docs/local-tool-test-plan.md`](docs/local-tool-test-plan.md).
 
 Advanced flows are direct scripts, not Make targets:
 
@@ -81,8 +77,8 @@ npm run wallet -- send --to 0xAlice... --token USDC --amount 20
 npm run wallet -- shell
 ```
 
-See `docs/cli.md` for commands, exit codes, the lock file, and approval rules.
-`npm run wallet -- help` lists every command. In Pi, choose **Wallet help** from `/wallets`.
+`npm run wallet -- help` lists every command, its arguments and exit codes.
+In Pi, choose **Wallet help** from `/wallets`.
 
 ### Create or import a wallet
 
@@ -120,8 +116,7 @@ The server also exposes MetaMask Agent Wallet parity tools: accounts,
 balances, message and typed-data signing, raw transactions, decode, request
 queue, guard/beast trading modes with a rolling USD outflow limit, local swaps,
 ERC-4626 earn, x402 payments, EIP-7702 smart accounts with atomic batching, and
-MetaMask Delegation Framework permissions. See
-[`docs/agent-wallet.md`](docs/agent-wallet.md). From a terminal:
+MetaMask Delegation Framework permissions. From a terminal:
 `pi-wallet agent list`.
 
 ## Shielded environment

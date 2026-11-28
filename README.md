@@ -1,324 +1,131 @@
 # re0
 
-One Pi plugin bundling:
+One Pi plugin: an agent guardrail, a filesystem/network sandbox, contact book,
+audit blocks, and a local EVM wallet whose transactions a human must approve.
+The model proposes drafts; it never holds keys or approval tokens.
 
-- `audit/` — `[egress]` and `[optimus]` audit blocks (kept out of the model's context)
-- `contactbook/` — contact book and permission prompts
-- `notifications/` — native notifications
-- `optimus/` — agent guardrail backed by Jev (OpenRouter Decisions API)
-- `cybertron/` — filesystem and network sandbox (Cybertron)
-- `index.ts` — the single plugin entry point
+## Install
 
-![re0 architecture](docs/architecture.svg)
-
-Architecture diagram: [`docs/architecture.svg`](docs/architecture.svg)
-(editable source [`docs/architecture.mmd`](docs/architecture.mmd)). Test
-results: [`wallet/docs/results/RESULTS.md`](wallet/docs/results/RESULTS.md).
-Benchmarks: [`wallet/docs/benchmarks.md`](wallet/docs/benchmarks.md). Demo
-video script: [`docs/demo-video.md`](docs/demo-video.md). Open items and
-known limitations: [`docs/MISSING.md`](docs/MISSING.md).
-
-## Who sees what
-
-Every party outside your machine, what it receives, and how to turn it off.
-"Tor" means the wallet's whole-process routing (`WALLET_TOR=1`, `make
-demo-private`, or automatically with the real Railgun signer): fetch, the
-http(s) agents and ethers all go through SOCKS5 with no direct fallback, and
-every outbound request is recorded in the hash-chained `egress.jsonl`.
-
-| Party | Receives | When | Your IP? | Turn it off / reduce it |
-|---|---|---|---|---|
-| LLM provider (Pi's model) | The conversation and tool results, which can include addresses and other identifiers | Every turn | Yes (Pi's own connection) | Use a local model in Pi |
-| OpenRouter → Jev (Optimus) | Your last request, the proposed tool call, up to 6,000 chars of tool output, replies; secrets scrubbed (API keys, private keys, mnemonics); ordinary identifiers may be included | Each tool call, tool result and reply | Yes | `OPTIMUS_ENABLED=0`, or `OPTIMUS_SCREEN_TOOL_OUTPUTS=0` / `OPTIMUS_SCREEN_REPLIES=0`; `OPTIMUS_BASE_URL` for another endpoint |
-| Ethereum RPC (Sepolia, fork upstream) | Your public 0x address, balances you read, transactions you send | Wallet reads and sends | No under Tor | `WALLET_TOR=1`; `make demo-private` forks through Tor too (fails closed if Anvil ignores the proxy) |
-| Public chain | Recipient, amount, token for public sends and unshields; only "a Railgun tx happened" for private transfers | Each approved send | n/a | Use shielded tools (`private_transfer`) |
-| Railgun POI node, artifact hosts | Proof-of-innocence queries for your shielded notes; circuit downloads | Shielded operations | No under Tor | The demo uses a local fake POI node |
-| Waku broadcaster | A proved transaction, fee token and timing | Only with `WALLET_SIGNER_BROADCAST=waku` | Yes, so it is **refused while Tor is on** | Default `public_wallet` mode (links your 0x as gas payer) |
-| x402 seller | The resource URL and a signed EIP-3009 authorization (amount, payee, nonce) | Each approved paid request | No under Tor (loopback demo seller is local) | Don't call `wallet_x402_pay`; per-token daily cap in the signed policy |
-| Uniswap / Chainlink (on-chain reads) | Quote and price reads via the RPC above | Trades, price checks | No under Tor | As RPC |
-| ENS (via RPC) | Names you resolve | Recipient resolution | No under Tor | Pay by address |
-| Tor network | Encrypted circuits; the exit sees destination hosts, not your IP | Whenever Tor routing is on | Entry guard sees your IP, not destinations | n/a |
-| OS sandbox (local) | Nothing leaves; bash network is off by default and prompts per domain (through Tor with `SANDBOX_TOR_SOCKS_ENDPOINT`, set by `make demo-private`) | Bash commands | n/a | `/sandbox` |
-
-`wallet/` is the MCP server and shielded signer. `wallet/src/mcp` holds the public EVM wallet and MCP tools; `wallet/src/shielded` holds the Railgun signer. It includes
-a common network/token catalog (Sepolia, Ethereum, Base, Arbitrum, Optimism,
-Polygon, BSC; WETH, USDC, USDT, DAI, WBTC, LINK, WBNB).
-
-Each feature folder has `src/` and `test/` directories.
-
-```text
-re0/
-  index.ts
-  policy-command.ts
-  tsconfig.root.json
-  Makefile
-  test/integration.test.ts   # whole plugin composed on one fake Pi
-  docs/                      # architecture diagram (.svg + .mmd), demo video script
-  audit/
-  contactbook/
-    src/index.ts
-    test/contactbook.test.ts
-    versions/            # older contact-book revisions
-  notifications/
-    src/index.ts
-    test/notifications.test.ts
-  optimus/
-    src/index.ts      # Pi extension: tool_call / tool_result / reply hooks
-    src/config.ts      # OPTIMUS_* env vars and thresholds
-    src/client.ts       # OpenRouter Decisions API client (Jev)
-    src/guard.ts         # decision logic, secret scrubbing
-    src/state.ts          # session taint flag, conversation buffer, decision log
-    test/optimus.test.ts
-    README.md
-  wallet/
-    src/mcp/          public EVM wallet, MCP tools, Pi approval bridge
-    src/shielded/     Railgun signer, policy, Tor transport
-    src/cli/          human pi-wallet CLI (same signer core)
-    scripts/          devnet, Tor, chain, fake POI, setup, private demo
-    test/mcp/         public wallet and MCP tests
-    test/shielded/    signer and transport tests
-    docs/             integration, ADR, residual-risk notes
-    examples/         policy/networks/MCP examples
-    README.md
-  cybertron/
-    index.ts
-    src/
-    test/
-    README.md
-```
-
-## Agent guardrail (Optimus)
-
-[`optimus/`](./optimus/README.md) judges tool calls, tool outputs, and
-assistant replies with [Jev](https://openrouter.ai/typesafe/jev-1.13), a
-structured-decision model served through OpenRouter's Decisions API — the
-same idea as [jev-sentinel](https://github.com/harshwasan/jev-sentinel),
-rebuilt against OpenRouter instead of TypeSafe's direct API. It is wired into
-`index.ts` and runs whenever the plugin loads. It uses whatever OpenRouter
-credential Pi already has configured (`OPENROUTER_API_KEY`, or an OpenRouter
-provider already set up in Pi); if neither exists, it prompts once per
-session to connect one (`/optimus` → **Connect or retry OpenRouter** to retry). Until connected, it
-fails closed and asks before every tool call.
+Requires Node 22.18+ (`.nvmrc`) and Foundry (`forge`, `anvil`) for the tests
+and demos.
 
 ```bash
-npm run test:optimus
+make setup
+pi -e "$PWD/index.ts"   # load the plugin for this session
+# or: pi install "$PWD" # install it
 ```
 
-See [`optimus/README.md`](./optimus/README.md) for the full threshold
-reference and the `/optimus` menu.
+`npm test` checks Node and Foundry first and explains how to fix a missing
+tool. If your shell defaults elsewhere, use
+`bash wallet/scripts/with-node22.sh npm test`.
 
-## Run
+## 1. Choose a wallet
+
+In a terminal:
 
 ```bash
-make setup      # npm ci from the committed lockfile; re-runs only when deps change
-
-# Load the whole plugin for this session:
-pi -e "$PWD/index.ts"
-
-# Or install it:
-pi install "$PWD"
+npm run wallet -- init        # new public 0x + shielded 0zk from one phrase
+npm run wallet -- import      # restore from a recovery phrase
+npm run wallet -- import-key  # public account only, from a private key
 ```
 
-The sandbox is documented separately in [`cybertron/README.md`](./cybertron/README.md).
-The normal EVM wallet MCP server is documented in
-[`wallet/README.md`](./wallet/README.md). Create its signed policy once:
+Type phrases and keys into the terminal, never into the Pi chat. State lives in
+`~/.pi/wallet/` (public) and `~/.pi/wallet-signer/` (shielded), outside the
+sandbox-readable project.
+
+For a disposable, funded wallet on a Sepolia fork with real Railgun ZK proofs:
 
 ```bash
-npm run wallet:mcp:init
+make demo            # open Pi with the demo wallet
+make demo-private    # same, with Tor (fails closed without it)
+make help            # all options, including SHIELDED=... and WALLET_PHRASE=...
 ```
 
-Inside Pi, `/policy` shows the signed policy; `/policy sign` re-signs an
-edited `~/.pi/wallet/policy.json` after a permission prompt.
+A private key cannot create a shielded wallet; that needs a recovery phrase.
+See [`wallet/README.md`](wallet/README.md) for setup details, and run
+`npm run wallet -- help` for the full CLI reference.
 
-### Local wallet devnet
+## 2. Choose a network
 
-For a disposable local setup that uses **this repo's own wallet**. Both demos
-run the same thing: a local Anvil fork of Sepolia with Railgun's real contracts
-and real ZK proofs. The only difference is Tor.
+The signed policy decides which chains are usable; testnets are the default:
 
 ```bash
-make help                      # every command: make targets, wallet CLI, Pi commands, what to ask
-make demo                      # our wallet (default) on the Sepolia fork, real Railgun ZK, no Tor
-make demo WALLET_PHRASE=FILE   # first run: use your own recovery phrase (0600 file) instead
-make demo WALLET=anvil         # Anvil test account #0 signs; shielded tools off
-make demo SHIELDED=mock        # zk tools on the in-process mock (no chain)
-make demo SHIELDED=off         # zk/shielded tools disabled
-make demo-private              # the same demo with the signer behind Tor; fails closed if Tor is down
-make demo-start [TOR=1]        # set the demo up without opening Pi
-make demo-stop                 # stop the fork, fake POI node, x402 seller and Tor
-make demo-reset                # stop and archive .demo; the next make demo starts a fresh wallet
+pi-wallet networks list              # configured chains (* active, ⚠ mainnet)
+pi-wallet networks use <chainId>     # switch; mainnets ask for confirmation
 ```
 
-The fork needs internet. It reads Sepolia from a public RPC by default; set
-`SEPOLIA_UPSTREAM_RPC` to an archive RPC (Alchemy, Infura) for a much faster
-start. A fork that has gone stale (within about an hour on the public RPC) is
-replaced automatically on the next `make demo`, which starts the shielded
-wallet's data over on the new fork.
+In Pi, `/networks` is the interactive picker and `/wallets` manages accounts,
+balances, and Wallet help. The public wallet supports local, testnet, and
+mainnet RPCs, subject to the signed policy. Live Sepolia setup is
+`make live-setup [RPC=URL]`; run `make help` for the full list of targets.
 
-Inside Pi, choose **Wallet help** from `/wallets`. To bring an existing wallet, run
-`npm run wallet -- import` (recovery phrase) or `npm run wallet -- import-key`
-(private key) in a terminal after `source .demo/env.sh`, then restart Pi.
-`WALLET_PHRASE` only applies when `.demo` has no wallet yet; a different phrase
-is refused until `make demo-reset`. Demo keys sit next to their password files
-in `.demo`, so never use a phrase that holds real funds.
+## 3. First approved action
 
-With the default `WALLET=ours`, the wallet is created by our wallet code on the
-first run and reused afterwards:
+1. In Pi, call `wallet_status` — address, active chain, balance, signed caps.
+2. Resolve a recipient with `resolve_recipient` (name, ENS, or address), or use
+   the `/contacts` picker.
+3. Ask: `send 0.001 ETH to <contact>`. The agent calls `prepare_payment`; the
+   signed policy is evaluated and a modal card shows destination, amount,
+   fees, why approval is needed, and an approval code. Esc denies.
+4. Poll `draft_status <id>` until the draft reaches a terminal state.
 
-- **Public account:** a fresh seed phrase, never an Anvil test key. Account 0 is
-  kept in an encrypted HD keystore (`.demo/wallet/keystore.json`; password in
-  `.demo/wallet/password`). The seed phrase is in
-  `.demo/wallet/RECOVERY-PHRASE.txt` (demo only).
-- **Private (shielded) wallet:** the same seed, so it uses the same 0x address.
-  It runs on the **real Railgun engine** against Railgun's Sepolia contracts on
-  the fork: shields, private sends, unshields and private swaps are real
-  Railgun transactions with real ZK proofs, made on your machine.
-  - Proof of Innocence uses a fake local node (`wallet/scripts/dev-poi.ts`)
-    that approves everything; the signer refuses it unless the chain is Anvil.
-  - Sends are self-signed by your public 0x (the Waku broadcaster is off), so
-    they are linkable to it. Real privacy needs `WALLET_SIGNER_BROADCAST=waku`
-    and real POI on a real network.
-  - The first start syncs Railgun's Sepolia history and is slow; later starts
-    reuse it while the fork stays up.
-- **Funds:** the address gets 100 test ETH and 10,000 test USDC (Sepolia's own
-  USDC, minted on the fork) on every start, if low.
+`/policy` shows the signed policy. `/policy sign` re-signs an edited
+`~/.pi/wallet/policy.json` after a human permission prompt — the model cannot
+sign policy. Never paste a key, mnemonic, or approval link into chat.
 
-Try, in Pi: "send 20 USDC to Alice", "shield 100 USDC", "privately send 10 USDC
-to Alice Private", "unshield 5 USDC to Bob", "privately swap 20 USDC to WETH",
-"swap 50 USDC to ETH", "deposit 100 USDC into the vault", "buy the weather or
-the Hacker News digest from the x402 demo", "what is MEME worth?", "buy 0.01 ETH
-of MEME", "buy 0.01 ETH of $WALLET_DEMO_TRAP" (refused: honeypot).
+## Components
 
-You never need to run `npm install` by hand: `make demo` (and
-`devnet.py start` on its own) runs `npm ci` whenever `node_modules` is missing
-or older than `package.json`/`package-lock.json`.
+- `audit/` — `[egress]` and `[optimus]` audit blocks in `/export`, stripped
+  from every LLM request.
+- `contactbook/` — contacts and the modal permission card.
+- `cybertron/` — filesystem/network sandbox; see
+  [`cybertron/README.md`](cybertron/README.md).
+- `notifications/` — native desktop notifications.
+- `optimus/` — Jev-backed agent guardrail; see
+  [`optimus/README.md`](optimus/README.md).
+- `wallet/` — public EVM MCP server, human CLI, and Railgun signer; see
+  [`wallet/README.md`](wallet/README.md).
+- `apis/` — local x402 paywalled test APIs (weather, Hacker News); see
+  [`apis/README.md`](apis/README.md).
+- `index.ts` — the single plugin entry point.
 
-Besides Sepolia's USDC and WETH, the demo deploys a Uniswap-V2-style pool
-(USDC/WETH, also used for private swaps), an ERC-4626 vault, MetaMask's
-Delegation Framework (EIP-7702), the local x402 paid APIs (`apis/`, currently
-a weather report and a Hacker News digest) and a Uniswap V3 market (canonical
-bytecode; MEME, a TRAP honeypot and a 10%-tax TAX token, plus a mock Chainlink
-ETH/USD feed) onto the fork, all signed into the demo policy. Buying any token
-is checked on-chain only (pool quote, TWAP, buy-then-sell-back simulation as
-you), with no price or token API. The simulation runs in one block from one
-caller, so a token that only traps later (delayed sell block, owner blacklist
-after your buy) can pass it; unlisted buys are therefore capped by the signed
-policy (`$50` in the demo, `0` = refused by default; see
-`wallet/docs/mcp-residual-risk.md`). Try "swap 50 USDC to ETH", "deposit
-100 USDC into the vault" or "buy the weather from the x402 demo"; see
-[`wallet/docs/agent-wallet.md`](./wallet/docs/agent-wallet.md).
+`bumblebee/` is reference source for a future zkAPI integration; it is not
+part of this plugin's build or tests.
 
-The advanced devnet commands are available directly:
-`python3 wallet/scripts/devnet/devnet.py {status|reset|logs|token|accounts}`.
+## Safety and audit
 
-`make demo` and `make demo-private` take `SHIELDED=railgun|mock|off`
-(default `railgun` with `WALLET=ours`, `off` with `WALLET=anvil`):
+Two audit blocks can appear in the session chat: `[egress]` (one combined
+block per prompt: Pi provider traffic, Jev calls, wallet RPC rows, sandbox
+requests) and `[optimus]` (one Jev decision table per assistant turn). They
+are hidden by default (`EGRESS_CHAT=hidden`), still recorded with
+`display: true` in `/export`, and removed from model context by a filter.
+`EGRESS_CHAT=collapsed|full` changes the TUI presentation.
 
-- `railgun` — the real Railgun wallet on the Sepolia fork (real ZK proofs, fake
-  local POI node). `devnet` is accepted as an old name for it.
-- `mock` — the in-process `MockBackend`; no chain at all, useful for UI tests.
-- `off` — no shielded tools.
-
-`make demo` requires the approval modal for every payment
-(`autoApproveBelowWei: "0"`), and demo sessions expire two hours after they are
-created. With `WALLET=anvil` it sets `WALLET_SIGNER_ENABLED=0`, so shielded
-tools are unavailable. `make demo` talks to the fork directly (the signer's
-developer break-glass, refused in release builds). `make demo-private` starts
-the system Tor client (`brew install tor` or `apt install tor`) on
-`127.0.0.1:9050` (or its own on 9150 with `TOR_BRIDGES_FILE`) and refuses to
-launch when Tor cannot be confirmed; there is no direct-RPC fallback.
-
-`make demo` deploys from Anvil account #0, writes the demo wallet to
-`.demo/wallet` (`.demo/signer` for the private wallet), creates a demo contact
-book (Alice, Bob, Carol, Dave and Alice Private, whose 0zk is a real Railgun
-address from Anvil's public test phrase; all confirmed), enables USDC in the signed
-policy, writes `.demo/accounts.json` with the public Anvil private keys, probes
-`wallet_status` plus `wallet_token_catalog`, and then starts Pi with the
-generated `.demo/env.sh`. That env points the Pi host, `/policy`, the contact
-book, and the wallet MCP server at the demo files, so nothing falls back to
-`~/.pi/wallet`. To start Pi manually: `source .demo/env.sh && pi -e index.ts`.
-Restart Pi after `make demo` if an older session is still open. The Anvil addresses and keys are in `.demo/accounts.json`;
-`python3 wallet/scripts/devnet/devnet.py accounts` prints them. They are public
-test keys and must never be used on a real network.
-
-The generated `.demo/` and `.pi/mcp.json` are gitignored. If Anvil is already
-running on the port, the script reuses it; if it starts a fresh chain, it
-rotates `ledger.jsonl`/`audit.jsonl` before deploying. If port 8545 is taken
-by another node (for example the Sepolia fork from `wallet/scripts/chain.sh`),
-the devnet moves to the next free port from 8565 and remembers it in
-`.demo/state.json`. Override the port or chain with
-`DEMO_PORT=... DEMO_CHAIN_ID=... make demo`; an explicit `DEMO_PORT` is never
-moved. The startup probe runs with the shielded signer off, so it works while a
-Pi session already has the wallet open.
-
-### Future work: zkAPI (`bumblebee/`)
-
-`bumblebee/` is Open Anonymity's zkAPI (ETH vault plus Groth16 proofs for
-unlinkable, pay-per-use AI API calls). It is kept as reference source and is
-not part of this plugin's build or tests yet. Planned integration: wallet tools
-that drive a `zkapi-clientd` binary built from `bumblebee/zkapi-clientd` to
-fund a zkAPI note from this wallet under policy and approval, show its status,
-list models, make a paid `zkapi_delegate` call, and withdraw (including the
-gasless ERC-4337 path on Sepolia).
-
-## Egress and Jev audit
-
-Two audit blocks can appear in the session chat:
-
-- `[egress]` — one combined block at the end of each prompt: provider
-  requests/responses, OpenRouter/Jev calls, wallet RPC traffic (including
-  shielded Tor/POI/broadcast rows), and sandbox access requests.
-- `[optimus]` — one table per assistant turn, grouping every Jev decision in
-  that turn (stage, subject, outcome, reason).
-
-By default the blocks are hidden in the session chat (`EGRESS_CHAT=hidden`):
-the message is still recorded with `display: true`, so `/export` shows the full
-table, while the TUI renderer draws nothing (`ctrl+o` still expands it inline).
-`EGRESS_CHAT=collapsed` shows a compact summary (label, row count, two rows,
-`ctrl+o` to expand); `EGRESS_CHAT=full` shows the whole table inline.
-
-Every block is stripped from LLM requests by a `context` /
-`context_with_system` filter, so the model never sees them. `triggerTurn: false`
-means the agent never reacts to a block.
-
-The wallet MCP server runs in a separate process, so it appends redacted JSONL
-to `EGRESS_LOG_FILE` (the devnet sets `.demo/egress.jsonl`) and the host tails
-it. Set `EGRESS_ENABLED=0` to disable wallet egress logging. Each line is
-SHA-256 hash-chained to the one before (`prev`/`hash`), so an edited, deleted
-or reordered line is detectable (`verifyEgressFile` in `wallet/src/mcp/egress.ts`).
-
-## Local skill
-
-[`.pi/skills/ethereum-access-layer/`](./.pi/skills/ethereum-access-layer/SKILL.md)
-is a project skill that documents the harness inventory: built-in Pi tools,
-sandbox tools, wallet MCP tools, user-only slash commands, and the payment guardrails
-that constrain them. It provides an explicit guide for the agent to distinguish
-model-executable tools from human-only slash commands (such as `/policy sign`, `/contacts`,
-and `/sandbox-allow`). Load it with
-`/skill:ethereum-access-layer` or let Pi pick it when a task asks what the harness can do.
-Update it when tools or commands change; [`references/source-map.md`](./.pi/skills/ethereum-access-layer/references/source-map.md)
-maps each surface to its implementation.
+Wallet egress is appended to a hash-chained JSONL file by the MCP server and
+tailed by the host; `EGRESS_ENABLED=0` disables it. The LLM provider (and Jev,
+when enabled) see conversation text and tool results, so keep secrets out of
+chat; the Ethereum RPC sees your public address, balances and sends; optional
+Tor routing (`WALLET_TOR=1`) hides your IP from those services, and Pi's own
+LLM traffic is never routed through it. The local signed policy is not an
+on-chain mandate: a compromised host can read the key and re-sign it. The
+human approval modal and the sandbox remain the authoritative boundaries.
 
 ## Tests
 
-Needs Node 22.18+ and Foundry (`forge`, `anvil`); `npm test` checks both first
-and says how to fix a missing one. `bash wallet/scripts/with-node22.sh npm test`
-uses nvm's Node 22 and `~/.foundry/bin` when your shell defaults differ.
-
 ```bash
-npm test                  # all feature tests
-npm run test:contactbook
-npm run test:notifications
-npm run test:cybertron
-npm run test:wallet
-npm run test:optimus
+npm test                   # all suites
+npm run typecheck          # root, wallet, cybertron, optimus
+npm run test:integration   # whole plugin composed on one fake Pi
 npm run test:audit
 npm run test:apis
-npm run test:integration  # the whole plugin (root index.ts) on one fake Pi
-npm run typecheck         # root + wallet + sandbox + Optimus
-node wallet/scripts/results.mjs   # publish the attack corpus to wallet/docs/results/
-node wallet/scripts/bench.mjs     # measure and write wallet/docs/benchmarks.md
 ```
 
-CI (`.github/workflows/ci.yml`) runs the typecheck and the full suite on
-Ubuntu and macOS for every push and pull request.
+Generated documentation and measurement reports are not kept in the repo;
+the scripts in `wallet/scripts/` can regenerate them when needed.
+
+## Further reading
+
+- [`.pi/skills/ethereum-access-layer/SKILL.md`](.pi/skills/ethereum-access-layer/SKILL.md)
+  — the tool inventory the agent loads; load it with
+  `/skill:ethereum-access-layer`.
+- [`CHANGELOG.md`](CHANGELOG.md)

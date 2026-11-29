@@ -2,6 +2,27 @@
 
 This file records notable changes to the standalone repository.
 
+## 2026-11-29
+
+- `make demo` sends private transfers, unshields and private swaps through a
+  Railgun broadcaster found over Waku, so your 0x is not on them. The fee is
+  paid in the sent token and capped at the approved amount; if no broadcaster
+  takes the token the draft fails with `no_broadcaster` and nothing is sent
+  (never a fallback to self-signing). Waku is raw libp2p and cannot use Tor:
+  `make demo` sets the new `WALLET_SIGNER_WAKU_DIRECT=1` opt-in, and the
+  approval, disclosure and `privacy_status.wakuPeers` say Waku peers see your
+  IP address (not your 0x). `make demo BROADCAST=public_wallet` self-signs as
+  before. The library default stays `public_wallet`; shield is always
+  self-signed.
+- `WALLET_SIGNER_WAKU_FEE_SIGNER` is optional (no trusted fee signer is
+  published for Sepolia). The Waku client now loads: it needs ethers 6.14+
+  while the repo stays on 6.13.1, so `ethers-waku` (`npm:ethers@6.16.0`) is
+  installed and an ESM resolve hook points only the Waku package at it.
+  Stopping the client no longer leaves its status poll running (which kept the
+  process alive and reconnected a stopped client).
+- `npm run test:sepolia` adds live Waku discovery and, with
+  `SEPOLIA_TEST_KEY_FILE`, a private transfer sent by a broadcaster.
+
 ## 2026-11-28
 
 - Policy updates now happen in Pi. `/policy edit` opens a nested arrow-key menu

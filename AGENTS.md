@@ -49,6 +49,7 @@ npm run test:notifications  # run notification tests
 npm run test:apis          # run the x402 paid-APIs tests (offline, no RPC needed)
 npm run test:sepolia        # live Sepolia checks (SEPOLIA_TEST_KEY_FILE=<funded key> adds spends)
 make demo                   # live Sepolia wallet + real Railgun ZK + x402 APIs + Pi (Tor default; respects /tor)
+make demo BROADCAST=public_wallet  # self-sign private sends instead of the Waku broadcaster
 make demo-stop              # stop the x402 sellers
 ```
 
@@ -61,6 +62,16 @@ one directory, `~/.pi/wallet/` (Railgun signer data in `~/.pi/wallet/signer/`);
 `wallet-signer/` directories into it without deleting anything. On a terminal,
 `make demo` first asks to create or import a wallet (or continue, switch the
 signing account, add an account, or import a different wallet).
+
+`make demo` sends private transfers, unshields and private swaps through a
+Railgun broadcaster over Waku (`WALLET_SIGNER_BROADCAST=waku`); the library
+default in `wallet/src/shielded/config.ts` stays `public_wallet`. No
+broadcaster means the send fails: never add a fallback to self-signing, which
+links the user's 0x. Waku cannot go through Tor, so `make demo` sets
+`WALLET_SIGNER_WAKU_DIRECT=1` (Waku peers see the IP address, not the 0x);
+without it Waku under Tor is refused. The Waku client needs ethers 6.14+ while
+the tree stays on 6.13.1: it gets `ethers-waku` through
+`wallet/src/shielded/wallet/waku-ethers-hook.mjs`.
 
 Node 22.18 or newer is required (`.nvmrc`), and the contract tests need
 Foundry's `forge` on PATH; `npm test` checks both first

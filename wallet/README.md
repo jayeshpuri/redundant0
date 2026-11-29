@@ -148,7 +148,8 @@ MetaMask Delegation Framework permissions. From a terminal:
 | `WALLET_SIGNER_PASSPHRASE_FILE` | unset | headless tests only: 0600 passphrase for auto-unlock (`make demo` never sets it) |
 | `WALLET_SIGNER_CHAIN_ID` | `11155111` | pinned chain |
 | `WALLET_SIGNER_RPC_URLS` | built-in Sepolia RPC | chain RPC (through Tor unless break-glass) |
-| `WALLET_SIGNER_BROADCAST` | `public_wallet` | `public_wallet` (self-sign) or `waku` (broadcaster; **disabled by default**) |
+| `WALLET_SIGNER_BROADCAST` | `public_wallet` (`make demo`: `waku`) | `public_wallet` (self-sign; links your 0x) or `waku` (a Railgun broadcaster signs; no fallback to self-signing) |
+| `WALLET_SIGNER_WAKU_DIRECT` | unset (`make demo` with Tor: `1`) | `1` allows Waku while Tor routes RPC: Waku is raw libp2p, so peers see your IP address (not your 0x). Without it Waku under Tor is refused |
 | `WALLET_SIGNER_POI` | `real` | `real` (public POI nodes) or `off` |
 | `WALLET_SIGNER_POI_NODES` | `https://ppoi.fdi.network` | POI node(s) for `real`; a fake node that approves everything is refused |
 | `WALLET_SIGNER_CONFIRMATIONS` | `1` | receipts to wait for before `confirmed` |
@@ -164,7 +165,7 @@ MetaMask Delegation Framework permissions. From a terminal:
 | `WALLET_SHIELDED_BACKEND` | real | `railgun` (both demos) or `mock` (tests, no chain) |
 | `WALLET_APPROVAL_MODE` | `auto` | `auto` (Pi bridge, then tty) or `tty` |
 | `WALLET_SIGNER_DEMO` | unset | `1` allows the headless passphrase file (tests only) |
-| `WALLET_SIGNER_WAKU_FEE_SIGNER` | unset | trusted broadcaster fee signer(s), comma-separated 0zk addresses; required by `WALLET_SIGNER_BROADCAST=waku` |
+| `WALLET_SIGNER_WAKU_FEE_SIGNER` | unset | optional trusted broadcaster fee signer(s), comma-separated 0zk addresses (none is published for Sepolia); the approved fee cap bounds the fee either way |
 
 ## Railgun: what is real, what is off by default
 
@@ -186,17 +187,31 @@ Real, on the default path (self-signed, real POI, live Sepolia):
 - After a confirmed send, spent POIs are generated (`generatePOIsForWallet`).
 - `pi-wallet poi`, `pi-wallet rescan`, `pi-wallet artifacts fetch`.
 
-Implemented but **disabled by default** (switch on for real wallets):
+On in `make demo` (the library default stays `public_wallet`):
 
-- **Broadcaster (`WALLET_SIGNER_BROADCAST=waku`).** Without it, private
-  transfers and unshields are signed by your public 0x, which links it to
-  them on-chain. `privacy_status` reports this as `linkability`, and every
-  self-signed private send asks for approval. The Waku path uses
-  `@railgun-community/waku-broadcaster-client-node` 10.0.1 (optional
-  dependency), quotes a fee in the sent token, and re-quotes before proving;
-  a fee above the approved cap is refused. It needs
-  `WALLET_SIGNER_WAKU_FEE_SIGNER` (the trusted fee signer's 0zk address);
-  without it the broadcaster refuses to start.
+- **Broadcaster (`WALLET_SIGNER_BROADCAST=waku`).** Private transfers,
+  unshields and private swaps go to a Railgun broadcaster found over Waku,
+  which signs and pays gas, so your 0x is not on the transaction. The fee is
+  paid in the sent token from your shielded balance (native-ETH unshields pay
+  it in WETH through RelayAdapt), so shield some WETH or USDC first. The
+  wallet quotes a fee, re-quotes right before proving, and refuses a fee above
+  the approved cap (`fee_above_cap`). If no broadcaster takes the token the
+  draft fails with `no_broadcaster` and nothing is sent: it **never falls back
+  to self-signing**. Shield always comes from your public 0x. Waku peers see
+  your IP address (not your 0x): Waku is raw libp2p and cannot go through Tor,
+  so `make demo` sets `WALLET_SIGNER_WAKU_DIRECT=1` next to Tor and says so in
+  the approval, the disclosure and `privacy_status.wakuPeers`.
+  `make demo BROADCAST=public_wallet` self-signs instead: your 0x pays gas and
+  is linked to the send (`privacy_status.linkability`; every self-signed
+  private send asks for approval).
+- The Waku client is `@railgun-community/waku-broadcaster-client-node` 10.0.1
+  (optional dependency). It imports `ethers` without declaring it and needs
+  6.14+, while the repo pins 6.13.1 (6.14+ reuses nonces). `ethers-waku`
+  (`npm:ethers@6.16.0`) is installed beside it, and
+  `src/shielded/wallet/waku-ethers-hook.mjs` points only the Waku package's
+  `ethers` import at it. `npm run test:sepolia` checks live discovery (at
+  least one Sepolia broadcaster quoting WETH) and, with
+  `SEPOLIA_TEST_KEY_FILE`, a private transfer whose sender is the broadcaster.
 Real POI (public POI nodes) is on by default; `WALLET_SIGNER_POI=off` turns it
 off (notes that need POI then stay unspendable).
 
@@ -214,14 +229,13 @@ off (notes that need POI then stay unspendable).
 - Tor routing is process-wide (`installTorProcessRouting`): ethers JSON-RPC,
   global `fetch`, and the default `http`/`https` agents (the Railgun SDK's
   axios and `@whatwg-node/fetch` clients for POI nodes, artifact downloads and
-  quick-sync). Not covered: the Waku broadcaster (libp2p TCP to Waku peers;
-  off by default), and Pi's own LLM traffic.
+  quick-sync). Not covered: the Waku broadcaster (libp2p TCP to Waku peers,
+  allowed next to Tor only with `WALLET_SIGNER_WAKU_DIRECT=1`; peers see your
+  IP address, not your 0x), and Pi's own LLM traffic.
 - Tor hides your IP from the RPC, APIs and POI nodes. Public 0x trades and
   sends remain public on-chain and in the mempool.
 - The real backend checks for code at the Railgun proxy and refuses a chain
   without a Railgun deployment.
-- The Waku broadcaster path has not been run against the live Waku network
-  yet; it is off by default for that reason.
 - Node 22 prints `ExperimentalWarning: SQLite is an experimental feature` at
   startup because the signer uses `node:sqlite`; this is expected.
 
@@ -293,7 +307,7 @@ phrase, never selected) pays settlement gas: fund it with
 | Private send / unshield | yes with Railgun wallet SDK 11.x (10.4.0 shipped outdated circuit keys: `Invalid Snark Proof`) |
 | Vault (ERC-4626), 7702 delegation | after running `wallet/scripts/live/deploy.ts` |
 | x402 paid APIs (weather, blogs) | while the sellers `make demo` started run (local machine only) |
-| Waku broadcaster (unlinkable private sends) | off: untested live, needs `WALLET_SIGNER_WAKU_FEE_SIGNER` |
+| Waku broadcaster (unlinkable private sends) | on in `make demo` (`BROADCAST=public_wallet` to self-sign); Sepolia has a handful of broadcasters, most taking WETH |
 
 The policy is generated by `wallet/scripts/live/live.py` with small caps and
 approval on every payment. A policy you edit and re-sign yourself is kept;

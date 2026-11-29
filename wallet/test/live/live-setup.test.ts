@@ -173,6 +173,34 @@ test("live setup reads the same persisted Tor preference as Pi and the CLI", () 
   assert.equal(result.value, true);
 });
 
+test("env file: make demo broadcasts through Waku by default; Waku next to Tor needs the explicit direct opt-in", () => {
+  const dir = walletDir();
+  const { value } = py(dir, `
+out = {
+    "torWaku": live.env_values(p, "https://rpc.example/key", True, "127.0.0.1:9050"),
+    "directWaku": live.env_values(p, "https://rpc.example/key", False, "127.0.0.1:9050", "waku"),
+    "torPublic": live.env_values(p, "https://rpc.example/key", True, "127.0.0.1:9050", "public_wallet"),
+}
+live.write_env(p, out["torPublic"])
+try:
+    live.env_values(p, "https://rpc.example/key", True, "127.0.0.1:9050", "relayer")
+    out["bad"] = None
+except live.DemoError as error:
+    out["bad"] = str(error)
+print(json.dumps(out))
+`);
+  assert.equal(value.torWaku.WALLET_SIGNER_BROADCAST, "waku", "the default");
+  assert.equal(value.torWaku.WALLET_SIGNER_WAKU_DIRECT, "1", "Waku cannot go through Tor: the opt-in says peers see the IP");
+  assert.equal(value.directWaku.WALLET_SIGNER_BROADCAST, "waku");
+  assert.equal(value.directWaku.WALLET_SIGNER_WAKU_DIRECT, undefined, "without Tor there is nothing to opt out of");
+  assert.equal(value.torPublic.WALLET_SIGNER_BROADCAST, "public_wallet");
+  assert.equal(value.torPublic.WALLET_SIGNER_WAKU_DIRECT, undefined);
+  assert.match(value.bad, /BROADCAST must be one of waku, public_wallet/);
+  const text = readFileSync(join(dir, "env.sh"), "utf8");
+  assert.match(text, /^unset .*WALLET_SIGNER_WAKU_DIRECT/m, "a shell that sourced a Waku env forgets the opt-in");
+  assert.match(readFileSync(join(LIVE, "..", "..", "..", "Makefile"), "utf8"), /--broadcast "\$\(BROADCAST\)"/, "make demo BROADCAST=<mode> reaches live.py");
+});
+
 test("Pi MCP entry: pi-wallet is replaced, other servers and an invalid file are handled", () => {
   const dir = walletDir();
   const mcp = join(dir, "mcp.json");

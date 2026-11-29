@@ -177,7 +177,9 @@ result: [`references/wallet-playbook.md`](references/wallet-playbook.md).
    the next run; each run already sees its number, the last outcome and state.
 9. **Say what is public.** `unshield` and `prepare_payment` reveal recipient and
    amount on-chain. If `privacy_status.linkability` is set, warn that a private
-   send will be linked to the public 0x (the broadcaster is off).
+   send will be linked to the public 0x (the broadcaster is off). With the
+   broadcaster on (`make demo` default), say Waku peers see the user's IP
+   address, not their 0x (`privacy_status.wakuPeers`).
 
 ## Reading results
 
@@ -289,9 +291,13 @@ For "send X to everyone in my contacts" and similar requests:
 - **Shield and unshield** pay Railgun's fee (0.25% on Sepolia), taken from the
   amount. Shielding 0.0023 ETH credits 0.00229425 ETH. This applies to a shield
   to yourself and to a shield to someone else's 0zk.
-- **Private transfers** pay no Railgun fee when self-signed (the default; gas is
-  paid in ETH from the public 0x). With a broadcaster, its fee comes out of the
-  sent token.
+- **Private transfers** pay no Railgun fee when self-signed (gas is paid in ETH
+  from the public 0x). With a broadcaster (the `make demo` default), its fee
+  comes out of the sent token, so keep a little extra shielded; the approval
+  shows it as the token fee cap. If no broadcaster takes the token the draft
+  ends `failed` with `no_broadcaster` and nothing was sent: relay its message
+  (shield WETH, or restart with `make demo BROADCAST=public_wallet`). Never
+  retry in a way that self-signs without the user asking.
 - To deliver **exactly** X with a shield, shield `X / 0.9975` rounded up. Tell
   the user the recipient gets about 0.25% less, or offer to gross it up. Never
   pick a larger amount without asking.

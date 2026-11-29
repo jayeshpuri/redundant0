@@ -78,7 +78,9 @@ User: "Send 10 USDC to 0zk1… from my public balance" or "shield to Bob's 0zk".
 1. `private_balances({})`: is `spendable` for the token at least the amount?
    - If not, but `public` is enough, offer to shield first (workflow 4), then continue.
 2. If `privacy_status.linkability` is set, warn: the broadcaster is off, so this
-   send is self-signed and linked to the public 0x.
+   send is self-signed and linked to the public 0x. Otherwise a broadcaster
+   sends it: the fee comes out of the sent token, and Waku peers see the IP
+   address (not the 0x). A `failed` draft with `no_broadcaster` sent nothing.
 3. `private_transfer({ token: "USDC", amount: "5", recipient: "Alice" })`.
    Names, 0zk addresses, and `contact:<id>` all work; it matches only 0zk contacts.
 4. Results:

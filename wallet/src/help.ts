@@ -166,14 +166,15 @@ export const TOPICS: Topic[] = [
   {
     id: "settings",
     title: "7. Settings (environment variables; set before starting Pi or the CLI)",
-    intro: "make demo sets these for you (see ~/.pi/wallet/env.sh). Privacy modes are off by default.",
+    intro: "make demo sets these for you (see ~/.pi/wallet/env.sh); it uses the Waku broadcaster unless BROADCAST=public_wallet.",
     rows: [
       ["WALLET_DIR", "Public wallet state (default ~/.pi/wallet)"],
       ["WALLET_SIGNER_DIR", "Shielded signer state (default ~/.pi/wallet/signer)"],
       ["WALLET_SIGNER_CHAIN_ID", "Chain the signer is pinned to (default 11155111, Sepolia)"],
       ["EVM_RPC_URL / WALLET_SIGNER_RPC_URLS", "Sepolia RPC for the public wallet / the signer (default: the built-in Sepolia RPC; /networks edits the public one)"],
-      ["WALLET_SIGNER_BROADCAST=waku", "Send private txs through a Railgun broadcaster (default: public_wallet, linkable)"],
-      ["WALLET_SIGNER_WAKU_FEE_SIGNER", "Trusted broadcaster fee signer 0zk address(es); required for waku"],
+      ["WALLET_SIGNER_BROADCAST=waku", "Send private txs through a Railgun broadcaster, never self-signed (library default public_wallet, linkable; make demo: waku)"],
+      ["WALLET_SIGNER_WAKU_DIRECT=1", "Allow Waku next to Tor: Waku peers see your IP address, not your 0x (make demo sets it)"],
+      ["WALLET_SIGNER_WAKU_FEE_SIGNER", "Optional trusted broadcaster fee signer 0zk address(es); the approved fee cap applies either way"],
       ["WALLET_SIGNER_POI=real|off", "Proof of Innocence: real POI nodes (default) / none"],
       ["WALLET_SIGNER_TOR_MODE / _TOR_SOCKS", "system|docker|external / SOCKS5 host:port (default 127.0.0.1:9050)"],
       ["WALLET_TOR=1 / WALLET_TOR_SOCKS", "Route wallet traffic (RPC, Uniswap, x402, Railgun POI), sandbox egress and Pi's own LLM/Jev calls through Tor; on by default with the Railgun signer"],

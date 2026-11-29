@@ -12,6 +12,11 @@ Older layouts (~/.pi/wallet-sepolia, ~/.pi/wallet-signer-sepolia,
 
 The RPC is DEFAULT_SEPOLIA_RPC_URL unless you change it: RPC=<url> on `make
 demo`, or /networks in Pi ("edit RPC"), which this setup keeps on later runs.
+Private sends (private transfer, unshield, private swap) go through a Railgun
+broadcaster found over Waku by default, so your 0x is not on them; Waku peers
+see your IP address (Waku cannot go through Tor). BROADCAST=public_wallet on
+`make demo` self-signs instead, which links your 0x. Shield always comes from
+your 0x.
 On a terminal it first asks about the wallet (wallet.ts + onboarding.ts):
 create a new one or import your recovery phrase, or later continue, switch
 the signing account, add an account or import a different wallet. Then it starts the x402
@@ -668,7 +673,12 @@ def saved_tor_preference(wallet_dir: Path) -> bool | None:
     return value["enabled"]
 
 
-def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str, str]:
+BROADCAST_MODES = ("waku", "public_wallet")
+
+
+def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str, broadcast: str = "waku") -> dict[str, str]:
+    if broadcast not in BROADCAST_MODES:
+        raise DemoError(f"BROADCAST must be one of {', '.join(BROADCAST_MODES)}, not {broadcast!r}")
     values = {
         "WALLET_DIR": str(p["wallet"]),
         "WALLET_POLICY_FILE": str(p["policy"]),
@@ -694,7 +704,9 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
         # No password or passphrase file: Pi asks the user for their password.
         "WALLET_SIGNER_CHAIN_ID": str(CHAIN_ID),
         "WALLET_SIGNER_RPC_URLS": rpc,
-        "WALLET_SIGNER_BROADCAST": "public_wallet",  # self-signed: links your 0x (waku is untested)
+        # waku: a Railgun broadcaster signs private sends (no fallback to self-signing).
+        # public_wallet: your 0x signs and pays gas, which links it to them.
+        "WALLET_SIGNER_BROADCAST": broadcast,
         "WALLET_SIGNER_POI": "real",  # real POI nodes
     }
     if tor:
@@ -707,6 +719,10 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str) -> dict[str,
             # The agent's sandboxed network access goes through Tor as well.
             "SANDBOX_TOR_SOCKS_ENDPOINT": f"tor://{socks}",
         })
+        if broadcast == "waku":
+            # Waku is raw libp2p and cannot go through Tor: allow it next to Tor,
+            # knowing Waku peers see your IP address (not your 0x).
+            values["WALLET_SIGNER_WAKU_DIRECT"] = "1"
     else:
         # Public-wallet direct mode. Shielded operations stay disabled rather
         # than using the old developer break-glass direct path.
@@ -726,7 +742,7 @@ STALE_VARS = (
 OPTIONAL_VARS = (
     "WALLET_X402_DEMO_URL", "WALLET_X402_BLOGS_URL", "WALLET_X402_ENDPOINTS",
     "WALLET_SIGNER_TOR_BREAKGLASS", "WALLET_SIGNER_TOR_MODE", "WALLET_SIGNER_TOR_SOCKS",
-    "WALLET_TOR", "WALLET_TOR_SOCKS", "SANDBOX_TOR_SOCKS_ENDPOINT",
+    "WALLET_TOR", "WALLET_TOR_SOCKS", "SANDBOX_TOR_SOCKS_ENDPOINT", "WALLET_SIGNER_WAKU_DIRECT",
 )
 
 
@@ -964,7 +980,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     retired = retire_generated_password(p)
     if retired:
         # The old sellers settle with the retired merchant key: stop them (no password needed).
-        run_node_script("x402.ts", ["stop"], {**os.environ, **env_values(p, rpc, tor, args.tor_socks)}, timeout=60)
+        run_node_script("x402.ts", ["stop"], {**os.environ, **env_values(p, rpc, tor, args.tor_socks, args.broadcast)}, timeout=60)
         log("Your wallet was protected by a password Pi generated, not one you chose. It was moved aside")
         log("(nothing deleted; the old test funds stay recoverable from there) and a fresh wallet is made:")
         for line in retired:
@@ -974,7 +990,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     if not p["contacts"].exists():
         atomic_write(p["contacts"], "[]\n", 0o600)
 
-    values = env_values(p, rpc, tor, args.tor_socks)
+    values = env_values(p, rpc, tor, args.tor_socks, args.broadcast)
     # The wallet and seller scripts read the env file's values.
     write_env(p, values)
     wallet, password = ensure_wallet(values, args.wallet_phrase, p)
@@ -1002,6 +1018,15 @@ def cmd_setup(args: argparse.Namespace) -> None:
     log(f"=== Sepolia wallet ({'Tor ON' if tor else 'no Tor'}) ===")
     log(f"RPC:      {redact(rpc)} (chain {CHAIN_ID}; from {source}; change it with /networks in Pi)")
     log(f"Tor:      {'on, ' + args.tor_socks if tor else 'off (direct script invocation only)'}")
+    if not tor:
+        log("Broadcast: none (private Railgun sends are off without Tor)")
+    elif args.broadcast == "waku":
+        log("Broadcast: waku (a Railgun broadcaster sends private transfers, unshields and swaps: your 0x is not on")
+        log("           them; the fee is paid in the sent token, so shield some WETH or USDC first. Waku peers see")
+        log("           your IP address, not your 0x: Waku cannot go through Tor. No broadcaster = the send fails,")
+        log("           never self-signed. Shield is always from your 0x. BROADCAST=public_wallet to self-sign.)")
+    else:
+        log("Broadcast: public_wallet (self-signed: your 0x pays gas and is linked to private sends)")
     state = " (imported)" if wallet.get("imported") else " (new)" if wallet.get("created") else ""
     log(f"Wallet:   {address}{state} (signing; switch it with /wallets in Pi or on the next make demo)")
     if wallet.get("railgunAddress"):
@@ -1053,6 +1078,10 @@ def main() -> None:
     )
     setup.add_argument("--no-tor", action="store_true", help="direct RPC for internal testing; without it Tor is required")
     setup.add_argument("--tor-socks", default="127.0.0.1:9050")
+    setup.add_argument(
+        "--broadcast", choices=BROADCAST_MODES, default="waku",
+        help="how private sends leave: waku (a Railgun broadcaster; Waku peers see your IP) or public_wallet (self-signed; links your 0x)",
+    )
     setup.add_argument("--wallet-phrase", help="first run only: import this recovery phrase (0600 file) instead of generating one")
     setup.add_argument("--no-x402", action="store_true", help="do not start the x402 paid-API sellers")
     setup.add_argument(

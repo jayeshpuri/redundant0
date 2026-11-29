@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 
 import { default as networksWalletsCommands } from "../../networks-wallets-commands.ts";
-import { askPassword } from "../../password-prompt.ts";
+import { askMaskedInput, askPassword } from "../../password-prompt.ts";
 import { DEFAULT_SEPOLIA_RPC_URL } from "../../src/chains.ts";
 import { AccountStore, accountPaths } from "../../src/mcp/agent/accounts.ts";
 import { loadConfig } from "../../src/mcp/config.ts";
@@ -53,6 +53,7 @@ function makeTuiCtx({ keys }: Keyed, inputs: string[] = []) {
   const queue = [...keys];
   const notes: Array<{ message: string; type?: string }> = [];
   const inputDefaults: Array<string | undefined> = [];
+  const inputTitles: string[] = [];
   const rendered: string[][] = [];
   const customOptions: unknown[] = [];
   const ctx = {
@@ -62,7 +63,8 @@ function makeTuiCtx({ keys }: Keyed, inputs: string[] = []) {
       notify(message: string, type?: string) {
         notes.push({ message, type });
       },
-      async input(_title: string, placeholder?: string) {
+      async input(title: string, placeholder?: string) {
+        inputTitles.push(title);
         inputDefaults.push(placeholder);
         return inputs.shift();
       },
@@ -72,8 +74,9 @@ function makeTuiCtx({ keys }: Keyed, inputs: string[] = []) {
         const settled = new Promise<unknown>((resolve) => {
           settle = resolve;
         });
-        const controller = factory(
-          { requestRender() {} },
+        let controller: { render?: (width: number) => string[]; handleInput?: (data: string) => void };
+        controller = factory(
+          { requestRender() { rendered.push(controller.render?.(120) ?? []); } },
           { fg: (_token: string, text: string) => text },
           { matches: (data: string, binding: string) => data === binding },
           (value?: unknown) => settle(value),
@@ -84,7 +87,7 @@ function makeTuiCtx({ keys }: Keyed, inputs: string[] = []) {
       },
     },
   };
-  return { ctx, notes, inputDefaults, rendered, customOptions };
+  return { ctx, notes, inputDefaults, inputTitles, rendered, customOptions };
 }
 
 function createHarness(): Map<string, { description: string; handler: (args: string, ctx: unknown) => Promise<void> }> {
@@ -241,16 +244,17 @@ test("/wallets: importing a recovery phrase adds it and keeps main and merchant"
   const main = await store.importPhrase(PHRASE, { label: "main" });
   const merchant = await store.create("x402 merchant");
   const commands = createHarness();
-  const { ctx, notes } = makeTuiCtx(
+  const { ctx, notes, rendered, inputTitles } = makeTuiCtx(
     {
       keys: [
         [DOWN, DOWN, CONFIRM], // Import the seed phrase/key
         [CONFIRM], // recovery phrase
         [PASSWORD, "\n"],
+        [OTHER_PHRASE, "\n"],
         ALLOW,
       ],
     },
-    [OTHER_PHRASE, "metamask"],
+    ["metamask"],
   );
 
   await commands.get("wallets")!.handler("", ctx);
@@ -260,13 +264,58 @@ test("/wallets: importing a recovery phrase adds it and keeps main and merchant"
   assert.equal(accounts[2]!.label, "metamask");
   assert.equal(accounts[2]!.source, "phrase");
   assert.equal(accounts[2]!.selected, true);
+  assert.deepEqual(inputTitles, ["Label (optional)"], "the recovery phrase never uses a visible input");
+  assert.ok(!rendered.some((screen) => screen.some((line) => line.includes(OTHER_PHRASE))), "the typed phrase is never rendered");
+  assert.ok(rendered.some((screen) => screen.some((line) => line.includes("Recovery phrase: •"))), "the phrase is rendered as bullets");
   assert.ok(notes.some(({ message }) => message.includes("Imported")));
+});
+
+test("/wallets: importing a private key uses masked input", async () => {
+  setWalletEnv("import-key-masked");
+  process.env.WALLET_KEYSTORE_SCRYPT_N = "1024";
+  const config = loadConfig();
+  const paths = { ...accountPaths(config), passwordFile: undefined };
+  await new AccountStore(config, paths, { password: PASSWORD }).importPhrase(PHRASE, { label: "main" });
+  const commands = createHarness();
+  const { ctx, rendered, inputTitles } = makeTuiCtx(
+    {
+      keys: [
+        [DOWN, DOWN, CONFIRM], // Import the seed phrase/key
+        [DOWN, CONFIRM], // private key
+        [PASSWORD, "\n"],
+        [PRIVATE_KEY, "\n"],
+        ALLOW,
+      ],
+    },
+    ["backup"],
+  );
+
+  await commands.get("wallets")!.handler("", ctx);
+
+  const imported = new AccountStore(config).list().find((account) => account.label === "backup");
+  assert.equal(imported?.source, "imported");
+  assert.deepEqual(inputTitles, ["Label (optional)"], "the private key never uses a visible input");
+  assert.ok(!rendered.some((screen) => screen.some((line) => line.includes(PRIVATE_KEY))), "the typed key is never rendered");
+  assert.ok(rendered.some((screen) => screen.some((line) => line.includes("Private key: •"))), "the key is rendered as bullets");
 });
 
 test("/wallets: the password popup closes on the configured cancel binding", async () => {
   const { ctx, rendered } = makeTuiCtx({ keys: [[CANCEL]] });
   assert.equal(await askPassword(ctx, { title: "Wallet password", lines: ["Export recovery phrase"] }), undefined);
   assert.ok(rendered[0]!.at(-2)!.includes("Esc to close"), "the password card puts Esc in its lower-right row");
+});
+
+test("/wallets: masked secret input keeps pasted text off screen", async () => {
+  const { ctx, rendered } = makeTuiCtx({ keys: [[`${OTHER_PHRASE}\n`, "\n"]] });
+  const answer = await askMaskedInput(ctx, {
+    title: "Import recovery phrase",
+    lines: ["Paste all words."],
+    label: "Recovery phrase",
+    secretName: "recovery phrase",
+  });
+  assert.equal(answer, `${OTHER_PHRASE} `, "a pasted trailing newline becomes harmless whitespace");
+  assert.ok(!rendered.some((screen) => screen.some((line) => line.includes(OTHER_PHRASE))));
+  assert.ok(rendered.some((screen) => screen.some((line) => line.includes("Recovery phrase: •"))));
 });
 
 test("/wallets: Export reveals the recovery phrase only in the TUI", async () => {

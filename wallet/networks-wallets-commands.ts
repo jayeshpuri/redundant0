@@ -8,12 +8,11 @@
  *   activeChainId atomically; the wallet server picks it up on restart.
  * - /wallets lists the account store (recovery-phrase HD accounts and
  *   imported keys). Create, import or export (seed phrase or private key),
- *   select and remove each ask for one approval. Imported secrets are typed
- *   here because you asked for it - the input is NOT masked.
+ *   select and remove each ask for one approval. Imported secrets use a
+ *   dedicated masked input card.
  *
  * Secrets typed here never reach a log, an audit block, or a notification:
- * they are used once and dropped. If you prefer masked TTY input, use
- * `pi-wallet import` / `pi-wallet import-key` instead.
+ * they are used once and dropped.
  *
  * The wallet password is the user's own: chosen here (masked) when nothing is
  * encrypted yet, otherwise typed and checked against the wallet. It is never
@@ -25,7 +24,7 @@ import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works
 
 import { requestPermission } from "../contactbook/src/index.ts";
 import { AccountStore, MIN_PASSWORD_LENGTH, accountPaths, verifyWalletPassword } from "./src/mcp/agent/accounts.ts";
-import { askPassword } from "./password-prompt.ts";
+import { askMaskedInput, askPassword } from "./password-prompt.ts";
 import { loadConfig } from "./src/mcp/config.ts";
 import { loadNetworks, redactRpcUrl, saveNetworks, type NetworkConfig } from "./src/mcp/networks.ts";
 import { CHAIN_NAMES, DEFAULT_SEPOLIA_RPC_URL, isMainnetChain, isKnownChain, KNOWN_CHAIN_ORDER, MAINNET_WARNING, SEPOLIA_CHAIN_ID } from "./src/chains.ts";
@@ -51,7 +50,7 @@ interface PickerCtx {
 }
 
 const SECRET_INPUT_WARNING =
-  "Input is NOT masked. Make sure no one is watching your screen before you type.";
+  "Input is masked. Still protect your clipboard and make sure nobody watches you paste secrets.";
 
 /** Compact arrow-key picker: returns the chosen index, or undefined on Esc. */
 async function pick(ctx: PickerCtx, title: string, lines: string[]): Promise<number | undefined> {
@@ -680,7 +679,13 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
           if (!storeWithPassword) return;
           uiCtx.ui.notify(SECRET_INPUT_WARNING, "warning");
           if (asPhrase) {
-            const phrase = await uiCtx.ui.input("Recovery phrase (12/24 words, not masked)", "");
+            const phrase = await askMaskedInput(uiCtx, {
+              title: "Import recovery phrase",
+              lines: ["Paste or type all 12 or 24 words.", "The words stay hidden while you enter them."],
+              label: "Recovery phrase",
+              secretName: "recovery phrase",
+              maxLength: 1024,
+            });
             if (phrase === undefined || !phrase.trim()) return;
             const label = (await uiCtx.ui.input("Label (optional)", ""))?.trim();
             if (label === undefined) return;
@@ -693,7 +698,13 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
             footerRefresh();
             uiCtx.ui.notify(`Imported ${short(entry.address)} (${entry.label}). It is now the signing account; the wallet server picks it up within seconds (restart Pi if the footer stays stale).`, "info");
           } else {
-            const key = await uiCtx.ui.input("Private key (0x…, not masked)", "");
+            const key = await askMaskedInput(uiCtx, {
+              title: "Import private key",
+              lines: ["Paste or type the 0x-prefixed private key.", "The key stays hidden while you enter it."],
+              label: "Private key",
+              secretName: "private key",
+              maxLength: 128,
+            });
             if (key === undefined || !key.trim()) return;
             const label = (await uiCtx.ui.input("Label (optional)", ""))?.trim();
             if (label === undefined) return;

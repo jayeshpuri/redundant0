@@ -1,8 +1,7 @@
 /**
- * Pi-side masked password card. Used when the wallet signs (approval bridge
- * POST /password) and by /wallets to create or confirm the wallet password.
- * Input is shown as bullets, never echoed; the typed value goes only to the
- * caller (the wallet process), never into the conversation or a log.
+ * Pi-side masked secret card. Passwords, recovery phrases and private keys are
+ * shown as bullets, never echoed; the typed value goes only to the caller,
+ * never into the conversation or a log.
  */
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
@@ -16,16 +15,27 @@ export interface PasswordCard {
 
 const MAX_PASSWORD = 1024;
 
+export interface MaskedInputCard {
+  title: string;
+  lines: string[];
+  label: string;
+  /** Noun used in the privacy note, for example "password" or "recovery phrase". */
+  secretName: string;
+  error?: string;
+  maxLength?: number;
+}
+
 function printable(value: string, max: number): string {
   return value.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, max);
 }
 
 /**
- * Show the card and resolve to the typed password, or undefined on Esc,
- * Ctrl+C or no interactive UI (fail closed: nothing is signed).
+ * Show a masked card and resolve to the typed secret, or undefined on Esc,
+ * Ctrl+C or no interactive UI.
  */
-export async function askPassword(ctx: any, card: PasswordCard): Promise<string | undefined> {
+export async function askMaskedInput(ctx: any, card: MaskedInputCard): Promise<string | undefined> {
   if (ctx?.mode !== "tui" || !ctx?.hasUI) return undefined;
+  const maxLength = Math.max(1, Math.min(card.maxLength ?? MAX_PASSWORD, 4096));
   const answer = await ctx.ui.custom(
     (tui: any, theme: any, keybindings: any, done: (value: string | undefined) => void) => {
       let value = "";
@@ -50,11 +60,12 @@ export async function askPassword(ctx: any, card: PasswordCard): Promise<string 
           for (const line of card.lines) out.push(...wrap(line, "text"));
           out.push(row());
           if (card.error) out.push(...wrap(card.error, "error"), row());
-          const dots = "•".repeat(Math.min(value.length, innerW - 16));
-          out.push(row("  " + fg("muted", "Password: ") + dots + fg("accent", "▏")));
+          const label = `${printable(card.label, 40)}: `;
+          const dots = "•".repeat(Math.min(value.length, Math.max(1, innerW - visibleWidth(label) - 6)));
+          out.push(row("  " + fg("muted", label) + dots + fg("accent", "▏")));
           out.push(row());
           out.push(row("  " + fg("dim", "Enter confirm · typed input is hidden")));
-          out.push(row("  " + fg("dim", "The model cannot see or type this password")));
+          out.push(row("  " + fg("dim", `The model cannot see or type this ${printable(card.secretName, 40)}`)));
           out.push(right(fg("dim", "Esc to close")));
           out.push(left + border("╰" + "─".repeat(innerW) + "╯"));
           return out;
@@ -66,9 +77,13 @@ export async function askPassword(ctx: any, card: PasswordCard): Promise<string 
             value = value.slice(0, -1);
           } else if (data === "\x15") {
             value = ""; // Ctrl+U
-          } else if (!/[\x00-\x1f\x7f]/.test(data) && !data.startsWith("\x1b")) {
-            // Printable input, including a paste.
-            value = (value + data).slice(0, MAX_PASSWORD);
+          } else if (!data.startsWith("\x1b")) {
+            // Keep pasted words separated while dropping other terminal
+            // controls. A trailing newline from a clipboard remains harmless.
+            const pasted = data
+              .replace(/[\r\n\t]+/g, " ")
+              .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+            value = (value + pasted).slice(0, maxLength);
           }
           tui.requestRender();
         },
@@ -78,6 +93,18 @@ export async function askPassword(ctx: any, card: PasswordCard): Promise<string 
     { overlay: true, overlayOptions: { anchor: "center", width: "80%", minWidth: 50, margin: 2 } },
   );
   return typeof answer === "string" ? answer : undefined;
+}
+
+/**
+ * Show the password variant used by the approval bridge and /wallets.
+ */
+export async function askPassword(ctx: any, card: PasswordCard): Promise<string | undefined> {
+  return askMaskedInput(ctx, {
+    ...card,
+    label: "Password",
+    secretName: "password",
+    maxLength: MAX_PASSWORD,
+  });
 }
 
 /** Validation for the bridge's POST /password body. Exported for tests. */

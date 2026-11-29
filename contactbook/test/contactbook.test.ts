@@ -301,6 +301,7 @@ test("approval card: warnings come first even after a long action list, and the 
   assert.ok(card.indexOf("honeypot_suspected") < card.indexOf("Step 0"), "the warning is above the action list");
   assert.match(card, /This payment exceeds your auto-approval limit/);
   assert.match(card, /The model cannot approve this/);
+  assert.ok(card.split("\n").at(-2)!.includes("Esc to close"), "the approval card puts Esc in its lower-right row");
 });
 
 test("approval card: the full destination address and the check-address caveat are shown", async () => {

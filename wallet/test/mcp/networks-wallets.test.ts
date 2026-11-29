@@ -232,8 +232,9 @@ test("/wallets: Import opens a submenu and raw Esc closes it", async () => {
 });
 
 test("/wallets: the password popup closes on the configured cancel binding", async () => {
-  const { ctx } = makeTuiCtx({ keys: [[CANCEL]] });
+  const { ctx, rendered } = makeTuiCtx({ keys: [[CANCEL]] });
   assert.equal(await askPassword(ctx, { title: "Wallet password", lines: ["Export recovery phrase"] }), undefined);
+  assert.ok(rendered[0]!.at(-2)!.includes("Esc to close"), "the password card puts Esc in its lower-right row");
 });
 
 test("/wallets: Export reveals the recovery phrase only in the TUI", async () => {

@@ -39,6 +39,10 @@ export async function askPassword(ctx: any, card: PasswordCard): Promise<string 
           const border = (text: string) => fg("borderAccent", text);
           const row = (content = "") =>
             truncateToWidth(left + border("│") + content + " ".repeat(Math.max(0, innerW - visibleWidth(content))) + border("│"), width);
+          const right = (content: string) => {
+            const padding = Math.max(0, innerW - visibleWidth(content) - 2);
+            return row(`${" ".repeat(padding)}${content}  `);
+          };
           const wrap = (text: string, color: string) =>
             wrapTextWithAnsi(printable(text, 400), innerW - 4).map((chunk) => row("  " + fg(color, chunk)));
           const title = ` ${bold(printable(card.title, 80))} `;
@@ -49,8 +53,9 @@ export async function askPassword(ctx: any, card: PasswordCard): Promise<string 
           const dots = "•".repeat(Math.min(value.length, innerW - 16));
           out.push(row("  " + fg("muted", "Password: ") + dots + fg("accent", "▏")));
           out.push(row());
-          out.push(row("  " + fg("dim", "Enter confirm · Esc cancel · typed input is hidden")));
+          out.push(row("  " + fg("dim", "Enter confirm · typed input is hidden")));
           out.push(row("  " + fg("dim", "The model cannot see or type this password")));
+          out.push(right(fg("dim", "Esc to close")));
           out.push(left + border("╰" + "─".repeat(innerW) + "╯"));
           return out;
         },

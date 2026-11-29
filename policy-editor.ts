@@ -173,6 +173,10 @@ async function menu(
               margin + border("│") + content + " ".repeat(Math.max(0, innerW - visibleWidth(content))) + border("│"),
               width,
             );
+          const right = (content: string) => {
+            const padding = Math.max(0, innerW - visibleWidth(content) - 2);
+            return row(`${" ".repeat(padding)}${content}  `);
+          };
           const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
           const wrap = (text: string, paint: (text: string) => string) =>
             wrapTextWithAnsi(printable(text, 400), Math.max(8, innerW - 4)).map((chunk) => row("  " + paint(chunk)));
@@ -190,7 +194,8 @@ async function menu(
             out.push(row(index === selected ? selectedRow(text) : text));
           });
           out.push(row());
-          out.push(...wrap("↑↓ navigate · Enter open · Esc back", dim));
+          out.push(...wrap("↑↓ navigate · Enter open", dim));
+          out.push(right(dim("Esc to close")));
           out.push(margin + border("╰" + "─".repeat(innerW) + "╯"));
           return out;
         },

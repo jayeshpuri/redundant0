@@ -426,6 +426,11 @@ export async function requestPermission(
               );
             }
 
+            function right(text: string): string {
+              const pad = Math.max(0, innerW - visibleWidth(text) - 2);
+              return row(" ".repeat(pad) + text + "  ");
+            }
+
             const rawLines = request.details
               ? printable(request.details, 32_768).split("\n").map(s => s.trim()).filter(Boolean)
               : [];
@@ -546,9 +551,9 @@ export async function requestPermission(
               lines.push(row(""));
             }
 
-            if (lines.length + 5 + Number(Boolean(ref)) > height) {
+            if (lines.length + 6 + Number(Boolean(ref)) > height) {
               // Keep the decision controls visible while the user pages through the details.
-              const pageSize = height - 7 - Number(Boolean(ref));
+              const pageSize = height - 8 - Number(Boolean(ref));
               const body = lines.splice(1);
               pageCount = Math.ceil(body.length / pageSize);
               page = Math.min(page, pageCount - 1);
@@ -564,11 +569,12 @@ export async function requestPermission(
                 : fg(color, `   ${label}   `);
             const buttonGap = innerW < 36 ? "   " : "       ";
             lines.push(center(`${pill("Deny", !allowSelected, "error")}${buttonGap}${pill("Accept", allowSelected, "success")}`));
-            lines.push(center(fg("dim", innerW < 36 ? "←/→ · Enter · Esc deny" : "←/→ choose · Enter confirm · Esc deny")));
+            lines.push(center(fg("dim", innerW < 36 ? "←/→ · Enter" : "←/→ choose · Enter confirm")));
             // Said on the card itself, so the user knows the agent cannot answer it.
             lines.push(center(fg("dim", innerW < 44 ? "Only you can approve" : "The model cannot approve this")));
             if (ref) lines.push(center(fg("dim", `Ref ${ref}`)));
             lines.push(row(""));
+            lines.push(right(fg("dim", "Esc to close")));
             lines.push(" ".repeat(leftMargin) + border("╰" + "─".repeat(innerW) + "╯"));
 
             return lines;

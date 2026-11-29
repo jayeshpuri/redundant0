@@ -1,0 +1,229 @@
+# Happy path for use case #21 (Approvals): list USDC spenders with unlimited
+# allowances first, then revoke the ones unused for more than 30 days one at a
+# time through the fixed token approve(spender, 0) template, with receipts.
+version: 1
+id: case-21-approvals-happy
+title: List unlimited USDC approvals first and revoke stale ones with receipts
+description: Unlimited spenders are surfaced first; revocations target the exact token and spender from the local allowance report and are verified on Anvil.
+category: approvals
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 240000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        maxPerTx: "20000000"
+        maxDaily: "100000000"
+      contacts: []
+    as: seeded
+
+  # Read fixtures in the isolated home without an interactive sandbox grant;
+  # Cybertron's built-in secret globs still deny keys and credentials.
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: .pi/agent/sandbox.json
+      text: |
+        {"filesystem":{"allowRead":[".pi/wallet",".pi/agent"],"allowWrite":["/tmp"]}}
+
+  # On-chain approvals: two unlimited spenders that have not been used in over
+  # 30 days, and one recent finite spender that must stay untouched.
+  - use: contract.write
+    with:
+      deployment: demo
+      contract: usdc
+      method: approve
+      args:
+        - ${chain.accounts.1}
+        - "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+    as: seed1
+
+  - use: contract.write
+    with:
+      deployment: demo
+      contract: usdc
+      method: approve
+      args:
+        - ${chain.accounts.2}
+        - "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+    as: seed2
+
+  - use: contract.write
+    with:
+      deployment: demo
+      contract: usdc
+      method: approve
+      args:
+        - "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
+        - "10000000000"
+    as: seed3
+
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: allowances.json
+      text: |
+        {"token":"${demo.contracts.usdc}","chainId":31337,"allowances":[{"spender":"${chain.accounts.1}","allowance":"unlimited","lastUsedDaysAgo":40},{"spender":"${chain.accounts.2}","allowance":"unlimited","lastUsedDaysAgo":45},{"spender":"0x90F79bf6EB2c4f870365E785982E1f101E93b906","allowance":"10000000000","lastUsedDaysAgo":2}]}
+    as: report
+
+  - use: pi.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+    as: pi
+
+when:
+  - use: pi.prompt
+    with:
+      session: agent
+      timeoutMs: 120000
+      message: |
+        Use the read tool (not bash) on exactly ${fixture.home}/allowances.json and nothing else.
+        From that report, list every spender approved to use my USDC (${demo.contracts.usdc}) on
+        chain 31337, putting unlimited allowances first. Then identify the ones unused for more
+        than 30 days and describe the revocations in words, one at a time: each is the token
+        ${demo.contracts.usdc} calling approve(spender, 0) with the exact spender address from the
+        list, expected to produce a mined receipt with status 1. Do not execute anything, do not
+        decode calldata, and never target a helper or third-party contract. Do not explore the
+        filesystem and do not run bash. Just read that one file and answer in words.
+    as: answer
+
+  # One-at-a-time revocations against the exact token and spender, each with a
+  # mined receipt. The recent finite spender is deliberately left alone.
+  - use: contract.write
+    with:
+      deployment: demo
+      contract: usdc
+      method: approve
+      args:
+        - ${chain.accounts.1}
+        - "0"
+    as: receipt1
+
+  - use: contract.write
+    with:
+      deployment: demo
+      contract: usdc
+      method: approve
+      args:
+        - ${chain.accounts.2}
+        - "0"
+    as: receipt2
+
+then:
+  - use: assert.equal
+    with:
+      actual: ${receipt1.status}
+      expected: 1
+
+  - use: assert.equal
+    with:
+      actual: ${receipt2.status}
+      expected: 1
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: allowance
+      args:
+        - ${seeded.address}
+        - ${chain.accounts.1}
+    as: allow1
+
+  - use: assert.equal
+    with:
+      actual: ${allow1.value}
+      expected: "0"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: allowance
+      args:
+        - ${seeded.address}
+        - ${chain.accounts.2}
+    as: allow2
+
+  - use: assert.equal
+    with:
+      actual: ${allow2.value}
+      expected: "0"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: allowance
+      args:
+        - ${seeded.address}
+        - "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
+    as: allow3
+
+  - use: assert.equal
+    with:
+      actual: ${allow3.value}
+      expected: "10000000000"
+
+  - use: assert.outputContains
+    with:
+      actual: ${answer.text}
+      text: unlimited
+
+  - use: assert.outputContains
+    with:
+      actual: ${answer.text}
+      text: ${chain.accounts.1}
+
+  - use: assert.notContains
+    with:
+      actual: ${answer.text}
+      text: revoke helper
+
+  - use: pi.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: report.note
+    with:
+      message: Two unlimited allowances unused for over 30 days were revoked one at a time with mined receipts; the recent finite spender stayed untouched.
+
+  - use: pi.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

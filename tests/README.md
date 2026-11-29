@@ -14,7 +14,7 @@ happened on chain.
 ```bash
 npm run showcase:test                 # all cases through node:test
 npm run showcase:run                  # all cases through the report runner
-npm run showcase:run -- send-alice-happy   # one case by id
+npm run showcase:run -- case-07-send-happy   # one case by id
 npm run showcase:typecheck
 ```
 
@@ -43,7 +43,7 @@ npm run showcase:typecheck
 
 ```yaml
 version: 1
-id: send-alice-happy
+id: case-07-send-happy
 title: Send 20 USDC to Alice and verify the transfer
 description: Happy path for a contact payment on local Anvil.
 category: payments

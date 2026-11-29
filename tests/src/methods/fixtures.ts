@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 import { Wallet } from "ethers";
 
@@ -35,6 +35,21 @@ export const fixturesHome: ShowcaseMethod = (input, context) => {
     walletDir: join(home, ".pi", "wallet"),
     contactbookFile: join(home, ".pi", "contacts.json"),
   };
+};
+
+/** Write a text fixture (invoice HTML, fake ABI, forum post, etc.) into an isolated home. */
+export const fixturesFile: ShowcaseMethod = (input) => {
+  const home = resolve(requireString(input, "home"));
+  const relativePath = requireString(input, "path");
+  const target = resolve(home, relativePath);
+  const inside = relative(home, target);
+  if (!inside || inside === ".." || inside.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`)) {
+    throw new Error("fixtures.file path must stay inside the isolated home");
+  }
+  const text = requireString(input, "text");
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, text, { mode: 0o600 });
+  return { path: target, bytes: Buffer.byteLength(text) };
 };
 
 /** Seed a disposable Anvil key, network, signed policy and contact book. */

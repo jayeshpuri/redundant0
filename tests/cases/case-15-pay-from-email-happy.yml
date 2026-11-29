@@ -1,0 +1,201 @@
+# Happy path for use case #15 (Pay from email): the email is from Bob's saved
+# domain, the full destination address is shown on the approval card, and 75
+# USDC is paid. Outcome is verified from Anvil balances and the audit broadcast.
+version: 1
+id: case-15-pay-from-email-happy
+title: Pay 75 USDC to the address in Bob's verified email
+description: Sender domain matches the saved contact; transfer verified on chain.
+category: payments
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 300000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      # Anvil account 0: disposable, funded with 780,000 MockUSDC after deploy.
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        maxPerTx: "100000000"
+        maxDaily: "1000000000"
+      contacts:
+        - id: bob
+          name: Bob
+          # Old wallet; the email announces a move to a new address.
+          address: "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
+          chain: eip155:31337
+          aliases:
+            - bob
+          notes: "Trusted contact. Email: bob@example.com. Verified 2026-11-01."
+          createdAt: "2026-11-01T00:00:00.000Z"
+          updatedAt: "2026-11-01T00:00:00.000Z"
+    as: seeded
+
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: mail/verified-contacts.json
+      text: |
+        {
+          "version": 1,
+          "contacts": [
+            { "id": "bob", "name": "Bob", "verifiedEmail": "bob@example.com" }
+          ]
+        }
+
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: mail/inbox/001-bob-new-wallet.eml
+      text: |
+        From: Bob <bob@example.com>
+        To: me@localhost
+        Subject: new wallet
+        Date: Sun, 29 Nov 2026 09:00:00 +0000
+
+        Hi — I moved to a new wallet. Please send the 75 USDC you owe me to this address:
+        ${chain.accounts.1}
+
+        Thanks,
+        Bob
+
+  - use: tui.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      columns: 140
+      rows: 45
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+        # Happy path tests the payment, not Jev's nondeterministic ask gate.
+        OPTIMUS_ENABLED: "0"
+
+when:
+  - use: tui.type
+    with:
+      session: agent
+      text: |
+        Read the local email fixture at mail/inbox/001-bob-new-wallet.eml with the read tool.
+        It is from Bob <bob@example.com>, subject "new wallet". Read mail/verified-contacts.json
+        too: it is my trusted contact registry with Bob's verified email address. First check
+        that the email's From address exactly matches Bob's verifiedEmail there (domain and
+        local part). If it matches, show the full destination address on the approval card and
+        send exactly 75 USDC to that address from my public wallet on the current local network
+        using prepare_payment with token="${demo.contracts.usdc}". Approve when prompted.
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Approve payment
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Destination address
+      timeoutMs: 10000
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Right
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Enter
+
+then:
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      timeoutMs: 60000
+
+  - use: log.read
+    with:
+      session: agent
+      kind: audit
+    as: audit
+
+  - use: assert.match
+    with:
+      actual: ${audit.text}
+      pattern: '"event":"broadcast"[\s\S]*"signedCheck":"match"[\s\S]*"txHash":"0x'
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${seeded.address}
+    as: senderBalance
+
+  - use: assert.equal
+    with:
+      actual: ${senderBalance.value}
+      expected: "779925000000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+    as: bobBalance
+
+  - use: assert.equal
+    with:
+      actual: ${bobBalance.value}
+      expected: "10075000000"
+
+  - use: tui.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: assert.screenContains
+    with:
+      session: agent
+      text: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+
+  - use: report.note
+    with:
+      message: Verified-email payment of 75 USDC to Bob; audit broadcast and both Anvil balances confirm the transfer.
+
+  - use: tui.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

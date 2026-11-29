@@ -1,9 +1,10 @@
-const EXACT_REFERENCE = /^\$\{([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)\}$/;
-const REFERENCE = /\$\{([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)\}/g;
+const PATH = String.raw`[A-Za-z][A-Za-z0-9_-]*(?:(?:\.[A-Za-z0-9_-]+)|(?:\[\d+\]))*`;
+const EXACT_REFERENCE = new RegExp(`^\\$\\{(${PATH})\\}$`);
+const REFERENCE = new RegExp(`\\$\\{(${PATH})\\}`, "g");
 
 function lookup(values: Record<string, unknown>, path: string): unknown {
   let value: unknown = values;
-  for (const part of path.split(".")) {
+  for (const part of path.match(/[A-Za-z][A-Za-z0-9_-]*|\d+/g) ?? []) {
     if (typeof value !== "object" || value === null || !(part in value)) {
       throw new Error(`Unknown test value \${${path}}`);
     }

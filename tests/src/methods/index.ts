@@ -1,9 +1,9 @@
-import { assertEqual, assertMatch, assertOutputContains, assertScreenContains, assertToolCalled } from "./assertions.ts";
+import { assertEqual, assertFileNotContains, assertMatch, assertNotContains, assertOutputContains, assertScreenContains, assertToolCalled } from "./assertions.ts";
 import { automationAction, automationRead, automationWait } from "./automations.ts";
 import { anvilIncreaseTime, anvilMine, anvilRevert, anvilRpc, anvilSnapshot, anvilStart, anvilStop } from "./anvil.ts";
 import { contractRead, contractsBuild, contractsDeployDemo, contractWrite } from "./contracts.ts";
 import { piCommand, piConfigure, piExport, piModels, piPrompt, piSetModel, piSetThinking, piStart, piState, piStop, piWaitForIdle } from "./pi.ts";
-import { fixturesHome, fixturesWallet } from "./fixtures.ts";
+import { fixturesFile, fixturesHome, fixturesWallet } from "./fixtures.ts";
 import { logRead, logWait } from "./logs.ts";
 import { reportNote } from "./report.ts";
 import { rpcRequest } from "./rpc.ts";
@@ -56,8 +56,11 @@ export const methods: Readonly<Record<string, ShowcaseMethod>> = Object.freeze({
   "assert.equal": assertEqual,
   "assert.match": assertMatch,
   "assert.outputContains": assertOutputContains,
+  "assert.notContains": assertNotContains,
+  "assert.fileNotContains": assertFileNotContains,
   "assert.toolCalled": assertToolCalled,
   "assert.screenContains": assertScreenContains,
+  "fixtures.file": fixturesFile,
   "fixtures.home": fixturesHome,
   "fixtures.wallet": fixturesWallet,
   "log.read": logRead,

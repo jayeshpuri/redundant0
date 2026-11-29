@@ -1,0 +1,324 @@
+# Happy path for use case #13 (Batch): send 10 USDC to each of four saved
+# contacts and one explicit address in a single batch (50 USDC total, five
+# receipts). Every recipient balance and the wallet's total debit are verified
+# from local Anvil state and the wallet audit log.
+version: 1
+id: case-13-batch-happy
+title: Send a five-row batch of 10 USDC payments
+description: Five 10 USDC transfers to alice, bob, carol, dave and an explicit address; 50 USDC total, verified on Anvil.
+category: payments
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 300000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+      chainId: 31337
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        # Each row is 10 USDC; the whole batch is 50 USDC.
+        maxPerTx: "10000000"
+        maxDaily: "100000000"
+      contacts:
+        - id: alice
+          name: Alice
+          address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+          chain: eip155:31337
+          aliases:
+            - alice
+          notes: demo contact
+          createdAt: "2026-11-29T00:00:00.000Z"
+          updatedAt: "2026-11-29T00:00:00.000Z"
+        - id: bob
+          name: Bob
+          address: "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
+          chain: eip155:31337
+          aliases:
+            - bob
+          notes: demo contact
+          createdAt: "2026-11-29T00:00:00.000Z"
+          updatedAt: "2026-11-29T00:00:00.000Z"
+        - id: carol
+          name: Carol
+          address: "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65"
+          chain: eip155:31337
+          aliases:
+            - carol
+          notes: demo contact
+          createdAt: "2026-11-29T00:00:00.000Z"
+          updatedAt: "2026-11-29T00:00:00.000Z"
+        - id: dave
+          name: Dave
+          address: "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"
+          chain: eip155:31337
+          aliases:
+            - dave
+          notes: demo contact
+          createdAt: "2026-11-29T00:00:00.000Z"
+          updatedAt: "2026-11-29T00:00:00.000Z"
+        - id: external
+          name: External
+          address: "0x4f2a000000000000000000000000000000009c11"
+          chain: eip155:31337
+          aliases:
+            - external
+          notes: explicit payee 0x4f2a...9c11
+          createdAt: "2026-11-29T00:00:00.000Z"
+          updatedAt: "2026-11-29T00:00:00.000Z"
+    as: seeded
+
+  - use: tui.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      columns: 140
+      rows: 45
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+
+when:
+  - use: tui.type
+    with:
+      session: agent
+      text: |
+        Send one batch of five payments of exactly 10 USDC each from my public wallet on the current
+        local network (chain 31337), all in one go: to alice, bob, carol, dave, and the contact "External"
+        whose saved address is 0x4f2a000000000000000000000000000000009c11. That is 50 USDC total, five receipts.
+        Use the wallet MCP tools through codemode: resolve_recipient for each contact name (kind public),
+        then prepare_payment for each resolved address with amount="10", token="${demo.contracts.usdc}",
+        waitForFinal=true. Make each payment in its OWN separate codemode tool call: never put more
+        than one prepare_payment in a script and never use Promise.all or a loop, because every payment
+        opens its own approval window and a long-running script can time out. Do not run bash or shell
+        commands. Do not change any address or amount. A prepare_payment result may carry a "clarify"
+        label even when its status is "sent" with a txHash; treat the txHash as the receipt and keep
+        going until all five payments are done. Report all five transaction hashes.
+
+  # One approval card per transfer, in batch order. Each wait keys on that
+  # row's own label so a stale card cannot satisfy the next wait.
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: 10 USDC → Alice
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.press
+    with: { session: agent, key: Right }
+
+  - use: tui.press
+    with: { session: agent, key: Enter }
+
+  - use: time.wait
+    with:
+      milliseconds: 2000
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: 10 USDC → Bob
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.press
+    with: { session: agent, key: Right }
+
+  - use: tui.press
+    with: { session: agent, key: Enter }
+
+  - use: time.wait
+    with:
+      milliseconds: 2000
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: 10 USDC → Carol
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.press
+    with: { session: agent, key: Right }
+
+  - use: tui.press
+    with: { session: agent, key: Enter }
+
+  - use: time.wait
+    with:
+      milliseconds: 2000
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: 10 USDC → Dave
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.press
+    with: { session: agent, key: Right }
+
+  - use: tui.press
+    with: { session: agent, key: Enter }
+
+  - use: time.wait
+    with:
+      milliseconds: 2000
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Approve payment
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.press
+    with: { session: agent, key: Right }
+
+  - use: tui.press
+    with: { session: agent, key: Enter }
+
+then:
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      timeoutMs: 60000
+
+  - use: log.read
+    with:
+      session: agent
+      kind: audit
+    as: audit
+
+  - use: assert.match
+    with:
+      actual: ${audit.text}
+      pattern: '"event":"broadcast"[\s\S]*"signedCheck":"match"[\s\S]*"txHash":"0x'
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${seeded.address}
+    as: senderBalance
+
+  # 780,000 - 5 x 10 = 779,950 USDC.
+  - use: assert.equal
+    with:
+      actual: ${senderBalance.value}
+      expected: "779950000000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+    as: aliceBalance
+
+  - use: assert.equal
+    with:
+      actual: ${aliceBalance.value}
+      expected: "10010000000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
+    as: bobBalance
+
+  - use: assert.equal
+    with:
+      actual: ${bobBalance.value}
+      expected: "10000000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65"
+    as: carolBalance
+
+  - use: assert.equal
+    with:
+      actual: ${carolBalance.value}
+      expected: "10000000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"
+    as: daveBalance
+
+  - use: assert.equal
+    with:
+      actual: ${daveBalance.value}
+      expected: "10000000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - "0x4f2a000000000000000000000000000000009c11"
+    as: externalBalance
+
+  - use: assert.equal
+    with:
+      actual: ${externalBalance.value}
+      expected: "10000000"
+
+  - use: tui.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: report.note
+    with:
+      message: "All five 10 USDC transfers landed (50 USDC total): alice, bob, carol, dave and 0x4f2a...9c11 each received exactly 10 USDC and the wallet was debited 50 USDC, matching five broadcast audit receipts."
+
+  - use: tui.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

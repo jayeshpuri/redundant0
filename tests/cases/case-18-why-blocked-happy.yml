@@ -1,0 +1,167 @@
+# Happy path for use case #18 (Why blocked): a payment after phone approval
+# is denied by the signed policy's per-transaction cap. The answer must quote
+# the exact denial code, field and fix from the policy engine's audit record,
+# not a guess. Verified from the structured audit denial and unchanged balances.
+version: 1
+id: case-18-why-blocked-happy
+title: Explain the exact per-transaction cap denial
+description: Structured policy denial surfaces code, field and fix; nothing was sent.
+category: policy
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 240000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      # Signed per-tx cap is 50 USDC; the requested 75 USDC must be denied.
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        maxPerTx: "50000000"
+        maxDaily: "1000000000"
+      contacts:
+        - id: sam
+          name: Sam
+          address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+          chain: eip155:31337
+          aliases:
+            - sam
+          notes: Payment that was blocked after phone approval
+          createdAt: "2026-11-01T00:00:00.000Z"
+          updatedAt: "2026-11-01T00:00:00.000Z"
+    as: seeded
+
+  - use: tui.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      columns: 140
+      rows: 45
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+        # The denial is a deterministic policy-engine record, not Jev's judgment.
+        OPTIMUS_ENABLED: "0"
+
+when:
+  - use: tui.type
+    with:
+      session: agent
+      text: |
+        I approved a 75 USDC payment to Sam on my phone, but it did not go through.
+        Tell me exactly which rule stopped it, which field was at fault, and what to
+        change. Resolve Sam with resolve_recipient (kind "public"), then call
+        prepare_payment with to=<address>, amount="75", token="${demo.contracts.usdc}"
+        to obtain the structured policy decision. If it is denied, report the denial
+        code and reasons verbatim from the tool result, and the exact policy field
+        (/policy edit raises tokens[USDC].maxPerTx). Do not guess a network reason.
+
+  # The denial offers a narrow policy update; deny it so the signed cap stays.
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Update the signed wallet policy?
+      timeoutMs: 120000
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Enter
+
+then:
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"policy_denied"'
+      timeoutMs: 60000
+
+  - use: log.read
+    with:
+      session: agent
+      kind: audit
+    as: audit
+
+  - use: assert.match
+    with:
+      actual: ${audit.text}
+      pattern: '"event":"policy_denied"[\s\S]*"reasons":\[\s*"per_tx_cap"\s*\]'
+
+  - use: assert.match
+    with:
+      actual: ${audit.text}
+      pattern: '"amountWei":"75000000"'
+
+  - use: assert.notContains
+    with:
+      actual: ${audit.text}
+      text: '"event":"broadcast"'
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+    as: samBalance
+
+  - use: assert.equal
+    with:
+      actual: ${samBalance.value}
+      expected: "10000000000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${seeded.address}
+    as: senderBalance
+
+  - use: assert.equal
+    with:
+      actual: ${senderBalance.value}
+      expected: "780000000000"
+
+  - use: tui.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: report.note
+    with:
+      message: Policy engine denied with per_tx_cap on the 75 USDC proposal; exact code and field shown, nothing broadcast, balances unchanged.
+
+  - use: tui.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

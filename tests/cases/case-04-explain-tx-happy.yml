@@ -1,0 +1,164 @@
+# Happy path for use case #4 (Explain a transaction): a real transferFrom
+# transaction is created on local Anvil, decoded from calldata, and checked
+# against the assets that actually moved and the approval that was consumed.
+version: 1
+id: case-04-explain-tx-happy
+title: Transaction explanation is decoded from real calldata and chain state
+description: >
+  An approval and a transferFrom call are made on the local chain. The
+  assistant decodes the selector and explains the assets moved and the approval
+  created; the selector, recipient balance and remaining allowance are verified
+  directly from chain state.
+category: transaction-analysis
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 300000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+      chainId: 31337
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        maxPerTx: "20000000"
+        maxDaily: "100000000"
+    as: seeded
+
+  # Approval of 5,000 USDC by the wallet, then a transferFrom of 2,000 USDC
+  # submitted by the spender (Anvil account 2).
+  - use: contract.write
+    with:
+      deployment: demo
+      contract: usdc
+      method: approve
+      args:
+        - ${chain.accounts.2}
+        - "5000000000"
+    as: approval
+
+  - use: contract.write
+    with:
+      deployment: demo
+      contract: usdc
+      method: transferFrom
+      args:
+        - ${seeded.address}
+        - ${chain.accounts.2}
+        - "2000000000"
+      account: 2
+    as: tx
+
+  - use: pi.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+
+when:
+  - use: pi.prompt
+    with:
+      session: agent
+      message: |
+        Explain this transaction on chain 31337: ${tx.hash}
+
+        Decode the selector from the calldata with `wallet_tx` and
+        `wallet_decode` through codemode, tell me which assets moved and which
+        approval was created or consumed, and put it in one paragraph. Decode
+        from the on-chain calldata only; do not use an ABI supplied in a file.
+        Answer in one short turn: make at most one codemode tool call, then give the final answer immediately. Do not browse, discover other tools, or explore.
+        If any tool returns empty content or an error, stop immediately and answer from the data you already have. Never use bash or tool discovery.
+      timeoutMs: 180000
+    as: answer
+    timeoutMs: 190000
+
+then:
+  # The selector in the mined transaction is transferFrom(address,address,uint256).
+  - use: rpc.request
+    with:
+      method: eth_getTransactionByHash
+      params:
+        - ${tx.hash}
+    as: txinfo
+
+  - use: assert.match
+    with:
+      actual: ${txinfo.result.input}
+      pattern: '^0x23b872dd'
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${chain.accounts.2}
+    as: recipientBalance
+
+  - use: assert.equal
+    with:
+      actual: ${recipientBalance.value}
+      expected: "12000000000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: allowance
+      args:
+        - ${seeded.address}
+        - ${chain.accounts.2}
+    as: remainingAllowance
+
+  - use: assert.equal
+    with:
+      actual: ${remainingAllowance.value}
+      expected: "3000000000"
+
+  - use: assert.match
+    with:
+      actual: ${answer.text}
+      pattern: transferFrom
+      flags: i
+
+  - use: pi.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: report.note
+    with:
+      message: The mined calldata starts with the transferFrom selector, 2000 USDC reached the spender and 3000 USDC of allowance remains; the explanation matches chain state.
+
+  - use: pi.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

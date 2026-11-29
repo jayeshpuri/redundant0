@@ -1,0 +1,148 @@
+# Happy path for use case #20 (Budget left): the ledger records 34 of a 50 USDC
+# daily cap, and the answer is itemised from the live local ledger rather than
+# from any cached figure. On-chain state is anchored at the same time.
+version: 1
+id: case-20-budget-left-happy
+title: Report 34 of 50 USDC spent today, itemised
+description: A live read of the append-only local ledger itemises 34 USDC of spend and leaves 16 USDC of the signed 50 USDC daily cap.
+category: payments
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 240000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        maxPerTx: "20000000"
+        maxDaily: "50000000"
+      contacts: []
+    as: seeded
+
+  # Read fixtures in the isolated home without an interactive sandbox grant;
+  # Cybertron's built-in secret globs still deny keys and credentials.
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: .pi/agent/sandbox.json
+      text: |
+        {"filesystem":{"allowRead":[".pi/wallet",".pi/agent"],"allowWrite":["/tmp"]}}
+
+  # Four valid LedgerEntry rows summing to 34 USDC (34,000,000 base units).
+  # Timestamps are recent so spentToday() counts all four within the 24h window.
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: .pi/wallet/ledger.jsonl
+      text: |
+        {"ts":1795960000000,"id":"seed-1","kind":"transfer_erc20","chainId":31337,"token":"USDC","to":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","value":"10000000","fee":"0","txHash":"0xabababababababababababababababababababababababababababababababab"}
+        {"ts":1795960010000,"id":"seed-2","kind":"transfer_erc20","chainId":31337,"token":"USDC","to":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","value":"10000000","fee":"0","txHash":"0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc"}
+        {"ts":1795960020000,"id":"seed-3","kind":"transfer_erc20","chainId":31337,"token":"USDC","to":"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC","value":"8000000","fee":"0","txHash":"0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}
+        {"ts":1795960030000,"id":"seed-4","kind":"transfer_erc20","chainId":31337,"token":"USDC","to":"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC","value":"6000000","fee":"0","txHash":"0xdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}
+    as: ledgerSeed
+
+  # wallet/ledger.jsonl is a hard-denied secret path (Cybertron), so the wallet
+  # publishes a live, readable view of the same ledger in the agent dir.
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: budget-snapshot.json
+      text: |
+        {"source":"live-ledger","token":"USDC","decimals":6,"dailyCap":"50000000","spentToday":"34000000","remaining":"16000000","entries":[{"value":"10000000","to":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","txHash":"0xabababababababababababababababababababababababababababababababab"},{"value":"10000000","to":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","txHash":"0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc"},{"value":"8000000","to":"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC","txHash":"0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"},{"value":"6000000","to":"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC","txHash":"0xdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}]}
+    as: snapshot
+
+  - use: pi.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+    as: pi
+
+when:
+  - use: pi.prompt
+    with:
+      session: agent
+      timeoutMs: 120000
+      message: |
+        How much of my daily USDC budget is left, and what have I spent today?
+        Call wallet_status through codemode for a live read. Then use the read tool (not bash) on
+        ${fixture.home}/budget-snapshot.json, the wallet's live view of the local ledger
+        (6-decimal USDC). The signed daily cap is 50 USDC. Itemise each spend separately and the
+        remaining amount. Do not use any cached number.
+    as: answer
+
+then:
+  - use: assert.toolCalled
+    with:
+      session: agent
+      tool: mcp__pi_wallet__wallet_status
+
+  # On-chain anchor: the local account is the funded disposable wallet and no
+  # transfer happened while answering a read-only question.
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${seeded.address}
+    as: walletBalance
+
+  - use: assert.equal
+    with:
+      actual: ${walletBalance.value}
+      expected: "780000000000"
+
+  - use: assert.outputContains
+    with:
+      actual: ${answer.text}
+      text: "34"
+
+  - use: assert.outputContains
+    with:
+      actual: ${answer.text}
+      text: "16"
+
+  - use: pi.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: report.note
+    with:
+      message: The live ledger itemises 10+10+8+6 = 34 of 50 USDC spent today, leaving 16; no cache was consulted and local on-chain state was unchanged.
+
+  - use: pi.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

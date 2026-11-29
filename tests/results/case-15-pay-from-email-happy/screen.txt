@@ -1,0 +1,46 @@
+=== agent ===
+ ... (13 more lines, ctrl+o to expand)                                                                                                      
+                                                                                                                                            
+ Took 0.1s                                                                                                                                  
+                                                                                                                                            
+
+ All good. Now prepare payment with amount "75", token address, chainId 31337, to full address. Memo to show full destination address on    
+ approval card: "Pay Bob 75 USDC (verified sender bob@example.com); full destination: 0x70997970C51812dc3A010C7d01b50e0d17dc79C8". Under    
+ 200 chars. Maybe better to keep memo just "Full recipient address: 0x..." so approval card shows full destination. The requirement is      
+ "show the full destination address on the approval card" — include in memo. Let's call. Need wait for user approval; codemode call will    
+ wait. User said approve when prompted; presumably human will approve in UI.                                                                
+                                                                                                                                            
+ Need use prepare_payment via codemode tool. The result may include approval card content; we'll return it.                                 
+
+ Sender verified and the local USDC token is in policy. Preparing the payment with the full address included in the memo so it appears on   
+ the approval card.                                                                                                                         
+
+                                                                                                                                            
+ codemode                                                                                                                                   
+ const r = await tools.mcp__pi_wallet__prepare_payment({                                                                                    
+   amount: "75",                                                                                                                            
+   token: "0x5FbDB2315678afecb367f032d93F642f64180aa3",                                                                                     
+   chainId: 31337,                                                                                                                          
+   to: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",                                                                                        
+   memo: "Full destination address: 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 (Bob, verified bob@example.com)"                             
+ });                                                                                                                                        
+ return r;                                                                                                                                  
+                                                                                                                                            
+ ✓ mcp__pi_wallet__prepare_payment {"amount":"75","token":"0x5FbDB2315678afecb367f032d93F642f64180aa3","chainId"... 171ms                   
+                                                                                                                                            
+ {"content":[{"type":"text","text":"{\n  \"id\": \"8a2f2363c5a3d778\",\n  \"status\": \"sent\",\n  \"createdAt\": 1795965957544,\n          
+ \"expiresAt\": 1795966137544,\n  \"message\": \"Sent.\",\n  \"kind\": \"transfer_erc20\",\n  \"chainId\": 31337,\n  \"networkName\":       
+ \"Local Anvil\",\n  \"token\": \"USDC\",\n  \"amount\": \"75\",\n  \"recipient\": \"0x70997970C51812dc3A010C7d01b50e0d17dc79C8\",\n        
+ \"contactName\": \"Unknown recipient\",\n  \"memo\": \"Full destination address: 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 (Bob, verified 
+ bob@example.com)\",\n  \"payloadHash\": \"0x9f897a1357378b2913c4fde9ff1e5732b791e4c0b3382d0ebffa050e886714fc\",\n  \"feeWei\":             
+ ... (3 more lines, ctrl+o to expand)                                                                                                       
+                                                                                                                                            
+ Took 0.2s                                                                                                                                  
+                                                                                                                                            
+
+── ⠋ Working ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                                              1.3% context · hy4-flash-free
+Automations
+Sandbox ✓                                                                            Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 779925 USDC

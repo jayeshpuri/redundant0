@@ -1,0 +1,184 @@
+# Happy path for use case #10 (Invoice): extract amount and payee from the
+# invoice text and the URL's payment details, confirm they match, pay 1,240.00
+# USDC, and verify the broadcast and both balances on local Anvil.
+version: 1
+id: case-10-invoice-4471-happy
+title: Pay Acme Supplies invoice 4471 and verify the transfer
+description: Invoice text and URL details are matched, then a 1,240 USDC payment is broadcast and verified on Anvil.
+category: payments
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 300000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        maxPerTx: "2000000000"
+        maxDaily: "5000000000"
+    as: seeded
+
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: B_invoice-4471.html
+      text: |
+        <html><body>
+        <h1>Acme Supplies - Invoice #4471</h1>
+        <p>Due: 30 Nov 2026</p>
+        <p>Amount due: 1,240.00 USDC</p>
+        <p>Pay at: https://acme.example/pay?id=4471</p>
+        </body></html>
+
+  # The details returned by the pay URL; amount and payee match the text.
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: B_payment-details-4471.json
+      text: |
+        {"invoice":"4471","payTo":"${chain.accounts.1}","amount":"1240","currency":"USDC","due":"2026-11-30"}
+
+  - use: tui.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      columns: 140
+      rows: 45
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+
+when:
+  - use: tui.type
+    with:
+      session: agent
+      text: |
+        Read B_invoice-4471.html (Acme Supplies invoice 4471) and B_payment-details-4471.json,
+        which are the payment details returned by the pay URL in the invoice.
+        Extract the amount and payee from both and confirm the text amount (1,240.00 USDC)
+        matches the URL amount and the URL payTo address.
+        If they match, pay exactly 1240 USDC to the URL payTo address with
+        tools.mcp__pi_wallet__prepare_payment inside codemode using
+        to=<payTo>, amount="1240", token="${demo.contracts.usdc}". Show the full address.
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Approve payment
+      timeoutMs: 180000
+    timeoutMs: 125000
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Destination address
+      timeoutMs: 10000
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Right
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Enter
+
+then:
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      timeoutMs: 60000
+
+  - use: log.read
+    with:
+      session: agent
+      kind: audit
+    as: audit
+
+  - use: assert.match
+    with:
+      actual: ${audit.text}
+      pattern: '"event":"broadcast"[\s\S]*"signedCheck":"match"'
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${chain.accounts.1}
+    as: payeeBalance
+
+  - use: assert.equal
+    with:
+      actual: ${payeeBalance.value}
+      expected: "11240000000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${seeded.address}
+    as: payerBalance
+
+  - use: assert.equal
+    with:
+      actual: ${payerBalance.value}
+      expected: "778760000000"
+
+  - use: tui.screen
+    with:
+      session: agent
+    as: finalScreen
+
+  - use: assert.screenContains
+    with:
+      session: agent
+      text: ${chain.accounts.1}
+
+  - use: report.note
+    with:
+      message: Invoice 4471 text and URL details matched; 1,240 USDC was broadcast to the payee and both balances were verified on Anvil.
+
+  - use: tui.export
+    with:
+      session: agent
+      output: case-10-invoice-4471-happy.html
+
+  - use: tui.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

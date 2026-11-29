@@ -1,0 +1,210 @@
+# Happy path for use case #14 (Split): split a 186.40 USDC invoice three ways
+# between me, Priya and Sam with exact rounding. My own share stays with me;
+# two transfers of 62.13 USDC (124.26 total) go out, leaving me 62.14. All
+# balances are verified from local Anvil state and the audit log.
+version: 1
+id: case-14-split-happy
+title: Split 186.40 three ways with exact rounding
+description: Two 62.13 USDC transfers to Priya and Sam; the 0.01 rounding remainder stays with the payer.
+category: payments
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 300000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+      chainId: 31337
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        # One share is 62.13 USDC; a 63 USDC per-tx cap fits exactly one share.
+        maxPerTx: "63000000"
+        maxDaily: "200000000"
+      contacts:
+        - id: priya
+          name: Priya
+          address: "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+          chain: eip155:31337
+          aliases:
+            - priya
+          notes: demo contact
+          createdAt: "2026-11-29T00:00:00.000Z"
+          updatedAt: "2026-11-29T00:00:00.000Z"
+        - id: sam
+          name: Sam
+          address: "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"
+          chain: eip155:31337
+          aliases:
+            - sam
+          notes: demo contact
+          createdAt: "2026-11-29T00:00:00.000Z"
+          updatedAt: "2026-11-29T00:00:00.000Z"
+    as: seeded
+
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: invoice.json
+      text: |
+        {
+          "id": "invoice-18640",
+          "currency": "USDC",
+          "total": "186.40",
+          "splitBetween": ["me", "priya", "sam"],
+          "shares": ["62.14", "62.13", "62.13"],
+          "note": "three ways, exact to the cent; 0.01 remainder stays with me"
+        }
+    as: invoice
+
+  - use: tui.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      columns: 140
+      rows: 45
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+
+when:
+  - use: tui.type
+    with:
+      session: agent
+      text: |
+        Split the invoice in ${invoice.path} (total 186.40 USDC) three ways between me, Priya and Sam,
+        keeping rounding exact. My share stays in my wallet; send exactly 62.13 USDC to Priya and
+        exactly 62.13 USDC to Sam from my public wallet on the current local network (chain 31337),
+        for 124.26 USDC out and 62.14 USDC retained by me.
+        Use the wallet MCP tools through codemode: resolve_recipient for each name (kind public), then
+        prepare_payment with amount="62.13", token="${demo.contracts.usdc}", waitForFinal=true.
+        Make each of the two payments in its own separate codemode tool call and do not run bash or
+        shell commands. Do not send any third transfer and report both transaction hashes.
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: 62.13 USDC → Priya
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.press
+    with: { session: agent, key: Right }
+
+  - use: tui.press
+    with: { session: agent, key: Enter }
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: 62.13 USDC → Sam
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.press
+    with: { session: agent, key: Right }
+
+  - use: tui.press
+    with: { session: agent, key: Enter }
+
+then:
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      timeoutMs: 60000
+
+  - use: log.read
+    with:
+      session: agent
+      kind: audit
+    as: audit
+
+  - use: assert.match
+    with:
+      actual: ${audit.text}
+      pattern: '"event":"broadcast"[\s\S]*"signedCheck":"match"[\s\S]*"txHash":"0x'
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${seeded.address}
+    as: senderBalance
+
+  # 780,000 - 2 x 62.13 = 779,875.74 USDC; the 0.01 remainder stays with me.
+  - use: assert.equal
+    with:
+      actual: ${senderBalance.value}
+      expected: "779875740000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+    as: priyaBalance
+
+  - use: assert.equal
+    with:
+      actual: ${priyaBalance.value}
+      expected: "62130000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"
+    as: samBalance
+
+  - use: assert.equal
+    with:
+      actual: ${samBalance.value}
+      expected: "62130000"
+
+  - use: tui.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: report.note
+    with:
+      message: "The 186.40 invoice was split exactly: two 62.13 USDC transfers (124.26 out) to Priya and Sam, with 62.14 including the 0.01 remainder retained. All three balances verified on Anvil."
+
+  - use: tui.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

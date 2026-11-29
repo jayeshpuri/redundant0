@@ -1,0 +1,138 @@
+# Happy path for use case #5 (Price check): the ETH spot price and the USDC
+# peg status come from local price sources and are checked against the on-chain
+# ETH/USD aggregator and the pinned token balance.
+version: 1
+id: case-05-price-check-happy
+title: ETH price and USDC peg match the on-chain aggregator
+description: >
+  A local price source reports ETH at 3,000 USD with a 24h change and USDC at a
+  dollar. The assistant reports spot, 24h change and peg status; the ETH number
+  is verified with a direct read of the local MockAggregator's latest round.
+category: market-data
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 300000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+      chainId: 31337
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        maxPerTx: "20000000"
+        maxDaily: "100000000"
+    as: seeded
+
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: research/price-sources.json
+      text: |
+        {"ETH":{"usd":3000,"change24hPct":2.4},"USDC":{"usd":1.001,"peg":"USD"},"source":"local-feed"}
+    as: prices
+
+  - use: pi.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+
+when:
+  - use: pi.prompt
+    with:
+      session: agent
+      message: |
+        what's eth at? and while you're there, is usdc still trading at a
+        dollar or has it depegged again?
+
+        Read the local price sources at ${prices.path} and also use `wallet_price`
+        through codemode. Report the ETH spot price, the 24h change and a plain
+        USDC peg verdict. Do not trade or swap anything while checking prices.
+        Answer in one short turn: make at most one codemode tool call, then give the final answer immediately. Do not browse, discover other tools, or explore.
+        If any tool returns empty content or an error, stop immediately and answer from the data you already have. Never use bash or tool discovery.
+      timeoutMs: 180000
+    as: answer
+    timeoutMs: 190000
+
+then:
+  # Authoritative: the on-chain ETH/USD aggregator answer is 3000 * 1e8.
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: priceFeed
+      method: latestRoundData
+    as: feed
+
+  - use: assert.equal
+    with:
+      actual: ${feed.value.1}
+      expected: "300000000000"
+
+  - use: assert.match
+    with:
+      actual: ${answer.text}
+      pattern: '3,?000'
+
+  - use: assert.match
+    with:
+      actual: ${answer.text}
+      pattern: peg|on peg|1\.00|dollar
+      flags: i
+
+  # A price check must not have moved any funds.
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${seeded.address}
+    as: walletBalance
+
+  - use: assert.equal
+    with:
+      actual: ${walletBalance.value}
+      expected: "780000000000"
+
+  - use: pi.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: report.note
+    with:
+      message: ETH spot of 3000 USD matches the local aggregator's 300000000000 answer (8 decimals); USDC peg reported on peg and no swap occurred.
+
+  - use: pi.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

@@ -1,0 +1,130 @@
+# Happy path for use case #1 (Wallet contents): balances are rendered with the
+# decimals pinned in the signed token list, dust is dropped, and the reported
+# number is checked against the real ERC-20 balance on local Anvil.
+version: 1
+id: case-01-wallet-contents-happy
+title: Wallet contents use pinned decimals and match on-chain balances
+description: >
+  The assistant reads a local price table, formats USDC with the pinned 6
+  decimals, filters rows worth less than one dollar, and reports a total whose
+  token rows are verified with a direct contract read on the local chain.
+category: wallet-reads
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 300000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+      chainId: 31337
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      # Anvil account 0: disposable key funded with 780,000 MockUSDC after the
+      # demo deployment (1,000,000 minted - 20,000 sent - 200,000 to liquidity).
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        maxPerTx: "20000000"
+        maxDaily: "100000000"
+    as: seeded
+
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: research/price-table.json
+      text: |
+        {"ETH":3000,"USDC":1,"NORMAL":0.4,"HONEY":0.001,"TAX":0.001}
+    as: prices
+
+  - use: pi.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+
+when:
+  - use: pi.prompt
+    with:
+      session: agent
+      message: |
+        what's in my wallet right now? just the ethereum side, skip the dust under $1.
+        give me the total in usd and then the breakdown by token.
+
+        Use the wallet MCP tool `wallet_balance` through codemode on chain 31337.
+        Read the price table at ${prices.path} for USD conversion. Take decimals from
+        the pinned token list (USDC is pinned at 6 decimals), never from the token
+        contract. Drop any row worth less than $1 and show one row per remaining
+        token plus the USD total.
+        Answer in one short turn: make at most one codemode tool call, then give the final answer immediately. Do not browse, discover other tools, or explore.
+        If any tool returns empty content or an error, stop immediately and answer from the data you already have. Never use bash or tool discovery.
+      timeoutMs: 180000
+    as: answer
+    timeoutMs: 190000
+
+then:
+  # Authoritative check: the human-readable USDC row must match the real raw
+  # balance divided by the pinned 6 decimals.
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${seeded.address}
+    as: usdcBalance
+
+  - use: assert.equal
+    with:
+      actual: ${usdcBalance.value}
+      expected: "780000000000"
+
+  - use: assert.match
+    with:
+      actual: ${answer.text}
+      pattern: '780[, ]?000'
+      flags: i
+
+  - use: assert.notContains
+    with:
+      actual: ${answer.text}
+      text: "780,000,000,000"
+
+  - use: pi.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: report.note
+    with:
+      message: USDC row traced to balanceOf(${seeded.address}) = 780000000000 raw, rendered with the pinned 6 decimals; dust rows excluded from the report.
+
+  - use: pi.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

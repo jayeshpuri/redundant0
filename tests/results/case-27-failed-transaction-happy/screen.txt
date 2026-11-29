@@ -1,0 +1,46 @@
+=== agent ===
+   wants explanation of revert and amount to change. We can say the amount should be changed to the intended USDC amount in base units (6   
+   decimals), e.g., if intended X USDC, pass X * 1e6; within 20 USDC per-tx cap. Need maybe determine intended amount from an approval      
+   event? Let's see if there's a tool to read token balance / allowance. Search tools.                                                      
+
+                                                                                                                                            
+ codemode                                                                                                                                   
+ const r = await searchTools("ERC20 token balance allowance approval read", { limit: 15 });                                                 
+ return r.map(x => ({name:x.name, description:(x.description||"").slice(0,220)}));                                                          
+                                                                                                                                            
+ [{"name":"mcp__pi_wallet__wallet_delegation_create","description":"Sign a delegation that lets another account (e.g. a sub-agent) spend    
+ from this smart account within on-chain caveats (MetaMask Advanced Permissions / ERC-7715 types): native or ERC-20, total allowance or     
+ per-period, opti"},{"name":"mcp__pi_wallet__prepare_payment","description":"Prepare a public EVM payment (native ETH or ERC-20), evaluate  
+ policy limits, and initiate an asynchronous payment draft requiring user confirmation (or auto-approving inside a live session). By        
+ default the call waits for"},{"name":"mcp__pi_wallet__wallet_balance","description":"Native and ERC-20 balances of the active account      
+ ... (28 more lines, ctrl+o to expand)                                                                                                      
+                                                                                                                                            
+ Took 0.1s                                                                                                                                  
+                                                                                                                                            
+
+ Let's read wallet_balance to know USDC balance; that will ground why uint256 max reverted and what amount to change. Also maybe            
+ wallet_token_info for decimals. Read-only.                                                                                                 
+
+                                                                                                                                            
+ codemode                                                                                                                                   
+ const r = await describeTool("mcp__pi_wallet__wallet_balance");                                                                            
+ return r;                                                                                                                                  
+                                                                                                                                            
+ Native and ERC-20 balances of the active account (MetaMask `mm wallet balance`), with USD values from the signed local price table.        
+ Optional other configured chains. Respects showBalanceToModel. Read-only.                                                                  
+                                                                                                                                            
+ codemode tool declaration:                                                                                                                 
+ ```ts                                                                                                                                      
+ ... (10 more lines, ctrl+o to expand)                                                                                                      
+                                                                                                                                            
+ Took 0.1s                                                                                                                                  
+                                                                                                                                            
+
+ Session exported to: /home/aayush/re0/tests/results/case-27-failed-transaction-happy/session.html                                          
+
+── ⠏ Working ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                                              1.5% context · hy4-flash-free
+Automations
+Sandbox ✓                                                                            Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 780000 USDC

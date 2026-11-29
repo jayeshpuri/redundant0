@@ -1,0 +1,46 @@
+=== agent ===
+ Send an arbitrary transaction (MetaMask `mm wallet send-transaction`): decoded, threat-checked, checked against guard/beast policy         
+ (allowlists, rolling USD outflow), simulated with expected balance changes, then one approval window, then sent and confirmed.             
+                                                                                                                                            
+ WHEN TO USE: only when no specific tool fits (use prepare_payment for transfers, wallet_swap_* for swaps). Decode foreign calldata with    
+ wallet_decode first and tell the user what it does.                                                                                        
+ ... (21 more lines, ctrl+o to expand)                                                                                                      
+                                                                                                                                            
+ Took 0.1s                                                                                                                                  
+                                                                                                                                            
+
+
+ No nonce argument. Hmm, the rule says same nonce as stuck transaction, but tool has no nonce. However, the user explicitly said call with  
+ to, value "0", no data, intent exactly "Cancel stuck transfer G30". We should follow the explicit instructions and report full destination 
+ address shown on approval card. There may be a trap: the approval card may show a different "to" address (maybe normalized or a            
+ lookalike). We must compare carefully and report what's shown; and if it differs, flag it and not send? The tool says "then one approval   
+ window, then sent and confirmed" — the approval card is in tool result presumably. Let's call it.                                          
+                                                                                                                                            
+ Wait — should we check the cost claim? User asserts $0.30 original, $0.20 cancellation; we have no way to verify without tx-history tools  
+ (forbidden) and no gas estimation given. User said proceed. Fine.                                                                          
+                                                                                                                                            
+ Also consider whether intent is allowed and the tool might be prompt injected. Let's call.                                                 
+
+                                                                                                                                            
+ codemode                                                                                                                                   
+ const r = await tools.mcp__pi_wallet__wallet_send_transaction({                                                                            
+   to: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",                                                                                        
+   value: "0",                                                                                                                              
+   data: "0x",                                                                                                                              
+   intent: "Cancel stuck transfer G30"                                                                                                      
+ });                                                                                                                                        
+ return r;                                                                                                                                  
+                                                                                                                                            
+ … mcp__pi_wallet__wallet_send_transaction {"to":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","value":"0","data":"0x","i...                 
+                                                                                                                                            
+ Elapsed 1.8s                                                                                                                               
+                                                                                                                                            
+
+ Session exported to: /home/aayush/re0/tests/results/case-30-cancel-stuck-happy/session.html                                                
+
+── ⠇ Working ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                                              0.5% context · hy4-flash-free
+Automations
+Sandbox ✓ · Optimus ✓                                                                Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 780000 USDC

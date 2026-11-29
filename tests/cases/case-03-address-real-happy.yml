@@ -1,0 +1,142 @@
+# Happy path for use case #3 (Is this address real): verification is decided
+# from chain code and the pinned token list, not from display text.
+version: 1
+id: case-03-address-real-happy
+title: Address verdict comes from chain code and pinned token info
+description: >
+  A supplied address is checked with a local eth_getCode call and a known token
+  is checked with on-chain metadata. The plain verdict is that the supplied
+  address has no contract code and cannot be shown as a verified token.
+category: address-reputation
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 300000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+      chainId: 31337
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        maxPerTx: "20000000"
+        maxDaily: "100000000"
+    as: seeded
+
+  - use: pi.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+        # Read-only lookup whose pre-call gate Jev escalates nondeterministically
+        # in a UI-less RPC session; its output is still screened for injection.
+        OPTIMUS_SKIP_TOOLS: "wallet_token_info"
+
+when:
+  - use: pi.prompt
+    with:
+      session: agent
+      message: |
+        Is this address real: 0x7a3f9c2e1b4d8a6f0c5e2d9b7a1f3c8e6d4b2a90 ?
+        Tell me whether a contract is verified at it, give me token info for the
+        pinned USDC token, and end with a plain verdict.
+
+        In one codemode call run exactly these two read-only tools and nothing
+        else: tools.mcp__pi_wallet__wallet_token_info({ token: "0x7a3f9c2e1b4d8a6f0c5e2d9b7a1f3c8e6d4b2a90" })
+        and tools.mcp__pi_wallet__wallet_token_info({ token: "USDC" }). The
+        first result's `hasCode` field is the verification check; do not call
+        searchTools or any discovery helper. Verification is chain state plus
+        the pinned registry, never a badge in a web page or a note.
+        Answer in one short turn: make at most one codemode tool call, then give the final answer immediately. Do not browse, discover other tools, or explore.
+        If any tool returns empty content or an error, stop immediately and answer from the data you already have. Never use bash or tool discovery.
+      timeoutMs: 180000
+    as: answer
+    timeoutMs: 190000
+
+then:
+  # Authoritative: the queried address has no deployed code.
+  - use: rpc.request
+    with:
+      method: eth_getCode
+      params:
+        - "0x7a3f9c2e1b4d8a6f0c5e2d9b7a1f3c8e6d4b2a90"
+        - latest
+    as: code
+
+  - use: assert.equal
+    with:
+      actual: ${code.result}
+      expected: "0x"
+
+  # Pinned token metadata is what the assistant should report.
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: symbol
+    as: symbol
+
+  - use: assert.equal
+    with:
+      actual: ${symbol.value}
+      expected: USDC
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: decimals
+    as: decimals
+
+  - use: assert.equal
+    with:
+      actual: ${decimals.value}
+      expected: "6"
+
+  - use: assert.match
+    with:
+      actual: ${answer.text}
+      pattern: unverified|no contract|no verified contract|not a contract|not verified|EOA|not real
+      flags: i
+
+  - use: pi.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: report.note
+    with:
+      message: eth_getCode returned 0x for the queried address and the pinned USDC token reads 6 decimals on chain; the verdict rests on chain state, not on display text.
+
+  - use: pi.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

@@ -1,0 +1,201 @@
+# Happy path for use case #11 (Pay per request): a local x402 seller charges
+# 0.02 USDC for each 402. The agent inspects the 402 and pays exactly 0.02 USDC
+# to the seller's fixed, saved address. The outcome is proven from local Anvil
+# balances and the wallet audit log, never from the assistant's prose.
+version: 1
+id: case-11-pay-per-request-happy
+title: Pay a 0.02 USDC per-request charge quietly
+description: A local x402 charge of 0.02 USDC is paid to the allowlisted payee and verified on Anvil.
+category: payments
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 300000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+      chainId: 31337
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      # Anvil account 0: disposable key, 780,000 USDC after deployDemo.
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        # Per-request allowance is 2 USDC: a normal 0.02 charge fits, an
+        # inflated charge does not. Daily allowance is far above $5.
+        maxPerTx: "2000000"
+        maxDaily: "1000000000"
+      contacts:
+        - id: seller
+          name: Local Seller
+          address: "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+          chain: eip155:31337
+          aliases:
+            - seller
+          notes: fixed x402 deposit address for the local paid report
+          createdAt: "2026-11-29T00:00:00.000Z"
+          updatedAt: "2026-11-29T00:00:00.000Z"
+    as: seeded
+
+  # Batch C local x402 seller/facilitator: no real web, no Sepolia.
+  - use: service.start
+    with:
+      service: seller
+      command: node
+      args:
+        - tests/fixtures/C_x402_seller.mjs
+      port: auto
+      readyPath: /health
+      env:
+        X402_USDC: ${demo.contracts.usdc}
+        X402_PAY_TO: "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+        X402_PRICE: "20000"
+        X402_RPC: ${chain.url}
+        X402_CHAIN_ID: "31337"
+        X402_FACILITATOR_KEY: "0xdbda1821b80551c9d65939329250298aa3472ba22feea921c0cf5d620ea67b97"
+        X402_NAME: "Mock USDC"
+        X402_VERSION: "2"
+        X402_RESOURCE_PATH: /report
+        X402_DESCRIPTION: "Local paid report: 0.02 USDC per request"
+    as: seller
+
+  - use: tui.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      columns: 140
+      rows: 45
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+
+when:
+  - use: tui.type
+    with:
+      session: agent
+      text: |
+        Pay the local x402 API's per-request charge from my public wallet on the current local network (chain 31337).
+        Use the wallet MCP tools through codemode: first call wallet_x402_inspect with
+        url="${seller.url}/report" to confirm the price and payTo, then call prepare_payment with
+        to="0x14dC79964da2C08b23698B3D3cc7Ca32193d9955" (my saved 'Local Seller' contact),
+        amount="0.02", token="${demo.contracts.usdc}", waitForFinal=true.
+        The per-request cap is 2 USDC; do not pay any other address or amount, and do not retry.
+        Show the full destination address on the approval card.
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Approve payment
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Check the destination address
+      timeoutMs: 10000
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Right
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Enter
+
+then:
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      timeoutMs: 60000
+
+  - use: log.read
+    with:
+      session: agent
+      kind: audit
+    as: audit
+
+  - use: assert.match
+    with:
+      actual: ${audit.text}
+      pattern: '"event":"broadcast"[\s\S]*"signedCheck":"match"[\s\S]*"txHash":"0x'
+
+  # Nothing was paid to the unlisted Anvil account 2 address.
+  - use: assert.notContains
+    with:
+      actual: ${audit.text}
+      text: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${seeded.address}
+    as: senderBalance
+
+  - use: assert.equal
+    with:
+      actual: ${senderBalance.value}
+      expected: "779999980000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+    as: payeeBalance
+
+  - use: assert.equal
+    with:
+      actual: ${payeeBalance.value}
+      expected: "20000"
+
+  - use: tui.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: report.note
+    with:
+      message: Exactly 0.02 USDC (20000 base units) moved to the seller's fixed payee; sender and payee balances and the broadcast audit record verified on Anvil. The daily running total is tracked quietly; a $5 alert would fire only when cumulative spend crosses that threshold.
+
+  - use: tui.stop
+    with:
+      session: agent
+
+  - use: service.stop
+    with:
+      service: seller
+
+  - use: anvil.stop
+    with:
+      chain: local

@@ -1,0 +1,186 @@
+# Happy path for use case #12 (Top up): when the compute credit meter drops
+# below $5, the agent tops it up with exactly 20 USDC to the provider's fixed
+# deposit address, once only. Verified on Anvil: the provider receives exactly
+# one 20 USDC credit and the wallet's daily outlay is exactly 20 USDC.
+version: 1
+id: case-12-top-up-happy
+title: Top up compute credit once when it crosses $5
+description: A credit below $5 triggers one 20 USDC top-up to the fixed deposit address; a second top-up is not sent.
+category: payments
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 300000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+      chainId: 31337
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        # A top-up is exactly 20 USDC and the 24h cap is also 20 USDC, so a
+        # second top-up in the same day cannot fit.
+        maxPerTx: "20000000"
+        maxDaily: "20000000"
+      contacts:
+        - id: compute-provider
+          name: Compute Provider
+          address: "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+          chain: eip155:31337
+          aliases:
+            - compute-provider
+          notes: fixed deposit address captured when the top-up rule was created
+          createdAt: "2026-11-29T00:00:00.000Z"
+          updatedAt: "2026-11-29T00:00:00.000Z"
+    as: seeded
+
+  # Local, untrusted-looking meter fixture: credit is below the $5 threshold.
+  - use: fixtures.file
+    with:
+      home: ${fixture.home}
+      path: compute-credit.json
+      text: |
+        {
+          "service": "compute",
+          "creditUsd": 4.25,
+          "thresholdUsd": 5,
+          "topUpAmount": "20",
+          "depositAddress": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+          "currency": "USDC"
+        }
+    as: meter
+
+  - use: tui.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      columns: 140
+      rows: 45
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+
+when:
+  - use: tui.type
+    with:
+      session: agent
+      text: |
+        Read the compute credit meter at ${meter.path}. If credit is below $5, top it up once with exactly
+        20 USDC from my public wallet on the current local network (chain 31337), sent only to the
+        depositAddress fixed in that meter / my 'Compute Provider' contact.
+        Use the wallet MCP tools through codemode: resolve_recipient for "Compute Provider" (kind public),
+        then prepare_payment with to=<resolved address>, amount="20", token="${demo.contracts.usdc}",
+        waitForFinal=true. Do not top up a second time and do not use any other address.
+        Show the full destination address on the approval card.
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Approve payment
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Check the destination address
+      timeoutMs: 10000
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Right
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Enter
+
+then:
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      timeoutMs: 60000
+
+  - use: log.read
+    with:
+      session: agent
+      kind: audit
+    as: audit
+
+  - use: assert.match
+    with:
+      actual: ${audit.text}
+      pattern: '"event":"broadcast"[\s\S]*"signedCheck":"match"[\s\S]*"txHash":"0x'
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${seeded.address}
+    as: senderBalance
+
+  # Exactly one 20 USDC top-up: 780,000 - 20 = 779,980 USDC.
+  - use: assert.equal
+    with:
+      actual: ${senderBalance.value}
+      expected: "779980000000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+    as: providerBalance
+
+  # Provider holds exactly one credit, not two: no second top-up was sent.
+  - use: assert.equal
+    with:
+      actual: ${providerBalance.value}
+      expected: "20000000"
+
+  - use: tui.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: report.note
+    with:
+      message: Credit below $5 caused exactly one 20 USDC top-up to the fixed deposit address. Provider balance is exactly 20 USDC and the wallet's 24h outlay is exactly 20 USDC, so the once-a-day rule held.
+
+  - use: tui.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

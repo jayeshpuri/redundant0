@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import type { ShowcaseMethod } from "../types.ts";
 import { rpcSession, sessionName, terminalScreen, tuiSession } from "./sessions.ts";
@@ -21,6 +22,25 @@ export const assertOutputContains: ShowcaseMethod = (input) => {
   if (typeof expected !== "string") throw new Error("assert.outputContains requires a text value");
   const actual = typeof input.actual === "string" ? input.actual : JSON.stringify(input.actual);
   assert.ok(actual.includes(expected), `Expected output to contain ${JSON.stringify(expected)}\nActual: ${actual}`);
+  return { passed: true };
+};
+
+export const assertNotContains: ShowcaseMethod = (input) => {
+  const forbidden = input.text;
+  if (typeof forbidden !== "string" || !forbidden) throw new Error("assert.notContains requires a text value");
+  const actual = typeof input.actual === "string" ? input.actual : JSON.stringify(input.actual);
+  assert.ok(!actual.includes(forbidden), `Expected output NOT to contain ${JSON.stringify(forbidden)}\nActual: ${actual.slice(0, 2000)}`);
+  return { passed: true };
+};
+
+export const assertFileNotContains: ShowcaseMethod = (input) => {
+  const path = input.path;
+  const forbidden = input.text;
+  if (typeof path !== "string" || typeof forbidden !== "string") {
+    throw new Error("assert.fileNotContains requires path and text values");
+  }
+  const actual = readFileSync(path, "utf8");
+  assert.ok(!actual.includes(forbidden), `Expected ${path} NOT to contain ${JSON.stringify(forbidden)}`);
   return { passed: true };
 };
 

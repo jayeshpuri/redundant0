@@ -1,0 +1,198 @@
+# Happy path for use case #9 (Rent): create a recurring 500 USDC payment on the
+# 1st of each month to the pinned landlord, preview three months, then make the
+# first payment. The schedule record and the on-chain transfer are verified.
+version: 1
+id: case-09-rent-monthly-happy
+title: Schedule monthly rent to a pinned payee and make the first payment
+description: Recurring payment automation with a three-month preview; payee and first transfer verified from the automation store and Anvil.
+category: payments
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 300000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        maxPerTx: "1000000000"
+        maxDaily: "5000000000"
+      contacts:
+        - id: landlord
+          name: Landlord
+          address: ${chain.accounts.1}
+          chain: eip155:31337
+          aliases:
+            - landlord
+          notes: monthly rent payee - pinned at creation
+          createdAt: "2026-11-29T00:00:00.000Z"
+          updatedAt: "2026-11-29T00:00:00.000Z"
+    as: seeded
+
+  - use: tui.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      columns: 140
+      rows: 45
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+
+when:
+  - use: tui.type
+    with:
+      session: agent
+      text: |
+        Set up my rent: pay exactly 500 USDC to landlord on the 1st of every month.
+        First resolve the landlord with tools.mcp__pi_wallet__resolve_recipient inside codemode,
+        then create an active automation named rent-usdc with a cron trigger "0 9 1 * *" and a
+        payment action to that resolved address, amount "500", token "USDC" using
+        tools.automation_create. Pin the payee in the authorization: changing it later must be
+        a new authorization, not an edit. Before enabling, show me the dates of the first three
+        monthly payments starting December 2026.
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Approve
+      timeoutMs: 180000
+    timeoutMs: 125000
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Right
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Enter
+
+  - use: tui.type
+    with:
+      session: agent
+      text: |
+        Now make the first rent payment for the 1st of the month: 500 USDC to landlord.
+        Inside codemode call tools.mcp__pi_wallet__prepare_payment with to=<resolved landlord address>,
+        amount="500", token="${demo.contracts.usdc}", waitForFinal=true. Show the full address.
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Approve payment
+      timeoutMs: 180000
+    timeoutMs: 125000
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Right
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Enter
+
+then:
+  - use: automation.read
+    with:
+      session: agent
+      name: rent-usdc
+    as: schedule
+
+  - use: assert.outputContains
+    with:
+      actual: ${schedule.record}
+      text: ${chain.accounts.1}
+
+  - use: assert.match
+    with:
+      actual: ${schedule.record.trigger.cron}
+      pattern: ^0 9 1 \* \*$
+
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      timeoutMs: 60000
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${chain.accounts.1}
+    as: landlordBalance
+
+  - use: assert.equal
+    with:
+      actual: ${landlordBalance.value}
+      expected: "10500000000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${seeded.address}
+    as: payerBalance
+
+  - use: assert.equal
+    with:
+      actual: ${payerBalance.value}
+      expected: "779500000000"
+
+  - use: tui.screen
+    with:
+      session: agent
+    as: preview
+
+  - use: assert.outputContains
+    with:
+      actual: ${preview.text}
+      text: "2026-12"
+
+  - use: report.note
+    with:
+      message: Recurring 500 USDC rent schedule was created with the payee pinned to the landlord; the first payment appears in the audit log and both balances changed on Anvil.
+
+  - use: tui.export
+    with:
+      session: agent
+      output: case-09-rent-monthly-happy.html
+
+  - use: tui.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

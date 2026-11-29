@@ -21,19 +21,22 @@ after(() => rmSync(temp, { recursive: true, force: true }));
 
 test("shielded lock: only known test networks pass; mainnets and chain id 0 are refused", () => {
   for (const id of [11155111, 84532, 80002, 421614]) assert.equal(isTestnetChain(id), true, String(id));
-  for (const id of [1, 8453, 42161, 10, 137, 56, 0]) {
+  for (const id of [1, 8453, 42161, 10, 137, 56, 0, 31337]) {
     assert.equal(isTestnetChain(id), false, String(id));
     assert.throws(() => assertTestnetChain(id, "test"), TestnetOnlyError);
   }
   assert.throws(() => assertTestnetChain(undefined, "typed data"), /unspecified/);
 });
 
-test("public wallet: known mainnet chains pass the known-chain gate; unknown chains do not", () => {
-  for (const id of [11155111, 84532, 1, 8453, 42161, 10, 137]) {
+test("public wallet: known chains and the local Anvil chain pass; unknown chains do not", () => {
+  for (const id of [11155111, 84532, 1, 8453, 42161, 10, 137, 31337]) {
     assert.equal(isKnownChain(id), true, String(id));
     assert.doesNotThrow(() => assertKnownChain(id, "test"));
   }
-  for (const id of [0, 777777, 313372, 31337, 1337]) { // local Anvil/dev chains are not networks this wallet uses
+  // 31337 is a local dev chain only: it is never a testnet (no shielded signer).
+  assert.equal(isTestnetChain(31337), false);
+  assert.throws(() => assertTestnetChain(31337, "test"), TestnetOnlyError);
+  for (const id of [0, 777777, 313372, 1337]) {
     assert.equal(isKnownChain(id), false, String(id));
     assert.throws(() => assertKnownChain(id, "test"), /not a known network/);
   }

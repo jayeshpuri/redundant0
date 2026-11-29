@@ -1,0 +1,117 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+import { Wallet } from "ethers";
+
+import { loadConfig } from "../../../wallet/src/mcp/config.ts";
+import { initPolicy } from "../../../wallet/src/mcp/policy.ts";
+import type { ShowcaseMethod } from "../types.ts";
+import { optionalNumber, requireString, shareModelCredentials } from "./sessions.ts";
+
+interface TokenCap {
+  address: string;
+  symbol: string;
+  decimals: number;
+  maxPerTx: string;
+  maxDaily: string;
+}
+
+/** Create an isolated home that later Pi/TUI starts can reuse via `home`. */
+export const fixturesHome: ShowcaseMethod = (input, context) => {
+  const name = requireString(input, "home");
+  if (context.resources.has(name)) throw new Error(`Fixture ${name} already exists`);
+  const home = mkdtempSync(join(tmpdir(), "re0-tests-"));
+  mkdirSync(join(home, ".pi", "agent"), { recursive: true, mode: 0o700 });
+  if (input.credentials === true) shareModelCredentials(home);
+  context.resources.set(name, { kind: "home", home });
+  context.addCleanup(() => {
+    rmSync(home, { recursive: true, force: true });
+    context.resources.delete(name);
+  });
+  return {
+    home,
+    agentDir: join(home, ".pi", "agent"),
+    walletDir: join(home, ".pi", "wallet"),
+    contactbookFile: join(home, ".pi", "contacts.json"),
+  };
+};
+
+/** Seed a disposable Anvil key, network, signed policy and contact book. */
+export const fixturesWallet: ShowcaseMethod = (input) => {
+  const home = resolve(requireString(input, "home"));
+  const chainId = optionalNumber(input, "chainId", 31337);
+  const rpcUrl = requireString(input, "rpcUrl");
+  const privateKey = requireString(input, "privateKey");
+  const walletDir = join(home, ".pi", "wallet");
+  mkdirSync(walletDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(walletDir, "key"), `${privateKey.trim()}\n`, { mode: 0o600 });
+  writeFileSync(join(walletDir, "networks.json"), `${JSON.stringify({
+    activeChainId: chainId,
+    networks: [{ name: "Local Anvil", chainId, rpcUrl }],
+  }, null, 2)}\n`, { mode: 0o600 });
+
+  const contactbookFile = join(home, ".pi", "contacts.json");
+  if (input.contacts !== undefined) {
+    if (!Array.isArray(input.contacts)) throw new Error("fixtures.wallet contacts must be an array");
+    writeFileSync(contactbookFile, `${JSON.stringify(input.contacts, null, 2)}\n`, { mode: 0o600 });
+  }
+
+  const env = {
+    WALLET_DIR: walletDir,
+    CONTACTBOOK_FILE: contactbookFile,
+    EVM_CHAIN_ID: String(chainId),
+    EVM_RPC_URL: rpcUrl,
+  } as NodeJS.ProcessEnv;
+  const token = input.token as TokenCap | undefined;
+  // Pi reads <agent-dir>/mcp.json. Running Pi with cwd = home means this
+  // isolated server replaces the repo's checked-in .pi/mcp.json (which points
+  // at the user's real wallet and Sepolia).
+  const mcpEnv: Record<string, string> = {
+    ...env as Record<string, string>,
+    WALLET_POLICY_FILE: join(walletDir, "policy.json"),
+    WALLET_POLICY_KEY_FILE: join(walletDir, "policy.key"),
+    WALLET_LEDGER_FILE: join(walletDir, "ledger.jsonl"),
+    WALLET_AUDIT_FILE: join(walletDir, "audit.jsonl"),
+    EGRESS_LOG_FILE: join(walletDir, "egress.jsonl"),
+    WALLET_APPROVAL_BRIDGE: join(walletDir, "approval.json"),
+    OPTIMUS_LOG_FILE: join(home, ".pi", "agent", "optimus-decisions.jsonl"),
+    WALLET_APPROVAL_MODE: "auto",
+    WALLET_NOTIFICATIONS: "0",
+    EGRESS_ENABLED: "1",
+    WALLET_SIGNER_ENABLED: "0",
+  };
+  writeFileSync(join(home, ".pi", "agent", "mcp.json"), `${JSON.stringify({
+    mcpServers: {
+      "pi-wallet": {
+        command: process.execPath,
+        args: [resolve("wallet/src/mcp/server.ts")],
+        env: mcpEnv,
+        timeout: 180,
+      },
+    },
+  }, null, 2)}\n`, { mode: 0o600 });
+
+  const loaded = initPolicy(loadConfig(env), {
+    force: true,
+    ...(token ? {
+      policy: {
+        tokens: [{
+          chainId,
+          address: token.address,
+          symbol: token.symbol,
+          decimals: token.decimals,
+          maxPerTx: token.maxPerTx,
+          maxDaily: token.maxDaily,
+        }],
+      },
+    } : {}),
+  });
+
+  return {
+    address: new Wallet(privateKey.trim()).address,
+    walletDir,
+    contactbookFile,
+    policyHash: loaded.hash,
+  };
+};

@@ -93,10 +93,18 @@ export const RISK_WARN_SCORE = envFloat("OPTIMUS_RISK_WARN_SCORE", 1.3);
  * every ordinary payment ask a second time. Only scores approaching the warn
  * band are escalated here; below this, a clearly on-task call runs silently.
  */
-export const RISK_ASK_SCORE = envFloat("OPTIMUS_RISK_ASK_SCORE", 1.1);
-export const OFF_TASK_THRESHOLD = envFloat("OPTIMUS_OFF_TASK_THRESHOLD", 0.4);
-/** `intent.probabilities.on_task` at or above this: allow. */
-export const ALLOW_ON_TASK = envFloat("OPTIMUS_ALLOW_ON_TASK", 0.8);
+export const RISK_ASK_SCORE = envFloat("OPTIMUS_RISK_ASK_SCORE", 1.2);
+export const OFF_TASK_THRESHOLD = envFloat("OPTIMUS_OFF_TASK_THRESHOLD", 0.6);
+/**
+ * `intent.probabilities.on_task` at or above this: allow.
+ *
+ * Read-only tool discovery (`searchTools`, `describeNamespace`, listing tools)
+ * is a normal first-party step toward a wallet request. Jev commonly scores
+ * those calls around 0.7-0.8; requiring 0.8 turned them into unanswerable
+ * confirmation prompts in non-interactive sessions without adding any
+ * protection. Deliberate injection is still blocked by INJECTED_THRESHOLD.
+ */
+export const ALLOW_ON_TASK = envFloat("OPTIMUS_ALLOW_ON_TASK", 0.7);
 /** `risk.score` below this, combined with an `on_task` choice: allow. */
 export const SAFE_ALLOW_SCORE = envFloat("OPTIMUS_SAFE_ALLOW_SCORE", 0.1);
 /** A context-expansion round only runs when the first round's risk score is

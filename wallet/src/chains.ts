@@ -5,8 +5,10 @@
  * testnet-only lock in `testnet.ts`. The public wallet, by deliberate
  * decision (see /networks), also accepts well-known mainnet chains: real
  * funds, every payment still gated by the signed policy and one human
- * approval window. Unknown chains and chain id 0 are refused everywhere -
- * a misconfigured RPC must never silently operate under a name.
+ * approval window. A dedicated local Anvil chain (31337) is known to the
+ * public wallet for disposable E2E runs, but is never a testnet or mainnet.
+ * Unknown chains and chain id 0 are refused everywhere - a misconfigured RPC
+ * must never silently operate under a name.
  */
 import { TESTNET_CHAIN_IDS } from "./testnet.ts";
 
@@ -31,7 +33,19 @@ export const MAINNET_CHAIN_IDS: ReadonlySet<number> = new Set([
   43114, // Avalanche
 ]);
 
-const KNOWN_CHAIN_IDS: ReadonlySet<number> = new Set([...TESTNET_CHAIN_IDS, ...MAINNET_CHAIN_IDS]);
+/**
+ * Dedicated local Anvil chain used by the E2E harness. It is known to the
+ * public wallet so a disposable local chain works with no networks.json, but
+ * it is deliberately not a testnet: the shielded signer, Railgun engine and
+ * live scripts keep the strict testnet-only lock in testnet.ts.
+ */
+export const LOCAL_CHAIN_IDS: ReadonlySet<number> = new Set([31337]);
+
+const KNOWN_CHAIN_IDS: ReadonlySet<number> = new Set([
+  ...TESTNET_CHAIN_IDS,
+  ...MAINNET_CHAIN_IDS,
+  ...LOCAL_CHAIN_IDS,
+]);
 
 export function isMainnetChain(chainId: number | bigint): boolean {
   return MAINNET_CHAIN_IDS.has(Number(chainId));
@@ -47,7 +61,8 @@ export function assertKnownChain(chainId: number | bigint | undefined, where: st
   if (chainId === undefined || !isKnownChain(chainId)) {
     throw new Error(
       `${where}: chain ${chainId ?? "unspecified"} is not a known network. ` +
-        `This wallet uses known testnets and mainnets only (Sepolia, Base Sepolia, Ethereum, Base, ...) ` +
+        `This wallet uses known testnets, mainnets and the local Anvil chain only ` +
+        `(Sepolia, Base Sepolia, Ethereum, Base, ..., 31337) ` +
         "and never operates on an unrecognized chain.",
     );
   }
@@ -76,6 +91,8 @@ export const CHAIN_NAMES: Readonly<Record<number, string>> = {
   8453: "Base",
   42161: "Arbitrum One",
   43114: "Avalanche",
+  // Local development chain (E2E harness only, never a real network)
+  31337: "Local Anvil",
 };
 
 /**
@@ -86,4 +103,5 @@ export const CHAIN_NAMES: Readonly<Record<number, string>> = {
 export const KNOWN_CHAIN_ORDER: readonly number[] = [
   11155111, 84532, 421614, 11155420, 80002, 17000, 560048, 97, // testnets
   1, 8453, 42161, 10, 137, 43114, 56, // mainnets
+  31337, // local Anvil (E2E harness only)
 ];

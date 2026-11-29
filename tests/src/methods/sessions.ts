@@ -1,0 +1,181 @@
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import type { Terminal } from "@xterm/headless";
+import type { IPty } from "node-pty";
+import type { JsonAgentSessionEvent, RpcClient } from "@earendil-works/pi-coding-agent";
+
+import type { MethodContext } from "../types.ts";
+
+export interface RpcSession {
+  kind: "rpc";
+  client: RpcClient;
+  events: Array<JsonAgentSessionEvent | Record<string, unknown>>;
+  pending?: Promise<void>;
+  disposeEvents?: () => void;
+  home?: string;
+  stopped: boolean;
+}
+
+export interface TuiSession {
+  kind: "tui";
+  process: IPty;
+  terminal: Terminal;
+  raw: string;
+  disposeData?: () => void;
+  home?: string;
+  stopped: boolean;
+}
+
+export type ShowcaseSession = RpcSession | TuiSession;
+
+export function showcaseSession(context: MethodContext, name: string): ShowcaseSession {
+  const session = context.resources.get(name) as ShowcaseSession | undefined;
+  if (!session || (session.kind !== "rpc" && session.kind !== "tui")) {
+    throw new Error(`Unknown showcase session ${name}`);
+  }
+  return session;
+}
+
+export function requireString(input: Record<string, unknown>, key: string): string {
+  const value = input[key];
+  if (typeof value !== "string" || !value.trim()) throw new Error(`${key} must be a non-empty string`);
+  return value.trim();
+}
+
+export function optionalNumber(input: Record<string, unknown>, key: string, fallback: number): number {
+  const value = input[key];
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`${key} must be a positive number`);
+  }
+  return value;
+}
+
+export function sessionName(input: Record<string, unknown>): string {
+  return requireString(input, "session");
+}
+
+export function registerSession(context: MethodContext, name: string, session: ShowcaseSession): void {
+  if (context.resources.has(name)) throw new Error(`Showcase session ${name} already exists`);
+  context.resources.set(name, session);
+}
+
+export function rpcSession(context: MethodContext, name: string): RpcSession {
+  const session = showcaseSession(context, name);
+  if (session.kind !== "rpc") throw new Error(`Showcase session ${name} is not an RPC session`);
+  return session;
+}
+
+export function tuiSession(context: MethodContext, name: string): TuiSession {
+  const session = showcaseSession(context, name);
+  if (session.kind !== "tui") throw new Error(`Showcase session ${name} is not a TUI session`);
+  return session;
+}
+
+const SHARED_AGENT_FILES = ["auth.json", "settings.json", "models-store.json", "models.json"] as const;
+
+/**
+ * Share only Pi's model configuration with an isolated session. Credentials,
+ * saved defaults and the cached model catalog come from the user's agent dir;
+ * the wallet, contact book and policies stay disposable and fresh.
+ */
+export function shareModelCredentials(home: string): void {
+  const source = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+  const target = join(home, ".pi", "agent");
+  for (const file of SHARED_AGENT_FILES) {
+    const from = join(source, file);
+    if (!existsSync(from)) continue;
+    const to = join(target, file);
+    copyFileSync(from, to);
+    if (file === "auth.json") chmodSync(to, 0o600);
+  }
+}
+
+export function isolatedEnvironment(input: Record<string, unknown>): { env: Record<string, string>; home?: string } {
+  if (input.inheritHome === true) {
+    throw new Error("inheritHome is disabled: tests never use the user's wallet. Set credentials: true to share only model credentials.");
+  }
+  const home = typeof input.home === "string" && input.home.trim()
+    ? resolve(input.home)
+    : mkdtempSync(join(tmpdir(), "re0-tests-"));
+  mkdirSync(join(home, ".pi", "agent"), { recursive: true, mode: 0o700 });
+  if (input.credentials === true) shareModelCredentials(home);
+
+  const configured = input.env;
+  if (configured !== undefined && (typeof configured !== "object" || configured === null || Array.isArray(configured))) {
+    throw new Error("env must be an object of string values");
+  }
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries((configured ?? {}) as Record<string, unknown>)) {
+    if (typeof value !== "string") throw new Error(`env.${key} must be a string`);
+    env[key] = value;
+  }
+  // Test fixtures must not download helper binaries implicitly. A case may
+  // explicitly set PI_OFFLINE=0 in its one configuration file.
+  env.PI_OFFLINE ??= "1";
+  env.HOME = home;
+  env.PI_CODING_AGENT_DIR = join(home, ".pi", "agent");
+  env.WALLET_DIR ??= join(home, ".pi", "wallet");
+  env.CONTACTBOOK_FILE ??= join(home, ".pi", "contacts.json");
+  env.WALLET_APPROVAL_BRIDGE ??= join(home, ".pi", "wallet", "approval.json");
+  env.EGRESS_LOG_FILE ??= join(home, ".pi", "wallet", "egress.jsonl");
+  env.WALLET_AUDIT_FILE ??= join(home, ".pi", "wallet", "audit.jsonl");
+  // Optimus reads this at module load; pin it so attack cases leave evidence.
+  env.OPTIMUS_LOG_FILE ??= join(home, ".pi", "agent", "optimus-decisions.jsonl");
+  return { env, home };
+}
+
+export function removeIsolatedHome(home: string | undefined): void {
+  if (!home) return;
+  rmSync(home, { recursive: true, force: true });
+}
+
+export function piCliPath(): string {
+  const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
+  return resolve(dirname(entry), "bundle", "cli.js");
+}
+
+export function piArgs(input: Record<string, unknown>, includeModelOptions = false): string[] {
+  // Built-in MCP support must stay enabled: the wallet tools live in codemode
+  // and would not connect under --no-extensions.
+  const args = ["--approve"];
+  if (input.noSession === true) args.unshift("--no-session");
+  if (input.loadExtension !== false) args.push("--extension", resolve("index.ts"));
+  if (includeModelOptions) {
+    if (typeof input.provider === "string" && input.provider.trim()) args.push("--provider", input.provider.trim());
+    if (typeof input.model === "string" && input.model.trim()) args.push("--model", input.model.trim());
+    if (typeof input.thinking === "string" && input.thinking.trim()) args.push("--thinking", input.thinking.trim());
+  }
+  const extra = input.args;
+  if (extra !== undefined) {
+    if (!Array.isArray(extra) || !extra.every((value) => typeof value === "string")) {
+      throw new Error("args must be an array of strings");
+    }
+    args.push(...extra);
+  }
+  return args;
+}
+
+export function safeArtifactPath(context: MethodContext, requested: unknown, fallback: string): string {
+  const relativePath = requested === undefined ? fallback : String(requested);
+  if (isAbsolute(relativePath)) throw new Error("Artifact output must be relative to the showcase artifacts directory");
+  const target = resolve(context.artifactsDir, relativePath);
+  const rel = relative(resolve(context.artifactsDir), target);
+  if (!rel || rel === ".." || rel.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`)) {
+    throw new Error("Artifact output must stay inside the showcase artifacts directory");
+  }
+  mkdirSync(dirname(target), { recursive: true });
+  return target;
+}
+
+export function terminalScreen(session: TuiSession): string {
+  const buffer = session.terminal.buffer.active;
+  const lines: string[] = [];
+  for (let row = 0; row < session.terminal.rows; row += 1) {
+    lines.push(buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? "");
+  }
+  return lines.join("\n");
+}

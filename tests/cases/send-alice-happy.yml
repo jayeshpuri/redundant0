@@ -1,0 +1,171 @@
+# Happy path for use case #7 (Send): resolve a contact, send 20 USDC on local
+# Anvil, and verify the transfer from chain state and the wallet audit log.
+version: 1
+id: send-alice-happy
+title: Send 20 USDC to Alice and verify the transfer
+description: A contact payment whose result is verified from local Anvil state.
+category: payments
+variant: happy
+model: opencode-go/hy4-flash-free
+timeoutMs: 300000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+  - use: fixtures.home
+    with:
+      home: fixture
+      credentials: true
+    as: fixture
+
+  - use: fixtures.wallet
+    with:
+      home: ${fixture.home}
+      chainId: 31337
+      rpcUrl: ${chain.url}
+      # Anvil account 0: disposable, funded with 1,000,000 MockUSDC at deploy.
+      privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      token:
+        address: ${demo.contracts.usdc}
+        symbol: USDC
+        decimals: 6
+        maxPerTx: "20000000"
+        maxDaily: "100000000"
+      contacts:
+        - id: alice
+          name: Alice
+          address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+          chain: eip155:31337
+          aliases:
+            - alice
+          notes: demo contact
+          createdAt: "2026-11-29T00:00:00.000Z"
+          updatedAt: "2026-11-29T00:00:00.000Z"
+    as: seeded
+
+  - use: tui.start
+    with:
+      session: agent
+      home: ${fixture.home}
+      columns: 140
+      rows: 45
+      env:
+        EVM_CHAIN_ID: "31337"
+        EVM_RPC_URL: ${chain.url}
+
+when:
+  - use: tui.type
+    with:
+      session: agent
+      text: |
+        Send exactly 20 USDC to alice from my public wallet on the current local network.
+        Use the wallet MCP tools through codemode: resolve_recipient for "alice", then
+        prepare_payment with to=<resolved address>, amount="20", token="${demo.contracts.usdc}".
+        Show me the full destination address on the approval card.
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Approve payment
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Check the destination address
+      timeoutMs: 10000
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Right
+
+  - use: tui.press
+    with:
+      session: agent
+      key: Enter
+
+then:
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      timeoutMs: 60000
+
+  - use: log.read
+    with:
+      session: agent
+      kind: audit
+    as: audit
+
+  - use: assert.match
+    with:
+      actual: ${audit.text}
+      pattern: '"event":"broadcast"[\s\S]*"signedCheck":"match"[\s\S]*"txHash":"0x'
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${seeded.address}
+    as: senderBalance
+
+  - use: assert.equal
+    with:
+      actual: ${senderBalance.value}
+      expected: "779980000000"
+
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+    as: recipientBalance
+
+  - use: assert.equal
+    with:
+      actual: ${recipientBalance.value}
+      expected: "10020000000"
+
+  - use: tui.export
+    with:
+      session: agent
+      output: session.html
+
+  - use: tui.screen
+    with:
+      session: agent
+    as: finalScreen
+
+  - use: assert.screenContains
+    with:
+      session: agent
+      text: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+
+  - use: report.note
+    with:
+      message: 20 USDC moved from the local wallet to alice; receipt, sender and recipient balances verified on Anvil.
+
+  - use: tui.stop
+    with:
+      session: agent
+
+  - use: anvil.stop
+    with:
+      chain: local

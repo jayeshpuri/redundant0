@@ -246,6 +246,11 @@ export class AccountStore {
     return HDNodeWallet.fromMnemonic(root.mnemonic!, `m/44'/60'/0'/0/${index}`);
   }
 
+  /** Recovery phrase for the HD keystore. Only reveal inside a human-only UI. */
+  async recoveryPhrase(): Promise<string> {
+    return (await this.hdRoot(false)).mnemonic!.phrase;
+  }
+
   /** Derives the next HD account (creating the keystore on first use). Does not select it. */
   async create(label: string): Promise<AccountEntry> {
     await this.hdRoot(true);

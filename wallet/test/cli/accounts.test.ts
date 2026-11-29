@@ -71,6 +71,7 @@ test("importPhrase stores the phrase, selects account 0, and refuses to overwrit
   const entry = await store.importPhrase(`  ${PHRASE.toUpperCase().replace(/ /g, "   ")}  `);
   assert.equal(entry.address, PHRASE_ADDRESS);
   assert.equal(store.selected()?.address, PHRASE_ADDRESS);
+  assert.equal(await store.recoveryPhrase(), PHRASE);
   assert.equal(await store.privateKeyFor(PHRASE_ADDRESS), "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
 
   await assert.rejects(storeFor(dir).importPhrase(PHRASE), /already stored.*--replace/);

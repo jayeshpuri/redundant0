@@ -11,7 +11,10 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 
 import { default as networksWalletsCommands } from "../../networks-wallets-commands.ts";
+import { askPassword } from "../../password-prompt.ts";
 import { DEFAULT_SEPOLIA_RPC_URL } from "../../src/chains.ts";
+import { AccountStore, accountPaths } from "../../src/mcp/agent/accounts.ts";
+import { loadConfig } from "../../src/mcp/config.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "networks-wallets-"));
 const saved = { ...process.env } as Record<string, string | undefined>;
@@ -50,6 +53,8 @@ function makeTuiCtx({ keys }: Keyed, inputs: string[] = []) {
   const queue = [...keys];
   const notes: Array<{ message: string; type?: string }> = [];
   const inputDefaults: Array<string | undefined> = [];
+  const rendered: string[][] = [];
+  const customOptions: unknown[] = [];
   const ctx = {
     hasUI: true,
     mode: "tui",
@@ -61,7 +66,8 @@ function makeTuiCtx({ keys }: Keyed, inputs: string[] = []) {
         inputDefaults.push(placeholder);
         return inputs.shift();
       },
-      async custom(factory: (tui: unknown, theme: unknown, keybindings: unknown, done: (value?: unknown) => void) => { render?: (width: number) => string[]; handleInput?: (data: string) => void }) {
+      async custom(factory: (tui: unknown, theme: unknown, keybindings: unknown, done: (value?: unknown) => void) => { render?: (width: number) => string[]; handleInput?: (data: string) => void }, options?: unknown) {
+        customOptions.push(options);
         let settle: (value: unknown) => void = () => {};
         const settled = new Promise<unknown>((resolve) => {
           settle = resolve;
@@ -72,13 +78,13 @@ function makeTuiCtx({ keys }: Keyed, inputs: string[] = []) {
           { matches: (data: string, binding: string) => data === binding },
           (value?: unknown) => settle(value),
         );
-        controller.render?.(120);
+        rendered.push(controller.render?.(120) ?? []);
         for (const key of queue.shift() ?? []) controller.handleInput?.(key);
         return settled;
       },
     },
   };
-  return { ctx, notes, inputDefaults };
+  return { ctx, notes, inputDefaults, rendered, customOptions };
 }
 
 function createHarness(): Map<string, { description: string; handler: (args: string, ctx: unknown) => Promise<void> }> {
@@ -106,6 +112,9 @@ const ALLOW = ["\t", CONFIRM]; // the modal starts on Deny; Tab moves to Accept
 const SEPOLIA = { name: "Sepolia", chainId: 11155111, rpcUrl: "https://sepolia.example" };
 const BASE_SEPOLIA = { name: "Base Sepolia", chainId: 84532, rpcUrl: "http://127.0.0.1:9" };
 const ETHEREUM = { name: "Ethereum", chainId: 1, rpcUrl: "https://mainnet.example" };
+const PASSWORD = "wallet-password-123";
+const PHRASE = "test test test test test test test test test test test junk";
+const PRIVATE_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 
 function writeNetworks(dir: string, networks: Array<Record<string, unknown>>, activeChainId: number): void {
   writeFileSync(join(dir, "networks.json"), `${JSON.stringify({ activeChainId, networks }, null, 2)}\n`, { mode: 0o600 });
@@ -207,6 +216,88 @@ test("/wallets: a denied select changes nothing", async () => {
   await commands.get("wallets")!.handler("", ctx);
 
   assert.equal(readAccounts(dir).selected, A.address);
+});
+
+test("/wallets: Import opens a submenu and raw Esc closes it", async () => {
+  setWalletEnv("import-submenu");
+  const commands = createHarness();
+  const { ctx, rendered } = makeTuiCtx({ keys: [[DOWN, DOWN, CONFIRM], ["\x1b"]] });
+
+  await commands.get("wallets")!.handler("", ctx);
+
+  assert.ok(rendered[0]!.some((line) => line.includes("Import the seed phrase/key")));
+  assert.ok(rendered[0]!.some((line) => line.includes("Export the seed phrase/key")));
+  assert.ok(rendered[1]!.some((line) => line.includes("Import a recovery phrase")));
+  assert.ok(rendered[1]!.some((line) => line.includes("Import a private key")));
+});
+
+test("/wallets: the password popup closes on the configured cancel binding", async () => {
+  const { ctx } = makeTuiCtx({ keys: [[CANCEL]] });
+  assert.equal(await askPassword(ctx, { title: "Wallet password", lines: ["Export recovery phrase"] }), undefined);
+});
+
+test("/wallets: Export reveals the recovery phrase only in the TUI", async () => {
+  const dir = setWalletEnv("export-phrase");
+  process.env.WALLET_KEYSTORE_SCRYPT_N = "1024";
+  const config = loadConfig();
+  const paths = { ...accountPaths(config), passwordFile: undefined };
+  await new AccountStore(config, paths, { password: PASSWORD }).importPhrase(PHRASE);
+  const commands = createHarness();
+  const { ctx, notes, rendered, customOptions } = makeTuiCtx({
+    keys: [
+      [DOWN, DOWN, DOWN, CONFIRM], // Export the seed phrase/key…
+      [CONFIRM], // recovery phrase
+      ALLOW,
+      [PASSWORD, "\n"],
+      ["\x1b"], // raw Esc closes the reveal view
+    ],
+  });
+
+  await commands.get("wallets")!.handler("", ctx);
+
+  assert.ok(!rendered.some((screen) => screen.some((line) => line.includes(PHRASE))), "the phrase is masked in the reveal view");
+  assert.deepEqual(customOptions.at(-1), {
+    overlay: true,
+    overlayOptions: { anchor: "center", width: "80%", minWidth: 50, margin: 2 },
+  });
+  const reveal = rendered.at(-1)!;
+  assert.ok(reveal[0]!.includes("╭") && reveal.at(-1)!.includes("╰"), "the reveal popup uses the standard bordered card");
+  assert.ok(reveal.some((line) => line.includes("Copy")), "the reveal popup offers a Copy button");
+  assert.ok(reveal.some((line) => line.includes("Reveal")), "the reveal popup offers a Reveal button");
+  const maskedLine = reveal.find((line) => line.includes("••••"));
+  assert.ok(maskedLine, "the reveal popup masks the phrase by default");
+  assert.ok(maskedLine.indexOf("••••") > maskedLine.indexOf("│") + 10, "the masked phrase is centered");
+  assert.ok(reveal.at(-2)!.includes("Esc to close"), "the close hint is in the lower-right row");
+  assert.ok(!reveal.some((line) => line.includes("Enter reveal") || line.includes("Enter hide")));
+  assert.ok(!notes.some(({ message }) => message.includes(PHRASE)), "the phrase never enters notifications");
+  assert.equal(readFileSync(join(dir, "keystore.json"), "utf8").includes(PHRASE), false, "the phrase remains encrypted on disk");
+});
+
+test("/wallets: Export lets the user choose and reveal a private key only in the TUI", async () => {
+  setWalletEnv("export-key");
+  process.env.WALLET_KEYSTORE_SCRYPT_N = "1024";
+  const config = loadConfig();
+  const paths = { ...accountPaths(config), passwordFile: undefined };
+  const store = new AccountStore(config, paths, { password: PASSWORD });
+  await store.importKey(PRIVATE_KEY, { label: "backup" });
+  const commands = createHarness();
+  const { ctx, notes, rendered } = makeTuiCtx({
+    keys: [
+      [DOWN, DOWN, DOWN, CONFIRM], // Export the seed phrase/key…
+      [DOWN, CONFIRM], // private key
+      [CONFIRM], // backup account
+      ALLOW,
+      [PASSWORD, "\n"],
+      ["\x1b"], // raw Esc closes the reveal view
+    ],
+  });
+
+  await commands.get("wallets")!.handler("", ctx);
+
+  assert.ok(!rendered.some((screen) => screen.some((line) => line.includes(PRIVATE_KEY))), "the private key is masked in the reveal view");
+  assert.ok(rendered.at(-1)!.some((line) => line.includes("Copy")), "the reveal popup offers a Copy button");
+  assert.ok(rendered.at(-1)!.some((line) => line.includes("Reveal")), "the reveal popup offers a Reveal button");
+  assert.ok(!notes.some(({ message }) => message.includes(PRIVATE_KEY)), "the private key never enters notifications");
 });
 
 test("/wallets: an approved remove drops the account and keeps the signing one", async () => {

@@ -7,9 +7,9 @@
  *   well-known mainnets). Switching asks for one approval, then rewrites
  *   activeChainId atomically; the wallet server picks it up on restart.
  * - /wallets lists the account store (recovery-phrase HD accounts and
- *   imported keys). Create, import (seed phrase or private key, typed here
- *   because you asked for it - the input is NOT masked), select and remove
- *   each ask for one approval.
+ *   imported keys). Create, import or export (seed phrase or private key),
+ *   select and remove each ask for one approval. Imported secrets are typed
+ *   here because you asked for it - the input is NOT masked.
  *
  * Secrets typed here never reach a log, an audit block, or a notification:
  * they are used once and dropped. If you prefer masked TTY input, use
@@ -20,7 +20,8 @@
  * written to a file; the wallet server asks for it again at every signature.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { copyToClipboard, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 import { requestPermission } from "../contactbook/src/index.ts";
 import { AccountStore, MIN_PASSWORD_LENGTH, accountPaths, verifyWalletPassword } from "./src/mcp/agent/accounts.ts";
@@ -41,7 +42,10 @@ interface PickerCtx {
   ui: {
     notify(message: string, type?: string): void;
     input(title: string, placeholder?: string): Promise<string | undefined>;
-    custom(render: (tui: unknown, theme: unknown, keybindings: unknown, done: (value?: number) => void) => object): Promise<number | undefined>;
+    custom<T>(
+      render: (tui: unknown, theme: unknown, keybindings: unknown, done: (value?: T) => void) => object,
+      options?: unknown,
+    ): Promise<T | undefined>;
     [key: string]: unknown;
   };
 }
@@ -68,18 +72,144 @@ async function pick(ctx: PickerCtx, title: string, lines: string[]): Promise<num
         ];
       },
       handleInput(data: string): void {
+        if (data === "\x1b" || data === "\x03" || keys.matches(data, "tui.select.cancel")) {
+          done(undefined);
+          return;
+        }
         if (keys.matches(data, "tui.select.up")) selected = (selected - 1 + lines.length) % lines.length;
         else if (keys.matches(data, "tui.select.down")) selected = (selected + 1) % lines.length;
         else if (keys.matches(data, "tui.select.confirm")) {
           done(selected);
           return;
-        } else if (keys.matches(data, "tui.select.cancel")) {
-          done(undefined);
-          return;
         }
       },
     };
   });
+}
+
+/**
+ * Human-only secret display. The value is rendered in the TUI for manual
+ * copying and is never sent through a notification, command result, or audit.
+ */
+async function revealSecret(ctx: PickerCtx, title: string, secret: string, guidance: string): Promise<void> {
+  await ctx.ui.custom(
+    (tui: unknown, theme: unknown, keybindings: unknown, done: () => void) => {
+      const themeApi = theme as {
+        fg?: (token: string, text: string) => string;
+        bg?: (token: string, text: string) => string;
+        bold?: (text: string) => string;
+      };
+      const fg = (token: string, text: string) => (typeof themeApi.fg === "function" ? themeApi.fg(token, text) : text);
+      const bg = (token: string, text: string) => (typeof themeApi.bg === "function" ? themeApi.bg(token, text) : text);
+      const bold = (text: string) => (typeof themeApi.bold === "function" ? themeApi.bold(text) : text);
+      const keys = keybindings as { matches(input: string, binding: string): boolean };
+      const tuiApi = tui as { requestRender?(): void };
+      const wordCount = secret.includes(" ") ? secret.trim().split(/\s+/).length : undefined;
+      const masked = wordCount
+        ? Array.from({ length: wordCount }, () => "••••").join(" ")
+        : `${secret.startsWith("0x") ? "0x" : ""}${"•".repeat(32)}`;
+      let selectedButton: "copy" | "reveal" = "copy";
+      let revealed = false;
+      let copyState: "ready" | "copying" | "copied" | "failed" = "ready";
+      return {
+        render(width: number): string[] {
+          const cardW = Math.min(width, 100);
+          const innerW = Math.max(10, cardW - 2);
+          const left = " ".repeat(Math.max(0, Math.floor((width - cardW) / 2)));
+          const border = (text: string) => fg("borderAccent", text);
+          const row = (content = "") =>
+            truncateToWidth(left + border("│") + content + " ".repeat(Math.max(0, innerW - visibleWidth(content))) + border("│"), width);
+          const center = (content: string) => {
+            const padding = Math.max(0, Math.floor((innerW - visibleWidth(content)) / 2));
+            return row(`${" ".repeat(padding)}${content}`);
+          };
+          const right = (content: string) => {
+            const padding = Math.max(0, innerW - visibleWidth(content) - 2);
+            return row(`${" ".repeat(padding)}${content}  `);
+          };
+          const wrap = (text: string, color: string) =>
+            wrapTextWithAnsi(text, innerW - 4).map((chunk) => row(`  ${fg(color, chunk)}`));
+          const wrapCentered = (text: string, color: string) =>
+            wrapTextWithAnsi(text, innerW - 4).map((chunk) => center(fg(color, chunk)));
+          const heading = ` ${bold(title)} `;
+          const button = (label: string, selected: boolean, color: "success" | "warning") =>
+            selected ? bg("selectedBg", bold(` ▸ ${label} `)) : fg(color, `   ${label}   `);
+          const buttons =
+            `${button("Copy", selectedButton === "copy", "success")}       ` +
+            button(revealed ? "Hide" : "Reveal", selectedButton === "reveal", "warning");
+          const status =
+            copyState === "copied"
+              ? fg("success", "Copied to clipboard")
+              : copyState === "failed"
+                ? fg("error", "Clipboard unavailable")
+                : copyState === "copying"
+                  ? fg("muted", "Copying…")
+                  : "";
+          return [
+            left + border("╭") + heading + border("─".repeat(Math.max(0, innerW - visibleWidth(heading)))) + border("╮"),
+            row(),
+            ...wrap(guidance, "warning"),
+            row(),
+            ...wrapCentered(revealed ? secret : masked, revealed ? "text" : "muted"),
+            row(),
+            center(buttons),
+            ...(status ? [center(status)] : []),
+            row(),
+            row(`  ${fg("dim", revealed ? "The secret is visible. Hide it when finished." : "The secret is hidden. Clear your clipboard after use.")}`),
+            right(fg("dim", "Esc to close")),
+            left + border("╰" + "─".repeat(innerW) + "╯"),
+          ];
+        },
+        handleInput(data: string): void {
+          if (data === "\x1b" || data === "\x03" || keys.matches(data, "tui.select.cancel")) {
+            done();
+            return;
+          }
+          if (
+            data === "\t" ||
+            data === "\x1b[D" ||
+            data === "\x1b[C" ||
+            keys.matches(data, "tui.select.up") ||
+            keys.matches(data, "tui.select.down")
+          ) {
+            selectedButton = selectedButton === "copy" ? "reveal" : "copy";
+            tuiApi.requestRender?.();
+            return;
+          }
+          if (data.toLowerCase() === "r") {
+            revealed = !revealed;
+            selectedButton = "reveal";
+            tuiApi.requestRender?.();
+            return;
+          }
+          if (
+            copyState !== "copying" &&
+            (data === "\r" || data === "\n" || data.toLowerCase() === "c" || keys.matches(data, "tui.select.confirm"))
+          ) {
+            if (selectedButton === "reveal" && data.toLowerCase() !== "c") {
+              revealed = !revealed;
+              copyState = "ready";
+              tuiApi.requestRender?.();
+              return;
+            }
+            copyState = "copying";
+            tuiApi.requestRender?.();
+            void copyToClipboard(secret)
+              .then(() => {
+                copyState = "copied";
+                tuiApi.requestRender?.();
+              })
+              .catch(() => {
+                copyState = "failed";
+                tuiApi.requestRender?.();
+              });
+          }
+        },
+        invalidate(): void {},
+      };
+    },
+    { overlay: true, overlayOptions: { anchor: "center", width: "80%", minWidth: 50, margin: 2 } },
+  );
 }
 
 function footerRefresh(): void {
@@ -474,7 +604,7 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("wallets", {
-    description: "Manage the wallet's accounts: create, import (phrase/key), select, remove",
+    description: "Manage the wallet's accounts: create, import/export (phrase/key), select, remove",
     handler: async (_args, ctx) => {
       const uiCtx = ctx as unknown as PickerCtx;
       if (!uiCtx.hasUI || uiCtx.mode !== "tui") {
@@ -486,8 +616,8 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
         const action = await pick(uiCtx, "What do you want to do with your wallets?", [
           "List accounts",
           "Create a new account (next recovery-phrase index)",
-          "Import a recovery phrase (keystore)",
-          "Import a private key",
+          "Import the seed phrase/key",
+          "Export the seed phrase/key",
           "Select the signing account",
           "Remove an account",
           "Show address and balances (live wallet server)",
@@ -535,8 +665,13 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
           return;
         }
 
-        if (action === 2 || action === 3) {
-          const asPhrase = action === 2;
+        if (action === 2) {
+          const importAction = await pick(uiCtx, "What do you want to import?", [
+            "Import a recovery phrase (keystore)",
+            "Import a private key",
+          ]);
+          if (importAction === undefined) return;
+          const asPhrase = importAction === 0;
           const storeWithPassword = await storeWithUserPassword(uiCtx, config, asPhrase ? "Import a recovery phrase" : "Import a private key");
           if (!storeWithPassword) return;
           uiCtx.ui.notify(SECRET_INPUT_WARNING, "warning");
@@ -575,6 +710,60 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
             footerRefresh();
             uiCtx.ui.notify(`Imported ${short(entry.address)} (${entry.label}). It is now the signing account; the wallet server picks it up within seconds (restart Pi if the footer stays stale).`, "info");
           }
+          return;
+        }
+
+        if (action === 3) {
+          const exportAction = await pick(uiCtx, "What do you want to export?", [
+            "Export recovery phrase",
+            "Export private key",
+          ]);
+          if (exportAction === undefined) return;
+
+          if (exportAction === 0) {
+            if (!store.hasKeystore()) {
+              uiCtx.ui.notify("There is no recovery-phrase keystore to export.", "warning");
+              return;
+            }
+            if (!(await requestPermission(uiCtx, {
+              title: "Reveal recovery phrase?",
+              description: "Anyone with this phrase can control every account derived from it.",
+              details: "The phrase will be shown only in this TUI. Make sure nobody can see your screen and copy it to a secure offline backup.",
+            }))) return;
+            const withPassword = await storeWithUserPassword(uiCtx, config, "Export recovery phrase");
+            if (!withPassword) return;
+            const phrase = await withPassword.recoveryPhrase();
+            await revealSecret(
+              uiCtx,
+              "Recovery phrase",
+              phrase,
+              "Keep this phrase secret. Anyone who has it can spend your funds.",
+            );
+            return;
+          }
+
+          const accounts = store.list();
+          if (!accounts.length) {
+            uiCtx.ui.notify("There are no accounts with a private key to export.", "warning");
+            return;
+          }
+          const choice = await pick(uiCtx, "Export the private key for which account?", listLines());
+          if (choice === undefined) return;
+          const target = accounts[choice]!;
+          if (!(await requestPermission(uiCtx, {
+            title: "Reveal private key?",
+            description: "Anyone with this key can control this account.",
+            details: `Account: ${target.label} (${target.address})\nThe key will be shown only in this TUI. Make sure nobody can see your screen.`,
+          }))) return;
+          const withPassword = await storeWithUserPassword(uiCtx, config, `Export the private key for ${target.label}`);
+          if (!withPassword) return;
+          const privateKey = await withPassword.privateKeyFor(target.address);
+          await revealSecret(
+            uiCtx,
+            `Private key · ${target.label}`,
+            privateKey,
+            "Keep this key secret. Anyone who has it can spend this account's funds.",
+          );
           return;
         }
 

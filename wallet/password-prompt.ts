@@ -27,7 +27,7 @@ function printable(value: string, max: number): string {
 export async function askPassword(ctx: any, card: PasswordCard): Promise<string | undefined> {
   if (ctx?.mode !== "tui" || !ctx?.hasUI) return undefined;
   const answer = await ctx.ui.custom(
-    (tui: any, theme: any, _keybindings: any, done: (value: string | undefined) => void) => {
+    (tui: any, theme: any, keybindings: any, done: (value: string | undefined) => void) => {
       let value = "";
       const fg = (token: string, text: string) => (typeof theme?.fg === "function" ? theme.fg(token, text) : text);
       const bold = (text: string) => (typeof theme?.bold === "function" ? theme.bold(text) : text);
@@ -55,7 +55,7 @@ export async function askPassword(ctx: any, card: PasswordCard): Promise<string 
           return out;
         },
         handleInput(data: string): void {
-          if (data === "\x1b" || data === "\x03") return done(undefined);
+          if (data === "\x1b" || data === "\x03" || keybindings.matches(data, "tui.select.cancel")) return done(undefined);
           if (data === "\r" || data === "\n") return done(value);
           if (data === "\x7f" || data === "\b") {
             value = value.slice(0, -1);

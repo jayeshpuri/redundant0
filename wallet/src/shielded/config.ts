@@ -7,12 +7,13 @@ export type TorMode = "docker" | "system" | "external";
 
 /**
  * How a proved transaction leaves the device.
- * - public_wallet (DEFAULT): the wallet's own 0x signs and pays gas. Needs no
- *   extra network services, but links your public address to the Railgun
- *   transaction.
- * - waku: a Railgun broadcaster found over the Waku P2P network signs and
- *   pays gas for a fee in the sent token. Needed for real privacy on real
- *   networks. DISABLED BY DEFAULT until we run against real wallets.
+ * - public_wallet (library default): the wallet's own 0x signs and pays gas.
+ *   Needs no extra network services, but links your public address to the
+ *   Railgun transaction.
+ * - waku (`make demo` default): a Railgun broadcaster found over the Waku P2P
+ *   network signs and pays gas for a fee in the sent token, so your 0x is not
+ *   on the transaction. Waku peers see your IP address. No broadcaster means
+ *   the send fails; it never falls back to self-signing.
  */
 export type BroadcastMode = "public_wallet" | "waku";
 
@@ -35,7 +36,8 @@ export interface SignerConfig {
   poiNodes: string[];       // self-hosted or user-chosen POI nodes
   poiMode: PoiMode;
   broadcastMode: BroadcastMode;
-  wakuFeeSigners: string[]; // trusted broadcaster fee signer(s), required by broadcastMode "waku"
+  wakuFeeSigners: string[]; // optional trusted broadcaster fee signer(s) for broadcastMode "waku"
+  wakuDirect: boolean;      // allow Waku (direct libp2p, peers see your IP) while Tor routes RPC
   confirmations: number;    // receipts to wait for before a draft is "confirmed"
   receiptTimeoutMs: number; // stop waiting (draft stays "submitted") after this
   torMode: TorMode;
@@ -45,11 +47,22 @@ export interface SignerConfig {
   railgunDebug: boolean;
 }
 
+/**
+ * What Waku peers learn, for status output. Waku is raw libp2p and never goes
+ * through Tor (WALLET_SIGNER_WAKU_DIRECT=1 is what allows it next to Tor), so
+ * peers see the IP address, never the 0x. Undefined when self-signing.
+ */
+export function wakuPeerNotice(mode: BroadcastMode | "broadcaster"): string | undefined {
+  return mode === "public_wallet"
+    ? undefined
+    : "Waku peers see your IP address (not your 0x): Waku connects directly, not through Tor.";
+}
+
 export const REAL_POI_NODE = "https://ppoi.fdi.network";
 
 export function loadConfig(env = process.env): SignerConfig {
   const poiMode: PoiMode = env.WALLET_SIGNER_POI === "off" ? "off" : "real";
-  // DISABLED BY DEFAULT: set WALLET_SIGNER_BROADCAST=waku for real wallets.
+  // Library default public_wallet; `make demo` sets WALLET_SIGNER_BROADCAST=waku.
   const broadcastMode: BroadcastMode = env.WALLET_SIGNER_BROADCAST === "waku" ? "waku" : "public_wallet";
   const defaultPoi = poiMode === "real" ? REAL_POI_NODE : "";
   const mode = env.WALLET_SIGNER_TOR_MODE;
@@ -78,6 +91,7 @@ export function loadConfig(env = process.env): SignerConfig {
       .split(",")
       .map((value) => value.trim())
       .filter(Boolean),
+    wakuDirect: env.WALLET_SIGNER_WAKU_DIRECT === "1",
     confirmations: Math.max(0, Number(env.WALLET_SIGNER_CONFIRMATIONS ?? 1) || 0),
     receiptTimeoutMs: Number(env.WALLET_SIGNER_RECEIPT_TIMEOUT_MS ?? 120_000),
     torMode,

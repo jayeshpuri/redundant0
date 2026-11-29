@@ -9,7 +9,7 @@ import type { ApprovalMode } from "./config.ts";
 import { loadContacts, resolveRecipient } from "./contacts.ts";
 import { runtime as mcpRuntime } from "./state.ts";
 import { askPasswordViaPi, withPassword } from "./unlock.ts";
-import { loadConfig, type SignerConfig } from "../shielded/config.ts";
+import { loadConfig, wakuPeerNotice, type SignerConfig } from "../shielded/config.ts";
 import type { DraftInput } from "../shielded/intent.ts";
 import { Keystore } from "../shielded/keystore.ts";
 import { formatAmount } from "../shielded/tokens.ts";
@@ -318,7 +318,7 @@ export async function stopShielded(): Promise<void> {
 
 function linkabilityWarning(cfg: SignerConfig): string | undefined {
   return cfg.broadcastMode === "public_wallet"
-    ? "Broadcaster is not active: private transfers and unshields are self-signed by your public 0x, which links it to them on-chain. Set WALLET_SIGNER_BROADCAST=waku (real networks) to use a Railgun broadcaster."
+    ? "Broadcaster is not active: private transfers and unshields are self-signed by your public 0x, which links it to them on-chain. Use a Railgun broadcaster with WALLET_SIGNER_BROADCAST=waku (the `make demo` default)."
     : undefined;
 }
 
@@ -371,6 +371,12 @@ async function approveDraft(runtime: ShieldedRuntime, id: string): Promise<void>
       ...(d.recipientWarning ? [d.recipientWarning] : []),
       ...(d.rules.includes("self_sign_links_public_address")
         ? ["Self-signed: your public 0x pays gas and is linked to this private send."]
+        : []),
+      ...(d.broadcastMode === "broadcaster" && d.action !== "shield"
+        ? [
+            `Sent by a Railgun broadcaster found over Waku, for a fee of at most ${tokenFee ?? "0"} ${tokenSymbol}: your 0x is not on the transaction. ` +
+              "Waku peers see your IP address (not your 0x).",
+          ]
         : []),
       ...(d.native && d.action === "shield" ? ["Wraps native ETH and shields it (held as WETH inside Railgun)."] : []),
       ...(d.native && d.action === "unshield" ? ["Unwraps and pays native ETH to the recipient."] : []),
@@ -435,6 +441,7 @@ async function privacyStatus() {
       },
       broadcastMode: runtime.cfg.broadcastMode,
       linkability: linkabilityWarning(runtime.cfg),
+      wakuPeers: wakuPeerNotice(runtime.cfg.broadcastMode),
       poi,
       transport: runtime.transport,
     });

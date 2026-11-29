@@ -1,6 +1,7 @@
 
 import type { Balance } from "../shielded/wallet/backend.ts";
 import { checkTransport, socksHandshake } from "../shielded/tor.ts";
+import { wakuPeerNotice } from "../shielded/config.ts";
 import { saveTorPreference, torSetting } from "../tor-preference.ts";
 import { renderCommand, renderHelp } from "../help.ts";
 import { accountsCommand, importKeyCommand, importPhraseCommand, importPublicPhrase } from "./accounts.ts";
@@ -410,6 +411,7 @@ async function inspect(args: string[], globals: Globals): Promise<number> {
           runtime.backend.broadcastMode === "public_wallet"
             ? "public 0x pays gas and is linked to the private transaction"
             : false,
+        wakuPeers: wakuPeerNotice(runtime.backend.broadcastMode),
       },
       globals.json,
     );
@@ -606,7 +608,7 @@ async function poiStatus(globals: Globals): Promise<number> {
         ...summary,
         ...(runtime.cfg.broadcastMode === "public_wallet"
           ? { warning: "Broadcaster not active: private sends are self-signed and linked to your public 0x." }
-          : {}),
+          : { wakuPeers: wakuPeerNotice(runtime.cfg.broadcastMode) }),
       },
       globals.json,
     );

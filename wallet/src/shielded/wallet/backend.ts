@@ -5,6 +5,19 @@ import type { ResolvedDraft } from "../intent.ts";
  * (policy, approval binding, audit) can be tested without a chain. `railgun.ts` is the real one,
  * `mock.ts` is for tests and demos without a chain.
  */
+/**
+ * No Railgun broadcaster accepts the fee token. The signer marks the draft
+ * failed and sends nothing: it never falls back to self-signing, which would
+ * link the user's 0x to the private transaction.
+ */
+export class NoBroadcasterError extends Error {
+  readonly code = "no_broadcaster";
+  constructor(message: string) {
+    super(message);
+    this.name = "NoBroadcasterError";
+  }
+}
+
 export interface WalletInfo {
   walletId: string;
   railgunAddress: string; // 0zk...

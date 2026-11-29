@@ -313,6 +313,19 @@ test("the Waku broadcaster refuses to start while Tor routing is on (libp2p woul
   await assert.rejects(waku.start(), /refused while Tor routing is on/);
 });
 
+test("WALLET_SIGNER_WAKU_DIRECT=1 lets the Waku broadcaster start next to Tor, and says it is direct", async () => {
+  const { WakuBroadcaster } = await import("../../src/shielded/wallet/broadcaster.ts");
+  let starts = 0;
+  const fake = { WakuBroadcasterClient: { start: async () => { starts += 1; }, isStarted: () => true, stop: async () => undefined } };
+  const refused = new WakuBroadcaster(11155111, { torActive: () => true, loadWaku: async () => fake as never });
+  await assert.rejects(refused.start(), /WALLET_SIGNER_WAKU_DIRECT=1/);
+  assert.equal(starts, 0, "refused before the Waku client is touched");
+  const direct = new WakuBroadcaster(11155111, { wakuDirect: true, torActive: () => true, loadWaku: async () => fake as never });
+  await direct.start();
+  assert.equal(starts, 1);
+  assert.equal(direct.directUnderTor(), true);
+});
+
 test("a bracketed IPv6 SOCKS endpoint parses to the bare address", async () => {
   const { splitEndpoint } = await import("../../src/shielded/tor.ts");
   assert.deepEqual(splitEndpoint("[::1]:9050"), { host: "::1", port: 9050 });

@@ -3,6 +3,7 @@ import { createInterface } from "node:readline/promises";
 import { renderCommand } from "../help.ts";
 import { approveDraft } from "./approve.ts";
 import { isBroadcast } from "../shielded/signer.ts";
+import { wakuPeerNotice } from "../shielded/config.ts";
 import { CliError, EXIT, ask, confirm, option, print, type Globals } from "./io.ts";
 import { openRuntime, requireTransport, unlock, type CliRuntime } from "./runtime.ts";
 
@@ -181,6 +182,7 @@ async function shellCommand(
             runtime.backend.broadcastMode === "public_wallet"
               ? "public 0x pays gas and is linked to the private transaction"
               : false,
+          wakuPeers: wakuPeerNotice(runtime.backend.broadcastMode),
         },
         globals.json,
       );

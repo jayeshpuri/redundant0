@@ -26,7 +26,7 @@ beforeEach(async () => {
     poiNodes: [],
     poiMode: "off",
     broadcastMode: "public_wallet",
-    wakuFeeSigners: [],
+    wakuFeeSigners: [], wakuDirect: false,
     confirmations: 1,
     receiptTimeoutMs: 1_000,
     torMode: "docker",
@@ -197,7 +197,7 @@ test("break-glass (direct RPC): the disclosure never claims Tor, before approval
     {
       dir: ":memory:", chainId: CHAIN, idleLockMs: 0, approvalTimeoutMs: 60_000,
       rpcUrls: ["http://127.0.0.1:1"], poiNodes: [], poiMode: "off",
-      broadcastMode: "public_wallet", wakuFeeSigners: [], confirmations: 1, receiptTimeoutMs: 1_000,
+      broadcastMode: "public_wallet", wakuFeeSigners: [], wakuDirect: false, confirmations: 1, receiptTimeoutMs: 1_000,
       torMode: "docker", torSocks: "127.0.0.1:9050", torBreakglass: true, release: false, railgunDebug: false,
     },
     glassStore, glassKeys, new PolicyEngine(glassStore, glassKeys), new MockBackend(),
@@ -482,7 +482,7 @@ test("tampering: a built tx whose target is not Railgun is refused", async () =>
   assert.equal(backend.broadcasts.length, 0);
 });
 
-// ---------- broadcaster mode (disabled by default; mocked here) ----------
+// ---------- broadcaster mode (Waku; `make demo` default, mocked here) ----------
 
 test("broadcaster mode: fee in the sent token, disclosure names the broadcaster", async () => {
   const bstore = new Store(":memory:");
@@ -501,6 +501,80 @@ test("broadcaster mode: fee in the sent token, disclosure names the broadcaster"
   assert.equal(out.via, "broadcaster");
   const sent = bstore.auditFor(r.id!).find((x) => x.event === "signed_and_sent")!;
   assert.match(sent.disclosed, /Broadcaster/);
+  assert.match(sent.disclosed, /Waku peers: your IP address \(not your 0x\)/);
+  assert.doesNotMatch(sent.disclosed, /your 0x address paid the gas/);
+});
+
+function broadcasterSigner() {
+  const bstore = new Store(":memory:");
+  const bkeys = new Keystore(bstore, 0);
+  const bbackend = new MockBackend({ broadcastMode: "broadcaster" });
+  const cfg = { ...(signer as unknown as { cfg: object }).cfg } as never;
+  const bsigner = new Signer(cfg, bstore, bkeys, new PolicyEngine(bstore, bkeys), bbackend);
+  return { bstore, bbackend, bsigner };
+}
+
+test("broadcaster mode: the approval screen lists that Waku peers see the IP, never for self-signing", async () => {
+  const { bsigner } = broadcasterSigner();
+  await bsigner.createWallet(PASS);
+  const r = await bsigner.submit({ action: "private_transfer", token: "USDC", amount: "20", recipient: ALICE, chainId: CHAIN });
+  assert.ok(bsigner.describe(r.id!)!.becomesPublic.includes("Waku peers: your IP address (not your 0x)"));
+  const self = await send();
+  assert.ok(!signer.describe(self.id!)!.becomesPublic.some((line) => /Waku/.test(line)));
+});
+
+test("broadcaster mode: a re-quote above the approved fee cap is refused, nothing is sent", async () => {
+  const { bsigner, bbackend } = broadcasterSigner();
+  await bsigner.createWallet(PASS);
+  const r = await bsigner.submit({ action: "private_transfer", token: "USDC", amount: "20", recipient: ALICE, chainId: CHAIN });
+  const d = bsigner.describe(r.id!)!;
+  bbackend.tamper = { feeBase: BigInt(d.maxFeeBase) + 1n }; // broadcaster raised its fee after approval
+  const out = await bsigner.approve(r.id!, d.hash);
+  assert.equal(out.status, "failed");
+  assert.match(out.message, /fee_above_cap/);
+  assert.equal(bbackend.broadcasts.length, 0);
+});
+
+test("broadcaster mode: no broadcaster at the first quote fails the draft, with no fallback to self-signing", async () => {
+  const { bsigner, bbackend, bstore } = broadcasterSigner();
+  await bsigner.createWallet(PASS);
+  bbackend.noBroadcasterAt = "estimate";
+  const r = await bsigner.submit({ action: "private_transfer", token: "USDC", amount: "20", recipient: ALICE, chainId: CHAIN });
+  assert.equal(r.status, "failed");
+  assert.deepEqual(r.rules, ["no_broadcaster"]);
+  assert.match(r.message, /No Railgun broadcaster/);
+  assert.match(r.message, /chain 11155111/);
+  assert.equal(bbackend.broadcasts.length, 0);
+  assert.equal(bsigner.status(r.id!).status, "failed");
+  assert.match(bsigner.status(r.id!).message, /No Railgun broadcaster/);
+  assert.equal(bstore.auditFor(r.id!).at(-1)!.signed, "nothing (no_broadcaster)");
+});
+
+test("broadcaster mode: no broadcaster at the pre-proof re-quote fails the draft and releases the reservation", async () => {
+  const { bsigner, bbackend } = broadcasterSigner();
+  await bsigner.createWallet(PASS);
+  const r = await bsigner.submit({ action: "private_transfer", token: "USDC", amount: "100", recipient: ALICE, chainId: CHAIN });
+  bbackend.noBroadcasterAt = "requote";
+  const out = await bsigner.approve(r.id!, bsigner.describe(r.id!)!.hash);
+  assert.equal(out.status, "failed");
+  assert.ok(out.rules!.includes("no_broadcaster"));
+  assert.match(out.message, /No Railgun broadcaster/);
+  assert.equal(bbackend.broadcasts.length, 0);
+  // Released: the daily cap (300 USDC) still fits three more 100 USDC drafts.
+  bbackend.noBroadcasterAt = null;
+  for (let i = 0; i < 3; i++) {
+    const again = await bsigner.submit({ action: "private_transfer", token: "USDC", amount: "100", recipient: ALICE, chainId: CHAIN });
+    assert.equal(again.status, "pending_approval", JSON.stringify(again));
+  }
+});
+
+test("broadcaster mode: shield is still self-signed from the public 0x and never asks a broadcaster", async () => {
+  const { bsigner, bbackend } = broadcasterSigner();
+  await bsigner.createWallet(PASS);
+  bbackend.noBroadcasterAt = "estimate";
+  const r = await bsigner.submit({ action: "shield", token: "USDC", amount: "5", recipient: "self", chainId: CHAIN });
+  assert.equal(r.status, "pending_approval");
+  assert.equal(bsigner.describe(r.id!)!.linksPublicAddress, true);
 });
 
 // ---------- private swap (mock backend) ----------

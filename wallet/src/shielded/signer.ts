@@ -8,7 +8,7 @@ import { rpcNodeError } from "../rpc-error.ts";
 import { assertTestnetChain } from "../testnet.ts";
 import { torRoutingEndpoint } from "./tor.ts";
 import { findToken, formatAmount, parseAmount, policySymbolFor, swapRouterFor } from "./tokens.ts";
-import type { Balance, WalletBackend, WalletInfo } from "./wallet/backend.ts";
+import { NoBroadcasterError, type Balance, type WalletBackend, type WalletInfo } from "./wallet/backend.ts";
 
 /**
  * Lifecycle: pending_approval -> generating_proof -> sending -> submitted ->
@@ -48,6 +48,8 @@ interface DraftRecord {
   proofProgress?: number;
   via?: "broadcaster" | "public_wallet";
   blockNumber?: number;
+  /** Human-readable reason for a failed draft, when the rule alone is not enough (e.g. no broadcaster). */
+  failureMessage?: string;
 }
 
 export class Signer {
@@ -249,6 +251,7 @@ export class Signer {
         draft.swap.minOutBase = est.swap.minOutBase.toString();
       }
     } catch (e) {
+      if (e instanceof NoBroadcasterError) return this.failUnsent(draft, "no_broadcaster", e.message);
       if (draft.action !== "shield" && isShieldedBalanceTooLow(e)) {
         const message = await this.shieldedShortfallMessage(draft);
         return this.reject(id, input, ["estimate_failed", "insufficient_shielded_balance"], message);
@@ -482,6 +485,8 @@ export class Signer {
       if (receipt.status !== "timeout") await this.applyReceipt(rec, receipt);
       return this.status(d.id);
     } catch (err) {
+      // No broadcaster at the pre-proof re-quote: stop. Never self-sign instead.
+      if (err instanceof NoBroadcasterError) return this.fail(rec, "no_broadcaster", err.message);
       return this.fail(rec, `error:${(err as Error).message}`);
     }
   }
@@ -594,13 +599,22 @@ export class Signer {
     return { id, status: "denied", rules, message };
   }
 
-  private fail(rec: DraftRecord, reason: string): DraftReply {
+  private fail(rec: DraftRecord, reason: string, message?: string): DraftReply {
     rec.status = "failed";
     rec.rules = [...rec.rules, reason];
+    rec.failureMessage = message;
     this.store.settle(rec.draft.id, "released");
     this.save(rec);
     this.audit(rec, "failed", { signed: `nothing (${reason})` });
-    return { id: rec.draft.id, status: "failed", rules: rec.rules, message: `Stopped: ${reason}` };
+    return { id: rec.draft.id, status: "failed", rules: rec.rules, message: message ?? `Stopped: ${reason}` };
+  }
+
+  /** Failed before approval (nothing reserved, nothing signed), e.g. no broadcaster takes the fee token. */
+  private failUnsent(draft: ResolvedDraft, reason: string, message: string): DraftReply {
+    const rec: DraftRecord = { draft, hash: approvalHash(draft), status: "failed", rules: [reason], failureMessage: message };
+    this.save(rec);
+    this.audit(rec, "failed", { signed: `nothing (${reason})` });
+    return { id: draft.id, status: "failed", rules: rec.rules, message };
   }
 
   private expireIfDue(rec: DraftRecord): boolean {
@@ -696,6 +710,8 @@ function statusMessage(rec: DraftRecord): string {
       return `Confirmed in block ${rec.blockNumber ?? "?"}.`;
     case "sent":
       return "Sent.";
+    case "failed":
+      return rec.failureMessage ?? "failed";
     case "declined": {
       const windowError = rec.rules.find((rule) => rule.startsWith("approval_"));
       return windowError
@@ -729,7 +745,13 @@ export function disclosure(
   if (d.action === "private_swap") {
     out.push(`Public chain: a Railgun RelayAdapt swap on ${d.swap?.routerName ?? "the router"} (tokens and amounts are visible, not whose notes)`);
   }
-  out.push(via === "broadcaster" ? "Broadcaster: the proved transaction, fee token and timing" : "Public chain: your 0x address paid the gas");
+  if (via === "broadcaster") {
+    out.push("Broadcaster: the proved transaction, fee token and timing");
+    // Waku is raw libp2p: it never goes through Tor, whatever the RPC uses.
+    out.push("Waku peers: your IP address (not your 0x)");
+  } else {
+    out.push("Public chain: your 0x address paid the gas");
+  }
   out.push(
     rpc === "tor"
       ? "RPC (via Tor): reads only, not your IP"

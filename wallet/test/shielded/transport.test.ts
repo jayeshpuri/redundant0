@@ -14,7 +14,7 @@ const base: SignerConfig = {
   poiNodes: [],
   poiMode: "off",
   broadcastMode: "public_wallet",
-  wakuFeeSigners: [],
+  wakuFeeSigners: [], wakuDirect: false,
   confirmations: 1,
   receiptTimeoutMs: 1_000,
   torMode: "docker",

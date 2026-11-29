@@ -12,6 +12,7 @@ export async function createRailgunBackend(cfg: SignerConfig): Promise<WalletBac
     poiMode: cfg.poiMode,
     broadcastMode: cfg.broadcastMode,
     wakuFeeSigners: cfg.wakuFeeSigners,
+    wakuDirect: cfg.wakuDirect,
     debug: cfg.railgunDebug,
   });
 }

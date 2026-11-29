@@ -5,8 +5,8 @@
  * Docs: https://docs.railgun.org/developer-guide/wallet/getting-started
  *
  * Modes (see config.ts):
- * - broadcast: `public_wallet` (default, self-sign; links your 0x) or `waku`
- *   (broadcaster; DISABLED BY DEFAULT until we test with real wallets).
+ * - broadcast: `public_wallet` (library default, self-sign; links your 0x) or
+ *   `waku` (a Railgun broadcaster signs; `make demo` default).
  * - POI: `real` (default; public POI nodes) or `off`.
  */
 import { join } from "node:path";
@@ -109,8 +109,10 @@ export interface RailgunBackendOptions {
   poiNodes: string[];
   poiMode: PoiMode;
   broadcastMode: BroadcastMode;
-  /** Trusted broadcaster fee signer(s) (WALLET_SIGNER_WAKU_FEE_SIGNER); required for "waku". */
+  /** Optional trusted broadcaster fee signer(s) (WALLET_SIGNER_WAKU_FEE_SIGNER) for "waku". */
   wakuFeeSigners?: string[];
+  /** WALLET_SIGNER_WAKU_DIRECT=1: allow Waku while Tor routes RPC (peers see your IP). */
+  wakuDirect?: boolean;
   debug: boolean;
 }
 
@@ -213,8 +215,12 @@ export class RailgunBackend implements WalletBackend {
       console.warn("[signer] POI nodes are empty: no Private POI. Wallet and balances work; private sends on POI networks will not.");
     }
     if (this.opts.broadcastMode === "waku") {
-      // BROADCASTER: DISABLED BY DEFAULT (WALLET_SIGNER_BROADCAST=waku).
-      this.broadcaster = new WakuBroadcaster(this.opts.chainId, { debug, trustedFeeSigners: this.opts.wakuFeeSigners ?? [] });
+      // WALLET_SIGNER_BROADCAST=waku (the `make demo` default). No fallback to self-signing.
+      this.broadcaster = new WakuBroadcaster(this.opts.chainId, {
+        debug,
+        trustedFeeSigners: this.opts.wakuFeeSigners ?? [],
+        wakuDirect: this.opts.wakuDirect ?? false,
+      });
       await this.broadcaster.start();
     }
   }

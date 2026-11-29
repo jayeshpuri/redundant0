@@ -66,9 +66,23 @@ test("the backend turns off the SDK's RelayAdapt7702 routing so native-ETH unshi
   assert.equal(routes7702(), false);
 });
 
-test("waku broadcaster fails closed without a trusted fee signer", async () => {
-  const broadcaster = new WakuBroadcaster(11155111, { trustedFeeSigners: [] });
-  await assert.rejects(broadcaster.start(), /WALLET_SIGNER_WAKU_FEE_SIGNER/);
+test("waku broadcaster starts without a trusted fee signer (none is published for Sepolia)", async () => {
+  const started: unknown[] = [];
+  const fake = {
+    WakuBroadcasterClient: {
+      start: async (_chain: unknown, options: unknown) => { started.push(options); },
+      isStarted: () => true,
+      stop: async () => undefined,
+    },
+  };
+  const broadcaster = new WakuBroadcaster(11155111, {
+    trustedFeeSigners: [],
+    torActive: () => false,
+    loadWaku: async () => fake as never,
+  });
+  await broadcaster.start();
+  assert.equal(started.length, 1);
+  assert.equal((started[0] as { trustedFeeSigner?: unknown }).trustedFeeSigner, undefined);
 });
 
 test("WALLET_SIGNER_WAKU_FEE_SIGNER parses a comma-separated list", () => {

@@ -11,6 +11,7 @@ import type {
   WalletBackend,
   WalletInfo,
 } from "./backend.ts";
+import { NoBroadcasterError } from "./backend.ts";
 
 /**
  * Test double. It behaves like the real backend's default mode
@@ -28,6 +29,12 @@ export class MockBackend implements WalletBackend {
   afterSends: string[] = [];
   rescans = 0;
   stopped = false;
+  /**
+   * Broadcaster mode only: pretend no broadcaster on Waku takes the fee
+   * token, at the first quote ("estimate") or at the re-quote just before
+   * proving ("requote").
+   */
+  noBroadcasterAt: "estimate" | "requote" | null = null;
   private wallets = new Map<string, WalletInfo>();
 
   constructor(opts: { broadcastMode?: "broadcaster" | "public_wallet" } = {}) {
@@ -77,7 +84,13 @@ export class MockBackend implements WalletBackend {
   /** Mock pool price for private swaps: 1 input base unit -> 2 output base units. */
   swapRate = 2n;
 
+  private noBroadcaster(stage: "estimate" | "requote", d: ResolvedDraft): void {
+    if (this.broadcastMode !== "broadcaster" || d.action === "shield" || this.noBroadcasterAt !== stage) return;
+    throw new NoBroadcasterError(`No Railgun broadcaster on Waku accepts ${d.tokenAddress} as fee on chain ${d.chainId} (mock).`);
+  }
+
   async estimate(d: ResolvedDraft): Promise<Estimate> {
+    this.noBroadcaster("estimate", d);
     const swap = d.swap
       ? (() => {
           const expected = BigInt(d.amountBase) * this.swapRate;
@@ -99,6 +112,7 @@ export class MockBackend implements WalletBackend {
   }
 
   async proveAndPopulate(d: ResolvedDraft, _w: WalletInfo, _enc: string, onProgress?: ProgressCallback): Promise<PopulatedTx> {
+    this.noBroadcaster("requote", d);
     for (const step of [0.25, 0.5, 1]) {
       this.progress.push(step);
       onProgress?.(step);

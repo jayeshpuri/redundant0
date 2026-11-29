@@ -12,6 +12,10 @@ const ERC20_BALANCE = ["function balanceOf(address) view returns (uint256)"];
 
 async function snapshot(details: boolean): Promise<WalletSnapshot> {
   const wallet = runtime.wallet;
+  // Slash commands update wallets.json/networks.json in Pi's process, not this
+  // MCP process. Adopt those already-approved changes before building the
+  // snapshot so an immediate footer refresh does not return stale memory.
+  if (wallet) await wallet.syncFromDisk();
   const account = wallet ? {
     address: wallet.address,
     chainId: wallet.chainId,

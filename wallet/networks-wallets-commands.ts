@@ -635,7 +635,11 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
           const accounts = store.list();
           return accounts.map((account) =>
             `${account.selected ? "[signing] " : ""}${short(account.address)} · ${account.label} · ` +
-            (account.source === "hd" ? `recovery phrase #${account.index ?? 0}` : "imported key"),
+            (account.source === "hd"
+              ? `recovery phrase #${account.index ?? 0}`
+              : account.source === "phrase"
+                ? "imported recovery phrase"
+                : "imported key"),
           );
         };
 
@@ -680,20 +684,12 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
             if (phrase === undefined || !phrase.trim()) return;
             const label = (await uiCtx.ui.input("Label (optional)", ""))?.trim();
             if (label === undefined) return;
-            const replace = store.hasKeystore()
-              ? await requestPermission(uiCtx, {
-                  title: "Replace the stored recovery phrase?",
-                  description: "A recovery phrase is already stored. Replacing it swaps every HD account (the old keystore is kept as a backup).",
-                  details: "Continue only if you meant to switch to a different wallet.",
-                })
-              : true;
-            if (!replace) return;
             if (!(await requestPermission(uiCtx, {
               title: "Import recovery phrase",
-              description: "The phrase is encrypted into the keystore under your wallet password; its first account becomes the signing account.",
-              details: `${MAINNET_WARNING}\nThe phrase is never stored in plain text, never logged, and never sent to the model.`,
+              description: "Adds the phrase's first account and makes it the signing account. Existing accounts are kept.",
+              details: `${MAINNET_WARNING}\nThe phrase gets its own encrypted keystore. It is never stored in plain text, logged, or sent to the model.`,
             }))) return;
-            const entry = await storeWithPassword.importPhrase(phrase, { label, replace });
+            const entry = await storeWithPassword.importPhrase(phrase, { label });
             footerRefresh();
             uiCtx.ui.notify(`Imported ${short(entry.address)} (${entry.label}). It is now the signing account; the wallet server picks it up within seconds (restart Pi if the footer stays stale).`, "info");
           } else {
@@ -721,18 +717,31 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
           if (exportAction === undefined) return;
 
           if (exportAction === 0) {
-            if (!store.hasKeystore()) {
+            const phraseAccounts = store.list().filter((account, index, accounts) =>
+              account.source === "phrase" ||
+              (account.source === "hd" && accounts.findIndex((candidate) => candidate.source === "hd") === index),
+            );
+            if (!phraseAccounts.length) {
               uiCtx.ui.notify("There is no recovery-phrase keystore to export.", "warning");
               return;
             }
+            const phraseChoice = phraseAccounts.length === 1
+              ? 0
+              : await pick(
+                  uiCtx,
+                  "Export the recovery phrase for which wallet?",
+                  phraseAccounts.map((account) => `${short(account.address)} · ${account.label}`),
+                );
+            if (phraseChoice === undefined) return;
+            const target = phraseAccounts[phraseChoice]!;
             if (!(await requestPermission(uiCtx, {
               title: "Reveal recovery phrase?",
               description: "Anyone with this phrase can control every account derived from it.",
-              details: "The phrase will be shown only in this TUI. Make sure nobody can see your screen and copy it to a secure offline backup.",
+              details: `Wallet: ${target.label} (${target.address})\nThe phrase will be shown only in this TUI. Make sure nobody can see your screen.`,
             }))) return;
             const withPassword = await storeWithUserPassword(uiCtx, config, "Export recovery phrase");
             if (!withPassword) return;
-            const phrase = await withPassword.recoveryPhrase();
+            const phrase = await withPassword.recoveryPhrase(target.address);
             await revealSecret(
               uiCtx,
               "Recovery phrase",
@@ -798,14 +807,18 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
             return;
           }
           const removableLines = accounts.map((account) => `${short(account.address)} · ${account.label} · ` +
-            (account.source === "hd" ? `recovery phrase #${account.index ?? 0}` : "imported key"));
+            (account.source === "hd"
+              ? `recovery phrase #${account.index ?? 0}`
+              : account.source === "phrase"
+                ? "imported recovery phrase"
+                : "imported key"));
           const choice = await pick(uiCtx, "Remove which account? (Esc cancels)", removableLines);
           if (choice === undefined) return;
           const target = accounts[choice]!;
           if (!(await requestPermission(uiCtx, {
             title: "Remove this account?",
             description: "The address stops being offered for signing. On-chain funds are NOT touched.",
-            details: `Account: ${target.label} (${target.address})\nAn imported key's encrypted file is deleted; a recovery-phrase account stays derivable from the phrase.`,
+            details: `Account: ${target.label} (${target.address})\nAn imported key or phrase file is deleted; a primary recovery-phrase account stays derivable from the primary phrase.`,
           }))) return;
           const removed = store.remove(target.address);
           footerRefresh();

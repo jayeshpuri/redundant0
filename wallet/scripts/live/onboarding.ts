@@ -179,7 +179,12 @@ async function existing(input: OnboardInput, main: AccountEntry): Promise<Onboar
   io.say("");
   io.say(`Your wallet (${input.walletDir}):`);
   for (const account of accounts) {
-    const kind = account.source === "hd" ? `recovery phrase #${account.index ?? 0}` : "imported key";
+    const kind =
+      account.source === "hd"
+        ? `recovery phrase #${account.index ?? 0}`
+        : account.source === "phrase"
+          ? "imported recovery phrase"
+          : "imported key";
     const note = account.label === MERCHANT_LABEL ? ", paid by the x402 demo APIs" : "";
     io.say(`  ${account.selected ? "*" : " "} ${account.label.padEnd(16)} ${account.address}  (${kind}${note})`);
   }

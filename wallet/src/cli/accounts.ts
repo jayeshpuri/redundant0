@@ -178,7 +178,7 @@ export function restartNote(_store: PublicStore): string[] {
   ];
 }
 
-/** Put a recovery phrase into the public keystore. Shared by `import` and `init`. */
+/** Add a recovery phrase-backed public account. Shared by `import` and `init`. */
 export async function importPublicPhrase(
   phrase: string,
   options: { label?: string; replace?: boolean; password?: string },
@@ -246,7 +246,11 @@ export async function accountsCommand(args: string[], globals: Globals): Promise
               .map(
                 (account) =>
                   `${account.selected ? "*" : " "} ${account.address}  ${account.label}  (${
-                    account.source === "hd" ? `recovery phrase #${account.index ?? 0}` : "imported key"
+                    account.source === "hd"
+                      ? `recovery phrase #${account.index ?? 0}`
+                      : account.source === "phrase"
+                        ? "imported recovery phrase"
+                        : "imported key"
                   })`,
               )
               .join("\n"),

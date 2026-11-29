@@ -14,7 +14,10 @@
  * - `wallets.json`: account list and the selected account (no secrets).
  * - `imported/<address>.json`: one ethers JSON keystore per private key the
  *   user pasted with `pi-wallet import-key` (same password as keystore.json).
- *   `pi-wallet import` puts an existing recovery phrase into keystore.json.
+ * - `phrases/<address>.json`: one ethers HD keystore per additional recovery
+ *   phrase. Importing a phrase adds its index-0 account without replacing the
+ *   primary keystore or any existing account. Explicit `--replace` remains
+ *   available for the make-demo wallet replacement flow.
  *
  * The mnemonic never leaves this module through MCP.
  */
@@ -28,9 +31,9 @@ import { readPrivateKey } from "../config.ts";
 export interface AccountEntry {
   address: string;
   label: string;
-  source: "imported" | "hd";
+  source: "imported" | "hd" | "phrase";
   index?: number;
-  /** Imported keys only: encrypted keystore path, relative to the wallet directory. */
+  /** Imported keys/phrases: encrypted keystore path, relative to the wallet directory. */
   keystore?: string;
   createdAt: number;
 }
@@ -246,9 +249,20 @@ export class AccountStore {
     return HDNodeWallet.fromMnemonic(root.mnemonic!, `m/44'/60'/0'/0/${index}`);
   }
 
-  /** Recovery phrase for the HD keystore. Only reveal inside a human-only UI. */
-  async recoveryPhrase(): Promise<string> {
-    return (await this.hdRoot(false)).mnemonic!.phrase;
+  /** Recovery phrase for the primary HD wallet or an additional phrase-backed account. */
+  async recoveryPhrase(address?: string): Promise<string> {
+    if (!address) return (await this.hdRoot(false)).mnemonic!.phrase;
+    const entry = this.read().accounts.find((account) => account.address.toLowerCase() === address.toLowerCase());
+    if (!entry) throw new AccountsError("unknown_account", `${address} is not one of this wallet's accounts`);
+    if (entry.source === "hd") return (await this.hdRoot(false)).mnemonic!.phrase;
+    if (entry.source !== "phrase" || !entry.keystore) {
+      throw new AccountsError("keystore", `${entry.label} has no recovery phrase`);
+    }
+    const decrypted = await this.decryptAccountKeystore(entry);
+    if (!(decrypted instanceof HDNodeWallet) || !decrypted.mnemonic) {
+      throw new AccountsError("keystore", `${entry.keystore} holds no mnemonic`);
+    }
+    return decrypted.mnemonic.phrase;
   }
 
   /** Derives the next HD account (creating the keystore on first use). Does not select it. */
@@ -271,26 +285,21 @@ export class AccountStore {
   }
 
   /**
-   * Put an existing recovery phrase into keystore.json and select its first
-   * account (m/44'/60'/0'/0/0). Refuses to overwrite an existing keystore
-   * unless `replace` is set; the old keystore is then kept as a backup.
+   * Add an existing recovery phrase's first account (m/44'/60'/0'/0/0).
+   * The first phrase becomes the primary keystore; later phrases get their own
+   * encrypted file and leave every existing account untouched. `replace`
+   * explicitly swaps only the primary HD wallet and keeps its old keystore.
    */
   async importPhrase(phrase: string, options: { label?: string; replace?: boolean } = {}): Promise<AccountEntry> {
     const normalized = normalizePhrase(phrase);
     const password = readPassword(this.paths, this.password);
     const file = this.read();
-    if (existsSync(this.paths.keystoreFile)) {
-      if (!options.replace) {
-        throw new AccountsError(
-          "keystore_exists",
-          `A recovery phrase is already stored in ${this.paths.keystoreFile}. Re-run with --replace to swap it (the old file is kept as a backup).`,
-        );
-      }
-      renameSync(this.paths.keystoreFile, `${this.paths.keystoreFile}.replaced-${Date.now()}`);
-      file.accounts = file.accounts.filter((account) => account.source !== "hd");
-    }
     const mnemonic = Mnemonic.fromPhrase(normalized);
     const root = HDNodeWallet.fromMnemonic(mnemonic, "m/44'/60'/0'/0/0");
+    const existing = file.accounts.find((account) => account.address === root.address);
+    if (existing && !(options.replace && existing.source === "hd")) {
+      throw new AccountsError("duplicate", `${root.address} is already one of this wallet's accounts (${existing.label}).`);
+    }
     const json = await encryptKeystoreJson(
       {
         address: root.address,
@@ -300,6 +309,28 @@ export class AccountStore {
       password,
       { scrypt: { N: scryptN() } },
     );
+
+    if (existsSync(this.paths.keystoreFile) && !options.replace) {
+      const target = join(this.phrasesDir(), `${root.address}.json`);
+      writePrivate(target, json);
+      const entry: AccountEntry = {
+        address: root.address,
+        label: cleanLabel(options.label, "imported phrase"),
+        source: "phrase",
+        index: 0,
+        keystore: relative(this.walletDir(), target),
+        createdAt: Date.now(),
+      };
+      file.accounts.push(entry);
+      file.selected = entry.address;
+      this.save(file);
+      return entry;
+    }
+
+    if (existsSync(this.paths.keystoreFile) && options.replace) {
+      renameSync(this.paths.keystoreFile, `${this.paths.keystoreFile}.replaced-${Date.now()}`);
+      file.accounts = file.accounts.filter((account) => account.source !== "hd");
+    }
     writePrivate(this.paths.keystoreFile, json);
     this.root = root;
     const entry: AccountEntry = {
@@ -332,13 +363,13 @@ export class AccountStore {
     if (file.accounts.length <= 1) {
       throw new AccountsError("last_account", "This is the only account; add another one before removing it.");
     }
+    const keystorePath =
+      entry.keystore && (entry.source === "imported" || entry.source === "phrase")
+        ? this.accountKeystorePath(entry)
+        : undefined;
     file.accounts = file.accounts.filter((account) => account.address.toLowerCase() !== entry.address.toLowerCase());
     this.save(file);
-    if (entry.source === "imported" && entry.keystore) {
-      const path = resolve(this.walletDir(), entry.keystore);
-      // Only files this store wrote: never follow a path out of imported/.
-      if (!relative(this.importedDir(), path).startsWith("..")) rmSync(path, { force: true });
-    }
+    if (keystorePath) rmSync(keystorePath, { force: true });
     return entry;
   }
 
@@ -378,26 +409,40 @@ export class AccountStore {
     return join(this.walletDir(), "imported");
   }
 
+  private phrasesDir(): string {
+    return join(this.walletDir(), "phrases");
+  }
+
+  private accountKeystorePath(entry: AccountEntry): string {
+    if (!entry.keystore) throw new AccountsError("keystore", `${entry.label} has no encrypted keystore`);
+    const path = resolve(this.walletDir(), entry.keystore);
+    const allowed = entry.source === "phrase" ? this.phrasesDir() : this.importedDir();
+    if (relative(allowed, path).startsWith("..")) {
+      throw new AccountsError("keystore", `refusing keystore path outside ${allowed}`);
+    }
+    return path;
+  }
+
+  private async decryptAccountKeystore(entry: AccountEntry): Promise<Wallet | HDNodeWallet> {
+    const path = this.accountKeystorePath(entry);
+    try {
+      const decrypted = await Wallet.fromEncryptedJson(readFileSync(path, "utf8"), readPassword(this.paths, this.password));
+      if (decrypted.address !== entry.address) throw new Error("address mismatch");
+      return decrypted;
+    } catch (error) {
+      if (error instanceof AccountsError) throw error;
+      if (isWrongPassword(error)) throw new AccountsError("wrong_password", "wrong wallet password");
+      throw new AccountsError("keystore", `cannot decrypt ${path}: ${(error as Error).message}`);
+    }
+  }
+
   /** Private key for an account. Only called inside the wallet process. */
   async privateKeyFor(address: string): Promise<string> {
     const file = this.read();
     const entry = file.accounts.find((account) => account.address.toLowerCase() === address.toLowerCase());
     if (!entry) throw new AccountsError("unknown_account", `${address} is not one of this wallet's accounts`);
-    if (entry.source === "imported" && entry.keystore) {
-      const path = resolve(this.walletDir(), entry.keystore);
-      // Only files this store wrote: never follow a path out of imported/.
-      if (relative(this.importedDir(), path).startsWith("..")) {
-        throw new AccountsError("keystore", `refusing keystore path outside ${this.importedDir()}`);
-      }
-      try {
-        const decrypted = await Wallet.fromEncryptedJson(readFileSync(path, "utf8"), readPassword(this.paths, this.password));
-        if (decrypted.address !== entry.address) throw new Error("address mismatch");
-        return decrypted.privateKey;
-      } catch (error) {
-        if (error instanceof AccountsError) throw error;
-        if (isWrongPassword(error)) throw new AccountsError("wrong_password", "wrong wallet password");
-        throw new AccountsError("keystore", `cannot decrypt ${path}: ${(error as Error).message}`);
-      }
+    if (entry.keystore && (entry.source === "imported" || entry.source === "phrase")) {
+      return (await this.decryptAccountKeystore(entry)).privateKey;
     }
     if (entry.source === "imported") {
       const key = safeLegacyKey(this.config);

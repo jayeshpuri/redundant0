@@ -12,6 +12,8 @@ import { COMMANDS, TOPICS, renderHelp } from "../../src/help.ts";
 // Well-known public test phrase (Hardhat/Foundry): its first account is 0xf39F...2266.
 const PHRASE = "test test test test test test test test test test test junk";
 const PHRASE_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+const OTHER_PHRASE = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+const REPLACEMENT_PHRASE = "legal winner thank year wave sausage worth useful legal winner thank yellow";
 // Test key #1 of that phrase and its address.
 const KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 const KEY_ADDRESS = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
@@ -64,7 +66,7 @@ function secretFile(dir: string, name: string, text: string, mode = 0o600) {
   return path;
 }
 
-test("importPhrase stores the phrase, selects account 0, and refuses to overwrite without replace", async () => {
+test("importPhrase adds another phrase-backed account without removing existing accounts", async () => {
   process.env.WALLET_KEYSTORE_SCRYPT_N = "1024";
   const dir = walletDir("phrase-unit");
   const store = storeFor(dir);
@@ -74,16 +76,27 @@ test("importPhrase stores the phrase, selects account 0, and refuses to overwrit
   assert.equal(await store.recoveryPhrase(), PHRASE);
   assert.equal(await store.privateKeyFor(PHRASE_ADDRESS), "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
 
-  await assert.rejects(storeFor(dir).importPhrase(PHRASE), /already stored.*--replace/);
+  const second = await storeFor(dir).create("second");
+  const added = await storeFor(dir).importPhrase(OTHER_PHRASE, { label: "metamask" });
+  assert.equal(added.source, "phrase");
+  assert.equal(added.keystore, join("phrases", `${added.address}.json`));
+  assert.equal(storeFor(dir).selected()?.address, added.address);
+  assert.deepEqual(storeFor(dir).list().map((account) => account.label), ["main", "second", "metamask"]);
+  assert.equal(await storeFor(dir).recoveryPhrase(added.address), OTHER_PHRASE);
+  assert.match(await storeFor(dir).privateKeyFor(added.address), /^0x[0-9a-f]{64}$/);
+  assert.match(await storeFor(dir).privateKeyFor(second.address), /^0x[0-9a-f]{64}$/);
+  assert.ok(!readFileSync(join(dir, added.keystore!), "utf8").includes(OTHER_PHRASE), "the additional phrase stays encrypted");
+  await assert.rejects(storeFor(dir).importPhrase(OTHER_PHRASE), /already one of this wallet's accounts/);
 
-  // A derived account disappears with the phrase it came from; the old file is kept.
-  await storeFor(dir).create("second");
+  // Explicit replacement still replaces only the primary HD family; additive
+  // phrase-backed accounts remain available.
   const replaced = await storeFor(dir).importPhrase(
-    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    REPLACEMENT_PHRASE,
     { replace: true },
   );
   const after = storeFor(dir).list();
-  assert.deepEqual(after.map((account) => account.address), [replaced.address]);
+  assert.deepEqual(after.map((account) => account.address), [added.address, replaced.address]);
+  assert.equal(await storeFor(dir).recoveryPhrase(added.address), OTHER_PHRASE);
   assert.ok(readdirSync(dir).some((name) => name.startsWith("keystore.json.replaced-")));
 });
 
@@ -132,11 +145,11 @@ test("CLI: import puts one phrase into the public account and the shielded walle
   assert.match(body.shielded.railgunAddress, /^0zk1/);
   assert.match(body.note, /Restart Pi/);
 
-  // A second import keeps both sides and explains how to proceed.
+  // A duplicate import keeps both sides and explains that the account exists.
   const again = run(dir, "--json", "import", "--file", join(dir, "phrase.txt"));
   assert.equal(again.status, 1);
   const second = JSON.parse(again.stdout.trim().split("\n").at(-1)!);
-  assert.match(second.public.error, /--replace/);
+  assert.match(second.public.error, /already one of this wallet's accounts/);
   assert.match(second.shielded.error, /already exists/);
 });
 

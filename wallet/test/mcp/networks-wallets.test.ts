@@ -114,6 +114,7 @@ const BASE_SEPOLIA = { name: "Base Sepolia", chainId: 84532, rpcUrl: "http://127
 const ETHEREUM = { name: "Ethereum", chainId: 1, rpcUrl: "https://mainnet.example" };
 const PASSWORD = "wallet-password-123";
 const PHRASE = "test test test test test test test test test test test junk";
+const OTHER_PHRASE = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const PRIVATE_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 
 function writeNetworks(dir: string, networks: Array<Record<string, unknown>>, activeChainId: number): void {
@@ -229,6 +230,37 @@ test("/wallets: Import opens a submenu and raw Esc closes it", async () => {
   assert.ok(rendered[0]!.some((line) => line.includes("Export the seed phrase/key")));
   assert.ok(rendered[1]!.some((line) => line.includes("Import a recovery phrase")));
   assert.ok(rendered[1]!.some((line) => line.includes("Import a private key")));
+});
+
+test("/wallets: importing a recovery phrase adds it and keeps main and merchant", async () => {
+  setWalletEnv("import-additive");
+  process.env.WALLET_KEYSTORE_SCRYPT_N = "1024";
+  const config = loadConfig();
+  const paths = { ...accountPaths(config), passwordFile: undefined };
+  const store = new AccountStore(config, paths, { password: PASSWORD });
+  const main = await store.importPhrase(PHRASE, { label: "main" });
+  const merchant = await store.create("x402 merchant");
+  const commands = createHarness();
+  const { ctx, notes } = makeTuiCtx(
+    {
+      keys: [
+        [DOWN, DOWN, CONFIRM], // Import the seed phrase/key
+        [CONFIRM], // recovery phrase
+        [PASSWORD, "\n"],
+        ALLOW,
+      ],
+    },
+    [OTHER_PHRASE, "metamask"],
+  );
+
+  await commands.get("wallets")!.handler("", ctx);
+
+  const accounts = new AccountStore(config).list();
+  assert.deepEqual(accounts.slice(0, 2).map(({ address }) => address), [main.address, merchant.address]);
+  assert.equal(accounts[2]!.label, "metamask");
+  assert.equal(accounts[2]!.source, "phrase");
+  assert.equal(accounts[2]!.selected, true);
+  assert.ok(notes.some(({ message }) => message.includes("Imported")));
 });
 
 test("/wallets: the password popup closes on the configured cancel binding", async () => {

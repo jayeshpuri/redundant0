@@ -8,6 +8,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import walletApprovalBridge from "../../approval-bridge.ts";
 import { formatStatusRow } from "../../status-footer.ts";
 import type { WalletSnapshot, WalletStatusSource } from "../../src/bridge.ts";
+import { AccountStore } from "../../src/mcp/agent/accounts.ts";
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy, loadPolicy, savePolicy } from "../../src/mcp/policy.ts";
 import { TEST_ADDR_0, TEST_KEY_0, call, connect } from "./helpers/harness.ts";
@@ -154,6 +155,15 @@ test("wallet display reads authenticated balances even when the model is denied"
         const updated = await next.json() as WalletSnapshot;
         assert.equal(updated.account?.address, address);
         assert.equal(updated.public[0].amount, "0.0");
+
+        // /wallets runs in Pi's process and changes wallets.json directly. The
+        // status endpoint must adopt that disk change before answering rather
+        // than waiting for an MCP restart/reload.
+        new AccountStore(config).select(TEST_ADDR_0);
+        const external = await fetch(url, { headers: { authorization: `Bearer ${statusSource.token}` } });
+        const externallyUpdated = await external.json() as WalletSnapshot;
+        assert.equal(externallyUpdated.account?.address, TEST_ADDR_0);
+        assert.equal(externallyUpdated.public[0].amount, "10000.0");
       } finally {
         await client.close();
       }

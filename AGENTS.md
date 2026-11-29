@@ -4,7 +4,10 @@
 
 This repository is a standalone TypeScript Pi plugin. `index.ts` composes the
 features. `contactbook/`, `cybertron/`, `audit/`, `wallet/`, `notifications/`,
-and `optimus/` contain isolated extensions and their tests. The
+`optimus/`, and `automations/` contain isolated extensions and their tests.
+`automations/` holds the scheduler and the human-signed deferred-payment
+authorizations (state in `~/.pi/wallet/automations.json`, HMAC key in
+`~/.pi/wallet/automations.key`, both 0600). The
 wallet's signed policy and human approval are authoritative for payments.
 `audit/` shows `[egress]` and `[optimus]` audit blocks in `/export`;
 its `context` filter keeps them out of every LLM request. `cybertron/` is the
@@ -19,8 +22,10 @@ wallet tests. `notifications/` delivers native desktop notifications.
 Hacker News blogs, future AI services) that `make demo` serves to exercise the
 wallet's approval and payment layer; a new paid API is one file in
 `apis/src/endpoints/` plus one line in `apis/src/registry.mjs`.
-`.pi/skills/` documents the tools exposed to Pi. Keep feature logic and
-regression tests together in the relevant directory.
+`.pi/skills/` documents the tools exposed to Pi: `ethereum-access-layer` for
+wallet work and `automations` for scheduling, recurring prompts and deferred
+payments. Keep feature logic and regression tests together in the relevant
+directory.
 
 Older commits, PRs, and external notes may still use codename directories — the
 mapping is: `sandbox/`→`cybertron/`, `megatron/`→`wallet/`,
@@ -38,6 +43,7 @@ npm run test:wallet         # run public and shielded wallet tests
 npm run test:audit          # run the egress/Jev audit tests
 npm run test:cybertron      # run Cybertron sandbox tests
 npm run test:optimus        # run Optimus guard tests (fetch mocked, no API key needed)
+npm run test:automations    # run scheduler, trigger and deferred-payment tests
 npm run test:integration    # whole plugin (root index.ts) composed on one fake Pi
 npm run test:notifications  # run notification tests
 npm run test:apis          # run the x402 paid-APIs tests (offline, no RPC needed)

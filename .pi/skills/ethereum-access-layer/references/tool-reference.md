@@ -117,3 +117,7 @@ it with what the user asked for.
 | `sandbox_status` | Effective sandbox policy and session grants. |
 | `sandbox_request_access` | `kind` (`read`\|`write`\|`domain`), `target`, `reason`: ask the user for a grant. |
 | `codemode` | Run JavaScript that calls tools (`tools.<name>(args)`), including every wallet tool. |
+| `automation_create`, `automation_list`, `automation_pause`, `automation_resume`, `automation_delete` | Manage durable automations (`at` / `every` / `cron` / `event` / `condition` triggers; `prompt` / `shell` / `code` / `payment` actions). Call inside codemode as `tools.automation_create({...})`. Payments need `condition`, `lifetime?`, `maxUses?`; a payment or shell automation opens a human popup at scheduling time that covers every run. |
+| `automation_update` | `{ id, state?, name? }` — merge JSON state for the **next run** of a recurring task (each run receives run number, previous outcome and saved state). Trigger, action and authorization cannot be changed. |
+| `automation_emit` | Push an `event` trigger: `{ server, event, args?, data? }`; use `server: "*"` to match any server. |
+| `automation_fulfill` | `{ id, reason? }` — mark a `condition` automation met **only after verifying the condition from real data**; may release a human-signed payment. |

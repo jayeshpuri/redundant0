@@ -9,6 +9,12 @@ This Pi session has a crypto wallet behind MCP tools, a sandboxed shell, and
 guards that judge every tool call. Read the router below, do the steps in
 order, and open a reference file only when you need more detail.
 
+For work that should happen **later or repeatedly** ("in five minutes",
+"every hour", "when this condition is met", "pay later"), load the separate
+`automations` skill instead of hunting through this one or the extension
+source — it lists the exact `automation_*` codemode tools and what to do when
+a scheduled job fires.
+
 ## Calling wallet tools
 
 Wallet tools come from the `pi-wallet` MCP server and run inside `codemode`:
@@ -108,6 +114,9 @@ labelled, unless they asked for only one.
 | "Sign this message / typed data" | Decode first, then sign | `wallet_decode` → `wallet_sign_message` / `wallet_sign_typed_data` |
 | "Send this transaction / calldata" | Decode, then send | `wallet_decode` → `wallet_send_transaction` |
 | "Pay for this URL" (x402) | Inspect price, then pay once | `wallet_x402_inspect` → `wallet_x402_pay({maxAmount})` |
+| "Do this in 5 minutes / every hour / weekdays at 9" | Schedule it yourself | `automation_create` inside `codemode` (`trigger: at/every/cron`) with a `prompt`, `shell` or `code` action |
+| "Pay X later / when Y happens" | Schedule a human-signed deferred payment; verify Y before releasing it | `resolve_recipient` for a name → `automation_create` with `action: {type:"payment"}` and a `condition` (a popup asks the human to approve the whole series and signs the scope) → later `automation_fulfill({id, reason})` → the agent performs `prepare_payment` exactly once |
+| "List / cancel a scheduled job" | Inspect or stop automations | `automation_list`, `automation_pause`, `automation_delete`; the user can also run `/automations` |
 | "Earn yield / deposit in a vault" | Vaults from the signed policy | `wallet_earn_markets` → `wallet_earn_supply` / `wallet_earn_withdraw` |
 | "What did the model / RPC see?" | Privacy audit of recent drafts | `wallet_disclosure` |
 | "Create / import a wallet or phrase" | Terminal only | Tell them: `npm run wallet -- init` / `import` / `import-key` |
@@ -157,7 +166,16 @@ result: [`references/wallet-playbook.md`](references/wallet-playbook.md).
    not build, and say what it does before signing or sending.
 7. **No escalation without a request.** Never call `wallet_set_trading_mode`
    with `beast`, or `wallet_delegation_create`, unless the user asked for exactly that.
-8. **Say what is public.** `unshield` and `prepare_payment` reveal recipient and
+8. **Automations: you can schedule them, but verify before releasing one.**
+   Create them with `automation_create` inside codemode. A payment or shell
+   automation shows the human a popup when it is scheduled and states that the
+   permission is reused on every run; if the human denies, stop. `automation_fulfill`
+   releases a human-signed deferred payment — call it only after checking the
+   stated condition from real tool data, and never more than the authorized
+   number of times. A denied payment is a stop, not a retry. For recurring
+   prompt/code jobs, use `automation_update({id, state})` to carry memory to
+   the next run; each run already sees its number, the last outcome and state.
+9. **Say what is public.** `unshield` and `prepare_payment` reveal recipient and
    amount on-chain. If `privacy_status.linkability` is set, warn that a private
    send will be linked to the public 0x (the broadcaster is off).
 
@@ -313,6 +331,7 @@ You cannot run slash commands or terminal commands. Tell the user the exact comm
 | Add / edit contacts | `/contacts` → Manage contacts; selecting a contact inserts its reference |
 | Sandbox grants | `/sandbox-allow <read\|write\|domain> <value>`, `/sandbox-enable`, `/sandbox-disable` |
 | Guard status, connection, or reset | `/optimus` |
+| Inspect or cancel scheduled jobs, or create one from the UI | `/automations` (you can also create jobs yourself with `automation_create`; payment/shell jobs still need the human popup) |
 
 Full command list: [`references/user-commands.md`](references/user-commands.md).
 

@@ -21,6 +21,7 @@ or `pi-wallet <command>` if it is installed).
 | `/optimus` | View guard status, connect OpenRouter, or clear the session review flag. | They ask about the guard, need to connect a key, or want to clear a review flag after checking the session. |
 | `/permission-test` | Show the approval dialog without doing anything. | They want to test the prompt. |
 | `/notify-test` | Send a test desktop notification. | They want to test notifications. |
+| `/automations` | List, show, create, pause, resume, run, delete, emit or fulfil durable automations. `create` with a `payment` action opens a modal card that signs a scoped authorization (sign now, pay later); the card says the permission is reused on every run. Deny/Esc creates nothing. | They want something to happen later (time, interval, cron, event, or a condition you verify), or want to inspect/cancel a deferred payment. You can also create jobs yourself with `automation_create`, but a payment or shell job still needs the human popup. |
 | `/mcp` | Show MCP servers (including `pi-wallet`), tool counts, and exposure. | Wallet tools seem missing. |
 | `/skill:ethereum-access-layer` | Load this skill. | You need it reloaded. |
 

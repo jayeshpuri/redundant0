@@ -24,6 +24,7 @@ import cybertron from "./cybertron/index.ts";
 import walletApprovalBridge from "./wallet/approval-bridge.ts";
 import walletStatusFooter from "./wallet/status-footer.ts";
 import networksWalletsCommands from "./wallet/networks-wallets-commands.ts";
+import automations from "./automations/src/index.ts";
 import { configurePiTor } from "./pi-tor.ts";
 
 export default function piIntegration(pi: ExtensionAPI): void {
@@ -42,4 +43,7 @@ export default function piIntegration(pi: ExtensionAPI): void {
   networksWalletsCommands(pi);
   jazz(pi);
   policyCommand(pi);
+  // Registered last: it emits wallet-bound prompts and can be driven by the
+  // agent through codemode tools, so every other extension is already in place.
+  automations(pi);
 }

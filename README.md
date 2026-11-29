@@ -1,8 +1,9 @@
 # re0
 
 One Pi plugin: an agent guardrail, a filesystem/network sandbox, contact book,
-audit blocks, and a local EVM wallet whose transactions a human must approve.
-The model proposes drafts; it never holds keys or approval tokens.
+audit blocks, durable automations, and a local EVM wallet whose transactions a
+human must approve. The model proposes drafts; it never holds keys or approval
+tokens.
 
 ## Install
 
@@ -89,8 +90,16 @@ denials (bad amount, invalid session, unknown token) are never auto-offered.
 `~/.pi/wallet/policy.json`. Never paste a key, mnemonic, or approval link into
 chat.
 
+For work that must happen later, `/automations` creates a durable schedule
+(interval, cron, event, or a condition the agent verifies). A payment can be
+**signed now and paid later**: the human approves a scoped card once, and the
+agent can execute it only when the automation fires and the signed policy still
+allows the transfer. See [`automations/README.md`](automations/README.md).
+
 ## Components
 
+- `automations/` — durable schedules and human-signed deferred payments;
+  see [`automations/README.md`](automations/README.md).
 - `audit/` — `[egress]` and `[optimus]` audit blocks in `/export`, stripped
   from every LLM request.
 - `contactbook/` — contacts and the modal permission card.

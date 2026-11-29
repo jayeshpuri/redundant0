@@ -3,6 +3,12 @@
 Use this when a tool, command, or signature in `SKILL.md` does not match the
 code, or when changing one.
 
+Project skills are separate: `.pi/skills/ethereum-access-layer/` covers wallet
+work, and `.pi/skills/automations/` covers scheduling, recurring prompts and
+deferred payments. Load whichever matches the request; the automations skill
+is the fast path to the `automation_*` tool signatures and the fire-message
+protocol.
+
 ## Composition
 
 `index.ts` loads the extensions in this order:
@@ -15,6 +21,7 @@ code, or when changing one.
 6. `notifications/src/index.ts` — desktop notifications
 7. `policy-command.ts` — `/policy`
 8. `wallet/networks-wallets-commands.ts` — `/networks` and `/wallets`
+9. `automations/src/index.ts` — `/automations` and the codemode automation tools
 
 ## Where each surface is defined
 
@@ -41,6 +48,8 @@ code, or when changing one.
 | Contact book command (`/contacts` with Manage → add/edit), `/permission-test`, permission UI | `contactbook/src/index.ts` |
 | Notification command (`/notify-test`) | `notifications/src/index.ts` |
 | Policy command (`/policy`, `/policy edit`, `/policy sign`) | `policy-command.ts` |
+| Automation command (`/automations`) and codemode tools (`automation_create`, `_list`, `_pause`, `_resume`, `_delete`, `_emit`, `_fulfill`) | `automations/src/index.ts` |
+| Automation triggers, persistence and HMAC-signed payment authorizations | `automations/src/schedule.ts`, `automations/src/store.ts`, `automations/src/types.ts` |
 
 ## MCP server registration
 
@@ -64,6 +73,8 @@ user-level MCP config to change it for a session.
 | `WALLET_NETWORKS_FILE` | Network catalog. |
 | `WALLET_LEDGER_FILE`, `WALLET_AUDIT_FILE` | Spend ledger and audit log. |
 | `CONTACTBOOK_FILE` | Contact book used for recipient resolution. |
+| `AUTOMATIONS_DIR` | Directory for `automations.json` and `automations.key` (defaults to `WALLET_DIR`, then `~/.pi/wallet`). |
+| `AUTOMATIONS_TICK_MS`, `AUTOMATIONS_ENABLED` | Scheduler tick (default 1000 ms) and kill switch (`0` disables). |
 | `WALLET_APPROVAL_MODE` | `auto` (Pi bridge, then tty) or `tty`. |
 | `WALLET_NOTIFICATIONS` | `0` disables wallet notifications. |
 | `WALLET_SIGNER_ENABLED` | Exposes shielded tools. |

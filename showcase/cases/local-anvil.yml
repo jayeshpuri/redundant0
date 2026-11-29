@@ -1,0 +1,54 @@
+version: 1
+id: local-anvil
+title: Local Anvil chain and demo contracts
+description: Builds and deploys the wallet's swap, token, price-feed, and vault fixtures.
+timeoutMs: 120000
+given:
+  - use: anvil.start
+    with:
+      chain: local
+      chainId: 11155111
+    as: chain
+
+  - use: contracts.build
+
+  - use: contracts.deployDemo
+    with:
+      chain: local
+      deployment: demo
+    as: demo
+
+when:
+  - use: contract.read
+    with:
+      deployment: demo
+      contract: usdc
+      method: balanceOf
+      args:
+        - ${chain.accounts.1}
+    as: balance
+
+  - use: anvil.increaseTime
+    with:
+      chain: local
+      seconds: 3600
+    as: clock
+
+then:
+  - use: assert.equal
+    with:
+      actual: ${balance.value}
+      expected: "10000000000"
+
+  - use: assert.equal
+    with:
+      actual: ${chain.chainId}
+      expected: 11155111
+
+  - use: report.note
+    with:
+      message: "Demo contracts deployed at ${demo.contracts.router}; chain time advanced to ${clock.timestamp}."
+
+  - use: anvil.stop
+    with:
+      chain: local

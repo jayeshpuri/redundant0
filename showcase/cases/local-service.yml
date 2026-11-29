@@ -1,0 +1,36 @@
+version: 1
+id: local-service
+title: Managed local HTTP fixture lifecycle
+description: Starts a disposable local service, waits for readiness, calls it, and captures evidence.
+timeoutMs: 15000
+given:
+  - use: service.start
+    with:
+      service: api
+      command: node
+      args:
+        - showcase/fixtures/http-server.mjs
+      port: auto
+      readyPath: /health
+    as: api
+
+when:
+  - use: http.request
+    with:
+      url: ${api.url}/books/1
+    as: response
+
+then:
+  - use: assert.equal
+    with:
+      actual: ${response.status}
+      expected: 200
+
+  - use: assert.equal
+    with:
+      actual: ${response.body.path}
+      expected: /books/1
+
+  - use: service.stop
+    with:
+      service: api

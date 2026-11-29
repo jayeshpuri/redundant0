@@ -1,0 +1,34 @@
+version: 1
+id: tui-tor-status
+title: Pi TUI runs the custom Tor status command
+description: Drives the real terminal UI and verifies the custom /tor card text.
+timeoutMs: 30000
+given:
+  - use: tui.start
+    with:
+      session: pi
+      columns: 120
+      rows: 40
+
+when:
+  - use: tui.command
+    with:
+      session: pi
+      command: /tor status
+      waitFor: "Tor preference:"
+      timeoutMs: 15000
+
+then:
+  - use: assert.screenContains
+    with:
+      session: pi
+      text: "Connected now:"
+
+  - use: tui.press
+    with:
+      session: pi
+      key: Escape
+
+  - use: tui.stop
+    with:
+      session: pi

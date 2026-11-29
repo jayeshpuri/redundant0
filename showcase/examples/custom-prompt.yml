@@ -1,0 +1,41 @@
+# Copy this file into showcase/cases/ to run it.
+# `inheritHome` is explicit because a real prompt needs configured model credentials.
+version: 1
+id: custom-prompt
+title: Custom multi-line prompt with Pi export
+timeoutMs: 120000
+given:
+  - use: pi.start
+    with:
+      session: agent
+      inheritHome: true
+
+when:
+  - use: pi.prompt
+    with:
+      session: agent
+      message: |
+        Check my public wallet balance.
+
+        Tell me the active network and list the ETH and USDC balances.
+    as: response
+
+then:
+  - use: assert.outputContains
+    with:
+      actual: ${response.text}
+      text: ETH
+
+  - use: assert.toolCalled
+    with:
+      session: agent
+      tool: mcp__pi-wallet__wallet_balances
+
+  - use: pi.export
+    with:
+      session: agent
+      output: custom-prompt/session.html
+
+  - use: pi.stop
+    with:
+      session: agent

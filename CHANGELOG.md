@@ -4,6 +4,18 @@ This file records notable changes to the standalone repository.
 
 ## 2026-11-28
 
+- Policy updates now happen in Pi. `/policy edit` opens a nested arrow-key menu
+  (limits, chains, tokens, sessions, disclosure, agent controls) instead of a
+  JSON text box, with human-readable ETH/token amounts and Esc to walk back; it
+  shows a field-level diff and re-signs after one human confirmation. When a payment is denied by the signed policy (`per_tx_cap`,
+  `daily_cap`, `fee_cap`, `token_disabled`, session caps, or a known chain that
+  is not allowed), the MCP posts the structured reason and a narrow change list
+  to the token-protected approval bridge; Pi shows the diff and signs only on
+  approval, then the wallet re-evaluates the same draft instead of asking the
+  user to repeat the payment. Changes are allowlisted (caps and known chains
+  only, never lowered), validated again in the host, and refused for reasons a
+  cap cannot fix. A declined update is not re-offered until the policy or the
+  action changes.
 - Fixed `make demo` failing with `EINVAL: invalid argument, read` when reading
   the chosen wallet password, and made the handoff cross-platform (including
   native Windows). `live.py` now runs Node with `--import tsx` and passes the

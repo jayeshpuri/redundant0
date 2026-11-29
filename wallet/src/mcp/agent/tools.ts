@@ -673,7 +673,7 @@ export function registerAgentTools(server: McpServer): void {
             denylist: [],
           },
         },
-        howToChange: "Edit the policy file, then run /policy sign in Pi (a human approval).",
+        howToChange: "Use /policy edit in Pi (one human confirmation, signed on save); or edit the policy file and run /policy sign.",
       });
     },
   );

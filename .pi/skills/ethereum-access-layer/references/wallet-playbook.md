@@ -159,7 +159,9 @@ History: `wallet_tx_history({})`. It may be hidden by the policy's
 - Networks: `wallet_networks({})` → only switch to a chain with `policyAllowed: true`:
   `wallet_switch_network({ chainId: 11155111 })`. Switching moves no funds.
 - Limits: `wallet_status({})` (per-tx cap, daily cap, 24h spend, live sessions)
-  or `wallet_policy({})`. Changing limits is user-only: edit the policy, then `/policy sign`.
+  or `wallet_policy({})`. Changing limits is user-only: `/policy edit` in Pi,
+  or edit the file then `/policy sign`. A denial offers the narrow change in Pi;
+  let the human decide, never re-issue the payment to force another prompt.
 
 ## 12. Signing and raw transactions
 
@@ -180,7 +182,7 @@ History: `wallet_tx_history({})`. It may be hidden by the policy's
 | Shielded tool says the signer is disabled | Shielded tools need the demo: user runs `make demo`. |
 | `unlocked: false` | The wallet is locked; the demo unlocks it on start. Tell the user. |
 | Tor not ready (private demo) | Private operations fail closed. Tell the user to check Tor; never suggest skipping it. |
-| `no valid signed policy` | Payments are blocked; the user runs `/policy sign`. |
+| `no valid signed policy` | Payments are blocked; the user runs `/policy edit` (or `/policy sign` after a direct file edit). |
 | Optimus blocked or asked | Explain. If the session is tainted, the user can choose **Clear session review flag** in `/optimus`. |
 | Shell access denied | `sandbox_request_access({ kind: "read"\|"write"\|"domain", target, reason })`. |
 | `declined` with `reasons: ["window_error"]` | The approval prompt could not open (Pi bridge unreachable or erroring). Nothing was sent. Report `message`, do not retry, and run `wallet_doctor({})`. |

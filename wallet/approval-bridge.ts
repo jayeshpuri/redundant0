@@ -15,9 +15,19 @@ import { dirname } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { requestPermission } from "../contactbook/src/index.ts";
+import { confirmAndSignPolicy } from "../policy-ui.ts";
 import { approvalBridgeFile, hasBridgeToken, isLocalBridgeRequest, type WalletStatusSource } from "./src/bridge.ts";
-import { isMainnetChain, MAINNET_WARNING } from "./src/chains.ts";
+import { isKnownChain, isMainnetChain, MAINNET_WARNING } from "./src/chains.ts";
 import type { ApprovalRequest } from "./src/mcp/approval.ts";
+import { loadConfig } from "./src/mcp/config.ts";
+import { loadNetworks } from "./src/mcp/networks.ts";
+import {
+  applyPolicyUpdate,
+  validPolicyUpdateRequest,
+  type PolicyUpdateRequest,
+  type PolicyUpdateResult,
+} from "./src/mcp/policy-update.ts";
+import { loadPolicy, PolicyError } from "./src/mcp/policy.ts";
 import { askPassword, validPasswordCard, type PasswordCard } from "./password-prompt.ts";
 
 const MAX_BODY = 32_768;
@@ -75,6 +85,22 @@ export default function walletApprovalBridge(
     return result;
   };
 
+  // A policy-update card shares the queue: it can never overlap an approval
+  // or a password card, and one keypress cannot answer two prompts.
+  const askUpdate = (request: PolicyUpdateRequest): Promise<PolicyUpdateResult> => {
+    const result = queue.then(async () => {
+      const wait = lastPromptAt + MIN_PROMPT_GAP_MS - Date.now();
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      lastPromptAt = Date.now();
+      return signPolicyUpdate(uiContext, request);
+    });
+    queue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
+
   // Same queue as approvals: a password card never overlaps an approval card.
   const askPass = (card: PasswordCard): Promise<string | undefined> => {
     const result = queue.then(async () => {
@@ -100,7 +126,7 @@ export default function walletApprovalBridge(
     mkdirSync(dirname(bridgeFile), { recursive: true, mode: 0o700 });
 
     server = createServer((req, res) => {
-      void handle(req, res, token, ask, onStatusSource, askPass);
+      void handle(req, res, token, ask, onStatusSource, askPass, askUpdate);
     });
     await new Promise<void>((resolve, reject) => {
       server!.once("error", reject);
@@ -130,6 +156,7 @@ async function handle(
   ask: (request: ApprovalRequest) => Promise<boolean>,
   registerStatusSource?: (source: WalletStatusSource) => void,
   askPass?: (card: PasswordCard) => Promise<string | undefined>,
+  askUpdate?: (request: PolicyUpdateRequest) => Promise<PolicyUpdateResult>,
 ): Promise<void> {
   const send = (status: number, body: unknown) => {
     res.writeHead(status, {
@@ -140,7 +167,13 @@ async function handle(
     res.end(JSON.stringify(body));
   };
 
-  if (req.method !== "POST" || (req.url !== "/approve" && req.url !== "/wallet-status-source" && req.url !== "/password")) {
+  if (
+    req.method !== "POST" ||
+    (req.url !== "/approve" &&
+      req.url !== "/wallet-status-source" &&
+      req.url !== "/password" &&
+      req.url !== "/policy-update")
+  ) {
     return send(404, { error: "not found" });
   }
   if (!isLocalBridgeRequest(req)) {
@@ -189,6 +222,23 @@ async function handle(
     }
   }
 
+  if (req.url === "/policy-update") {
+    if (!askUpdate) return send(404, { error: "not found" });
+    let update: PolicyUpdateRequest;
+    try {
+      update = JSON.parse(body) as PolicyUpdateRequest;
+      if (!validPolicyUpdateRequest(update)) return send(400, { error: "invalid policy update request" });
+    } catch {
+      return send(400, { error: "invalid JSON" });
+    }
+    try {
+      const result = await askUpdate(update);
+      return send(200, result);
+    } catch (error) {
+      return send(500, { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
   let request: ApprovalRequest;
   try {
     request = JSON.parse(body) as ApprovalRequest;
@@ -204,6 +254,63 @@ async function handle(
     const message = error instanceof Error ? error.message : String(error);
     send(500, { error: message });
   }
+}
+
+/**
+ * Apply a denial's proposed changes to the policy as it is signed *now* (not
+ * the copy the wallet saw when it prepared the payment), show one diff card,
+ * and sign only if the human allows. Unknown chains are refused here: the
+ * policy loader would reject them on the next payment anyway.
+ */
+export async function signPolicyUpdate(
+  ctx: unknown,
+  request: PolicyUpdateRequest,
+): Promise<PolicyUpdateResult> {
+  const ui = (ctx as { ui?: { notify?: (message: string, type?: string) => void } })?.ui;
+  if (!ctx || (ctx as { mode?: string }).mode !== "tui" || !(ctx as { hasUI?: boolean }).hasUI) {
+    return { applied: false, reason: "No interactive UI to confirm the policy." };
+  }
+
+  const config = loadConfig();
+  let current;
+  try {
+    current = loadPolicy(config);
+  } catch (error) {
+    return {
+      applied: false,
+      reason: error instanceof PolicyError ? `${error.code}: ${error.message}` : String(error),
+    };
+  }
+  const configured = new Set(loadNetworks(config).networks.map((network) => network.chainId));
+  const allowChain = (chainId: number) => isKnownChain(chainId) || configured.has(chainId);
+
+  let next;
+  try {
+    next = applyPolicyUpdate(current.policy, request.changes, allowChain);
+  } catch (error) {
+    return { applied: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+  if (!next.changed) return { applied: false, reason: "no_change" };
+
+  const result = await confirmAndSignPolicy(ctx, {
+    config,
+    current: current.policy,
+    next: next.policy,
+    title: "Update the signed wallet policy?",
+    description: "Allow this action by widening your policy?",
+    context: [
+      `Request: ${printable(request.action.amount, 48)} ${printable(request.action.tokenSymbol, 16)} to ${printable(request.action.recipient, 200)}`,
+      `Network: ${printable(request.action.networkName, 80)} (eip155:${request.action.chainId})`,
+      `Why blocked: ${request.reasons.map((reason) => approvalReason(reason)).join("; ")}`,
+      `Signed policy: ${current.hash.slice(0, 16)}…`,
+    ],
+  });
+  if (result.applied) {
+    ui?.notify?.(`Policy updated and signed · ${result.hash?.slice(0, 16)}…`, "info");
+  } else if (result.reason === "declined") {
+    ui?.notify?.("Policy update declined; the action stays blocked.", "warning");
+  }
+  return result;
 }
 
 /** Exported for tests: the bridge's request validation. */

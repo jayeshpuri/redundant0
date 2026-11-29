@@ -1,20 +1,24 @@
 /**
- * /policy — inspect and re-sign the wallet policy from the Pi host.
+ * /policy — inspect, edit, and re-sign the wallet policy from the Pi host.
  *
- * The model cannot call this command. The host reads the edited body, asks for
- * a human permission prompt, and only then writes a fresh MAC with policy.key.
+ * The model cannot call this command. The host edits the body, shows one
+ * human permission card with a field-level diff, and only then writes a fresh
+ * MAC with policy.key. A denied payment can also offer the same one-card flow
+ * through the approval bridge (see wallet/approval-bridge.ts).
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readFileSync } from "node:fs";
 
 import { requestPermission } from "./contactbook/src/index.ts";
+import { editPolicy } from "./policy-editor.ts";
+import { confirmAndSignPolicy } from "./policy-ui.ts";
 import { loadConfig } from "./wallet/src/mcp/config.ts";
 import { loadPolicy, PolicyError, savePolicy } from "./wallet/src/mcp/policy.ts";
 import { PolicySchema } from "./wallet/src/mcp/policy.schema.ts";
 
 export default function policyCommand(pi: ExtensionAPI): void {
   pi.registerCommand("policy", {
-    description: "Show, inspect, or re-sign the wallet policy (~/.pi/wallet/policy.json)",
+    description: "Show, edit, or re-sign the wallet policy (~/.pi/wallet/policy.json)",
     handler: async (args, ctx) => {
       if (!ctx.hasUI) return;
       const config = loadConfig();
@@ -31,12 +35,58 @@ export default function policyCommand(pi: ExtensionAPI): void {
               `daily: ${loaded.policy.dailyCapWei} wei`,
               `fee cap: ${loaded.policy.feeCapWei} wei`,
               `file: ${loaded.path}`,
-              "Run /policy sign after editing the file.",
+              "/policy edit opens the policy in Pi and signs it on save.",
             ].join("\n"),
             "info",
           );
         } catch (error) {
           ctx.ui.notify(policyError(error), "error");
+        }
+        return;
+      }
+
+      if (action === "edit") {
+        let loaded;
+        try {
+          loaded = loadPolicy(config);
+        } catch (error) {
+          ctx.ui.notify(policyError(error), "error");
+          return;
+        }
+
+        const edited = await editPolicy(ctx, loaded.policy);
+        if (edited === undefined) {
+          ctx.ui.notify("Policy edit cancelled", "warning");
+          return;
+        }
+
+        // Re-read in case the policy changed while the menus were open: the
+        // diff on the confirmation card is always against the signed policy.
+        let current;
+        try {
+          current = loadPolicy(config);
+        } catch (error) {
+          ctx.ui.notify(policyError(error), "error");
+          return;
+        }
+        const result = await confirmAndSignPolicy(ctx, {
+          config,
+          current: current.policy,
+          next: edited,
+          title: "Save and sign the edited policy?",
+          description: "Your edit becomes authoritative when you allow.",
+          context: [
+            `File: ${config.policyFile}`,
+            `Previous policy: ${current.hash.slice(0, 16)}…`,
+            "The MAC is written automatically on save.",
+          ],
+        });
+        if (result.applied) {
+          ctx.ui.notify(`Policy saved and signed · ${result.hash?.slice(0, 16)}…`, "info");
+        } else if (result.reason === "declined" || result.reason === "no_change") {
+          ctx.ui.notify("Policy unchanged", "warning");
+        } else {
+          ctx.ui.notify(result.reason ?? "Policy not saved", "error");
         }
         return;
       }
@@ -107,7 +157,8 @@ export default function policyCommand(pi: ExtensionAPI): void {
 
       ctx.ui.notify(
         "Usage: /policy            show the signed policy\n" +
-          "       /policy sign       re-sign the edited policy\n" +
+          "       /policy edit       open the policy in Pi; signed on save\n" +
+          "       /policy sign       re-sign an edited policy file\n" +
           "       /policy path       show file paths",
         "info",
       );

@@ -24,7 +24,7 @@ try {
     );
   }
   console.log("");
-  console.log("Edit the policy file, then run /policy sign in Pi.");
+  console.log("Use /policy edit in Pi, or edit the file and run /policy sign.");
   console.log("The model cannot edit this file. Its only write is agent.mode (guard/beast), and that needs your approval.");
 } catch (error) {
   if (error instanceof PolicyError) {

@@ -100,7 +100,7 @@ labelled, unless they asked for only one.
 | "Did it go through?" | Status of an earlier action | `draft_status` (public `prepare_payment` ids), `private_draft_status` (`shield` / `private_transfer` / `unshield` / `private_swap` ids), `wallet_swap_status`, `wallet_tx({hash})` |
 | "Show my history" | Past payments and transfers | `wallet_tx_history` |
 | "What are my limits?" | Policy caps, sessions, 24h spend | `wallet_status` / `wallet_policy` |
-| "Change my limits" | User-only | Tell them: edit the policy, then `/policy sign` |
+| "Change my limits" | User-only | Tell them: `/policy edit` (Pi editor, one confirmation, signed on save). A denied payment also offers the narrow change inline. |
 | "Switch to Sepolia" | Change the active network | `wallet_networks` → `wallet_switch_network` |
 | "Is my privacy OK?" / "Is Tor on?" | Signer state, Tor, linkability | `privacy_status` |
 | "Something is broken" | Health check | `wallet_doctor`, then `privacy_status` |
@@ -191,7 +191,7 @@ Common situations:
 - `transport.tor: false` → private operations fail closed
   without Tor. Tell the user; do not look for a workaround.
 - `private0zk: null` → the shielded wallet is not created or unlocked yet.
-- No valid policy → `wallet_status` still works, payments do not. The user fixes it with `/policy sign`.
+- No valid policy → `wallet_status` still works, payments do not. The user fixes it with `/policy edit` (or `/policy sign` after editing the file).
 - Balances or history missing from a result → hidden by the policy's
   disclosure settings, not empty.
 - **RPC provider refusal.** The message carries the provider's own error after
@@ -309,7 +309,7 @@ You cannot run slash commands or terminal commands. Tell the user the exact comm
 | Start the demo wallet | `make demo` (live Sepolia through Tor; asks to create, import or switch the wallet first) |
 | Change the RPC | `/networks` → "Add or edit" → Sepolia, or `make demo RPC=<url>` |
 | Get test funds | a Sepolia ETH faucet, and faucet.circle.com (USDC, Ethereum Sepolia), to the wallet's 0x |
-| Change spending limits | Edit the policy, then `/policy sign` |
+| Change spending limits | `/policy edit` in Pi, or edit the file then `/policy sign` |
 | Add / edit contacts | `/contacts` → Manage contacts; selecting a contact inserts its reference |
 | Sandbox grants | `/sandbox-allow <read\|write\|domain> <value>`, `/sandbox-enable`, `/sandbox-disable` |
 | Guard status, connection, or reset | `/optimus` |

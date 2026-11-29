@@ -75,7 +75,7 @@ then poll the matching status tool.
 | `wallet_token_info` | `token` | read | On-chain token metadata. |
 | `wallet_price` | `symbols` | read | USD prices: signed Chainlink feed read on-chain when configured, else the signed local table (`sources` says which). |
 | `wallet_token_price` | `token` (symbol or address) | read | Live price of any token: Uniswap V3 quote vs ETH (or a priced policy token) + pool TWAP + Chainlink USD. No price API. |
-| `wallet_policy` | none | read | The signed policy. Changing it is user-only (`/policy sign`). |
+| `wallet_policy` | none | read | The signed policy. Changing it is user-only (`/policy edit`, or `/policy sign` after editing the file); a denial can offer a narrow human-approved update. |
 | `wallet_trading_mode` | none | read | Guard or beast, allowlists, rolling outflow. |
 | `wallet_set_trading_mode` | `mode`, `intent?` | prompt (both directions) | Never switch to beast unless the user asked. |
 

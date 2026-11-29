@@ -30,6 +30,8 @@ code, or when changing one.
 | Agent-wallet tools (`wallet_address`, `wallet_balance`, swaps, x402, earn, delegations, …) | `wallet/src/mcp/agent/tools.ts`, `defi.ts`, `trade.ts` + `market.ts` + `prices.ts` (buy any token, live prices), `x402.ts`, `smart-account.ts` |
 | `prepare_payment` / `prepare_transfer` handling | `wallet/src/mcp/server.ts`, `wallet/src/mcp/draft.ts`, `wallet/src/mcp/payment.ts` |
 | Policy schema and evaluation | `wallet/src/mcp/policy.schema.ts`, `wallet/src/mcp/policy.ts` |
+| Nested TUI for `/policy edit` (sections → fields, no raw JSON) | `policy-editor.ts` |
+| Narrow, human-confirmed policy updates (denial → change list → diff → re-sign) | `wallet/src/mcp/policy-update.ts`, `wallet/src/mcp/policy-update-client.ts`, `policy-ui.ts`, `wallet/approval-bridge.ts` (`POST /policy-update`) |
 | Contacts resolution and masking; `addressKind` (0x vs 0zk) matching | `wallet/src/mcp/contacts.ts` |
 | Wallet help in `/wallets` (also `npm run wallet -- help`) | `wallet/src/help.ts`, `wallet/networks-wallets-commands.ts` |
 | Optimus menu (`/optimus`) | `optimus/src/index.ts` |
@@ -38,7 +40,7 @@ code, or when changing one.
 | Jev decision subscription and outbound fetch egress | `optimus/src/state.ts` (`onDecision`), `optimus/src/client.ts` (`setOptimusEgressSink`) |
 | Contact book command (`/contacts` with Manage → add/edit), `/permission-test`, permission UI | `contactbook/src/index.ts` |
 | Notification command (`/notify-test`) | `notifications/src/index.ts` |
-| Policy command (`/policy`, `/policy sign`) | `policy-command.ts` |
+| Policy command (`/policy`, `/policy edit`, `/policy sign`) | `policy-command.ts` |
 
 ## MCP server registration
 

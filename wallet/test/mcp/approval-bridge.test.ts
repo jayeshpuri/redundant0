@@ -9,14 +9,16 @@ import walletApprovalBridge from "../../approval-bridge.ts";
 import { formatStatusRow } from "../../status-footer.ts";
 import type { WalletSnapshot, WalletStatusSource } from "../../src/bridge.ts";
 import { loadConfig } from "../../src/mcp/config.ts";
-import { initPolicy, savePolicy } from "../../src/mcp/policy.ts";
+import { initPolicy, loadPolicy, savePolicy } from "../../src/mcp/policy.ts";
 import { TEST_ADDR_0, TEST_KEY_0, call, connect } from "./helpers/harness.ts";
 import { SEPOLIA, startFundedChain } from "./helpers/fake-chain.ts";
 
 interface Bridge {
   file: string;
+  dir: string;
   prompts: () => number;
   post: (body: unknown) => Promise<Response>;
+  postUpdate: (body: unknown) => Promise<Response>;
   handlers: Map<string, (...args: unknown[]) => unknown>;
   source: () => WalletStatusSource | undefined;
 }
@@ -31,9 +33,12 @@ async function withBridge(
   review?: (card: ApprovalCard) => void,
 ): Promise<void> {
   const temp = mkdtempSync(join(tmpdir(), "pi-bridge-"));
+  const dir = join(temp, "wallet");
   const file = join(temp, "approval.json");
   const previous = process.env.WALLET_APPROVAL_BRIDGE;
+  const previousDir = process.env.WALLET_DIR;
   process.env.WALLET_APPROVAL_BRIDGE = file;
+  process.env.WALLET_DIR = dir;
 
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   let prompts = 0;
@@ -65,25 +70,30 @@ async function withBridge(
   try {
     await handlers.get("session_start")!({}, ctx);
     const info = JSON.parse(readFileSync(file, "utf8")) as { url: string; token: string };
+    const request = (path: string) => (body: unknown) =>
+      fetch(`${info.url}${path}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${info.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
     await run({
       file,
+      dir,
       handlers,
       source: () => source,
       prompts: () => prompts,
-      post: (body) =>
-        fetch(`${info.url}/approve`, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${info.token}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify(body),
-        }),
+      post: request("/approve"),
+      postUpdate: request("/policy-update"),
     });
   } finally {
     await handlers.get("session_shutdown")?.();
     if (previous === undefined) delete process.env.WALLET_APPROVAL_BRIDGE;
     else process.env.WALLET_APPROVAL_BRIDGE = previous;
+    if (previousDir === undefined) delete process.env.WALLET_DIR;
+    else process.env.WALLET_DIR = previousDir;
     rmSync(temp, { recursive: true, force: true });
   }
 }
@@ -336,5 +346,106 @@ test("Pi approval bridge has no per-minute cap: six back-to-back prompts are all
     assert.deepEqual(statuses, [200, 200, 200, 200, 200, 200]);
     assert.equal(prompts(), 6);
     assert.ok(Date.now() - started >= 5 * 2_900, "the six prompts still stay at least 3 s apart");
+  });
+});
+
+function policyUpdateRequest(overrides: Record<string, unknown> = {}) {
+  return {
+    changes: [{ kind: "raise_cap", field: "perTxCapWei", valueWei: "2000000000000000000" }],
+    reasons: ["per_tx_cap"],
+    action: {
+      kind: "transfer_eth",
+      amount: "2",
+      tokenSymbol: "ETH",
+      recipient: "0x" + "ab".repeat(20),
+      chainId: SEPOLIA,
+      networkName: "Sepolia",
+    },
+    ...overrides,
+  };
+}
+
+/** Collect every page of the modal so the diff can be asserted on. */
+function cardText(card: ApprovalCard, width = 100): string {
+  const seen: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const page = card.render(width).join("\n");
+    if (seen.includes(page)) break;
+    seen.push(page);
+    card.handleInput("pageDown");
+  }
+  return seen.join("\n");
+}
+
+test("a denied payment can raise a cap: Pi shows the diff and signs on approval", async () => {
+  let shown = "";
+  await withBridge(async ({ dir, postUpdate, prompts }) => {
+    const config = loadConfig();
+    initPolicy(config, { force: true });
+    const before = loadPolicy(config);
+
+    const response = await postUpdate(policyUpdateRequest());
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { applied?: boolean; hash?: string };
+    assert.equal(body.applied, true);
+    assert.equal(body.hash, loadPolicy(config).hash);
+    assert.equal(loadPolicy(config).policy.perTxCapWei, "2000000000000000000");
+    assert.notEqual(loadPolicy(config).hash, before.hash);
+    assert.equal(prompts(), 1);
+    assert.equal(statSync(join(dir, "policy.json")).mode & 0o777, 0o600);
+  }, (card) => {
+    shown = cardText(card);
+    card.handleInput("\t"); // Accept
+    card.handleInput("\r");
+  });
+  assert.match(shown, /perTxCapWei/);
+  assert.match(shown, /"1000000000000000000"/);
+  assert.match(shown, /"2000000000000000000"/);
+  assert.match(shown, /Update the signed wallet/);
+  assert.match(shown, /A fresh MAC is written/);
+  assert.match(shown, /automatically when you allow/);
+});
+
+test("declining the policy update leaves the signed policy untouched", async () => {
+  await withBridge(async ({ postUpdate, prompts }) => {
+    const config = loadConfig();
+    initPolicy(config, { force: true });
+    const before = loadPolicy(config);
+
+    const response = await postUpdate(policyUpdateRequest());
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { applied: false, reason: "declined" });
+    assert.equal(loadPolicy(config).hash, before.hash);
+    assert.equal(prompts(), 1);
+  }, (card) => {
+    card.handleInput("\x1b");
+  });
+});
+
+test("the policy-update endpoint refuses malformed, unknown-chain and unauthenticated requests", async () => {
+  await withBridge(async ({ file, postUpdate, prompts }) => {
+    const config = loadConfig();
+    initPolicy(config, { force: true });
+    const before = loadPolicy(config).hash;
+
+    const bad = await postUpdate(policyUpdateRequest({
+      changes: [{ kind: "raise_cap", field: "agentMode", valueWei: "1" }],
+    }));
+    assert.equal(bad.status, 400);
+    const unknownChain = await postUpdate(policyUpdateRequest({
+      changes: [{ kind: "add_chain", chainId: 999999 }],
+    }));
+    assert.equal(unknownChain.status, 200);
+    assert.deepEqual(await unknownChain.json(), { applied: false, reason: "no_change" });
+
+    const info = JSON.parse(readFileSync(file, "utf8")) as { url: string; token: string };
+    const unauthenticated = await fetch(`${info.url}/policy-update`, {
+      method: "POST",
+      headers: { authorization: "Bearer wrong", "content-type": "application/json" },
+      body: JSON.stringify(policyUpdateRequest()),
+    });
+    assert.equal(unauthenticated.status, 401);
+    assert.equal(prompts(), 0);
+    assert.equal(loadPolicy(config).hash, before);
   });
 });

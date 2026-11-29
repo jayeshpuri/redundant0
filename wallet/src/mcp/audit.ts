@@ -6,6 +6,7 @@ import type { PolicyDecision } from "./policy.schema.ts";
 export type AuditEvent =
   | "prepare"
   | "policy_denied"
+  | "policy_updated"
   | "needs_clarification"
   | "approval"
   | "broadcast"

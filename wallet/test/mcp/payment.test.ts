@@ -9,7 +9,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 import { loadConfig } from "../../src/mcp/config.ts";
-import { initPolicy } from "../../src/mcp/policy.ts";
+import { applyPolicyUpdate, type PolicyUpdateChange } from "../../src/mcp/policy-update.ts";
+import { initPolicy, loadPolicy, savePolicy } from "../../src/mcp/policy.ts";
 import { startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
 import { startFundedChain, type FakeChain } from "./helpers/fake-chain.ts";
 
@@ -414,6 +415,48 @@ test("unit-suffixed amounts are accepted", async () => {
   } finally {
     await client.close();
     provider.destroy();
+    await stopChain(chain);
+  }
+});
+
+test("a policy denial offers a narrow update and retries the same payment", async () => {
+  const chain = await startChain();
+  const dir = mkdtempSync(join(tmpdir(), "wallet-policy-update-"));
+  const bridge = await startFakeBridge(dir);
+  const env = sessionEnv(dir, chain.url, {
+    sessionCap: parseEther("1").toString(),
+    autoApprove: parseEther("1").toString(),
+    // Two wei is above both the global and the session per-tx cap of one wei.
+    perTx: "1",
+    daily: parseEther("1").toString(),
+  });
+  env.WALLET_APPROVAL_BRIDGE = bridge.file;
+  const config = loadConfig(env);
+  bridge.policyDecisions.push(true);
+  bridge.onPolicyUpdate = async (request) => {
+    const current = loadPolicy(config);
+    const changes = (request as { changes: PolicyUpdateChange[] }).changes;
+    savePolicy(config, applyPolicyUpdate(current.policy, changes).policy);
+  };
+
+  let client: Client | undefined;
+  try {
+    client = await connect(env);
+    const sent = await prepare(client, "0.000000000000000002");
+    assert.equal(sent.status, "sent", JSON.stringify(sent));
+    assert.match(sent.txHash ?? "", /^0x[0-9a-f]{64}$/);
+    assert.equal(bridge.policyUpdates.length, 1, "one narrow update was offered");
+    assert.deepEqual(bridge.policyUpdates[0]?.reasons, ["per_tx_cap", "session_per_tx_cap"]);
+    const updated = loadPolicy(config);
+    assert.equal(updated.policy.perTxCapWei, "2");
+    assert.equal(updated.policy.sessions[0]!.perTxCapWei, "2");
+    assert.equal(updated.policy.dailyCapWei, parseEther("1").toString(), "unrelated caps stay put");
+    const audit = readFileSync(env.WALLET_AUDIT_FILE!, "utf8");
+    assert.match(audit, /policy_updated/);
+  } finally {
+    await client?.close();
+    await bridge.close();
+    rmSync(dir, { recursive: true, force: true });
     await stopChain(chain);
   }
 });

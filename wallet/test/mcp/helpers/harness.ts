@@ -9,6 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { validApprovalRequest } from "../../../approval-bridge.ts";
 import { validPasswordCard } from "../../../password-prompt.ts";
+import { validPolicyUpdateRequest } from "../../../src/mcp/policy-update.ts";
 
 export { TEST_ADDR_0, TEST_ADDR_1, TEST_ADDR_2, TEST_ADDR_3, TEST_KEY_0, TEST_KEY_1 } from "./fake-chain.ts";
 
@@ -35,6 +36,12 @@ export interface FakeBridge {
   passwords: Array<string | undefined>;
   /** Password cards the wallet asked Pi to show, in order (never the answers). */
   passwordPrompts: Array<Record<string, unknown>>;
+  /** Policy-update requests the wallet sent after a denial, in order. */
+  policyUpdates: Array<Record<string, unknown>>;
+  /** Next answers to the policy-update card; when empty the update is declined. */
+  policyDecisions: boolean[];
+  /** Simulates the Pi host signing the accepted update. */
+  onPolicyUpdate?: (request: Record<string, unknown>) => void | Promise<void>;
   /** Runs (once, then cleared) while the window is "open", before the decision is returned. */
   beforeDecision?: () => Promise<void> | void;
   close(): Promise<void>;
@@ -44,7 +51,8 @@ export interface FakeBridge {
 export async function startFakeBridge(dir: string): Promise<FakeBridge> {
   const token = "test-bridge-token";
   const bridge: FakeBridge = {
-    file: join(dir, "approval-bridge.json"), seen: [], decisions: [], rejected: [], passwords: [], passwordPrompts: [], close: async () => {},
+    file: join(dir, "approval-bridge.json"), seen: [], decisions: [], rejected: [], passwords: [], passwordPrompts: [],
+    policyUpdates: [], policyDecisions: [], close: async () => {},
   };
   const server: Server = createHttpServer((req, res) => {
     let body = "";
@@ -60,6 +68,27 @@ export async function startFakeBridge(dir: string): Promise<FakeBridge> {
         // recorded as empty
       }
       res.setHeader("content-type", "application/json");
+      if (req.url === "/policy-update") {
+        if (!ok) {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ error: "unauthorised" }));
+          return;
+        }
+        if (!validPolicyUpdateRequest(parsed)) {
+          bridge.rejected.push(parsed);
+          res.statusCode = 400;
+          res.end(JSON.stringify({ error: "invalid policy update request" }));
+          return;
+        }
+        bridge.policyUpdates.push(parsed);
+        Promise.resolve(bridge.onPolicyUpdate?.(parsed))
+          .then(() => res.end(JSON.stringify({ applied: bridge.policyDecisions.shift() ?? false })))
+          .catch((error: unknown) => {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: `onPolicyUpdate failed: ${String(error)}` }));
+          });
+        return;
+      }
       if (req.url === "/password") {
         if (!ok || !validPasswordCard(parsed)) {
           res.statusCode = ok ? 400 : 401;

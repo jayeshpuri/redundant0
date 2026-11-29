@@ -6,9 +6,13 @@ import { drafts, newDraft, serializeDraft, type Draft } from "./draft.ts";
 import { canApprove, canBroadcast } from "./lifecycle.ts";
 import {
   evaluatePolicy,
+  type EvaluationContext,
   type PaymentProposal,
   type PolicyDecision,
 } from "./policy.schema.ts";
+import { requestPolicyUpdate } from "./policy-update-client.ts";
+import { changesForDenial, type PolicyUpdateAction } from "./policy-update.ts";
+import type { LoadedPolicy } from "./policy.ts";
 import { evaluationContext, tokenFor } from "./selection.ts";
 import { notifyTerminal } from "./notify.ts";
 import { auditBase, maybeMask, refreshPolicy, runtime, safeAudit } from "./state.ts";
@@ -43,6 +47,44 @@ function announce(draft: Draft): void {
   ) {
     notifyTerminal(`Pi wallet: payment ${draft.status}`, who);
   }
+}
+
+/**
+ * A declined update is not offered again until the policy or the action
+ * changes, so a repeated model call cannot nag the human into widening a cap.
+ */
+const declinedUpdates = new Set<string>();
+
+async function offerPolicyUpdate(
+  decision: PolicyDecision,
+  proposal: PaymentProposal,
+  policy: LoadedPolicy,
+  context: EvaluationContext,
+  action: PolicyUpdateAction,
+): Promise<boolean> {
+  const changes = changesForDenial(decision, proposal, policy.policy, context);
+  if (!changes) return false;
+  const key = [
+    policy.hash,
+    decision.reasons.join(","),
+    action.kind,
+    action.amount,
+    action.chainId,
+    action.recipient,
+  ].join("|");
+  if (declinedUpdates.has(key)) return false;
+
+  const result = await requestPolicyUpdate(
+    { changes, reasons: decision.reasons, action },
+    runtime.config.approvalTimeoutMs,
+  );
+  if (result?.applied) {
+    declinedUpdates.clear();
+    return true;
+  }
+  declinedUpdates.add(key);
+  if (declinedUpdates.size > 200) declinedUpdates.delete(declinedUpdates.values().next().value!);
+  return false;
 }
 
 export async function handlePreparePayment(args: {
@@ -94,7 +136,7 @@ export async function handlePreparePayment(args: {
   }
   const chainId = wallet.chainId;
   const networkName = wallet.activeNetwork.name;
-  const policy = refreshPolicy();
+  let policy = refreshPolicy();
   if (!policy) {
     return reply(
       {
@@ -210,13 +252,10 @@ export async function handlePreparePayment(args: {
   draft.prepared = prepared;
   draft.amount = prepared.amount;
 
+  const context = evaluationContext(prepared, resolution, args.sessionId, false);
   let decision: PolicyDecision;
   try {
-    decision = evaluatePolicy(
-      proposal,
-      policy.policy,
-      evaluationContext(prepared, resolution, args.sessionId, false),
-    );
+    decision = evaluatePolicy(proposal, policy.policy, context);
   } catch (error) {
     runtime.ledger.release(draft.id);
     draft.status = "failed";
@@ -229,12 +268,43 @@ export async function handlePreparePayment(args: {
   if (decision.action === "allow" && resolution.requiresWindow) {
     decision = { action: "clarify", reasons: ["recipient_requires_window"] };
   }
+
+  // A denial is actionable: Pi can offer one human-confirmed, narrowly scoped
+  // policy update. If it is signed, re-read and re-evaluate this same proposal
+  // instead of making the user repeat the request.
+  if (decision.action === "deny") {
+    const action: PolicyUpdateAction = {
+      kind: proposal.kind,
+      amount: draft.amount,
+      tokenSymbol: proposal.token,
+      recipient: proposal.recipient,
+      chainId,
+      networkName,
+      ...(args.sessionId ? { sessionId: args.sessionId } : {}),
+    };
+    const updated = await offerPolicyUpdate(decision, proposal, policy, context, action);
+    if (updated) {
+      const fresh = refreshPolicy();
+      if (fresh) {
+        policy = fresh;
+        try {
+          decision = evaluatePolicy(proposal, fresh.policy, context);
+        } catch {
+          decision = { action: "deny", reasons: ["policy_evaluation_failed"] };
+        }
+        if (decision.action === "allow" && resolution.requiresWindow) {
+          decision = { action: "clarify", reasons: ["recipient_requires_window"] };
+        }
+        safeAudit({ ...auditBase(draft.id), event: "policy_updated" });
+      }
+    }
+  }
   draft.decision = decision;
   draft.reasons = decision.reasons;
 
   if (decision.action === "deny") {
     draft.status = "denied";
-    draft.message = "Denied by the signed policy.";
+    draft.message = "Denied by the signed policy. Adjust it with /policy edit in Pi.";
     drafts.set(draft.id, draft);
     safeAudit({
       ...auditBase(draft.id),

@@ -12,7 +12,8 @@ or `pi-wallet <command>` if it is installed).
 | `/wallets` | List, create, import, select or remove public accounts, view balances, and open **Wallet help**. | They want to manage wallets or find commands. |
 | `/networks` | Add or select an RPC for a local network, testnet, or mainnet. | They want to switch the public wallet's network. |
 | `/policy` | Show the public wallet's signed policy: chains, per-tx and daily caps, fee cap, file path. | They ask about limits in detail. |
-| `/policy sign` | Re-sign the public policy file with the owner key, after a confirmation. | They want to change public spending limits, or payments say there is no valid policy. |
+| `/policy edit` | Open a nested arrow-key menu (limits, chains, tokens, sessions, disclosure, agent), then show a field-level diff and re-sign after one confirmation. Esc walks back; Deny changes nothing. | They want to change public spending limits without leaving Pi or typing JSON. |
+| `/policy sign` | Re-sign the public policy file with the owner key, after a confirmation. | They edited `~/.pi/wallet/policy.json` directly, or payments say there is no valid policy. |
 | `/contacts` | Pick a contact and insert an opaque `contact:<id>` reference, or choose **Manage contacts** → Add new / Edit a contact. Add asks for name, address (`0x…`, `0zk1…`, or `.eth`), chain (`eip155:<id>` or `eip155:*`), aliases, and notes; edit changes one field, with a confirmation for address/chain. | They want to choose a recipient without typing the address, or save/fix a contact in the same flow. For public and private payments, save two contacts (e.g. "Alice" with the 0x, "Alice Private" with the 0zk). |
 | `/sandbox` | Sandbox status: runtime, filesystem and network policy, session grants. | They ask why a command was blocked. |
 | `/sandbox-allow <domain\|read\|write> <value>` | Grant a domain or path for the session, project, or globally. | `sandbox_request_access` is not enough or they want a lasting grant. |
@@ -51,5 +52,8 @@ Secrets are typed here with hidden input. Never paste them into Pi.
 | `export mnemonic`, `restore-guide` | Show the recovery phrase again (terminal only) / how to restore elsewhere. |
 | `help [topic]` | The same guide as **Wallet help** in `/wallets`. |
 
-Public limits live in the signed policy (`/policy sign`); shielded limits are
-set with `policy set` in the terminal.
+Public limits live in the signed policy (`/policy edit`, or `/policy sign` after
+a direct file edit); shielded limits are set with `policy set` in the terminal.
+A payment denied by a cap, fee cap, disabled token, session cap, or a known
+chain not in the policy prompts the human with the single change that would
+allow it. Declining keeps the policy unchanged; the model cannot accept.

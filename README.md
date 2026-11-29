@@ -78,9 +78,16 @@ also supports other testnet and mainnet RPCs, subject to the signed policy.
    fees, why approval is needed, and an approval code. Esc denies.
 4. Poll `draft_status <id>` until the draft reaches a terminal state.
 
-`/policy` shows the signed policy. `/policy sign` re-signs an edited
-`~/.pi/wallet/policy.json` after a human permission prompt — the model cannot
-sign policy. Never paste a key, mnemonic, or approval link into chat.
+`/policy` shows the signed policy. `/policy edit` opens a nested arrow-key menu
+in Pi (limits, chains, tokens, sessions, disclosure, agent settings) with no raw
+JSON to type; it shows a field-level diff and writes a fresh MAC on save after
+one human confirmation — the model cannot sign policy. If a payment is denied by a cap or
+an unlisted chain, Pi offers the same one-card flow with only the narrow change
+needed for that action; declining leaves the policy untouched and unsupported
+denials (bad amount, invalid session, unknown token) are never auto-offered.
+`/policy sign` remains for a policy edited directly in
+`~/.pi/wallet/policy.json`. Never paste a key, mnemonic, or approval link into
+chat.
 
 ## Components
 

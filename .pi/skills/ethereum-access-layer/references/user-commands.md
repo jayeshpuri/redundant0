@@ -49,7 +49,7 @@ Secrets are typed here with hidden input. Never paste them into Pi.
 | `status` | Shielded wallet state, both addresses, transport. |
 | `balance [--token SYM]` | Public, shielded, spendable, and clearing balances. |
 | `shield`, `send`, `unshield`, `swap`, `wrap` | The same moves as the Pi tools, with a terminal approval prompt. |
-| `policy`, `policy set --token SYM [--per-tx N] [--daily N] [--auto N]`, `policy kill on\|off` | Show or change the **shielded** wallet's limits, or block every send. |
+| `policy`, `policy set [--token SYM] [--per-tx N] [--daily N] [--auto N] [--fee-allowance N] [--max-fee-bps N] [--sends-per-hour N]`, `policy kill on\|off` | Show or change the **shielded** wallet's limits (shielded ETH counts as WETH), fee cap (flat allowance or % of amount, whichever is larger) and hourly send limit, or block every send. `privacy_status.privateLimits` shows the current values. |
 | `export mnemonic`, `restore-guide` | Show the recovery phrase again (terminal only) / how to restore elsewhere. |
 | `help [topic]` | The same guide as **Wallet help** in `/wallets`. |
 

@@ -1,7 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Keystore } from "../../src/shielded/keystore.ts";
-import { PolicyEngine, DEFAULT_POLICY } from "../../src/shielded/policy.ts";
+import { PolicyEngine, DEFAULT_POLICY, LEGACY_DEFAULT_POLICIES } from "../../src/shielded/policy.ts";
 import { Signer } from "../../src/shielded/signer.ts";
 import { Store } from "../../src/shielded/store.ts";
 import { MockBackend } from "../../src/shielded/wallet/mock.ts";
@@ -435,8 +435,9 @@ test("native ETH: shield counts against the WETH limits and binds the native fla
   assert.equal(de.native, true);
   assert.equal(de.title, "Shield ETH into Railgun");
   assert.notEqual(de.hash, dw.hash);
-  // WETH per-send cap is 0.1, shared by ETH.
-  const over = await signer.submit({ action: "shield", token: "ETH", amount: "0.2", recipient: "self", chainId: CHAIN });
+  // The WETH per-send cap (DEFAULT_POLICY.perTxMax.WETH) is shared by ETH.
+  const overAmount = String(Number(DEFAULT_POLICY.perTxMax.WETH) + 0.1);
+  const over = await signer.submit({ action: "shield", token: "ETH", amount: overAmount, recipient: "self", chainId: CHAIN });
   assert.equal(over.status, "denied");
   assert.ok(over.rules!.includes("per_tx_cap"));
   assert.equal((await signer.approve(eth.id!, de.hash)).status, "confirmed");
@@ -631,4 +632,70 @@ test("an approval window that fails is reported as a window error, not as the us
   assert.match(signer.status(r.id!).message, /approval window failed/);
   const user = await send();
   assert.equal(signer.decline(user.id!).message, "The user declined.");
+});
+
+test("policy denials carry the explanation in the reply and in draft status", async () => {
+  signer.setPolicy({ ...DEFAULT_POLICY, perTxMax: { ...DEFAULT_POLICY.perTxMax, USDC: "10" } });
+  const r = await send({ amount: "20" });
+  assert.equal(r.status, "denied");
+  assert.match(r.message!, /20 USDC is above the per-send limit of 10 USDC/);
+  assert.match(signer.status(r.id!).message ?? "", /per-send limit/);
+});
+
+test("limitsSummary shows the private limits and how to change them", () => {
+  const s = signer.limitsSummary();
+  assert.equal(s.tokens.WETH!.perSend, DEFAULT_POLICY.perTxMax.WETH);
+  assert.equal(s.tokens.WETH!.flatFeeAllowance, DEFAULT_POLICY.maxFeeFloor!.WETH);
+  assert.match(s.howToChange, /policy set/);
+});
+
+test("unlock upgrades a never-edited legacy default policy", async () => {
+  store.putPolicyRow(JSON.stringify(LEGACY_DEFAULT_POLICIES[0]), keys.mac(JSON.stringify(LEGACY_DEFAULT_POLICIES[0])));
+  signer.lock();
+  await signer.unlock(PASS);
+  assert.deepEqual(signer.getPolicy(), DEFAULT_POLICY);
+});
+
+test("broadcaster mode: a POI refusal is retried with another broadcaster and then sent", async () => {
+  const { bsigner, bbackend, bstore } = broadcasterSigner();
+  await bsigner.createWallet(PASS);
+  const r = await bsigner.submit({ action: "unshield", token: "USDC", amount: "20", recipient: ALICE_PUBLIC, chainId: CHAIN });
+  bbackend.refuseBroadcasts = 1;
+  const out = await bsigner.approve(r.id!, bsigner.describe(r.id!)!.hash);
+  assert.equal(out.status, "confirmed", out.message);
+  assert.equal(bbackend.proofs, 2, "re-proved for the next broadcaster");
+  assert.equal(bbackend.broadcasts.length, 1);
+  assert.ok(out.rules!.some((rule) => /^broadcaster_refused:.*Proof of Innocence/.test(rule)), JSON.stringify(out.rules));
+  assert.ok(bstore.auditFor(r.id!).some((a) => a.event === "retry"));
+  assert.equal(bstore.auditFor(r.id!).filter((a) => a.event === "authorised").length, 1);
+});
+
+test("broadcaster mode: three refusals fail the draft with the reason, nothing sent, reservation released", async () => {
+  const { bsigner, bbackend } = broadcasterSigner();
+  await bsigner.createWallet(PASS);
+  const r = await bsigner.submit({ action: "unshield", token: "USDC", amount: "100", recipient: ALICE_PUBLIC, chainId: CHAIN });
+  bbackend.refuseBroadcasts = 5;
+  const out = await bsigner.approve(r.id!, bsigner.describe(r.id!)!.hash);
+  assert.equal(out.status, "failed");
+  assert.equal(bbackend.proofs, 3);
+  assert.equal(bbackend.broadcasts.length, 0);
+  assert.match(bsigner.status(r.id!).message, /3 broadcasters refused.*Proof of Innocence/);
+  bbackend.refuseBroadcasts = 0;
+  for (let i = 0; i < 3; i++) {
+    const again = await bsigner.submit({ action: "unshield", token: "USDC", amount: "100", recipient: ALICE_PUBLIC, chainId: CHAIN });
+    assert.equal(again.status, "pending_approval", JSON.stringify(again));
+  }
+});
+
+test("broadcaster mode: our own invalid POI fails before any broadcaster is asked", async () => {
+  const { bsigner, bbackend } = broadcasterSigner();
+  await bsigner.createWallet(PASS);
+  const r = await bsigner.submit({ action: "unshield", token: "USDC", amount: "20", recipient: ALICE_PUBLIC, chainId: CHAIN });
+  bbackend.poiInvalid = "Invalid POI merkleroots: list efc6ddb5";
+  const out = await bsigner.approve(r.id!, bsigner.describe(r.id!)!.hash);
+  assert.equal(out.status, "failed");
+  assert.ok(out.rules!.includes("poi_invalid"));
+  assert.match(bsigner.status(r.id!).message, /Invalid POI merkleroots/);
+  assert.equal(bbackend.proofs, 1, "no retry: no broadcaster would accept it");
+  assert.equal(bbackend.broadcasts.length, 0);
 });

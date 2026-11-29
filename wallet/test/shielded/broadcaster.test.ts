@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { loadConfig, wakuPeerNotice } from "../../src/shielded/config.ts";
-import { NoBroadcasterError } from "../../src/shielded/wallet/backend.ts";
+import { BroadcasterRefusedError, NoBroadcasterError } from "../../src/shielded/wallet/backend.ts";
 import { WakuBroadcaster, loadWaku } from "../../src/shielded/wallet/broadcaster.ts";
 
 const SEPOLIA = 11155111;
 const WETH = "0xfff9976782d46cc05630d1f6ebab18b2324d6b14";
 
 /** In-memory stand-in for the Waku client: records start options, serves `selected` quotes. */
-function fakeWaku(selected: unknown = undefined) {
+function fakeWaku(selected: unknown = undefined, all: unknown[] = selected ? [selected] : [], sendError?: Error) {
   const starts: Array<{ trustedFeeSigner?: unknown }> = [];
   const module = {
     WakuBroadcasterClient: {
@@ -17,14 +17,23 @@ function fakeWaku(selected: unknown = undefined) {
       isStarted: () => true,
       stop: async () => undefined,
       findBestBroadcaster: () => selected,
+      findBroadcastersForToken: () => all,
+    },
+    BroadcasterTransaction: {
+      create: async () => ({
+        send: async () => {
+          if (sendError) throw sendError;
+          return "0x" + "ab".repeat(32);
+        },
+      }),
     },
   };
   return { starts, loadWaku: async () => module as never };
 }
 
-function quoteFrom(fee: { feePerUnitGas: string; expiration: number }) {
+function quoteFrom(fee: { feePerUnitGas: string; expiration: number }, railgunAddress = "0zk1" + "b".repeat(120)) {
   return {
-    railgunAddress: "0zk1" + "b".repeat(120),
+    railgunAddress,
     tokenAddress: WETH,
     tokenFee: { feePerUnitGas: fee.feePerUnitGas, feesID: "fees-1", expiration: fee.expiration },
   };
@@ -133,4 +142,72 @@ test("stop() ends the client's endless status poll so a stopped client cannot re
   assert.equal(client.isRestarting, false);
   assert.equal(polls, 2);
   await b.stop();
+});
+
+const A = "0zk1" + "a".repeat(120);
+const B = "0zk1" + "b".repeat(120);
+const C = "0zk1" + "c".repeat(120);
+
+test("quote: after a broadcaster refuses, the cheapest live broadcaster that has not refused is chosen", async () => {
+  const exp = Date.now() + 60_000;
+  const a = quoteFrom({ feePerUnitGas: "900", expiration: exp }, A);
+  const b = quoteFrom({ feePerUnitGas: "1200", expiration: exp }, B);
+  const c = quoteFrom({ feePerUnitGas: "1100", expiration: exp }, C);
+  const stale = quoteFrom({ feePerUnitGas: "1", expiration: Date.now() - 1 }, "0zk1" + "d".repeat(120));
+  const waku = fakeWaku(a, [a, b, c, stale]);
+  const bw = new WakuBroadcaster(SEPOLIA, { torActive: () => false, loadWaku: waku.loadWaku });
+  await bw.start();
+  assert.equal((await bw.quote(WETH, true, 0)).railgunAddress, A);
+  bw.markRefused(A);
+  assert.equal((await bw.quote(WETH, true, 0)).railgunAddress, C, "cheapest of the rest, expired quotes skipped");
+  bw.markRefused(C);
+  bw.markRefused(B);
+  const error = await bw.quote(WETH, true, 0).catch((e: unknown) => e);
+  assert.ok(error instanceof NoBroadcasterError);
+  assert.match(error.message, /refused/);
+  assert.match(error.message, /does not fall back to self-signing/);
+});
+
+test("quote: a refusal expires and the broadcaster becomes eligible again", async () => {
+  const exp = Date.now() + 60_000;
+  const a = quoteFrom({ feePerUnitGas: "900", expiration: exp }, A);
+  const bw = new WakuBroadcaster(SEPOLIA, { torActive: () => false, loadWaku: fakeWaku(a, [a]).loadWaku });
+  await bw.start();
+  bw.markRefused(A, -1);
+  assert.equal((await bw.quote(WETH, true, 0)).railgunAddress, A);
+});
+
+function payloadFor(railgunAddress: string) {
+  return {
+    to: "0x" + "11".repeat(20), data: "0x", nullifiers: [], preTransactionPOIsPerTxidLeafPerList: {},
+    overallBatchMinGasPrice: 1n,
+    quote: { railgunAddress, tokenAddress: WETH, feePerUnitGas: 1n, feesID: "f", expiration: Date.now() + 60_000, useRelayAdapt: true },
+  };
+}
+
+test("send: a broadcaster's error reply becomes BroadcasterRefusedError with its reason, and that broadcaster is skipped", async () => {
+  const exp = Date.now() + 60_000;
+  const a = quoteFrom({ feePerUnitGas: "900", expiration: exp }, A);
+  const b = quoteFrom({ feePerUnitGas: "1000", expiration: exp }, B);
+  const refusal = new Error("Received response error from broadcaster.", {
+    cause: new Error("Could not validate Proof of Innocence - Broadcaster cannot process this transaction."),
+  });
+  const bw = new WakuBroadcaster(SEPOLIA, { torActive: () => false, loadWaku: fakeWaku(a, [a, b], refusal).loadWaku });
+  await bw.start();
+  const error = await bw.send("V2_PoseidonMerkle" as never, payloadFor(A) as never).catch((e: unknown) => e);
+  assert.ok(error instanceof BroadcasterRefusedError);
+  assert.equal(error.broadcaster, A);
+  assert.match(error.reason, /Proof of Innocence/);
+  assert.equal((await bw.quote(WETH, true, 0)).railgunAddress, B);
+});
+
+test("send: a timeout is passed on unchanged (it may still land) and does not mark the broadcaster", async () => {
+  const exp = Date.now() + 60_000;
+  const a = quoteFrom({ feePerUnitGas: "900", expiration: exp }, A);
+  const bw = new WakuBroadcaster(SEPOLIA, { torActive: () => false, loadWaku: fakeWaku(a, [a], new Error("Request timed out.")).loadWaku });
+  await bw.start();
+  const error = await bw.send("V2_PoseidonMerkle" as never, payloadFor(A) as never).catch((e: unknown) => e);
+  assert.ok(!(error instanceof BroadcasterRefusedError));
+  assert.match((error as Error).message, /timed out/);
+  assert.equal((await bw.quote(WETH, true, 0)).railgunAddress, A);
 });

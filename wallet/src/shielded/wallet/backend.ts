@@ -18,6 +18,36 @@ export class NoBroadcasterError extends Error {
   }
 }
 
+/**
+ * A broadcaster answered the transaction with an explicit refusal, so it did
+ * not send it. Another broadcaster may accept it (each runs its own POI node).
+ */
+export class BroadcasterRefusedError extends Error {
+  readonly code = "broadcaster_refused";
+  readonly broadcaster: string;
+  readonly reason: string;
+  // Plain fields, not parameter properties: Node's type stripping (the MCP server) rejects those.
+  constructor(message: string, broadcaster: string, reason: string) {
+    super(message);
+    this.name = "BroadcasterRefusedError";
+    this.broadcaster = broadcaster;
+    this.reason = reason;
+  }
+}
+
+/**
+ * Our own Proof of Innocence for this transaction does not validate (checked
+ * locally, the same way a broadcaster checks it). No broadcaster would accept
+ * it, so nothing is sent.
+ */
+export class PoiInvalidError extends Error {
+  readonly code = "poi_invalid";
+  constructor(message: string) {
+    super(message);
+    this.name = "PoiInvalidError";
+  }
+}
+
 export interface WalletInfo {
   walletId: string;
   railgunAddress: string; // 0zk...

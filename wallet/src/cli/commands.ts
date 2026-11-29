@@ -6,6 +6,7 @@ import { saveTorPreference, torSetting } from "../tor-preference.ts";
 import { renderCommand, renderHelp } from "../help.ts";
 import { accountsCommand, importKeyCommand, importPhraseCommand, importPublicPhrase } from "./accounts.ts";
 import { approveDraft } from "./approve.ts";
+import { applyPolicySet, policySetSummary } from "./policy-set.ts";
 import { networksCommand } from "./networks.ts";
 import {
   CliError,
@@ -355,29 +356,15 @@ async function policy(args: string[], globals: Globals): Promise<number> {
       return EXIT.ok;
     }
     if (sub === "set") {
+      const current = runtime.signer.getPolicy();
+      const { policy: next, token } = applyPolicySet(current, args);
       requireTty();
-      const token = option(args, "--token")?.toUpperCase();
-      if (!token) throw new CliError(EXIT.usage, "policy set needs --token SYM.");
-      const p = runtime.signer.getPolicy();
-      const perTx = option(args, "--per-tx");
-      const daily = option(args, "--daily");
-      const auto = option(args, "--auto");
-      const check = (value: string | undefined, label: string) => {
-        if (value !== undefined && !/^\d+(?:\.\d+)?$/.test(value)) {
-          throw new CliError(EXIT.usage, `${label} must be a plain positive decimal.`);
-        }
-      };
-      check(perTx, "per-tx");
-      check(daily, "daily");
-      check(auto, "auto");
-      if (perTx) p.perTxMax[token] = perTx;
-      if (daily) p.dailyMax[token] = daily;
-      if (auto) p.autoApproveMax[token] = auto;
-      if (!(await confirm(`Save policy for ${token}?`, false))) {
+      print({ before: policySetSummary(current, token), after: policySetSummary(next, token) }, globals.json);
+      if (!(await confirm(token ? `Save policy for ${token}?` : "Save policy?", false))) {
         return EXIT.declined;
       }
-      runtime.signer.setPolicy(p);
-      print({ ok: true, policy: p }, globals.json);
+      runtime.signer.setPolicy(next);
+      print({ ok: true, policy: next }, globals.json);
       return EXIT.ok;
     }
     throw new CliError(EXIT.usage, "policy [show|set|kill on|off]");

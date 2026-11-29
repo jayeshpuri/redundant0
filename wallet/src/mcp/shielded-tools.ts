@@ -413,6 +413,14 @@ async function approveDraft(runtime: ShieldedRuntime, id: string): Promise<void>
   }
 }
 
+function safeLimits(signer: { limitsSummary(): unknown }) {
+  try {
+    return signer.limitsSummary();
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 async function privacyStatus() {
   try {
     const runtime = await getShielded();
@@ -444,6 +452,8 @@ async function privacyStatus() {
       wakuPeers: wakuPeerNotice(runtime.cfg.broadcastMode),
       poi,
       transport: runtime.transport,
+      // The private wallet's own limits; wallet_policy shows only the public policy.
+      privateLimits: unlocked ? safeLimits(runtime.signer) : { note: "unlock the signer to see the private-wallet limits" },
     });
   } catch (error) {
     return reply(
@@ -674,7 +684,7 @@ export function registerShieldedTools(server: McpServer): void {
         "- Trigger whenever the user asks about private transactions, Railgun zero-knowledge mode, Tor anonymity, or BEFORE initiating any shielded operation (`shield`, `private_transfer`, `unshield`).\n\n" +
         "AGENT THOUGHT PROCESS:\n" +
         "1. Diagnostic Check: Always check `privacy_status` before attempting shielded actions to prevent avoidable failures.\n" +
-        "2. State Inspection: Check `enabled`, `unlocked`, `broadcastMode`, `linkability`, `transport`, and `poi` (`mode`, `pendingByToken`, `pendingSpentProofs`).\n" +
+        "2. State Inspection: Check `enabled`, `unlocked`, `broadcastMode`, `linkability`, `transport`, `poi` (`mode`, `pendingByToken`, `pendingSpentProofs`), and `privateLimits` (the shielded wallet's own per-send, daily, fee and hourly limits; `/policy edit` does NOT change them, see `privateLimits.howToChange`).\n" +
         "   If `linkability` is set, tell the user that a private send will be linked to their public 0x address.\n" +
         "3. Actionable Guidance: If `unlocked: false`, inform the user that the private signer is locked and needs to be unlocked. If `transport.tor: false`, warn that private operations fail closed without Tor to prevent IP exposure.\n" +
         "4. Safe Operation: Strictly read-only; never exposes keys, seeds, or sensitive tokens.",

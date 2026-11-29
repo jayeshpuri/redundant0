@@ -36,7 +36,7 @@ import {
 } from "@railgun-community/shared-models";
 
 import { torRoutingEndpoint } from "../tor.ts";
-import { NoBroadcasterError } from "./backend.ts";
+import { BroadcasterRefusedError, NoBroadcasterError } from "./backend.ts";
 
 export interface BroadcasterQuote {
   railgunAddress: string;
@@ -99,6 +99,8 @@ export class WakuBroadcaster {
   };
   private readonly torActive: () => boolean;
   private readonly load: () => Promise<WakuModule>;
+  /** Broadcasters that refused a transaction recently: railgun address -> skip until (ms). */
+  private readonly refused = new Map<string, number>();
   private savedPollStatus: (() => Promise<void>) | undefined;
 
   constructor(
@@ -191,12 +193,18 @@ export class WakuBroadcaster {
   async quote(tokenAddress: string, useRelayAdapt: boolean, waitMs = 30_000): Promise<BroadcasterQuote> {
     if (!this.waku) throw new Error("broadcaster not started");
     const deadline = Date.now() + waitMs;
-    const find = (): SelectedBroadcaster | undefined =>
-      this.waku!.WakuBroadcasterClient.findBestBroadcaster(this.chain, tokenAddress, useRelayAdapt);
+    const find = (): SelectedBroadcaster | undefined => this.pick(tokenAddress, useRelayAdapt);
     let selected = find();
     while (!selected && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
       selected = find();
+    }
+    if (!selected && this.activeRefusals().size) {
+      throw new NoBroadcasterError(
+        `Every Railgun broadcaster on Waku that accepts ${tokenAddress} as fee on chain ${this.chain.id} refused ` +
+          "this wallet's transactions in the last 30 minutes. Nothing was sent, and the wallet does not fall back to " +
+          "self-signing (that would link your 0x). Try again later, or restart with `make demo BROADCAST=public_wallet` to self-sign.",
+      );
     }
     if (!selected) {
       throw new NoBroadcasterError(
@@ -218,6 +226,33 @@ export class WakuBroadcaster {
     };
   }
 
+  /** Skip this broadcaster for `ms` (default 30 minutes) after it refused a transaction. */
+  markRefused(railgunAddress: string, ms = 30 * 60_000): void {
+    this.refused.set(railgunAddress, Date.now() + ms);
+  }
+
+  private activeRefusals(): Set<string> {
+    const now = Date.now();
+    for (const [address, until] of this.refused) if (until <= now) this.refused.delete(address);
+    return new Set(this.refused.keys());
+  }
+
+  /** The client's best broadcaster, or, once some have refused, the cheapest live one that has not. */
+  private pick(tokenAddress: string, useRelayAdapt: boolean): SelectedBroadcaster | undefined {
+    const client = this.waku!.WakuBroadcasterClient;
+    const skip = this.activeRefusals();
+    if (!skip.size) return client.findBestBroadcaster(this.chain, tokenAddress, useRelayAdapt);
+    const now = Date.now();
+    const all: SelectedBroadcaster[] = client.findBroadcastersForToken(this.chain, tokenAddress, useRelayAdapt) ?? [];
+    return all
+      .filter((b) => !skip.has(b.railgunAddress) && b.tokenFee.expiration > now && BigInt(b.tokenFee.feePerUnitGas) > 0n)
+      .sort((a, b) => {
+        const fa = BigInt(a.tokenFee.feePerUnitGas);
+        const fb = BigInt(b.tokenFee.feePerUnitGas);
+        return fa < fb ? -1 : fa > fb ? 1 : 0;
+      })[0];
+  }
+
   async send(txidVersion: TXIDVersion, payload: BroadcasterPayload): Promise<string> {
     if (!this.waku) throw new Error("broadcaster not started");
     if (payload.quote.expiration < Date.now()) throw new Error("broadcaster fee quote expired before sending");
@@ -233,6 +268,19 @@ export class WakuBroadcaster {
       payload.quote.useRelayAdapt,
       payload.preTransactionPOIsPerTxidLeafPerList,
     );
-    return transaction.send();
+    try {
+      return await transaction.send();
+    } catch (error) {
+      // "Received response error from broadcaster." is an explicit refusal: the
+      // broadcaster did not send it. Timeouts and transport errors are not, and
+      // are passed on unchanged (the transaction may still land).
+      const message = error instanceof Error ? error.message : String(error);
+      if (/received response error from broadcaster/i.test(message)) {
+        const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : "no reason given";
+        this.markRefused(payload.quote.railgunAddress);
+        throw new BroadcasterRefusedError(`${message} (${cause})`, payload.quote.railgunAddress, cause);
+      }
+      throw error;
+    }
   }
 }

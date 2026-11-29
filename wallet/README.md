@@ -255,11 +255,12 @@ make demo WALLET_PHRASE=<file> # first run only: import your recovery phrase (06
 ```
 
 On a terminal, setup asks about the wallet first. On the first run: create a new
-wallet (0x + 0zk from one new recovery phrase, written to
-`~/.pi/wallet/RECOVERY-PHRASE.txt`) or import your own phrase (hidden input).
-Later runs: continue (Enter), switch the signing account, create another account
-from the phrase, or import a different wallet (the old keystore, `signer/` and
-recovery file are kept as `*.replaced-<time>` backups). Then it starts the x402
+wallet (0x + 0zk from one new recovery phrase) or import your own phrase (hidden
+input). Recovery phrases and private keys are stored only in password-encrypted
+keystores; export a generated phrase through `/wallets` and keep an offline
+backup. Later runs: continue (Enter), switch the signing account, create another
+account from the phrase, or import a different wallet (the old encrypted
+keystore and `signer/` are kept as `*.replaced-<time>` backups). Then it starts the x402
 sellers, signs the policy, writes Pi's MCP entry and opens Pi. Fund the
 0x: Sepolia ETH (Google Cloud Web3 faucet), USDC (faucet.circle.com, Ethereum
 Sepolia). For Tor: `sudo apt install tor && sudo systemctl start tor` (macOS:

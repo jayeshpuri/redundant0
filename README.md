@@ -41,9 +41,10 @@ make demo  # asks about the wallet, starts x402, opens Pi (Tor on by default; re
 ```
 
 The first run asks whether to create a new wallet or import your recovery
-phrase (hidden input). A new phrase is written to
-`~/.pi/wallet/RECOVERY-PHRASE.txt`. Later runs offer to continue (Enter), switch
-the signing account, add an account, or import a different wallet. Fund the address from
+phrase (hidden input). Recovery phrases and private keys are stored only in
+password-encrypted keystores; export a generated phrase through `/wallets` and
+keep an offline backup. Later runs offer to continue (Enter), switch the signing
+account, add an account, or import a different wallet. Fund the address from
 a Sepolia faucet (ETH) and faucet.circle.com (USDC). The default RPC is built in;
 change it with `/networks` in Pi or `make demo RPC=<url>`.
 

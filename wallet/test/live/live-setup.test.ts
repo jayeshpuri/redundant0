@@ -371,7 +371,7 @@ print(json.dumps({"chain": chain, "eth": eth, "usdc": usdc, "asked": asked, "fai
   assert.match(value.failed, /through Tor.*not reachable/, "a dead Tor proxy fails closed, never falls back to direct");
 });
 
-test("the wallet password is the user's: no generated password or passphrase file in the env, MCP entry or env.sh", () => {
+test("wallet secrets are never written to plaintext files by setup", () => {
   const dir = walletDir();
   const { value } = py(dir, `
 values = live.env_values(p, "https://rpc.example/key", True, "127.0.0.1:9050")
@@ -387,6 +387,9 @@ print(json.dumps({"values": values, "files": sorted(x.name for x in p["wallet"].
   const live = readFileSync(join(LIVE, "live.py"), "utf8");
   assert.doesNotMatch(live, /password\s*=\s*secrets\./, "live.py does not generate the wallet password");
   assert.match(live, /token\s*=\s*secrets\.token_hex\(16\)[\s\S]{0,200}WALLET_PASSWORD_TOKEN/, "the only generated secret is the one-use handoff token");
+  const wallet = readFileSync(join(LIVE, "wallet.ts"), "utf8");
+  assert.doesNotMatch(wallet, /RECOVERY-PHRASE\.txt/, "wallet.ts never creates a plaintext phrase file");
+  assert.doesNotMatch(wallet, /writeFileSync/, "wallet.ts does not write any decrypted secret");
 });
 
 test("a wallet whose password Pi generated is moved aside (nothing deleted); a user-password wallet is kept", () => {

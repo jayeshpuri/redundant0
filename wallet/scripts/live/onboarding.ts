@@ -6,13 +6,12 @@
  *   own recovery phrase;
  * - a wallet already: continue with the signing account (Enter), switch the
  *   signing account, create another account from the same phrase, or import a
- *   different wallet (the old keystore, recovery file and shielded data are
- *   kept as backups in the wallet directory, never deleted).
+ *   different wallet (the old encrypted keystore and shielded data are kept
+ *   as backups in the wallet directory, never deleted).
  *
  * The recovery phrase is read with hidden input and never echoed, logged or
- * written in plain text (only a phrase generated here goes to
- * RECOVERY-PHRASE.txt, by wallet.ts). The prompter is injected so the tests
- * drive every path offline.
+ * written in plain text. The prompter is injected so the tests drive every
+ * path offline.
  */
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
@@ -44,7 +43,7 @@ export interface OnboardOutcome {
   created: boolean;
   /** The user's own recovery phrase was imported. */
   imported: boolean;
-  /** An earlier wallet was moved aside (keystore, signer data, recovery file). */
+  /** An earlier wallet was moved aside (encrypted keystore and signer data). */
   replaced: boolean;
 }
 
@@ -148,7 +147,7 @@ async function replaceWallet(input: OnboardInput, main: AccountEntry): Promise<O
   }
   io.say("");
   io.say(`This replaces the recovery phrase of ${main.address} (and every account derived from it).`);
-  io.say(`Its encrypted keystore, shielded data and any RECOVERY-PHRASE.txt stay in ${walletDir} as *.replaced-<time> backups.`);
+  io.say(`Its encrypted keystore and shielded data stay in ${walletDir} as *.replaced-<time> backups.`);
   const typed = await io.ask('Type "replace" to continue (Enter keeps the current wallet): ');
   if (typed !== "replace") {
     io.say(`Kept ${main.address}.`);
@@ -166,6 +165,9 @@ async function replaceWallet(input: OnboardInput, main: AccountEntry): Promise<O
   const stamp = (input.now ?? Date.now)();
   // importPhrase keeps the old keystore as keystore.json.replaced-<time>.
   const entry = await store.importPhrase(phrase, { label: "main", replace: true });
+  // Preserve a plaintext recovery file only when upgrading an older setup.
+  // New versions never create one, and deleting an existing secret without
+  // explicit user action could destroy the only backup.
   const moved = [moveAside(signerDir, stamp), moveAside(join(walletDir, "RECOVERY-PHRASE.txt"), stamp)].filter(Boolean);
   io.say(`Imported ${entry.address}. It signs from now on.`);
   for (const path of moved) io.say(`  kept the old wallet's data in ${path}`);

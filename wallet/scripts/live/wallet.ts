@@ -11,9 +11,10 @@
  *   the public keystore and the Railgun signer. With an
  *   existing wallet it must decrypt it, else this exits with code 3;
  * - the public account: HD account 0 in an encrypted keystore
- *   (WALLET_DIR/keystore.json, under that password), from a new
- *   recovery phrase written to WALLET_DIR/RECOVERY-PHRASE.txt (0600), or from
- *   your own phrase (the prompt, or WALLET_PHRASE_FILE: `make demo WALLET_PHRASE=<0600 file>`);
+ *   (WALLET_DIR/keystore.json, under that password), from a new recovery
+ *   phrase or your own phrase (the prompt, or WALLET_PHRASE_FILE:
+ *   `make demo WALLET_PHRASE=<0600 file>`). Phrases are never copied to a
+ *   plaintext wallet file;
  * - the shielded wallet: the same seed imported into the Railgun signer
  *   (WALLET_SIGNER_DIR), so its public 0x is the same address.
  * Nothing is funded: use a Sepolia faucet. An existing wallet is reused
@@ -25,9 +26,9 @@
  *
  *   (env sourced from ~/.pi/wallet/env.sh) npx tsx wallet/scripts/live/wallet.ts
  */
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { HDNodeWallet, JsonRpcProvider, Wallet } from "ethers";
 
 import { AccountStore, accountPaths, normalizePhrase, verifyWalletPassword } from "../../src/mcp/agent/accounts.ts";
@@ -110,7 +111,6 @@ if (ownPhrase) {
 if (!main) throw new Error(`no recovery-phrase account in ${walletConfig.walletDir}`);
 if (!accounts.selected()) accounts.select(main.address);
 
-const recovery = join(walletConfig.walletDir, "RECOVERY-PHRASE.txt");
 let railgunAddress = "";
 
 if (
@@ -150,11 +150,10 @@ if (
   if (!probe.hasWallet()) {
     const decrypted = (await Wallet.fromEncryptedJson(readFileSync(paths.keystoreFile, "utf8"), password)) as HDNodeWallet;
     const phrase = decrypted.mnemonic!.phrase;
-    // Only a phrase this script generated is written down; your own phrase is not copied.
-    if (created && !imported && !existsSync(recovery)) {
-      writeFileSync(recovery, `TEST FUNDS ONLY (Sepolia). Keep this phrase private.\n${phrase}\n`, { mode: 0o600 });
-    }
-    const generated = existsSync(recovery) && readFileSync(recovery, "utf8").includes(phrase);
+    // A phrase generated during this setup has no history, so scanning can
+    // start at the current block. The phrase itself remains only in encrypted
+    // keystores and in memory while the shielded wallet is initialized.
+    const generated = created && !imported;
     // Fails closed: make demo needs a confirmed Tor exit.
     await assertTransport(signerConfig);
     const backend = await createRailgunBackend(signerConfig);
@@ -172,9 +171,6 @@ if (
       await Promise.race([backend.stop().catch(() => undefined), new Promise((done) => setTimeout(done, 5_000).unref())]);
     }
   }
-} else if (created && !imported && !existsSync(recovery)) {
-  const decrypted = (await Wallet.fromEncryptedJson(readFileSync(paths.keystoreFile, "utf8"), password)) as HDNodeWallet;
-  writeFileSync(recovery, `TEST FUNDS ONLY (Sepolia). Keep this phrase private.\n${decrypted.mnemonic!.phrase}\n`, { mode: 0o600 });
 }
 
 const signing = accounts.selected()?.address ?? main.address;

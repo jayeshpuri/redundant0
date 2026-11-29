@@ -76,6 +76,7 @@ test("first run: Enter creates a new wallet and selects it", async () => {
   assert.equal(store.selected()?.address, main.address);
   assert.equal(JSON.parse(readFileSync(join(dir, "wallets.json"), "utf8")).selected, main.address, "the selection is saved");
   assert.ok(io.out.some((line) => line.includes("Import an existing wallet")), "both choices are offered");
+  assert.ok(!existsSync(join(dir, "RECOVERY-PHRASE.txt")), "a generated phrase is not written down");
 });
 
 test("first run: import takes the phrase from hidden input, rejects a bad one, and confirms the address", async () => {

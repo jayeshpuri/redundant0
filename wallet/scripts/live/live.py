@@ -110,6 +110,7 @@ def live_paths(wallet_dir: Path, signer_dir: Path) -> dict[str, Path]:
         # Written by deploy.ts (vault, Delegation Framework); x402.ts writes
         # one x402-<endpoint>.json per running seller (see x402_states).
         "deployments": wallet_dir / "deployments.json",
+        # Legacy plaintext phrase file written by older versions only.
         "recovery": wallet_dir / "RECOVERY-PHRASE.txt",
         # The wallet's public account list (wallet/src/mcp/agent/accounts.ts).
         "accounts": wallet_dir / "wallets.json",
@@ -1006,7 +1007,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     if wallet.get("railgunAddress"):
         log(f"Private:  {wallet['railgunAddress'][:24]}... (Railgun, real ZK proofs)")
     if wallet.get("created") and not wallet.get("imported"):
-        log(f"Phrase:   {p['recovery']} (0600; back it up, test funds only)")
+        log("Phrase:   encrypted only; export it from /wallets and keep an offline backup")
     log(f"Balance:  {format_units(eth, 18)} ETH, {format_units(usdc, 6)} USDC")
     log(f"Policy:   {p['policy']} (sha256 {policy_id[:12]}…)")
     log(f"Venues:   Uniswap V2 + V3{', MockVault' if deployments.get('vault') else ''}; Chainlink ETH/USD feed")

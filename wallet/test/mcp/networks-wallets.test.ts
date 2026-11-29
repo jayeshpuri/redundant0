@@ -514,8 +514,9 @@ test("/networks: the custom path adds any chain ID with any RPC", async () => {
   const dir = setWalletEnv("custom");
   writeNetworks(dir, [SEPOLIA], SEPOLIA.chainId);
   const commands = createHarness();
-  // The add list: known chains (15) then "＋ Custom…" at index 15.
-  const customIndex = 15;
+  // The add list: 15 public/test chains, the local Anvil chain (31337), then
+  // "＋ Custom…" at index 16.
+  const customIndex = 16;
   const down = Array.from({ length: customIndex }, () => DOWN);
   const { ctx, notes } = makeTuiCtx(
     { keys: [[DOWN, CONFIRM], [...down, CONFIRM], ALLOW, [CANCEL]] },

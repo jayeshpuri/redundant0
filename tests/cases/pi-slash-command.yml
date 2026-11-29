@@ -1,0 +1,31 @@
+version: 1
+id: pi-slash-command
+title: Pi loads re0 and runs an extension slash command
+description: Starts real Pi RPC mode, invokes /sandbox, and records its UI notification.
+timeoutMs: 30000
+given:
+  - use: pi.start
+    with:
+      session: pi
+
+when:
+  - use: pi.command
+    with:
+      session: pi
+      command: /sandbox
+    as: sandbox
+
+then:
+  - use: assert.equal
+    with:
+      actual: ${sandbox.disposition}
+      expected: handled
+
+  - use: assert.outputContains
+    with:
+      actual: ${sandbox.notifications}
+      text: Sandbox
+
+  - use: pi.stop
+    with:
+      session: pi

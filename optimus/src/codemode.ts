@@ -26,6 +26,7 @@
 /** Tools with no side effects: nothing here can move funds or change state that matters to risk. */
 export const WALLET_READONLY_TOOLS = new Set([
   "wallet_status",
+  "wallet_doctor",
   "wallet_networks",
   "wallet_token_catalog",
   "wallet_disclosure",

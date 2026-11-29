@@ -633,7 +633,7 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
         const listLines = () => {
           const accounts = store.list();
           return accounts.map((account) =>
-            `${account.selected ? "[signing] " : ""}${short(account.address)} · ${account.label} · ` +
+            `${account.selected ? "[signing] " : ""}${account.address} · ${account.label} · ` +
             (account.source === "hd"
               ? `recovery phrase #${account.index ?? 0}`
               : account.source === "phrase"

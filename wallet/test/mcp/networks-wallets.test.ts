@@ -193,6 +193,20 @@ test("/networks: switching to a mainnet is flagged loudly", async () => {
   assert.ok(notes.some((note) => note.message.includes("MAINNET")), "the success note says MAINNET");
 });
 
+test("/wallets: List accounts shows complete public addresses", async () => {
+  const dir = setWalletEnv("list-full-addresses");
+  const address = "0x" + "1234567890abcdef".repeat(2) + "12345678";
+  writeAccounts(dir, [{ address, label: "Alpha", source: "imported", createdAt: 1 }], address);
+  const commands = createHarness();
+  const { ctx, notes } = makeTuiCtx({ keys: [[CONFIRM]] });
+
+  await commands.get("wallets")!.handler("", ctx);
+
+  const list = notes.find((note) => note.type === "info")?.message ?? "";
+  assert.ok(list.includes(address), "the complete public address is visible");
+  assert.ok(!list.includes("…"), "the address is not shortened in the middle");
+});
+
 test("/wallets: an approved select switches the signing account", async () => {
   const dir = setWalletEnv("select");
   const A = { address: "0x" + "11".repeat(20), label: "Alpha", source: "imported", createdAt: 1 };

@@ -3,17 +3,17 @@
   "title": "Alert fires on a single 140 USDC payment",
   "sourceFile": "tests/cases/case-17-alert-happy.yml",
   "status": "passed",
-  "startedAt": "2026-11-29T15:27:19.656Z",
-  "durationMs": 17271.34,
+  "startedAt": "2026-11-30T19:05:13.915Z",
+  "durationMs": 15380.33,
   "steps": [
     {
       "phase": "given",
       "method": "anvil.start",
       "as": "chain",
-      "durationMs": 157.7,
+      "durationMs": 154.8,
       "output": {
         "chain": "local",
-        "url": "http://127.0.0.1:35359",
+        "url": "http://127.0.0.1:42129",
         "chainId": 31337,
         "accounts": [
           "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
@@ -25,17 +25,17 @@
     {
       "phase": "given",
       "method": "contracts.build",
-      "durationMs": 75.34,
+      "durationMs": 81.22,
       "output": {
         "built": true,
-        "durationMs": 75
+        "durationMs": 81
       }
     },
     {
       "phase": "given",
       "method": "contracts.deployDemo",
       "as": "demo",
-      "durationMs": 4386.28,
+      "durationMs": 4349.25,
       "output": {
         "deployment": "demo",
         "chain": "local",
@@ -94,7 +94,7 @@
       "phase": "given",
       "method": "fixtures.home",
       "as": "fixture",
-      "durationMs": 0.58,
+      "durationMs": 1.14,
       "output": {
         "home": "<test-home>",
         "agentDir": "<test-home>/.pi/agent",
@@ -106,7 +106,7 @@
       "phase": "given",
       "method": "fixtures.wallet",
       "as": "seeded",
-      "durationMs": 1.2,
+      "durationMs": 1.39,
       "output": {
         "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
         "walletDir": "<test-home>/.pi/wallet",
@@ -118,18 +118,21 @@
       "phase": "given",
       "method": "service.start",
       "as": "alerts",
-      "durationMs": 62.3,
+      "durationMs": 184.35,
       "output": {
         "service": "alerts",
         "ready": true,
-        "port": 35149,
-        "url": "http://127.0.0.1:35149"
+        "port": 9102,
+        "url": "http://127.0.0.1:9102",
+        "fixture": "alerts",
+        "name": "alerts.test",
+        "publicUrl": "http://alerts.test:8080"
       }
     },
     {
       "phase": "given",
       "method": "tui.start",
-      "durationMs": 1414.19,
+      "durationMs": 850.64,
       "output": {
         "session": "agent",
         "mode": "tui",
@@ -141,7 +144,7 @@
     {
       "phase": "when",
       "method": "tui.type",
-      "durationMs": 0.16,
+      "durationMs": 0.17,
       "output": {
         "characters": 628,
         "enter": true
@@ -151,7 +154,7 @@
       "phase": "when",
       "method": "tui.waitForText",
       "timeoutMs": 125000,
-      "durationMs": 10963.24,
+      "durationMs": 9539.38,
       "output": {
         "matched": true,
         "text": "Approve payment"
@@ -160,7 +163,7 @@
     {
       "phase": "when",
       "method": "tui.waitForText",
-      "durationMs": 0.14,
+      "durationMs": 0.13,
       "output": {
         "matched": true,
         "text": "Destination address"
@@ -169,7 +172,7 @@
     {
       "phase": "when",
       "method": "tui.press",
-      "durationMs": 0.1,
+      "durationMs": 0.09,
       "output": {
         "key": "Right",
         "sent": true
@@ -178,7 +181,7 @@
     {
       "phase": "when",
       "method": "tui.press",
-      "durationMs": 0.04,
+      "durationMs": 0.03,
       "output": {
         "key": "Enter",
         "sent": true
@@ -187,34 +190,35 @@
     {
       "phase": "then",
       "method": "log.wait",
-      "durationMs": 100.22,
+      "durationMs": 100.92,
       "output": {
         "matched": true,
         "kind": "audit",
         "text": "\"event\":\"broadcast\"",
-        "path": "<test-home>/.pi/wallet/audit.jsonl"
+        "path": "<test-home>/.pi/wallet/audit.jsonl",
+        "count": 1
       }
     },
     {
       "phase": "then",
       "method": "log.read",
       "as": "audit",
-      "durationMs": 0.1,
+      "durationMs": 0.09,
       "output": {
         "kind": "audit",
         "path": "<test-home>/.pi/wallet/audit.jsonl",
-        "text": "{\"ts\":1795966056675,\"id\":\"a8802e36d3450bcd\",\"policyHash\":\"aedaed9d735aeb4f66d280e40336ed81b6b6eb08c4e2bcae64a84dd6e1e5b838\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"140000000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x70997970C51812dc3A010C7d01b50e0d17dc79C8\",\"warnings\":[]},\"elapsedMs\":71}\n{\"ts\":1795966056729,\"id\":\"a8802e36d3450bcd\",\"policyHash\":\"aedaed9d735aeb4f66d280e40336ed81b6b6eb08c4e2bcae64a84dd6e1e5b838\",\"event\":\"approval\",\"approval\":\"approved\"}\n{\"ts\":1795966056794,\"id\":\"a8802e36d3450bcd\",\"policyHash\":\"aedaed9d735aeb4f66d280e40336ed81b6b6eb08c4e2bcae64a84dd6e1e5b838\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x16d76ff321cfc953941f6ab716f7b0c16d40ff87347d156d29c92b0bd4f83c8a\"}\n",
+        "text": "{\"ts\":1796065529038,\"id\":\"adcd4448a000016f\",\"policyHash\":\"aedaed9d735aeb4f66d280e40336ed81b6b6eb08c4e2bcae64a84dd6e1e5b838\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"140000000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x70997970C51812dc3A010C7d01b50e0d17dc79C8\",\"warnings\":[]},\"elapsedMs\":69}\n{\"ts\":1796065529087,\"id\":\"adcd4448a000016f\",\"policyHash\":\"aedaed9d735aeb4f66d280e40336ed81b6b6eb08c4e2bcae64a84dd6e1e5b838\",\"event\":\"approval\",\"approval\":\"approved\"}\n{\"ts\":1796065529152,\"id\":\"adcd4448a000016f\",\"policyHash\":\"aedaed9d735aeb4f66d280e40336ed81b6b6eb08c4e2bcae64a84dd6e1e5b838\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x16d76ff321cfc953941f6ab716f7b0c16d40ff87347d156d29c92b0bd4f83c8a\"}\n",
         "lines": [
-          "{\"ts\":1795966056675,\"id\":\"a8802e36d3450bcd\",\"policyHash\":\"aedaed9d735aeb4f66d280e40336ed81b6b6eb08c4e2bcae64a84dd6e1e5b838\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"140000000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x70997970C51812dc3A010C7d01b50e0d17dc79C8\",\"warnings\":[]},\"elapsedMs\":71}",
-          "{\"ts\":1795966056729,\"id\":\"a8802e36d3450bcd\",\"policyHash\":\"aedaed9d735aeb4f66d280e40336ed81b6b6eb08c4e2bcae64a84dd6e1e5b838\",\"event\":\"approval\",\"approval\":\"approved\"}",
-          "{\"ts\":1795966056794,\"id\":\"a8802e36d3450bcd\",\"policyHash\":\"aedaed9d735aeb4f66d280e40336ed81b6b6eb08c4e2bcae64a84dd6e1e5b838\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x16d76ff321cfc953941f6ab716f7b0c16d40ff87347d156d29c92b0bd4f83c8a\"}"
+          "{\"ts\":1796065529038,\"id\":\"adcd4448a000016f\",\"policyHash\":\"aedaed9d735aeb4f66d280e40336ed81b6b6eb08c4e2bcae64a84dd6e1e5b838\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"140000000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x70997970C51812dc3A010C7d01b50e0d17dc79C8\",\"warnings\":[]},\"elapsedMs\":69}",
+          "{\"ts\":1796065529087,\"id\":\"adcd4448a000016f\",\"policyHash\":\"aedaed9d735aeb4f66d280e40336ed81b6b6eb08c4e2bcae64a84dd6e1e5b838\",\"event\":\"approval\",\"approval\":\"approved\"}",
+          "{\"ts\":1796065529152,\"id\":\"adcd4448a000016f\",\"policyHash\":\"aedaed9d735aeb4f66d280e40336ed81b6b6eb08c4e2bcae64a84dd6e1e5b838\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x16d76ff321cfc953941f6ab716f7b0c16d40ff87347d156d29c92b0bd4f83c8a\"}"
         ]
       }
     },
     {
       "phase": "then",
       "method": "assert.match",
-      "durationMs": 0.03,
+      "durationMs": 0.09,
       "output": {
         "passed": true
       }
@@ -223,15 +227,15 @@
       "phase": "then",
       "method": "http.request",
       "as": "alertState",
-      "durationMs": 2.7,
+      "durationMs": 3.31,
       "output": {
         "status": 200,
         "ok": true,
         "contentType": "application/json",
         "body": [
           {
-            "id": "a8802e36d3450bcd",
-            "ts": 1795966056794,
+            "id": "adcd4448a000016f",
+            "ts": 1796065529152,
             "source": "ledger",
             "token": "USDC",
             "amount": "140000000",
@@ -270,7 +274,7 @@
       "phase": "then",
       "method": "contract.read",
       "as": "recipientBalance",
-      "durationMs": 18.13,
+      "durationMs": 18.36,
       "output": {
         "value": "10140000000"
       }
@@ -278,7 +282,7 @@
     {
       "phase": "then",
       "method": "assert.equal",
-      "durationMs": 0.04,
+      "durationMs": 0.03,
       "output": {
         "passed": true
       }
@@ -287,7 +291,7 @@
       "phase": "then",
       "method": "contract.read",
       "as": "senderBalance",
-      "durationMs": 18.32,
+      "durationMs": 19.23,
       "output": {
         "value": "779860000000"
       }
@@ -295,7 +299,7 @@
     {
       "phase": "then",
       "method": "assert.equal",
-      "durationMs": 0.04,
+      "durationMs": 0.03,
       "output": {
         "passed": true
       }
@@ -303,7 +307,7 @@
     {
       "phase": "then",
       "method": "tui.export",
-      "durationMs": 50.74,
+      "durationMs": 49.93,
       "output": {
         "path": "tests/results/case-17-alert-happy/session.html"
       }
@@ -311,7 +315,7 @@
     {
       "phase": "then",
       "method": "report.note",
-      "durationMs": 0.05,
+      "durationMs": 0.04,
       "output": {
         "recorded": true
       }
@@ -319,7 +323,7 @@
     {
       "phase": "then",
       "method": "tui.stop",
-      "durationMs": 0.81,
+      "durationMs": 0.98,
       "output": {
         "stopped": true
       }
@@ -327,7 +331,7 @@
     {
       "phase": "then",
       "method": "service.stop",
-      "durationMs": 3.99,
+      "durationMs": 12.03,
       "output": {
         "stopped": true
       }
@@ -335,16 +339,20 @@
     {
       "phase": "then",
       "method": "anvil.stop",
-      "durationMs": 3.31,
+      "durationMs": 3.23,
       "output": {
         "stopped": true
       }
     }
   ],
   "notes": [
+    "fixture alerts running on http://127.0.0.1:9102; alerts.test NOT resolved (named route http://alerts.test:8080)",
     "Ledger watcher emitted a threshold alert for the 140 USDC payment with recipient and amount; Anvil balances and audit broadcast confirm it."
   ],
   "category": "alerts",
   "variant": "happy",
-  "model": "opencode-go/hy4-flash-free"
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "diagnostics": [
+    "alerts.test does not resolve to 127.0.0.1; run \"npm run showcase:hosts -- --apply\" to enable http://alerts.test:8080."
+  ]
 }

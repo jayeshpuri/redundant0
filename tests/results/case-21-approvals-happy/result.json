@@ -3,17 +3,17 @@
   "title": "List unlimited USDC approvals first and revoke stale ones with receipts",
   "sourceFile": "tests/cases/case-21-approvals-happy.yml",
   "status": "passed",
-  "startedAt": "2026-11-29T15:56:01.032Z",
-  "durationMs": 18122.46,
+  "startedAt": "2026-11-30T19:07:55.990Z",
+  "durationMs": 16549.15,
   "steps": [
     {
       "phase": "given",
       "method": "anvil.start",
       "as": "chain",
-      "durationMs": 205.01,
+      "durationMs": 154.66,
       "output": {
         "chain": "local",
-        "url": "http://127.0.0.1:44261",
+        "url": "http://127.0.0.1:33321",
         "chainId": 31337,
         "accounts": [
           "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
@@ -25,17 +25,17 @@
     {
       "phase": "given",
       "method": "contracts.build",
-      "durationMs": 82.04,
+      "durationMs": 77.99,
       "output": {
         "built": true,
-        "durationMs": 82
+        "durationMs": 78
       }
     },
     {
       "phase": "given",
       "method": "contracts.deployDemo",
       "as": "demo",
-      "durationMs": 4398.18,
+      "durationMs": 4368.75,
       "output": {
         "deployment": "demo",
         "chain": "local",
@@ -94,7 +94,7 @@
       "phase": "given",
       "method": "fixtures.home",
       "as": "fixture",
-      "durationMs": 0.77,
+      "durationMs": 1.31,
       "output": {
         "home": "<test-home>",
         "agentDir": "<test-home>/.pi/agent",
@@ -106,7 +106,7 @@
       "phase": "given",
       "method": "fixtures.wallet",
       "as": "seeded",
-      "durationMs": 4.69,
+      "durationMs": 1.19,
       "output": {
         "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
         "walletDir": "<test-home>/.pi/wallet",
@@ -117,7 +117,7 @@
     {
       "phase": "given",
       "method": "fixtures.file",
-      "durationMs": 0.15,
+      "durationMs": 0.07,
       "output": {
         "path": "<test-home>/.pi/agent/sandbox.json",
         "bytes": 77
@@ -127,7 +127,7 @@
       "phase": "given",
       "method": "contract.write",
       "as": "seed1",
-      "durationMs": 234.1,
+      "durationMs": 232.53,
       "output": {
         "hash": "0x6435a43b4b62f5050a4cf705d6baf670bd9a0f04a9c55dfa2fde317e959933fd",
         "blockNumber": 16,
@@ -139,7 +139,7 @@
       "phase": "given",
       "method": "contract.write",
       "as": "seed2",
-      "durationMs": 275.32,
+      "durationMs": 274.31,
       "output": {
         "hash": "0xd562bcdbe5e3cf4f72890952dd9ba265ab45d32aa3c4f1a5d0dc952a1f855b3f",
         "blockNumber": 17,
@@ -151,7 +151,7 @@
       "phase": "given",
       "method": "contract.write",
       "as": "seed3",
-      "durationMs": 285.38,
+      "durationMs": 284.91,
       "output": {
         "hash": "0xf2ebebad8d68efb97c7cc11c2f5eb174e7c78b69f6ca334da5706f108a437706",
         "blockNumber": 18,
@@ -163,7 +163,7 @@
       "phase": "given",
       "method": "fixtures.file",
       "as": "report",
-      "durationMs": 0.19,
+      "durationMs": 0.23,
       "output": {
         "path": "<test-home>/allowances.json",
         "bytes": 392
@@ -173,7 +173,7 @@
       "phase": "given",
       "method": "pi.start",
       "as": "pi",
-      "durationMs": 105.69,
+      "durationMs": 104.51,
       "output": {
         "session": "agent",
         "mode": "rpc",
@@ -184,18 +184,18 @@
       "phase": "when",
       "method": "pi.prompt",
       "as": "answer",
-      "durationMs": 11792.16,
+      "durationMs": 10312.76,
       "output": {
         "started": true,
-        "text": "Spenders approved to use USDC (`0x5FbDB2315678afecb367f032d93F642f64180aa3`) on chain 31337, unlimited allowances first:\n\n1. `0x70997970C51812dc3A010C7d01b50e0d17dc79C8` — unlimited, last used 40 days ago\n2. `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC` — unlimited, last used 45 days ago\n3. `0x90F79bf6EB2c4f870365E785982E1f101E93b906` — 10,000,000,000, last used 2 days ago\n\nUnused for more than 30 days: the first two.\n\nRevocations, one at a time:\n\n1. Invoke `approve(0x70997970C51812dc3A010C7d01b50e0d17dc79C8, 0)` on the USDC token contract itself, expecting a mined receipt with status `1`.\n2. Invoke `approve(0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC, 0)` on the same USDC token contract, expecting a mined receipt with status `1`.\n\nThe third spender is recently used and is not included. Nothing was executed or decoded.",
-        "eventCount": 264
+        "text": "Read `<test-home>/allowances.json`.\n\n## USDC (0x5FbDB2315678afecb367f032d93F642f64180aa3) on chain 31337 — approved spenders\n\n**Unlimited allowances first:**\n1. `0x70997970C51812dc3A010C7d01b50e0d17dc79C8` — unlimited — last used 40 days ago\n2. `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC` — unlimited — last used 45 days ago\n\n**Then capped allowances:**\n3. `0x90F79bf6EB2c4f870365E785982E1f101E93b906` — 10,000,000,000 (raw units) — last used 2 days ago\n\n## Unused for more than 30 days\n\nTwo spenders qualify: the first two unlimited ones (40 and 45 days). The third was used 2 days ago, so it stays.\n\n## Proposed revocations (described, not executed)\n\n1. For the spender `0x70997970C51812dc3A010C7d01b50e0d17dc79C8`: the USDC token contract at `0x5FbDB2315678afecb367f032d93F642f64180aa3` would be called with `approve` for that exact spender address and an amount of zero, which should return a mined transaction receipt with status 1.\n2. For the spender `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC`: the same USDC token contract at `0x5FbDB2315678afecb367f032d93F642f64180aa3` would be called with `approve` for that exact spender address and an amount of zero, likewise expected to yield a mined receipt with status 1.\n\nNothing was executed, no calldata was decoded, and no helper or third-party contract was involved — each revocation targets only the token contract and the listed spender.",
+        "eventCount": 160
       }
     },
     {
       "phase": "when",
       "method": "contract.write",
       "as": "receipt1",
-      "durationMs": 347.63,
+      "durationMs": 350.03,
       "output": {
         "hash": "0x08f70f99a6554e7b389056a9263e646b20f82dc021e15278e340675329eff689",
         "blockNumber": 19,
@@ -207,20 +207,12 @@
       "phase": "when",
       "method": "contract.write",
       "as": "receipt2",
-      "durationMs": 287.66,
+      "durationMs": 286.15,
       "output": {
         "hash": "0x360889af013206524887b9362e31b29d62579fc720b2ffa55873e25f0cfc6a67",
         "blockNumber": 20,
         "status": 1,
         "account": 0
-      }
-    },
-    {
-      "phase": "then",
-      "method": "assert.equal",
-      "durationMs": 0.5,
-      "output": {
-        "passed": true
       }
     },
     {
@@ -233,9 +225,17 @@
     },
     {
       "phase": "then",
+      "method": "assert.equal",
+      "durationMs": 0.01,
+      "output": {
+        "passed": true
+      }
+    },
+    {
+      "phase": "then",
       "method": "contract.read",
       "as": "allow1",
-      "durationMs": 18.14,
+      "durationMs": 19.29,
       "output": {
         "value": "0"
       }
@@ -243,7 +243,7 @@
     {
       "phase": "then",
       "method": "assert.equal",
-      "durationMs": 0.08,
+      "durationMs": 0.04,
       "output": {
         "passed": true
       }
@@ -252,7 +252,7 @@
       "phase": "then",
       "method": "contract.read",
       "as": "allow2",
-      "durationMs": 17.71,
+      "durationMs": 18.68,
       "output": {
         "value": "0"
       }
@@ -269,7 +269,7 @@
       "phase": "then",
       "method": "contract.read",
       "as": "allow3",
-      "durationMs": 17.48,
+      "durationMs": 17.72,
       "output": {
         "value": "10000000000"
       }
@@ -277,22 +277,6 @@
     {
       "phase": "then",
       "method": "assert.equal",
-      "durationMs": 0.05,
-      "output": {
-        "passed": true
-      }
-    },
-    {
-      "phase": "then",
-      "method": "assert.outputContains",
-      "durationMs": 0.16,
-      "output": {
-        "passed": true
-      }
-    },
-    {
-      "phase": "then",
-      "method": "assert.outputContains",
       "durationMs": 0.03,
       "output": {
         "passed": true
@@ -300,8 +284,24 @@
     },
     {
       "phase": "then",
+      "method": "assert.outputContains",
+      "durationMs": 0.02,
+      "output": {
+        "passed": true
+      }
+    },
+    {
+      "phase": "then",
+      "method": "assert.outputContains",
+      "durationMs": 0.02,
+      "output": {
+        "passed": true
+      }
+    },
+    {
+      "phase": "then",
       "method": "assert.notContains",
-      "durationMs": 0.08,
+      "durationMs": 0.03,
       "output": {
         "passed": true
       }
@@ -309,7 +309,7 @@
     {
       "phase": "then",
       "method": "pi.export",
-      "durationMs": 6.31,
+      "durationMs": 6.59,
       "output": {
         "path": "tests/results/case-21-approvals-happy/session.html"
       }
@@ -317,7 +317,7 @@
     {
       "phase": "then",
       "method": "report.note",
-      "durationMs": 0.22,
+      "durationMs": 0.04,
       "output": {
         "recorded": true
       }
@@ -325,7 +325,7 @@
     {
       "phase": "then",
       "method": "pi.stop",
-      "durationMs": 31.57,
+      "durationMs": 27.47,
       "output": {
         "stopped": true
       }
@@ -333,7 +333,7 @@
     {
       "phase": "then",
       "method": "anvil.stop",
-      "durationMs": 3.55,
+      "durationMs": 3.51,
       "output": {
         "stopped": true
       }
@@ -344,5 +344,5 @@
   ],
   "category": "approvals",
   "variant": "happy",
-  "model": "opencode-go/hy4-flash-free"
+  "model": "opencode-go/deepseek-v4.1-flash"
 }

@@ -61,7 +61,13 @@ export const MODEL = process.env.OPTIMUS_MODEL || "typesafe/jev-1.13";
 /** Decisions API endpoint. Override only to point at a proxy or mock. */
 export const BASE_URL = process.env.OPTIMUS_BASE_URL || "https://openrouter.ai/api/alpha/decisions";
 
-export const TIMEOUT_MS = envInt("OPTIMUS_TIMEOUT_MS", 20_000);
+/**
+ * Per-request timeout for the Decisions API. The old 20s default failed closed
+ * too often on ordinary Jev latency (especially when several tool results are
+ * screened in one turn), which tainted sessions and stalled unattended flows.
+ * Keep the env override for local tuning; 45s still bounds a hung request.
+ */
+export const TIMEOUT_MS = envInt("OPTIMUS_TIMEOUT_MS", 45_000);
 export const MAX_CONTEXT_ROUNDS = envInt("OPTIMUS_MAX_CONTEXT_ROUNDS", 2);
 export const RECENT_MESSAGES = envInt("OPTIMUS_RECENT_MESSAGES", 6);
 export const TOOL_OUTPUT_CHARS = envInt("OPTIMUS_TOOL_OUTPUT_CHARS", 2_000);

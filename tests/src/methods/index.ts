@@ -7,7 +7,7 @@ import { fixturesFile, fixturesHome, fixturesWallet } from "./fixtures.ts";
 import { logRead, logWait } from "./logs.ts";
 import { reportNote } from "./report.ts";
 import { rpcRequest } from "./rpc.ts";
-import { tuiCommand, tuiExport, tuiPress, tuiResize, tuiScreen, tuiStart, tuiStop, tuiType, tuiWaitForText } from "./tui.ts";
+import { tuiCommand, tuiExport, tuiPress, tuiResize, tuiScreen, tuiStart, tuiStop, tuiType, tuiWaitForIdle, tuiWaitForText } from "./tui.ts";
 import { timeWait } from "./time.ts";
 import { httpRequest, serviceStart, serviceStop, serviceWaitForOutput } from "./services.ts";
 import type { ShowcaseMethod } from "../types.ts";
@@ -31,6 +31,7 @@ export const methods: Readonly<Record<string, ShowcaseMethod>> = Object.freeze({
   "tui.press": tuiPress,
   "tui.resize": tuiResize,
   "tui.waitForText": tuiWaitForText,
+  "tui.waitForIdle": tuiWaitForIdle,
   "tui.screen": tuiScreen,
   "tui.export": tuiExport,
   "tui.stop": tuiStop,

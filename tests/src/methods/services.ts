@@ -99,11 +99,13 @@ export const serviceStart: ShowcaseMethod = async (input, context) => {
 
   if (port !== undefined) configuredEnv.PORT = String(port);
 
-  const value: ServiceResource = {
-    kind: "service",
-    ...spawnProcess(command, commandArgs, { cwd, env: { ...process.env, ...configuredEnv } }),
+  // Preserve the RunningProcess identity (do not spread): capture() mutates
+  // value.output on the original object, and waitForReady reads value.output.
+  const running = spawnProcess(command, commandArgs, { cwd, env: { ...process.env, ...configuredEnv } });
+  const value: ServiceResource = Object.assign(running, {
+    kind: "service" as const,
     ...(fixture ? { fixture: { id: fixture.id, name: fixture.name, proxyPort: services.proxyPort } } : {}),
-  };
+  });
   context.resources.set(name, value);
   context.addCleanup(async () => {
     if (value.fixture) await stopProxy();

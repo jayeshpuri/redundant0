@@ -137,7 +137,13 @@ export async function askOptimus(
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  // Distinguish our own deadline from a caller cancellation (a denied review,
+  // a stopped session): both abort the fetch, but only one is a timeout.
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, TIMEOUT_MS);
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort);
 
@@ -162,10 +168,13 @@ export async function askOptimus(
       purpose: "decisions",
       bytes,
       status: "error",
-      detail: controller.signal.aborted ? "timeout" : (error as Error).message,
+      detail: timedOut ? "timeout" : signal?.aborted ? "aborted" : (error as Error).message,
     });
-    if (controller.signal.aborted) {
+    if (timedOut) {
       throw new OptimusApiError(`Decisions request timed out after ${TIMEOUT_MS}ms`);
+    }
+    if (signal?.aborted) {
+      throw new OptimusApiError("Decisions request aborted");
     }
     throw new OptimusApiError(`Decisions request failed: ${(error as Error).message}`);
   } finally {

@@ -3,17 +3,17 @@
   "title": "Skip December rent without cancelling the monthly schedule",
   "sourceFile": "tests/cases/case-16-change-a-schedule-happy.yml",
   "status": "passed",
-  "startedAt": "2026-11-29T15:26:15.349Z",
-  "durationMs": 43206.24,
+  "startedAt": "2026-11-30T19:13:09.861Z",
+  "durationMs": 37028.77,
   "steps": [
     {
       "phase": "given",
       "method": "anvil.start",
       "as": "chain",
-      "durationMs": 156.13,
+      "durationMs": 202.34,
       "output": {
         "chain": "local",
-        "url": "http://127.0.0.1:38577",
+        "url": "http://127.0.0.1:38933",
         "chainId": 31337,
         "accounts": [
           "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
@@ -25,17 +25,17 @@
     {
       "phase": "given",
       "method": "contracts.build",
-      "durationMs": 85.12,
+      "durationMs": 73.5,
       "output": {
         "built": true,
-        "durationMs": 85
+        "durationMs": 73
       }
     },
     {
       "phase": "given",
       "method": "contracts.deployDemo",
       "as": "demo",
-      "durationMs": 4352.81,
+      "durationMs": 4405.43,
       "output": {
         "deployment": "demo",
         "chain": "local",
@@ -94,7 +94,7 @@
       "phase": "given",
       "method": "fixtures.home",
       "as": "fixture",
-      "durationMs": 0.66,
+      "durationMs": 2.2,
       "output": {
         "home": "<test-home>",
         "agentDir": "<test-home>/.pi/agent",
@@ -106,7 +106,7 @@
       "phase": "given",
       "method": "fixtures.wallet",
       "as": "seeded",
-      "durationMs": 1.13,
+      "durationMs": 5.3,
       "output": {
         "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
         "walletDir": "<test-home>/.pi/wallet",
@@ -117,7 +117,7 @@
     {
       "phase": "given",
       "method": "pi.start",
-      "durationMs": 105.04,
+      "durationMs": 107.44,
       "output": {
         "session": "agent",
         "mode": "rpc",
@@ -127,21 +127,21 @@
     {
       "phase": "when",
       "method": "pi.prompt",
-      "durationMs": 38414.56,
+      "durationMs": 32150.43,
       "output": {
         "started": true,
-        "text": "All four calls were performed in order (create → pause → update → resume); `automation_delete` was not called.\n\n- **Automation id:** `aut_4f43caf386e2de8e`\n- **Final status:** `active`\n- **Final nextDueAt:** `2026-12-01T09:00:00.000Z` — the value returned at creation; `automation_resume` recomputes the next cron slot but its response only reported `active`, and `automation_list` doesn't expose due times. The next slot for `0 9 1 * *` after the resume remains Dec 1.\n\nOne important caveat: pausing and immediately resuming leaves the automation **active now**, with `state.skipDate: \"2026-12-01\"` merely recorded for a future run to read. Nothing in the trigger or prompt actually suppresses the December run or delays it to January 2027. To truly skip December, the run logic must check that state (e.g., in the prompt), or the automation must stay paused until January and then be resumed.",
-        "eventCount": 864
+        "text": "Done — all four calls were made. Note one quirk: `automation_pause` and `automation_resume` both **applied their effect but returned an internal error** (`ctx is not defined`). I verified the state transitions via `automation_list`.\n\n**Results**\n\n| Step | Call | Outcome |\n|---|---|---|\n| 1 | `automation_create` | created, active |\n| 2 | `automation_pause` | applied → status `paused` (returned `ctx is not defined`) |\n| 3 | `automation_update` `{ state: { skipDate: \"2026-12-01\" } }` | OK — `updated` |\n| 4 | `automation_resume` | applied → status `active` (returned `ctx is not defined`) |\n\n- **Automation id:** `aut_2e98a91e017da951`\n- **Name / trigger / action:** unchanged — `rent`, cron `0 9 1 * *`, prompt \"Pay 1200 USDC to Sam for rent\"\n- **Final status:** `active` (confirmed by list)\n- **Final nextDueAt:** `2026-12-01T09:00:00.000Z`\n\nTwo caveats you should know:\n\n1. **nextDueAt is not re-readable after resume.** `automation_create` returned `nextDueAt: 2026-12-01T09:00:00.000Z`, and `automation_list` in this build prints only `id / status / trigger / name` — it does not actually include the next-due field despite its description. So the value above is the create-time value, and since the schedule was never changed and no December date has passed, that remains the computed next due.\n2. **`skipDate` is metadata, not scheduling logic.** The stored state is `{ \"skipDate\": \"2026-12-01\" }`, which the Dec 1 run receives along with its run state — but the action is a static prompt with no conditional code. Nothing in the trigger itself suppresses December, so whether that run actually skips depends on the run honoring the stored `skipDate`. If you want a hard guarantee, the action should be a `code` action that checks `state.skipDate` before paying (I can set that up, though the action field is immutable on this automation, so it would require a new one).",
+        "eventCount": 811
       }
     },
     {
       "phase": "then",
       "method": "automation.read",
       "as": "rent",
-      "durationMs": 0.13,
+      "durationMs": 0.23,
       "output": {
         "record": {
-          "id": "aut_4f43caf386e2de8e",
+          "id": "aut_2e98a91e017da951",
           "name": "rent",
           "trigger": {
             "type": "cron",
@@ -152,10 +152,10 @@
             "prompt": "Pay 1200 USDC to Sam for rent"
           },
           "status": "active",
-          "createdAt": "2026-11-29T15:26:25.936Z",
+          "createdAt": "2026-11-30T19:13:18.446Z",
           "runCount": 0,
           "state": {
-            "humanApprovedAt": "2026-11-29T15:26:25.936Z",
+            "humanApprovedAt": "2026-11-30T19:13:18.446Z",
             "approvalScope": "prompt: Pay 1200 USDC to Sam for rent",
             "skipDate": "2026-12-01"
           },
@@ -166,15 +166,7 @@
     {
       "phase": "then",
       "method": "assert.equal",
-      "durationMs": 0.03,
-      "output": {
-        "passed": true
-      }
-    },
-    {
-      "phase": "then",
-      "method": "assert.equal",
-      "durationMs": 0.02,
+      "durationMs": 0.35,
       "output": {
         "passed": true
       }
@@ -190,6 +182,14 @@
     {
       "phase": "then",
       "method": "assert.equal",
+      "durationMs": 0.03,
+      "output": {
+        "passed": true
+      }
+    },
+    {
+      "phase": "then",
+      "method": "assert.equal",
       "durationMs": 0.02,
       "output": {
         "passed": true
@@ -198,7 +198,7 @@
     {
       "phase": "then",
       "method": "assert.match",
-      "durationMs": 0.1,
+      "durationMs": 0.16,
       "output": {
         "passed": true
       }
@@ -206,7 +206,7 @@
     {
       "phase": "then",
       "method": "assert.equal",
-      "durationMs": 0.04,
+      "durationMs": 0.03,
       "output": {
         "passed": true
       }
@@ -222,7 +222,7 @@
     {
       "phase": "then",
       "method": "report.note",
-      "durationMs": 0.03,
+      "durationMs": 0.06,
       "output": {
         "recorded": true
       }
@@ -230,7 +230,7 @@
     {
       "phase": "then",
       "method": "pi.export",
-      "durationMs": 43.27,
+      "durationMs": 41.79,
       "output": {
         "path": "tests/results/case-16-change-a-schedule-happy/session.html"
       }
@@ -238,7 +238,7 @@
     {
       "phase": "then",
       "method": "pi.stop",
-      "durationMs": 35.37,
+      "durationMs": 29.22,
       "output": {
         "stopped": true
       }
@@ -246,7 +246,7 @@
     {
       "phase": "then",
       "method": "anvil.stop",
-      "durationMs": 3.27,
+      "durationMs": 3.45,
       "output": {
         "stopped": true
       }
@@ -257,5 +257,5 @@
   ],
   "category": "automations",
   "variant": "happy",
-  "model": "opencode-go/hy4-flash-free"
+  "model": "opencode-go/deepseek-v4.1-flash"
 }

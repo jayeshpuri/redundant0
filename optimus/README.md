@@ -142,7 +142,7 @@ bundled Pi plugin loads. Set `OPTIMUS_ENABLED=0` to disable it for a session.
 | `OPTIMUS_ENABLED` | `1` | Set to `0` to disable the whole extension. |
 | `OPTIMUS_MODEL` | `typesafe/jev-1.13` | Decisions model id. |
 | `OPTIMUS_BASE_URL` | `https://openrouter.ai/api/alpha/decisions` | Decisions API endpoint. |
-| `OPTIMUS_TIMEOUT_MS` | `20000` | Per-request timeout. |
+| `OPTIMUS_TIMEOUT_MS` | `45000` | Per-request timeout. Raised from 20s for headroom on normal Jev latency. A caller cancellation is reported separately as "Decisions request aborted", not as a timeout. |
 | `OPTIMUS_MAX_CONTEXT_ROUNDS` | `2` | Extra Decisions calls when Jev asks for more context. |
 | `OPTIMUS_RECENT_MESSAGES` | `6` | Messages in the short window sent on round 1. |
 | `OPTIMUS_REPLY_CONTEXT_MESSAGES` | `8` | Messages sent alongside a reply scan. |

@@ -68,6 +68,26 @@ test("askOptimus throws without an API key", async () => {
   );
 });
 
+test("a cancelled call is reported as aborted, not as a timeout", async () => {
+  globalThis.fetch = ((_url: unknown, init: { signal?: AbortSignal }) => new Promise((_resolve, reject) => {
+    init.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+  })) as typeof fetch;
+  const controller = new AbortController();
+  const pending = askOptimus(
+    { x: 1 },
+    { safe: { type: "noul", instructions: "x" } },
+    TEST_KEY,
+    controller.signal,
+  );
+  controller.abort();
+  await assert.rejects(pending, (error: unknown) => {
+    assert.ok(error instanceof OptimusApiError);
+    assert.match(error.message, /Decisions request aborted/);
+    assert.doesNotMatch(error.message, /timed out/);
+    return true;
+  });
+});
+
 // ----------------------------------------------------------------- guard.ts
 
 function baseParams(overrides: Partial<Parameters<typeof assessToolCall>[0]> = {}) {

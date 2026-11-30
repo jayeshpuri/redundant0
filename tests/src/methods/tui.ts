@@ -206,6 +206,39 @@ export const tuiWaitForText: ShowcaseMethod = async (input, context) => {
   return { matched: true, text };
 };
 
+/**
+ * Wait until the TUI returns to its editor (no "Working" spinner), so the
+ * transcript includes the agent's final answer rather than ending mid-turn.
+ * With `denyReviews`, an Optimus review dialog is answered with Escape so a
+ * tainted session can still finish; wallet approval cards are never touched.
+ */
+export const tuiWaitForIdle: ShowcaseMethod = async (input, context) => {
+  const session = tuiSession(context, sessionName(input));
+  const deadline = Date.now() + optionalNumber(input, "timeoutMs", 60_000);
+  const busyDeadline = Date.now() + optionalNumber(input, "busyTimeoutMs", 20_000);
+  let screen = "";
+  let sawBusy = false;
+  while (Date.now() < deadline) {
+    if (context.signal.aborted) throw context.signal.reason;
+    screen = terminalScreen(session);
+    const busy = /\bWorking\b/.test(screen);
+    if (busy) sawBusy = true;
+    if (input.denyReviews === true && screen.includes("Optimus review")) {
+      session.process.write("\x1b");
+      await new Promise((resolveWait) => setTimeout(resolveWait, 500));
+      continue;
+    }
+    // Only declare idle after the agent actually worked (or after a short
+    // grace period when it never started), so typing a follow-up cannot be
+    // mistaken for "done" before the model has even begun answering.
+    if (!busy && /\bcontext\b/i.test(screen) && (sawBusy || Date.now() > busyDeadline)) {
+      return { idle: true, text: screen };
+    }
+    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+  }
+  throw new Error(`tui.waitForIdle timed out\n\n${screen}`);
+};
+
 export const tuiScreen: ShowcaseMethod = (input, context) => {
   const session = tuiSession(context, sessionName(input));
   return { text: terminalScreen(session) };

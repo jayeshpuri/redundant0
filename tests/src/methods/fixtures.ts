@@ -17,6 +17,13 @@ interface TokenCap {
   maxDaily: string;
 }
 
+interface PriceFeed {
+  chainId: number;
+  symbol: string;
+  address: string;
+  maxAgeSeconds: number;
+}
+
 /** Create an isolated home that later Pi/TUI starts can reuse via `home`. */
 export const fixturesHome: ShowcaseMethod = (input, context) => {
   const name = requireString(input, "home");
@@ -107,20 +114,32 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
     },
   }, null, 2)}\n`, { mode: 0o600 });
 
-  const loaded = initPolicy(loadConfig(env), {
-    force: true,
+  const priceFeeds = input.priceFeeds as PriceFeed[] | undefined;
+  const prices = (input.prices ?? {}) as Record<string, string>;
+  const policyOverride = {
     ...(token ? {
-      policy: {
-        tokens: [{
-          chainId,
-          address: token.address,
-          symbol: token.symbol,
-          decimals: token.decimals,
-          maxPerTx: token.maxPerTx,
-          maxDaily: token.maxDaily,
-        }],
+      tokens: [{
+        chainId,
+        address: token.address,
+        symbol: token.symbol,
+        decimals: token.decimals,
+        maxPerTx: token.maxPerTx,
+        maxDaily: token.maxDaily,
+      }],
+    } : {}),
+    ...(priceFeeds ? {
+      agent: {
+        mode: "guard" as const,
+        allowlists: { addresses: [] as string[], tokenRecipients: [] as string[] },
+        outflow: { windowHours: 24, limitUsd: "1000" },
+        prices,
+        priceFeeds,
       },
     } : {}),
+  };
+  const loaded = initPolicy(loadConfig(env), {
+    force: true,
+    ...(Object.keys(policyOverride).length ? { policy: policyOverride } : {}),
   });
 
   return {

@@ -106,9 +106,12 @@ Both files are generated and ignored by Git.
 - `pi.*` / `tui.*` — real Pi over its RPC client or in a PTY, including
   `pi.export`, `tui.export`, `tui.press`, `tui.waitForText`, `tui.screen`.
 - `fixtures.home`, `fixtures.wallet` — isolated home plus a disposable Anvil
-  key, local network, signed policy with a token cap, and contact book. Pi runs
-  from that home so its `mcp.json` connects only the isolated `pi-wallet` server.
-  Built-in MCP stays enabled (the wallet tools are exposed through codemode).
+  key, local network, signed policy with a token cap, contact book and optional
+  `priceFeeds`. Feeds point at the `MockAggregator` deployed by `contracts.deployDemo`,
+  so `wallet_price` reads USD prices on Anvil through the same signed Chainlink-style
+  path used on real networks. Pi runs from that home so its `mcp.json` connects only
+  the isolated `pi-wallet` server. Built-in MCP stays enabled (the wallet tools are
+  exposed through codemode).
 - `service.start`, `service.waitForOutput`, `service.stop`, `http.request` —
   local mock services and HTTP fixtures.
 - `automation.*`, `time.wait` — automation store and bounded real-time waits.

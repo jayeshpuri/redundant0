@@ -29,13 +29,39 @@ export const WALLET_READONLY_TOOLS = new Set([
   "wallet_doctor",
   "wallet_networks",
   "wallet_token_catalog",
+  "wallet_token_info",
+  "wallet_token_price",
   "wallet_disclosure",
+  "wallet_address",
+  "wallet_add_fund",
+  "wallet_accounts",
+  "wallet_balance",
+  "wallet_price",
+  "wallet_decode",
+  "wallet_requests",
+  "wallet_request_status",
+  "wallet_trading_mode",
+  "wallet_policy",
+  "wallet_tx_history",
+  "wallet_tx",
+  "wallet_earn_markets",
+  "wallet_earn_positions",
+  "wallet_smart_account_status",
+  "wallet_delegations",
+  "wallet_swap_quote",
+  "wallet_swap_status",
+  "wallet_buy_quote",
+  "wallet_x402_inspect",
   "list_contacts",
   "resolve_recipient",
   "draft_status",
   "transfer_status",
   "private_draft_status",
   "privacy_status",
+  "private_balances",
+  // Side-effect-free file reads. Cybertron already hard-denies secret paths;
+  // their OUTPUT stays in the injection screen via the untrusted list below.
+  "read",
 ]);
 
 /**
@@ -56,6 +82,11 @@ export const WALLET_UNTRUSTED_OUTPUT_TOOLS = new Set([
   "resolve_recipient",
   "list_contacts",
   "wallet_token_catalog",
+  "wallet_token_info",
+  "wallet_token_price",
+  "wallet_earn_markets",
+  "wallet_earn_positions",
+  "read",
 ]);
 
 /** Tools that move funds or change a shielded balance. Each gets its own tool_call screening via its own native nested-call event; never put these in SKIP_TOOLS. */
@@ -68,6 +99,8 @@ export const WALLET_FINANCIAL_TOOLS = new Set([
 ]);
 
 const CALL_RE = /tools\.mcp__[A-Za-z0-9_-]+__([A-Za-z0-9_]+)\s*\(/g;
+/** Builtin tools (`tools.read(...)`, etc.), excluding MCP-style names above. */
+const BUILTIN_CALL_RE = /\btools\.(?!mcp__)([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
 /** Every way a script can reach the tool table: `tools.x`, `tools[...]`, `tools?.x`. */
 const TOOLS_ACCESS_RE = /\btools\s*(?:\?\.|\.|\[)/g;
 /** `tools` used as a value (aliased, destructured, passed, spread, returned) instead of called. */
@@ -81,6 +114,16 @@ const TOOLS_ALIAS_RE = /(?:[=(,:]|\.\.\.|\breturn|\bawait|\byield)\s*tools\b(?!\
  * `const { bash } = tools`, `f(tools)`). Anything else returns false and the
  * wrapper is screened (fail closed: static text cannot vouch for it).
  */
+/**
+ * True for a codemode script that does only local computation: no awaited tool
+ * call, no tool-table access, no model/image/network helpers. Such a script
+ * cannot reach money, secrets or external systems, so screening it adds only
+ * false positives (Jev regularly scores arithmetic as off-task).
+ */
+export function codemodeIsPureComputation(code: string): boolean {
+  return !/\b(?:await|tools|searchTools|describeTool|describeNamespace|models|image|fetch|import|require|console|store|load|exit)\b/.test(code);
+}
+
 export function codemodeUsesOnlyKnownWalletTools(code: string): boolean {
   if (TOOLS_ALIAS_RE.test(code)) return false;
   let found = 0;
@@ -91,7 +134,13 @@ export function codemodeUsesOnlyKnownWalletTools(code: string): boolean {
     if (!WALLET_READONLY_TOOLS.has(tool) && !WALLET_FINANCIAL_TOOLS.has(tool) && !WALLET_STATE_TOOLS.has(tool)) return false;
     found++;
   }
-  // Every access to `tools` must be one of the recognized wallet calls above.
+  BUILTIN_CALL_RE.lastIndex = 0;
+  while ((match = BUILTIN_CALL_RE.exec(code))) {
+    const tool = match[1]!;
+    if (!WALLET_READONLY_TOOLS.has(tool)) return false;
+    found++;
+  }
+  // Every access to `tools` must be one of the recognized calls above.
   const accesses = code.match(TOOLS_ACCESS_RE)?.length ?? 0;
   return found > 0 && accesses === found;
 }

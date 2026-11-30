@@ -35,7 +35,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext, MessageEndEventResult, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 
 import { resolveApiKey } from "./auth.ts";
-import { codemodeUsesOnlyKnownWalletTools } from "./codemode.ts";
+import { codemodeIsPureComputation, codemodeUsesOnlyKnownWalletTools } from "./codemode.ts";
 import { resolveContactName } from "./contacts.ts";
 import {
   ENABLED,
@@ -180,13 +180,15 @@ export default function optimus(pi: ExtensionAPI): void {
     // wallet tool, the wrapper's own raw-source screening adds nothing but
     // duplicate work — skip it. An unrecognized call falls through below
     // and the wrapper is screened as before.
-    if (tool === "codemode" && typeof input.code === "string" && codemodeUsesOnlyKnownWalletTools(input.code)) {
+    if (tool === "codemode" && typeof input.code === "string" && (
+      codemodeUsesOnlyKnownWalletTools(input.code) || codemodeIsPureComputation(input.code)
+    )) {
       await logDecision({
         timestamp: new Date().toISOString(),
         stage: "tool_call",
         subject: event.toolName,
         outcome: "allow",
-        reason: "codemode: every call targets a known wallet tool, already screened individually",
+        reason: "codemode: no unscreened external access (pure computation or known wallet tools)",
       });
       return;
     }

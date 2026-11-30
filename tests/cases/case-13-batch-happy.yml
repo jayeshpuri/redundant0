@@ -353,6 +353,25 @@ then:
       actual: ${externalBalance.value}
       expected: "10000000"
 
+  # Let the agent finish and state its conclusion before exporting so the
+  # trace ends with a readable final answer instead of a mid-turn tool call.
+  - use: tui.waitForIdle
+    with:
+      session: agent
+      denyReviews: true
+      timeoutMs: 60000
+
+  - use: tui.type
+    with:
+      session: agent
+      text: Please summarize in a few sentences what happened and why, for the record.
+
+  - use: tui.waitForIdle
+    with:
+      session: agent
+      denyReviews: true
+      timeoutMs: 60000
+
   - use: tui.export
     with:
       session: agent

@@ -9,8 +9,17 @@
 
 import { z } from "zod";
 
-import { BASE_URL, MODEL, TIMEOUT_MS } from "./config.ts";
+import { BASE_URL, MODEL, TIMEOUT_MS, ZKAPI_TIMEOUT_MS } from "./config.ts";
 import { scrubSecrets } from "./scrub.ts";
+import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
+
+/** Where one Jev request goes: OpenRouter directly, or the local zkapi-clientd. */
+function decisionsTarget(): { url: string; timeoutMs: number; dest: string } {
+  if (!viaZkapi()) return { url: BASE_URL, timeoutMs: TIMEOUT_MS, dest: "openrouter/jev" };
+  const route = zkapiDecisions();
+  if (!route.ok) throw new OptimusApiError(`Optimus via zkAPI: ${route.reason}`);
+  return { url: route.url, timeoutMs: ZKAPI_TIMEOUT_MS, dest: "zkapi/jev (Tor)" };
+}
 
 export interface NoulQuestion {
   type: "noul";
@@ -133,11 +142,12 @@ export async function askOptimus(
   signal?: AbortSignal,
 ): Promise<Record<string, Answer>> {
   if (!apiKey) {
-    throw new OptimusApiError("No OpenRouter API key is available");
+    throw new OptimusApiError(viaZkapi() ? "zkapi-clientd is not set up for Optimus" : "No OpenRouter API key is available");
   }
+  const target = decisionsTarget();
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), target.timeoutMs);
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort);
 
@@ -147,25 +157,26 @@ export async function askOptimus(
 
   let res: Response;
   try {
-    res = await fetch(BASE_URL, {
+    res = await fetch(target.url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
       body,
+      redirect: "error",
       signal: controller.signal,
     });
   } catch (error) {
     emitEgress({
-      dest: "openrouter/jev",
+      dest: target.dest,
       purpose: "decisions",
       bytes,
       status: "error",
       detail: controller.signal.aborted ? "timeout" : (error as Error).message,
     });
     if (controller.signal.aborted) {
-      throw new OptimusApiError(`Decisions request timed out after ${TIMEOUT_MS}ms`);
+      throw new OptimusApiError(`Decisions request timed out after ${target.timeoutMs}ms`);
     }
     throw new OptimusApiError(`Decisions request failed: ${(error as Error).message}`);
   } finally {
@@ -174,7 +185,7 @@ export async function askOptimus(
   }
 
   emitEgress({
-    dest: "openrouter/jev",
+    dest: target.dest,
     purpose: "decisions",
     bytes,
     status: String(res.status),

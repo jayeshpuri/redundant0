@@ -9,6 +9,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { PROVIDER_ID } from "./config.ts";
 import type { OptimusState } from "./state.ts";
+import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
 
 /**
  * Returns a usable OpenRouter API key, or `undefined` if none is configured
@@ -17,6 +18,22 @@ import type { OptimusState } from "./state.ts";
  * repeated on every tool call.
  */
 export async function resolveApiKey(ctx: ExtensionContext, state: OptimusState): Promise<string | undefined> {
+  // Through zkAPI: the local zkapi-clientd pays for Jev from the private
+  // note. Never ask for, look up or send an OpenRouter key in this mode.
+  if (viaZkapi()) {
+    const route = zkapiDecisions();
+    if (route.ok) {
+      state.apiKey = route.credential;
+      return route.credential;
+    }
+    state.apiKey = undefined;
+    if (!state.declinedConnect && ctx.hasUI) {
+      ctx.ui.notify(`Optimus via zkAPI: ${route.reason}. Tool calls will ask for approval instead of auto-checking with Jev.`, "warning");
+    }
+    state.declinedConnect = true;
+    return undefined;
+  }
+
   if (state.apiKey) return state.apiKey;
 
   const configured = await ctx.modelRegistry.getApiKeyForProvider(PROVIDER_ID).catch(() => undefined);

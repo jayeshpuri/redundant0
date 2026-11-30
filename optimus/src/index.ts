@@ -35,6 +35,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext, MessageEndEventResult, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 
 import { resolveApiKey } from "./auth.ts";
+import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
 import { codemodeIsPureComputation, codemodeUsesOnlyKnownWalletTools } from "./codemode.ts";
 import { resolveContactName } from "./contacts.ts";
 import {
@@ -131,7 +132,7 @@ export default function optimus(pi: ExtensionAPI): void {
   function updateStatus(ctx: ExtensionContext, unavailable = false): void {
     ctx.ui.setStatus("optimus", state.tainted ? "Optimus review required" :
       !state.apiKey ? "Optimus disconnected" :
-        unavailable ? "Optimus unavailable" : "Optimus ✓");
+        unavailable ? "Optimus unavailable" : viaZkapi() ? "Optimus ✓ (zkAPI)" : "Optimus ✓");
   }
 
   pi.on("session_start", async (_event, ctx) => {
@@ -139,8 +140,13 @@ export default function optimus(pi: ExtensionAPI): void {
     lastUserMessage = undefined;
     lastRequest = undefined;
     // Check-only: never prompts here, so a new session doesn't open with a dialog.
-    const configured = await ctx.modelRegistry.getApiKeyForProvider("openrouter").catch(() => undefined);
-    if (configured) state.apiKey = configured;
+    if (viaZkapi()) {
+      const route = zkapiDecisions();
+      if (route.ok) state.apiKey = route.credential;
+    } else {
+      const configured = await ctx.modelRegistry.getApiKeyForProvider("openrouter").catch(() => undefined);
+      if (configured) state.apiKey = configured;
+    }
     updateStatus(ctx);
   });
 
@@ -398,7 +404,9 @@ export default function optimus(pi: ExtensionAPI): void {
       }
       if (action !== status) return;
       const lines = [
-        `openrouter: ${state.apiKey ? "connected" : "not connected"}`,
+        viaZkapi()
+          ? `route: zkAPI (local zkapi-clientd, paid from the note, Tor): ${state.apiKey ? "ready" : "not set up"}`
+          : `openrouter: ${state.apiKey ? "connected" : "not connected"}`,
         `taint: ${state.tainted ? `yes (${state.taintReason})` : "no"}`,
         `recent turns buffered: ${state.recentConversation.length}`,
       ];

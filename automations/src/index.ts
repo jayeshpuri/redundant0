@@ -396,7 +396,7 @@ export default function automations(pi: ExtensionAPI): void {
           changed = true;
         });
         store = readStore();
-        updateStatus(ctx);
+        if (uiContext) updateStatus(uiContext);
         return toolResult(changed ? `${id}: ${target}` : `no such automation: ${id}`, !changed);
       },
     };

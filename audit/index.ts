@@ -26,12 +26,15 @@
  * - The Optimus guard: Jev decisions via `onDecision`, and its outbound fetch
  *   via the sink in `optimus/src/client.ts`.
  * - The wallet MCP process, which appends redacted JSONL that `tail.ts` reads.
+ * - zkAPI delegations (`zkapi/src/audit-sink.ts`): destination, model, cap and
+ *   status per `zkapi_delegate` call; never the task or answer text.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { setOptimusEgressSink } from "../optimus/src/client.ts";
 import { onDecision } from "../optimus/src/state.ts";
+import { setZkapiEgressSink } from "../zkapi/src/audit-sink.ts";
 import {
   EGRESS_HEADERS,
   OPTIMUS_HEADERS,
@@ -197,6 +200,16 @@ export function registerAudit(pi: ExtensionAPI): void {
     });
   });
 
+  setZkapiEgressSink((record) => {
+    pushBounded(egress, {
+      ts: record.ts ?? new Date().toISOString(),
+      dest: record.dest,
+      purpose: record.purpose,
+      status: record.status,
+      detail: record.detail ? clip(record.detail) : undefined,
+    });
+  });
+
   const unsubscribeDecisions = onDecision((entry) => {
     pushBounded(optimus, {
       ts: entry.timestamp,
@@ -241,6 +254,7 @@ export function registerAudit(pi: ExtensionAPI): void {
     flushEgress();
     unsubscribeDecisions();
     setOptimusEgressSink(undefined);
+    setZkapiEgressSink(undefined);
   });
 }
 

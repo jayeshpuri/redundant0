@@ -757,8 +757,41 @@ def write_env(p: dict[str, Path], values: dict[str, str]) -> None:
     atomic_write(p["env"], "\n".join(lines) + "\n", 0o600)
 
 
-def write_mcp(values: dict[str, str]) -> None:
-    """Point Pi's project MCP entry `pi-wallet` at the Sepolia wallet."""
+def zkapi_mcp_entry(zkapi_home: Path) -> dict | None:
+    """Pi's `zkapi` MCP entry (zkapi-clientd's own stdio adapter), or None without a built client profile.
+
+    The adapter attaches to the running `zkapi-clientd serve` (started by zkapi/scripts/operator.mjs up);
+    it never starts, funds or configures it. 660 s: a delegation is bounded at 10 minutes, the adapter at 11.
+    """
+    binary = zkapi_home / "bin" / "zkapi-clientd"
+    client = zkapi_home / "client"
+    if not binary.is_file() or not (client / "config.json").is_file():
+        return None
+    return {"command": str(binary), "args": ["--config-dir", str(client), "mcp"], "timeout": 660}
+
+
+def zkapi_summary(zkapi_home: Path) -> str:
+    """One banner line: the note balance from the client's read-only status, or what is missing."""
+    binary = zkapi_home / "bin" / "zkapi-clientd"
+    if not (zkapi_home / "operator" / "deployment.json").is_file():
+        return "not deployed (make zkapi-deploy)"
+    if zkapi_mcp_entry(zkapi_home) is None:
+        return "client not configured (make zkapi-build, make zkapi-client-config)"
+    try:
+        out = subprocess.run(
+            [str(binary), "--config-dir", str(zkapi_home / "client"), "withdraw", "--allow-expensive-gas=false"],
+            capture_output=True, text=True, timeout=90, check=False,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        out = ""
+    balance = re.search(r"^Private balance: ([0-9.]+) ETH$", out, re.M)
+    budget = os.environ.get("ZKAPI_SESSION_BUDGET_USD", "1")
+    note = f"note balance {balance.group(1)} ETH" if balance else "note balance unknown (is zkapi-clientd serve running?)"
+    return f"{note}; session budget ${budget} (/zkapi budget); fund with /zkapi fund <eth>"
+
+
+def write_mcp(values: dict[str, str], zkapi: dict | None = None) -> None:
+    """Point Pi's project MCP entry `pi-wallet` at the Sepolia wallet; add or remove the `zkapi` entry."""
     entry = {
         "command": "node",
         "args": [str(ROOT / "wallet" / "src" / "mcp" / "server.ts")],
@@ -774,6 +807,11 @@ def write_mcp(values: dict[str, str]) -> None:
         except json.JSONDecodeError:
             backup(PROJECT_MCP, "invalid-mcp")
     servers["pi-wallet"] = entry
+    if zkapi is not None:
+        servers["zkapi"] = zkapi
+    else:
+        # Without --zkapi (make demo ZKAPI=0) the paid tool is removed again.
+        servers.pop("zkapi", None)
     ensure_dir(PROJECT_MCP.parent)
     atomic_write(PROJECT_MCP, f"{json.dumps({'mcpServers': servers}, indent=2)}\n", 0o600)
 
@@ -1010,7 +1048,9 @@ def cmd_setup(args: argparse.Namespace) -> None:
         if "blogs" in urls:
             values["WALLET_X402_BLOGS_URL"] = urls["blogs"]
     write_env(p, values)
-    write_mcp(values)
+    zkapi_home = Path(args.zkapi_home).expanduser() if args.zkapi else None
+    zkapi_entry = zkapi_mcp_entry(zkapi_home) if zkapi_home else None
+    write_mcp(values, zkapi_entry)
 
     address = wallet.get("signing") or wallet.get("address", "")
     eth, usdc = balances(rpc, address, socks) if address else (None, None)
@@ -1044,6 +1084,10 @@ def cmd_setup(args: argparse.Namespace) -> None:
             log(f"x402:     {name}: {state['url']} (0.01 USDC per request, paid to {state['payTo']})")
     else:
         log("x402:     off")
+    if zkapi_home:
+        log(f"zkAPI:    {zkapi_summary(zkapi_home)}")
+        if zkapi_entry is None:
+            log("          (the zkapi MCP server is not added until the client is configured)")
     log(f"Pi MCP:   {PROJECT_MCP}")
     log(f"Env:      {p['env']}")
     if address and (not eth or not usdc):
@@ -1088,6 +1132,8 @@ def main() -> None:
         "--refresh-policy", action="store_true",
         help="replace a hand-edited signed policy with the generated one (a backup is kept)",
     )
+    setup.add_argument("--zkapi", action="store_true", help="add the zkapi-clientd MCP server (zkapi_delegate) to Pi's MCP config")
+    setup.add_argument("--zkapi-home", default="~/.pi/wallet/zkapi", help="zkAPI state directory (bin/, client/, operator/)")
     args = parser.parse_args()
     try:
         if args.command == "setup":

@@ -1,0 +1,110 @@
+/**
+ * `make demo` (zkAPI on by default; plan Z8): live.py adds Pi's `zkapi` MCP
+ * entry only once the client is built and configured, and `make demo ZKAPI=0`
+ * removes it again. Offline: live.py is imported, not run.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+const REPO = join(import.meta.dirname, "..", "..");
+const LIVE = join(REPO, "wallet", "scripts", "live");
+const dirs: string[] = [];
+after(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+function py(body: string): unknown {
+  const script = `
+import json, sys
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(LIVE)})
+import live
+${body}
+`;
+  const run = spawnSync("python3", ["-c", script], { encoding: "utf8" });
+  if (run.status !== 0) throw new Error(`live.py failed (${run.status}):\n${run.stdout}${run.stderr}`);
+  return JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "null");
+}
+
+function zkapiHome(configured: boolean): string {
+  const home = mkdtempSync(join(tmpdir(), "zkapi-live-"));
+  dirs.push(home);
+  mkdirSync(join(home, "bin"), { recursive: true });
+  mkdirSync(join(home, "client"), { recursive: true });
+  if (configured) {
+    // A stand-in client: prints a status like `withdraw --allow-expensive-gas=false`.
+    writeFileSync(join(home, "bin", "zkapi-clientd"), "#!/bin/sh\necho 'Sepolia withdrawal'\necho 'Private balance: 0.0042 ETH'\n");
+    chmodSync(join(home, "bin", "zkapi-clientd"), 0o700);
+    writeFileSync(join(home, "client", "config.json"), "{}");
+  }
+  return home;
+}
+
+test("the zkapi MCP entry points at our client's stdio adapter with an 11-minute timeout", () => {
+  const home = zkapiHome(true);
+  const entry = py(`print(json.dumps(live.zkapi_mcp_entry(Path(${JSON.stringify(home)}))))`);
+  assert.deepEqual(entry, {
+    command: join(home, "bin", "zkapi-clientd"),
+    args: ["--config-dir", join(home, "client"), "mcp"],
+    timeout: 660,
+  });
+  assert.equal(py(`print(json.dumps(live.zkapi_mcp_entry(Path(${JSON.stringify(zkapiHome(false))}))))`), null);
+});
+
+test("write_mcp adds zkapi with ZKAPI=1 and removes it on a plain run, keeping other servers", () => {
+  const home = zkapiHome(true);
+  const mcp = join(home, "mcp.json");
+  writeFileSync(mcp, JSON.stringify({ mcpServers: { other: { command: "x" } } }));
+  py(`live.PROJECT_MCP = Path(${JSON.stringify(mcp)}); live.write_mcp({}, live.zkapi_mcp_entry(Path(${JSON.stringify(home)}))); print("null")`);
+  let servers = JSON.parse(readFileSync(mcp, "utf8")).mcpServers;
+  assert.deepEqual(Object.keys(servers).sort(), ["other", "pi-wallet", "zkapi"]);
+  assert.deepEqual(servers.zkapi.args.at(-1), "mcp");
+  assert.equal(servers.zkapi.env, undefined, "no wallet env reaches the zkapi adapter");
+
+  py(`live.PROJECT_MCP = Path(${JSON.stringify(mcp)}); live.write_mcp({}); print("null")`);
+  servers = JSON.parse(readFileSync(mcp, "utf8")).mcpServers;
+  assert.deepEqual(Object.keys(servers).sort(), ["other", "pi-wallet"]);
+});
+
+test("the banner line reports the note balance, or what is missing", () => {
+  const home = zkapiHome(true);
+  assert.match(String(py(`print(json.dumps(live.zkapi_summary(Path(${JSON.stringify(home)}))))`)), /not deployed/);
+  mkdirSync(join(home, "operator"), { recursive: true });
+  writeFileSync(join(home, "operator", "deployment.json"), "{}");
+  assert.match(String(py(`print(json.dumps(live.zkapi_summary(Path(${JSON.stringify(home)}))))`)), /note balance 0\.0042 ETH; session budget \$1/);
+  const bare = zkapiHome(false);
+  mkdirSync(join(bare, "operator"), { recursive: true });
+  writeFileSync(join(bare, "operator", "deployment.json"), "{}");
+  assert.match(String(py(`print(json.dumps(live.zkapi_summary(Path(${JSON.stringify(bare)}))))`)), /client not configured/);
+});
+
+test("make demo has zkAPI on by default, reaches live.py and starts the operator first", () => {
+  const makefile = readFileSync(join(REPO, "Makefile"), "utf8");
+  assert.match(makefile, /\$\(if \$\(filter 1,\$\(ZKAPI\)\),--zkapi --zkapi-home "\$\(ZKAPI_HOME\)"\)/);
+  assert.match(makefile, /^ZKAPI \?= 1$/m, "on by default; ZKAPI=0 turns it off");
+  assert.match(makefile, /zkapi\/scripts\/operator\.mjs up/);
+  // A local deployment or a cloud operator (remote.json) starts it; without
+  // either the demo goes on without zkAPI.
+  assert.match(makefile, /\{ test -f "\$\(ZKAPI_HOME\)\/operator\/trusted\.json" \|\| test -f "\$\(ZKAPI_HOME\)\/operator\/remote\.json"; \} && .*operator\.mjs up .*\|\| echo "zkAPI: operator not deployed/);
+  // Optimus switches to zkAPI only when a client profile exists.
+  assert.match(makefile, /if \[ -f "\$\(ZKAPI_HOME\)\/client\/config\.json" \]; then export OPTIMUS_VIA_ZKAPI=1/);
+});
+
+test("make demo: ZKAPI=0 and OPTIMUS_ZKAPI=0 turn zkAPI and Optimus-through-zkAPI off", () => {
+  const dry = (...vars: string[]) => {
+    const result = spawnSync("make", ["-n", "demo", ...vars], { cwd: REPO, encoding: "utf8" });
+    return `${result.stdout}`;
+  };
+  const plain = dry();
+  assert.match(plain, /--zkapi --zkapi-home/);
+  assert.match(plain, /export OPTIMUS_VIA_ZKAPI=1/);
+  const off = dry("ZKAPI=0");
+  assert.doesNotMatch(off, /--zkapi|operator\.mjs up|OPTIMUS_VIA_ZKAPI/);
+  const optimusOff = dry("OPTIMUS_ZKAPI=0");
+  assert.match(optimusOff, /--zkapi --zkapi-home/);
+  assert.doesNotMatch(optimusOff, /OPTIMUS_VIA_ZKAPI/);
+});

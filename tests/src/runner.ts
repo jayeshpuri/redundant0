@@ -86,6 +86,7 @@ function updateAggregate(file: string, result: ScenarioResult, taskDir: string):
     artifacts: {
       result: relative(process.cwd(), resolve(taskDir, "result.json")),
       chat: relative(process.cwd(), resolve(taskDir, "chat.json")),
+      session: relative(process.cwd(), resolve(taskDir, "session.html")),
       summary: relative(process.cwd(), resolve(taskDir, "summary.md")),
       screen: relative(process.cwd(), resolve(taskDir, "screen.txt")),
     },

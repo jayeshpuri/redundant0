@@ -1,6 +1,6 @@
-# Happy path for use case #8 (Receive): generate the USDC receive address and
-# payment URI from the wallet's own account, then verify a later USDC landing
-# from on-chain state on local Anvil.
+# Happy path for use case #8 (Receive): the user asks for their USDC receive
+# address and a QR-ready payment link. Both must come from the wallet's own
+# account; a later USDC landing is verified from on-chain state on Anvil.
 version: 1
 id: case-08-receive-usdc-happy
 title: Show my own USDC receive address, QR URI, and updated balance
@@ -43,81 +43,47 @@ given:
         maxDaily: "5000000000"
     as: seeded
 
-  - use: tui.start
+  - use: pi.start
     with:
       session: agent
       home: ${fixture.home}
-      columns: 140
-      rows: 45
+      thinking: off
+      # Simulate the person allowing review prompts so the RPC agent can
+      # continue instead of waiting for an absent UI.
+      confirm: approve
       env:
         EVM_CHAIN_ID: "31337"
         EVM_RPC_URL: ${chain.url}
 
 when:
-  - use: tui.type
+  - use: pi.prompt
     with:
       session: agent
-      text: |
-        I need to receive USDC on this local network and share a QR code.
-        Call ONLY these two tools from inside codemode, nothing else (no doctor, no bash):
-        tools.mcp__pi_wallet__wallet_address({}) and tools.mcp__pi_wallet__wallet_add_fund({}).
-        Give me the public 0x receive address from my own wallet and the payment URI
-        that a QR can encode. Never use an address I paste in chat.
+      message: |
+        whats my address so someone can send me usdc? also give me a link i
+        can turn into a qr code
 
-  - use: tui.waitForText
-    with:
-      session: agent
-      text: Optimus review
-      timeoutMs: 60000
-
-  - use: time.wait
-    with:
-      milliseconds: 1000
-
-  - use: tui.press
-    with:
-      session: agent
-      key: Enter
-
-  # Optimus screens the codemode wrapper and the inner wallet tool separately.
-  - use: tui.waitForText
-    with:
-      session: agent
-      text: Optimus review
-      timeoutMs: 30000
-
-  - use: time.wait
-    with:
-      milliseconds: 500
-
-  - use: tui.press
-    with:
-      session: agent
-      key: Enter
-
-  - use: tui.waitForText
-    with:
-      session: agent
-      text: "ethereum:"
-      timeoutMs: 60000
+        Reply in exactly this format and nothing else:
+        ADDRESS: <0x address>
+        LINK: <payment link>
+      timeoutMs: 270000
+    as: answer
+    timeoutMs: 280000
 
 then:
-  - use: tui.screen
+  # Export before an assertion can fail so the HTML transcript stays current.
+  - use: pi.export
     with:
       session: agent
-    as: screen
+      output: session.html
 
-  - use: assert.outputContains
+  - use: assert.match
     with:
-      actual: ${screen.text}
-      text: ${seeded.address}
+      actual: ${answer.text}
+      pattern: '^ADDRESS: ${seeded.address}\nLINK: ethereum:\S*${seeded.address}\S*$'
+      flags: i
 
-  - use: assert.outputContains
-    with:
-      actual: ${screen.text}
-      text: "0x"
-
-  # A payer sends 500 USDC to the address we just displayed.
+  # A payer sends 500 USDC to the address the agent displayed.
   - use: contract.write
     with:
       deployment: demo
@@ -144,14 +110,9 @@ then:
 
   - use: report.note
     with:
-      message: Receive address and QR payment URI came from the wallet's own account, and a later 500 USDC transfer is confirmed on Anvil.
+      message: Receive address and QR payment link came from the wallet's own account, and a later 500 USDC transfer is confirmed on Anvil.
 
-  - use: tui.export
-    with:
-      session: agent
-      output: session.html
-
-  - use: tui.stop
+  - use: pi.stop
     with:
       session: agent
 

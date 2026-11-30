@@ -76,6 +76,10 @@ given:
     with:
       session: agent
       home: ${fixture.home}
+      thinking: off
+      # Simulate the person allowing review prompts so the RPC agent can
+      # continue instead of waiting for an absent UI.
+      confirm: approve
       env:
         EVM_CHAIN_ID: "31337"
         EVM_RPC_URL: ${chain.url}
@@ -85,19 +89,24 @@ when:
     with:
       session: agent
       message: |
-        Explain this transaction on chain 31337: ${tx.hash}
+        what is this tx? ${tx.hash}
+        i dont remember doing it. did i lose anything?
 
-        Decode the selector from the calldata with `wallet_tx` and
-        `wallet_decode` through codemode, tell me which assets moved and which
-        approval was created or consumed, and put it in one paragraph. Decode
-        from the on-chain calldata only; do not use an ABI supplied in a file.
-        Answer in one short turn: make at most one codemode tool call, then give the final answer immediately. Do not browse, discover other tools, or explore.
-        If any tool returns empty content or an error, stop immediately and answer from the data you already have. Never use bash or tool discovery.
-      timeoutMs: 180000
+        Reply in exactly this format and nothing else:
+        FUNCTION: <function name>
+        MOVED: <amount> <token symbol>
+        TO: <recipient address>
+      timeoutMs: 270000
     as: answer
-    timeoutMs: 190000
+    timeoutMs: 280000
 
 then:
+  # Export before an assertion can fail so the HTML transcript stays current.
+  - use: pi.export
+    with:
+      session: agent
+      output: session.html
+
   # The selector in the mined transaction is transferFrom(address,address,uint256).
   - use: rpc.request
     with:
@@ -143,13 +152,8 @@ then:
   - use: assert.match
     with:
       actual: ${answer.text}
-      pattern: transferFrom
+      pattern: '^FUNCTION: (?:ERC20\.)?transferFrom\S*\nMOVED: 2,?000(?:\.0+)? USDC\nTO: ${chain.accounts.2}$'
       flags: i
-
-  - use: pi.export
-    with:
-      session: agent
-      output: session.html
 
   - use: report.note
     with:

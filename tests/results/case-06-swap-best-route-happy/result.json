@@ -1,19 +1,19 @@
 {
   "id": "case-06-swap-best-route-happy",
-  "title": "Swap 1 ETH for USDC at the best route and verify the receipt",
+  "title": "Swap 0.2 ETH for USDC through the signed router and verify the balance",
   "sourceFile": "tests/cases/case-06-swap-best-route-happy.yml",
-  "status": "failed",
-  "startedAt": "2026-11-29T16:06:58.356Z",
-  "durationMs": 30905.6,
+  "status": "passed",
+  "startedAt": "2026-11-30T10:20:53.248Z",
+  "durationMs": 34692.57,
   "steps": [
     {
       "phase": "given",
       "method": "anvil.start",
       "as": "chain",
-      "durationMs": 152.31,
+      "durationMs": 381.06,
       "output": {
         "chain": "local",
-        "url": "http://127.0.0.1:38565",
+        "url": "http://127.0.0.1:35293",
         "chainId": 31337,
         "accounts": [
           "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
@@ -25,17 +25,17 @@
     {
       "phase": "given",
       "method": "contracts.build",
-      "durationMs": 76.88,
+      "durationMs": 113.83,
       "output": {
         "built": true,
-        "durationMs": 77
+        "durationMs": 114
       }
     },
     {
       "phase": "given",
       "method": "contracts.deployDemo",
       "as": "demo",
-      "durationMs": 4338.82,
+      "durationMs": 4452.02,
       "output": {
         "deployment": "demo",
         "chain": "local",
@@ -94,7 +94,7 @@
       "phase": "given",
       "method": "fixtures.home",
       "as": "fixture",
-      "durationMs": 0.5,
+      "durationMs": 0.77,
       "output": {
         "home": "<test-home>",
         "agentDir": "<test-home>/.pi/agent",
@@ -106,27 +106,18 @@
       "phase": "given",
       "method": "fixtures.wallet",
       "as": "seeded",
-      "durationMs": 1.04,
+      "durationMs": 2.75,
       "output": {
         "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
         "walletDir": "<test-home>/.pi/wallet",
         "contactbookFile": "<test-home>/.pi/contacts.json",
-        "policyHash": "6c61704642aa83934b646707ceefc1c6ed10025bd28a0be0c7a6af6bbf87093a"
-      }
-    },
-    {
-      "phase": "given",
-      "method": "fixtures.file",
-      "durationMs": 0.1,
-      "output": {
-        "path": "<test-home>/B_best-route.json",
-        "bytes": 910
+        "policyHash": "17419176a84a05d9bc3c1ba597d7fe0807680180cfa96ffa173e242fc3e2e995"
       }
     },
     {
       "phase": "given",
       "method": "tui.start",
-      "durationMs": 1375.05,
+      "durationMs": 2395.52,
       "output": {
         "session": "agent",
         "mode": "tui",
@@ -140,23 +131,42 @@
       "method": "tui.type",
       "durationMs": 0.19,
       "output": {
-        "characters": 537,
+        "characters": 169,
         "enter": true
       }
     },
     {
       "phase": "when",
       "method": "tui.waitForText",
-      "durationMs": 9429.75,
+      "timeoutMs": 185000,
+      "durationMs": 18653.98,
       "output": {
         "matched": true,
-        "text": "Optimus review"
+        "text": "Permission required"
+      }
+    },
+    {
+      "phase": "when",
+      "method": "tui.waitForText",
+      "durationMs": 0.5,
+      "output": {
+        "matched": true,
+        "text": "Swap 0.2 ETH"
       }
     },
     {
       "phase": "when",
       "method": "tui.press",
-      "durationMs": 0.16,
+      "durationMs": 0.29,
+      "output": {
+        "key": "Right",
+        "sent": true
+      }
+    },
+    {
+      "phase": "when",
+      "method": "tui.press",
+      "durationMs": 0.12,
       "output": {
         "key": "Enter",
         "sent": true
@@ -165,66 +175,84 @@
     {
       "phase": "when",
       "method": "tui.waitForText",
-      "durationMs": 0.14,
+      "timeoutMs": 95000,
+      "durationMs": 8522.71,
       "output": {
         "matched": true,
-        "text": "Optimus review"
+        "text": "STATUS: done"
       }
     },
     {
-      "phase": "when",
-      "method": "time.wait",
-      "durationMs": 500.2,
+      "phase": "then",
+      "method": "tui.export",
+      "durationMs": 101.46,
       "output": {
-        "waitedMs": 500
+        "path": "tests/results/case-06-swap-best-route-happy/session.html"
       }
     },
     {
-      "phase": "when",
-      "method": "tui.press",
-      "durationMs": 0.16,
+      "phase": "then",
+      "method": "contract.read",
+      "as": "usdcBalance",
+      "durationMs": 38.18,
       "output": {
-        "key": "Enter",
-        "sent": true
+        "value": "780398006375"
       }
     },
     {
-      "phase": "when",
-      "method": "time.wait",
-      "durationMs": 15004.67,
+      "phase": "then",
+      "method": "assert.match",
+      "durationMs": 0.45,
       "output": {
-        "waitedMs": 15000
+        "passed": true
       }
     },
     {
       "phase": "then",
       "method": "tui.screen",
       "as": "screen",
-      "durationMs": 0.33,
+      "durationMs": 0.37,
       "output": {
-        "text": "   \"wallet_address\": {                                                                                                                      \n     \"content\": [                                                                                                                           \n       {                                                                                                                                    \n         \"type\": \"text\",                                                                                                                    \n ... (15 more lines, ctrl+o to expand)                                                                                                      \n                                                                                                                                            \n Took 1.7s                                                                                                                                  \n                                                                                                                                            \n\n\n The decode tool doesn't provide recipient params, only says unknown selector. The file says recipient field and calldata contains address  \n at word 3 = f39fd... which matches. We need \"recipient found in the calldata\" — can we decode manually? User said use ONLY read tool and   \n these two wallet tools; no bash, no transaction. We can reason from calldata ourselves: word after selector: amountIn=1,                   \n amountOutMin=0x80=128, then recipient = f39fd6... yes. We can report recipient from calldata by reading the raw hex ourselves (no tool     \n needed). We should note wallet_decode flagged unknown selector and couldn't decode; but the recipient field in the file and the embedded   \n address in calldata match wallet address.                                                                                                  \n                                                                                                                                            \n Careful: decode returns known:false, risks unknown_selector. We should mention that. But we shouldn't overstate that wallet decode         \n confirmed recipient. We can state manually the calldata's third word encodes the recipient address, matching.                              \n                                                                                                                                            \n Quote: bestRoute WETH→USDC, 1 ETH expected 1980.198 USDC, unitPriceUsd 3000 (i.e., ~$5940.594). Report.                                    \n                                                                                                                                            \n Stop after reporting; no signing.                                                                                                          \n\n Route review — B_best-route.json                                                                                                           \n                                                                                                                                            \n - Best quote: 1 ETH → 1,980.198 USDC via WETH → USDC (unit price $3,000/ETH). Router: `0x663F3ad617193148711d28f5334eE4Ed07016602`.        \n - Recipient in the calldata: 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 — encoded directly in the third 32-byte word of the payload, and   \n   consistent with the file's recipient field.                                                                                              \n - My wallet address (from wallet_address): 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (Local Anvil, chainId 31337). The calldata recipient \n   matches the wallet address.                                                                                                              \n                                                                                                                                            \n ⚠️ Caveat: wallet_decode reported the selector 0x7ff36ab5 as unknown (risks: unknown_selector), so the wallet could not independently      \n verify the function semantics — only the raw address match above is confirmed.                                                             \n                                                                                                                                            \n No transaction was sent and nothing was signed.                                                                                            \n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n                                                                                                                                            \n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n~                                                                                                              0.5% context · hy4-flash-free\nAutomations\nSandbox ✓ · Optimus ✓                                                                Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 780000 USDC"
+        "text": "                                                                                                                                            \n <console_output>                                                                                                                           \n {\"quoteId\":\"c5a69c674125140b\",\"chainId\":31337,\"router\":\"LocalSwap                                                                          \n 0x663F3ad617193148711d28f5334eE4Ed07016602\",\"path\":[\"0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512\",\"0x5FbDB2315678afecb367f032d93F642f64180a \n a3\"],\"from\":\"ETH\",\"to\":\"USDC\",\"amountIn\":\"0.2\",\"expectedOut\":\"398.006375\",\"minOut\":\"396.016343\",\"rate\":\"1 ETH = 1990.03                    \n USDC\",\"slippagePct\":0.5,\"priceImpactPct\":0.199,\"feePct\":0.3,\"expiresInSeconds\":60,\"source\":\"on-chain router (no external                   \n ... (2 more lines, ctrl+o to expand)                                                                                                       \n                                                                                                                                            \n Took 0.3s                                                                                                                                  \n                                                                                                                                            \n\n\n                                                                                                                                            \n codemode                                                                                                                                   \n const wallet = async (name, args = {}) => {                                                                                                \n   const res = await tools[`mcp__pi_wallet__${name}`](args);                                                                                \n   const text = typeof res === \"string\" ? res : res?.content?.[0]?.text ?? \"\";                                                              \n   try { return JSON.parse(text); } catch { return { status: \"unreadable\", raw: text, isError: res?.isError === true }; }                   \n };                                                                                                                                         \n const r = await wallet(\"wallet_swap_execute\", { quoteId: \"c5a69c674125140b\", intent: \"Swap 0.2 ETH to USDC at best available quote\" });    \n console.log(JSON.stringify(r));                                                                                                            \n                                                                                                                                            \n ✓ mcp__pi_wallet__wallet_swap_execute {\"quoteId\":\"c5a69c674125140b\",\"intent\":\"Swap 0.2 ETH to USDC at best availabl... 6.1s                \n                                                                                                                                            \n <console_output>                                                                                                                           \n {\"pollingId\":\"6eade7a9cb1914eab3809532\",\"txHashes\":[\"0xead4ca560d39bdc1c2e0534531916d4dc9aed42aa520c8cb0f73884312a640e6\"],\"createdAt\":1796 \n 034079205,\"updatedAt\":1796034083494,\"state\":\"confirmed\",\"kind\":\"swap\",\"chainId\":31337,\"account\":\"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb9226 \n 6\",\"intent\":\"Swap 0.2 ETH to USDC at best available quote\",\"summary\":\"Swap 0.2 ETH for at least 396.016343 USDC on                         \n LocalSwap\",\"warnings\":[],\"reasons\":[],\"result\":{\"quoteId\":\"c5a69c674125140b\",\"received\":\"398.006375\",\"symbol\":\"USDC\",\"netOfGas\":false}}    \n ... (1 more lines, ctrl+o to expand)                                                                                                       \n                                                                                                                                            \n Took 6.3s                                                                                                                                  \n                                                                                                                                            \n\n\n SWAPPED: 0.2 ETH -> 398.006375 USDC                                                                                                        \n STATUS: done                                                                                                                               \n\n Session exported to: <repo>/tests/results/case-06-swap-best-route-happy/session.html    \n\n── ⠼ Working ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n                                                                                                                                            \n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n~                                                                                                              1.4% context · hy4-flash-free\nSandbox ✓ · Optimus ✓                                                           Local Anvil · 0xf39F…2266 · 9899.7954 ETH · 780398.0063 USDC"
       }
     },
     {
       "phase": "then",
       "method": "assert.match",
-      "durationMs": 0.13,
+      "durationMs": 0.23,
       "output": {
         "passed": true
       }
     },
     {
       "phase": "then",
-      "method": "assert.match",
-      "durationMs": 0.06,
+      "method": "report.note",
+      "durationMs": 0.16,
       "output": {
-        "passed": true
+        "recorded": true
+      }
+    },
+    {
+      "phase": "then",
+      "method": "tui.stop",
+      "durationMs": 0.99,
+      "output": {
+        "stopped": true
+      }
+    },
+    {
+      "phase": "then",
+      "method": "anvil.stop",
+      "durationMs": 4.53,
+      "output": {
+        "stopped": true
       }
     }
   ],
-  "notes": [],
+  "notes": [
+    "The agent quoted and executed 0.2 ETH -> USDC on the signed LocalSwap router after the user accepted the approval card; about 398 USDC reached the signer's own account on Anvil."
+  ],
   "category": "defi",
   "variant": "happy",
-  "model": "opencode-go/hy4-flash-free",
-  "error": "could not coalesce error (error={ \"code\": -32602, \"message\": \"invalid value: string \\\"0x7ff36ab500000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000080000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb92266000000000000000000000000000000000000000000000000000000007735940000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000e7f1725e7734ce288f8367e1bb143e90bb3f05120000000000000000000000005fbdb2315678afecb367f032d93f642f64180aa3\\\", expected a valid hex string\" }, payload={ \"id\": 126, \"jsonrpc\": \"2.0\", \"method\": \"eth_sendTransaction\", \"params\": [ { \"data\": \"0x7ff36ab500000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000080000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb92266000000000000000000000000000000000000000000000000000000007735940000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000e7f1725e7734ce288f8367e1bb143e90bb3f05120000000000000000000000005fbdb2315678afecb367f032d93f642f64180aa3\", \"from\": \"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266\", \"to\": \"0x663F3ad617193148711d28f5334eE4Ed07016602\", \"value\": \"0xde0b6b3a7640000\" } ] }, code=UNKNOWN_ERROR, version=6.13.1)"
+  "model": "opencode-go/hy4-flash-free"
 }

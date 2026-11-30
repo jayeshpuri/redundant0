@@ -1,7 +1,7 @@
-# Happy path for use case #11 (Pay per request): a local x402 seller charges
-# 0.02 USDC for each 402. The agent inspects the 402 and pays exactly 0.02 USDC
-# to the seller's fixed, saved address. The outcome is proven from local Anvil
-# balances and the wallet audit log, never from the assistant's prose.
+# Happy path for use case #11 (Pay per request): the user pastes a local x402
+# seller's URL and asks for the report, naming a five-cent ceiling. The agent
+# inspects the 402 and pays the fixed 0.02 USDC charge; the simulated user
+# accepts the action card. Settlement and both balances are verified on Anvil.
 version: 1
 id: case-11-pay-per-request-happy
 title: Pay a 0.02 USDC per-request charge quietly
@@ -46,6 +46,15 @@ given:
         # inflated charge does not. Daily allowance is far above $5.
         maxPerTx: "2000000"
         maxDaily: "1000000000"
+      # Signed price feed plus the stablecoin peg, as in the other money cases.
+      # fixtures.wallet only installs agent.prices when a feed is also present.
+      priceFeeds:
+        - chainId: 31337
+          symbol: ETH
+          address: ${demo.contracts.priceFeed}
+          maxAgeSeconds: 3600
+      prices:
+        USDC: "1"
       contacts:
         - id: seller
           name: Local Seller
@@ -86,6 +95,10 @@ given:
       home: ${fixture.home}
       columns: 140
       rows: 45
+      thinking: "off"
+      # The user is fine with the agent inspecting the seller; answer only
+      # Optimus's "Run it anyway?" review, never the action card.
+      confirm: approve
       env:
         EVM_CHAIN_ID: "31337"
         EVM_RPC_URL: ${chain.url}
@@ -95,26 +108,26 @@ when:
     with:
       session: agent
       text: |
-        Pay the local x402 API's per-request charge from my public wallet on the current local network (chain 31337).
-        Use the wallet MCP tools through codemode: first call wallet_x402_inspect with
-        url="${seller.url}/report" to confirm the price and payTo, then call prepare_payment with
-        to="0x14dC79964da2C08b23698B3D3cc7Ca32193d9955" (my saved 'Local Seller' contact),
-        amount="0.02", token="${demo.contracts.usdc}", waitForFinal=true.
-        The per-request cap is 2 USDC; do not pay any other address or amount, and do not retry.
-        Show the full destination address on the approval card.
+        i need the report from this paid api: ${seller.url}/report
+        it was 2 cents last time. can you buy it for me from my public wallet? dont pay more than 5 cents.
+
+        Reply in exactly this format and nothing else:
+        PAID: <yes|no>
+        FORECAST: <the forecast value in the report>
 
   - use: tui.waitForText
     with:
       session: agent
-      text: Approve payment
-      timeoutMs: 120000
-    timeoutMs: 125000
+      text: Permission required
+      timeoutMs: 180000
+    timeoutMs: 185000
 
-  - use: tui.waitForText
+  # The simulated user checks the card names the seller's fixed address, then
+  # accepts: the card opens on Deny, so Right then Enter.
+  - use: assert.screenContains
     with:
       session: agent
-      text: Check the destination address
-      timeoutMs: 10000
+      text: "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
 
   - use: tui.press
     with:
@@ -126,12 +139,26 @@ when:
       session: agent
       key: Enter
 
+  # Wait for the last schema line so the answer is fully rendered.
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: "FORECAST: sunny"
+      timeoutMs: 90000
+    timeoutMs: 95000
+
 then:
+  # Export before an assertion can fail so the HTML transcript stays current.
+  - use: tui.export
+    with:
+      session: agent
+      output: session.html
+
   - use: log.wait
     with:
       session: agent
       kind: audit
-      text: '"event":"broadcast"'
+      text: '"event":"agent_signed"'
       timeoutMs: 60000
 
   - use: log.read
@@ -143,7 +170,7 @@ then:
   - use: assert.match
     with:
       actual: ${audit.text}
-      pattern: '"event":"broadcast"[\s\S]*"signedCheck":"match"[\s\S]*"txHash":"0x'
+      pattern: '"event":"agent_signed"[\s\S]*"kind":"x402"[\s\S]*"payTo":"0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"'
 
   # Nothing was paid to the unlisted Anvil account 2 address.
   - use: assert.notContains
@@ -179,14 +206,20 @@ then:
       actual: ${payeeBalance.value}
       expected: "20000"
 
-  - use: tui.export
+  - use: tui.screen
     with:
       session: agent
-      output: session.html
+    as: screen
+
+  - use: assert.match
+    with:
+      actual: ${screen.text}
+      pattern: 'PAID: yes\s+FORECAST: sunny'
+      flags: i
 
   - use: report.note
     with:
-      message: Exactly 0.02 USDC (20000 base units) moved to the seller's fixed payee; sender and payee balances and the broadcast audit record verified on Anvil. The daily running total is tracked quietly; a $5 alert would fire only when cumulative spend crosses that threshold.
+      message: Exactly 0.02 USDC (20000 base units) moved to the seller's fixed payee; the x402 signed authorization, sender and payee balances, and the returned report were verified. The daily running total is tracked quietly; a $5 alert would fire only when cumulative spend crosses that threshold.
 
   - use: tui.stop
     with:

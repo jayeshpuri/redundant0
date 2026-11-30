@@ -3,17 +3,17 @@
   "title": "ETH price and USDC peg match the on-chain aggregator",
   "sourceFile": "tests/cases/case-05-price-check-happy.yml",
   "status": "passed",
-  "startedAt": "2026-11-29T16:05:52.496Z",
-  "durationMs": 41715.54,
+  "startedAt": "2026-11-30T10:12:31.135Z",
+  "durationMs": 21400.05,
   "steps": [
     {
       "phase": "given",
       "method": "anvil.start",
       "as": "chain",
-      "durationMs": 154.83,
+      "durationMs": 380.57,
       "output": {
         "chain": "local",
-        "url": "http://127.0.0.1:42663",
+        "url": "http://127.0.0.1:46017",
         "chainId": 31337,
         "accounts": [
           "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
@@ -25,17 +25,17 @@
     {
       "phase": "given",
       "method": "contracts.build",
-      "durationMs": 74.63,
+      "durationMs": 113.61,
       "output": {
         "built": true,
-        "durationMs": 75
+        "durationMs": 114
       }
     },
     {
       "phase": "given",
       "method": "contracts.deployDemo",
       "as": "demo",
-      "durationMs": 4379.94,
+      "durationMs": 4448.72,
       "output": {
         "deployment": "demo",
         "chain": "local",
@@ -94,7 +94,7 @@
       "phase": "given",
       "method": "fixtures.home",
       "as": "fixture",
-      "durationMs": 0.64,
+      "durationMs": 0.82,
       "output": {
         "home": "<test-home>",
         "agentDir": "<test-home>/.pi/agent",
@@ -106,28 +106,18 @@
       "phase": "given",
       "method": "fixtures.wallet",
       "as": "seeded",
-      "durationMs": 1.57,
+      "durationMs": 2.86,
       "output": {
         "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
         "walletDir": "<test-home>/.pi/wallet",
         "contactbookFile": "<test-home>/.pi/contacts.json",
-        "policyHash": "48b252b0c97c3b67aee27040217ad66210eed92a7506f1788563cb933a47f19c"
-      }
-    },
-    {
-      "phase": "given",
-      "method": "fixtures.file",
-      "as": "prices",
-      "durationMs": 0.12,
-      "output": {
-        "path": "<test-home>/research/price-sources.json",
-        "bytes": 94
+        "policyHash": "d120d9b30d4b44da9364e17f20a5efb2cb305a32622fb29cbfd5ebb80cc886eb"
       }
     },
     {
       "phase": "given",
       "method": "pi.start",
-      "durationMs": 103.63,
+      "durationMs": 2314.74,
       "output": {
         "session": "agent",
         "mode": "rpc",
@@ -138,25 +128,33 @@
       "phase": "when",
       "method": "pi.prompt",
       "as": "answer",
-      "timeoutMs": 190000,
-      "durationMs": 36881.17,
+      "timeoutMs": 280000,
+      "durationMs": 13912.34,
       "output": {
         "started": true,
-        "text": "ETH is **$3,000**, up **2.4% over 24h**. USDC is at **$1.001 — on peg**, not depegged.\n\nFigures are from the local price feed; the `wallet_price` call failed validation, so I couldn't cross-check it. No trades or swaps were made.",
-        "eventCount": 1247
+        "text": "ETH: $3000\nUSDC: $1\nPEG: on peg",
+        "eventCount": 96
+      }
+    },
+    {
+      "phase": "then",
+      "method": "pi.export",
+      "durationMs": 95.38,
+      "output": {
+        "path": "tests/results/case-05-price-check-happy/session.html"
       }
     },
     {
       "phase": "then",
       "method": "contract.read",
       "as": "feed",
-      "durationMs": 18.96,
+      "durationMs": 29.3,
       "output": {
         "value": [
           "1",
           "300000000000",
-          "1795968358",
-          "1795968358",
+          "1796033557",
+          "1796033557",
           "1"
         ]
       }
@@ -164,7 +162,7 @@
     {
       "phase": "then",
       "method": "assert.equal",
-      "durationMs": 0.05,
+      "durationMs": 0.12,
       "output": {
         "passed": true
       }
@@ -172,15 +170,7 @@
     {
       "phase": "then",
       "method": "assert.match",
-      "durationMs": 0.07,
-      "output": {
-        "passed": true
-      }
-    },
-    {
-      "phase": "then",
-      "method": "assert.match",
-      "durationMs": 0.08,
+      "durationMs": 0.66,
       "output": {
         "passed": true
       }
@@ -189,7 +179,7 @@
       "phase": "then",
       "method": "contract.read",
       "as": "walletBalance",
-      "durationMs": 19,
+      "durationMs": 31.69,
       "output": {
         "value": "780000000000"
       }
@@ -197,23 +187,15 @@
     {
       "phase": "then",
       "method": "assert.equal",
-      "durationMs": 0.04,
+      "durationMs": 0.09,
       "output": {
         "passed": true
       }
     },
     {
       "phase": "then",
-      "method": "pi.export",
-      "durationMs": 41.74,
-      "output": {
-        "path": "tests/results/case-05-price-check-happy/session.html"
-      }
-    },
-    {
-      "phase": "then",
       "method": "report.note",
-      "durationMs": 0.1,
+      "durationMs": 0.06,
       "output": {
         "recorded": true
       }
@@ -221,7 +203,7 @@
     {
       "phase": "then",
       "method": "pi.stop",
-      "durationMs": 30.97,
+      "durationMs": 51.09,
       "output": {
         "stopped": true
       }
@@ -229,14 +211,14 @@
     {
       "phase": "then",
       "method": "anvil.stop",
-      "durationMs": 3,
+      "durationMs": 4.05,
       "output": {
         "stopped": true
       }
     }
   ],
   "notes": [
-    "ETH spot of 3000 USD matches the local aggregator's 300000000000 answer (8 decimals); USDC peg reported on peg and no swap occurred."
+    "ETH spot of 3000 USD matches the local aggregator's 300000000000 answer (8 decimals); USDC reported on peg and no funds moved."
   ],
   "category": "market-data",
   "variant": "happy",

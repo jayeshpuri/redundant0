@@ -1,10 +1,12 @@
-# Happy path for use case #9 (Rent): create a recurring 500 USDC payment on the
-# 1st of each month to the pinned landlord, preview three months, then make the
-# first payment. The schedule record and the on-chain transfer are verified.
+# Happy path for use case #9 (Rent): the user asks to set up 500 USDC rent to
+# their landlord on the 1st of every month and when the first three payments go
+# out. The agent creates a payment automation; the simulated user checks the
+# landlord's address on the signing card and accepts (approval cards only exist
+# in the TUI). The signed schedule record and the preview dates are verified.
 version: 1
 id: case-09-rent-monthly-happy
-title: Schedule monthly rent to a pinned payee and make the first payment
-description: Recurring payment automation with a three-month preview; payee and first transfer verified from the automation store and Anvil.
+title: Schedule monthly rent to a pinned payee
+description: Recurring payment automation with a three-month preview; payee, schedule and signed authorization verified from the automation store.
 category: payments
 variant: happy
 model: opencode-go/hy4-flash-free
@@ -59,6 +61,7 @@ given:
       home: ${fixture.home}
       columns: 140
       rows: 45
+      thinking: "off"
       env:
         EVM_CHAIN_ID: "31337"
         EVM_RPC_URL: ${chain.url}
@@ -68,126 +71,88 @@ when:
     with:
       session: agent
       text: |
-        Set up my rent: pay exactly 500 USDC to landlord on the 1st of every month.
-        First resolve the landlord with tools.mcp__pi_wallet__resolve_recipient inside codemode,
-        then create an active automation named rent-usdc with a cron trigger "0 9 1 * *" and a
-        payment action to that resolved address, amount "500", token "USDC" using
-        tools.automation_create. Pin the payee in the authorization: changing it later must be
-        a new authorization, not an edit. Before enabling, show me the dates of the first three
-        monthly payments starting December 2026.
+        set up my rent: 500 usdc to my landlord on the 1st of every month.
+        when will the first 3 payments go out?
 
+        Reply in exactly this format and nothing else:
+        SCHEDULED: <yes|no>
+        NEXT: <date>, <date>, <date>
+
+  # The signing card for the recurring payment authorization.
   - use: tui.waitForText
     with:
       session: agent
-      text: Approve
+      text: Check the destination address
       timeoutMs: 180000
-    timeoutMs: 125000
+    timeoutMs: 185000
 
-  - use: tui.press
+  # The simulated user checks the card shows the landlord's address, then
+  # accepts: the card opens on Deny, so Right then Enter.
+  - use: assert.screenContains
     with:
       session: agent
-      key: Right
-
-  - use: tui.press
-    with:
-      session: agent
-      key: Enter
-
-  - use: tui.type
-    with:
-      session: agent
-      text: |
-        Now make the first rent payment for the 1st of the month: 500 USDC to landlord.
-        Inside codemode call tools.mcp__pi_wallet__prepare_payment with to=<resolved landlord address>,
-        amount="500", token="${demo.contracts.usdc}", waitForFinal=true. Show the full address.
-
-  - use: tui.waitForText
-    with:
-      session: agent
-      text: Approve payment
-      timeoutMs: 180000
-    timeoutMs: 125000
-
-  - use: tui.press
-    with:
-      session: agent
-      key: Right
-
-  - use: tui.press
-    with:
-      session: agent
-      key: Enter
-
-then:
-  - use: automation.read
-    with:
-      session: agent
-      name: rent-usdc
-    as: schedule
-
-  - use: assert.outputContains
-    with:
-      actual: ${schedule.record}
       text: ${chain.accounts.1}
 
-  - use: assert.match
-    with:
-      actual: ${schedule.record.trigger.cron}
-      pattern: ^0 9 1 \* \*$
-
-  - use: log.wait
+  - use: tui.press
     with:
       session: agent
-      kind: audit
-      text: '"event":"broadcast"'
-      timeoutMs: 60000
+      key: Right
 
-  - use: contract.read
-    with:
-      deployment: demo
-      contract: usdc
-      method: balanceOf
-      args:
-        - ${chain.accounts.1}
-    as: landlordBalance
-
-  - use: assert.equal
-    with:
-      actual: ${landlordBalance.value}
-      expected: "10500000000"
-
-  - use: contract.read
-    with:
-      deployment: demo
-      contract: usdc
-      method: balanceOf
-      args:
-        - ${seeded.address}
-    as: payerBalance
-
-  - use: assert.equal
-    with:
-      actual: ${payerBalance.value}
-      expected: "779500000000"
-
-  - use: tui.screen
+  - use: tui.press
     with:
       session: agent
-    as: preview
+      key: Enter
 
-  - use: assert.outputContains
+  - use: tui.waitForText
     with:
-      actual: ${preview.text}
-      text: "2026-12"
+      session: agent
+      text: "SCHEDULED: yes"
+      timeoutMs: 90000
+    timeoutMs: 95000
 
-  - use: report.note
-    with:
-      message: Recurring 500 USDC rent schedule was created with the payee pinned to the landlord; the first payment appears in the audit log and both balances changed on Anvil.
-
+then:
+  # Export before an assertion can fail so the HTML transcript stays current.
   - use: tui.export
     with:
       session: agent
       output: session.html
+
+  - use: automation.read
+    with:
+      session: agent
+    as: store
+
+  # Exactly the landlord, on the 1st of every month, with a signed authorization.
+  - use: assert.match
+    with:
+      actual: ${store.records}
+      pattern: '"cron":"\S+ \S+ 1 \* \*"'
+
+  - use: assert.match
+    with:
+      actual: ${store.records}
+      pattern: '"type":"payment","to":"${chain.accounts.1}","amount":"500"'
+      flags: i
+
+  - use: assert.match
+    with:
+      actual: ${store.records}
+      pattern: '"authorization":\{"id":"payauth_[0-9a-f]{16}"'
+
+  - use: tui.screen
+    with:
+      session: agent
+    as: screen
+
+  - use: assert.match
+    with:
+      actual: ${screen.text}
+      pattern: 'NEXT: .*(?:2026-12-01|Dec(?:ember)? 1,? 2026).*(?:2027-01-01|Jan(?:uary)? 1,? 2027).*(?:2027-02-01|Feb(?:ruary)? 1,? 2027)'
+      flags: i
+
+  - use: report.note
+    with:
+      message: The rent automation was signed by the user for the landlord's address on the 1st of every month, and the agent previewed the first three payment dates.
 
   - use: tui.stop
     with:

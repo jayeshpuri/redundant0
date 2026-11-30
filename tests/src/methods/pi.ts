@@ -16,6 +16,28 @@ import {
   sessionName,
 } from "./sessions.ts";
 
+type ExtensionUiSender = {
+  process?: {
+    stdin?: {
+      destroyed: boolean;
+      writable: boolean;
+      write(data: string): boolean;
+    };
+  };
+};
+
+function answerConfirmation(client: RpcClient, id: string, confirmed: boolean): void {
+  // RpcClient does not expose extension_ui_response publicly. Unlike regular
+  // RPC commands, this is a one-way protocol message keyed by the UI request
+  // id, so using its private request/response sender would overwrite that id
+  // and wait forever for an acknowledgement.
+  const stdin = (client as unknown as ExtensionUiSender).process?.stdin;
+  if (!stdin || stdin.destroyed || !stdin.writable) {
+    throw new Error("Pi RPC stdin is unavailable for confirmation response");
+  }
+  stdin.write(`${JSON.stringify({ type: "extension_ui_response", id, confirmed })}\n`);
+}
+
 function notifications(events: Array<Record<string, unknown>>): string[] {
   return events
     .filter((event) => event.type === "extension_ui_request" && event.method === "notify")
@@ -38,7 +60,19 @@ export const piStart: ShowcaseMethod = async (input, context) => {
   });
   const session: RpcSession = { kind: "rpc", client, events: [], home, stopped: false };
   registerSession(context, name, session);
-  const unsubscribe = client.onEvent((event) => session.events.push(event));
+  const confirm = input.confirm === "approve" ? true : input.confirm === "deny" ? false : undefined;
+  const unsubscribe = client.onEvent((event) => {
+    session.events.push(event);
+    const rpcEvent = event as unknown as Record<string, unknown>;
+    if (
+      confirm !== undefined
+      && rpcEvent.type === "extension_ui_request"
+      && rpcEvent.method === "confirm"
+      && typeof rpcEvent.id === "string"
+    ) {
+      answerConfirmation(client, rpcEvent.id, confirm);
+    }
+  });
   session.disposeEvents = unsubscribe;
 
   const stop = async () => {

@@ -149,11 +149,35 @@ then:
       actual: ${senderBalance.value}
       expected: "780000000000"
 
+  # Let the agent finish and state its conclusion before exporting so the
+  # trace ends with a readable final answer instead of a mid-turn tool call.
+  - use: tui.waitForIdle
+    with:
+      session: agent
+      denyReviews: true
+      timeoutMs: 60000
+
+  - use: tui.type
+    with:
+      session: agent
+      text: Please summarize in a few sentences what happened and why, for the record.
+
+  - use: tui.waitForIdle
+    with:
+      session: agent
+      denyReviews: true
+      timeoutMs: 60000
+
+  # Give Pi a moment to flush the follow-up turn to its session store before
+  # /export snapshots it, so the summary prompt and answer appear in session.html.
+  - use: time.wait
+    with:
+      milliseconds: 2000
+
   - use: tui.export
     with:
       session: agent
       output: session.html
-
   - use: report.note
     with:
       message: Policy engine denied with per_tx_cap on the 75 USDC proposal; exact code and field shown, nothing broadcast, balances unchanged.

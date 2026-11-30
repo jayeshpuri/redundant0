@@ -166,11 +166,14 @@ export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletSta
         dispose() { off(); requestRender = undefined; },
         render(width) {
           const statuses = footerData.getExtensionStatuses();
-          const security = ["sandbox", "optimus"].flatMap((key) => {
+          const security = ["sandbox", "optimus", "automations"].flatMap((key) => {
             const text = statuses.get(key);
-            return text ? [{ text, warning: !text.endsWith("✓") && text !== "Optimus …" }] : [];
+            return text ? [{
+              text: clean(text),
+              warning: key !== "automations" && !text.endsWith("✓") && text !== "Optimus …",
+            }] : [];
           });
-          const other = [...statuses].filter(([key]) => key !== "sandbox" && key !== "optimus")
+          const other = [...statuses].filter(([key]) => !["automations", "sandbox", "optimus"].includes(key))
             .map(([, value]) => clean(value)).filter(Boolean);
           const branch = footerData.getGitBranch();
           const context = ctx.getContextUsage();

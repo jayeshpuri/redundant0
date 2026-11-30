@@ -153,6 +153,7 @@ export default function automations(pi: ExtensionAPI): void {
   async function add(record: Automation): Promise<void> {
     await mutateStore((current) => upsert(current, record));
     store = readStore();
+    if (uiContext) updateStatus(uiContext);
     notify(`created ${record.id} (${record.name})`);
   }
 
@@ -204,6 +205,7 @@ export default function automations(pi: ExtensionAPI): void {
       }
       await mutateStore((current) => upsert(current, updated));
       store = readStore();
+      if (uiContext) updateStatus(uiContext);
       notify(`${record.name}: ${updated.lastOutcome} via ${source}${updated.lastOutput ? ` — ${updated.lastOutput.slice(0, 120)}` : ""}`,
         updated.lastOutcome === "failed" ? "warning" : "info");
     } finally {
@@ -225,6 +227,7 @@ export default function automations(pi: ExtensionAPI): void {
           }
         });
         store = readStore();
+        if (uiContext) updateStatus(uiContext);
         continue;
       }
       if (record.nextDueAt && Date.parse(record.nextDueAt) <= now) await fire(record, "schedule");
@@ -263,6 +266,12 @@ export default function automations(pi: ExtensionAPI): void {
     return true;
   }
 
+  function updateStatus(ctx: ExtensionContext): void {
+    const count = store.records.filter((record) => record.status === "active" &&
+      (!record.expires || Date.parse(record.expires) > Date.now())).length;
+    ctx.ui.setStatus("automations", count > 0 ? `Automations::${count}` : undefined);
+  }
+
   // ------------------------------------------------------------ lifecycle
 
   pi.on("session_start", async (_event, ctx) => {
@@ -273,8 +282,7 @@ export default function automations(pi: ExtensionAPI): void {
       void tick().catch((error) => notify(`scheduler error: ${String(error)}`, "error"));
     }, TICK_MS);
     timer.unref?.();
-    const active = store.records.filter((record) => record.status === "active").length;
-    ctx.ui.setStatus("automations", active ? `Automations · ${active} active` : "Automations");
+    updateStatus(ctx);
   });
 
   pi.on("session_shutdown", async () => {
@@ -388,6 +396,7 @@ export default function automations(pi: ExtensionAPI): void {
           changed = true;
         });
         store = readStore();
+        updateStatus(ctx);
         return toolResult(changed ? `${id}: ${target}` : `no such automation: ${id}`, !changed);
       },
     };
@@ -792,6 +801,7 @@ export default function automations(pi: ExtensionAPI): void {
           changed = true;
         });
         store = readStore();
+        updateStatus(ctx);
         ctx.ui.notify(changed ? `${id}: ${status}` : `No such automation: ${id}`, changed ? "info" : "error");
         return;
       }

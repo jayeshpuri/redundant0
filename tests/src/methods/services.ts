@@ -1,28 +1,15 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createServer } from "node:net";
 import { relative, resolve } from "node:path";
 
 import type { MethodContext, ShowcaseMethod } from "../types.ts";
-import { optionalNumber, requireString } from "./sessions.ts";
+import { findFixtureByArg, loadServices } from "../configure.ts";
+import { freePort, spawnProcess, stopProcess, waitForReady, type RunningProcess } from "../fixture-runtime.ts";
+import { fixtureRouteStatus } from "../fixture-status.ts";
+import { ProxyUnavailableError, proxyUrl, startProxy, stopProxy } from "../proxy.ts";
+import { optionalNumber, requireString } from "./params.ts";
 
-interface ServiceResource {
+interface ServiceResource extends RunningProcess {
   kind: "service";
-  process: ChildProcessWithoutNullStreams;
-  output: string;
-  stopped: boolean;
-  spawnError?: Error;
-}
-
-async function freePort(): Promise<number> {
-  return await new Promise((resolvePort, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") return reject(new Error("Could not allocate a service port"));
-      server.close((error) => error ? reject(error) : resolvePort(address.port));
-    });
-  });
+  fixture?: { id: string; name: string; proxyPort: number };
 }
 
 function serviceName(input: Record<string, unknown>): string {
@@ -53,80 +40,120 @@ function envValues(value: unknown): Record<string, string> {
   }));
 }
 
-async function stop(value: ServiceResource): Promise<void> {
-  if (value.stopped) return;
-  value.stopped = true;
-  if (value.process.exitCode !== null) return;
-  value.process.kill("SIGTERM");
-  await Promise.race([
-    new Promise<void>((resolveExit) => value.process.once("exit", () => resolveExit())),
-    new Promise<void>((resolveWait) => setTimeout(resolveWait, 2_000)),
-  ]);
-  if (value.process.exitCode === null) value.process.kill("SIGKILL");
-}
-
-async function waitForReady(
-  value: ServiceResource,
-  input: Record<string, unknown>,
-  context: MethodContext,
-): Promise<void> {
-  const text = typeof input.readyText === "string" ? input.readyText : undefined;
-  const url = typeof input.readyUrl === "string" ? input.readyUrl : undefined;
-  if (!text && !url) return;
-  const timeoutMs = optionalNumber(input, "startupTimeoutMs", 15_000);
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (context.signal.aborted) throw context.signal.reason;
-    if (value.spawnError) throw value.spawnError;
-    if (value.process.exitCode !== null) throw new Error(`Service exited before ready (${value.process.exitCode}): ${value.output}`);
-    if (text && value.output.includes(text)) return;
-    if (url) {
-      try {
-        const response = await fetch(url, { signal: AbortSignal.timeout(1_000) });
-        if (response.ok) return;
-      } catch { /* retry until bounded deadline */ }
-    }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 50));
-  }
-  throw new Error(`Service did not become ready within ${timeoutMs}ms${value.output ? `: ${value.output}` : ""}`);
-}
-
 export const serviceStart: ShowcaseMethod = async (input, context) => {
   const name = serviceName(input);
   if (context.resources.has(name)) throw new Error(`Resource ${name} already exists`);
-  const command = requireString(input, "command");
+
+  const services = loadServices();
   const args = input.args ?? [];
   if (!Array.isArray(args) || !args.every((value) => typeof value === "string")) throw new Error("args must be strings");
-  const port = input.port === "auto" ? await freePort() : input.port;
-  if (port !== undefined && (!Number.isInteger(port) || Number(port) <= 0 || Number(port) > 65_535)) {
-    throw new Error("port must be auto or an integer from 1 to 65535");
+  const cwd = safeCwd(input.cwd);
+
+  // A registered fixture is recognised explicitly (`fixture: x402`) or by its
+  // entry point (`args: [tests/fixtures/...]`), so existing cases get the
+  // named nginx route without editing their YAML.
+  const requestedFixture = typeof input.fixture === "string" ? input.fixture : undefined;
+  const fixture = requestedFixture
+    ? services.fixtures[requestedFixture]
+    : args[0]
+      ? findFixtureByArg(args[0], services, cwd)
+      : undefined;
+  if (requestedFixture && !fixture) {
+    throw new Error(`Unknown fixture "${requestedFixture}". Available: ${Object.keys(services.fixtures).join(", ")}`);
   }
+
   const configuredEnv = envValues(input.env);
+
+  let port: number | undefined;
+  let command: string;
+  let commandArgs: string[];
+  let readyText: string | undefined;
+  let readyPath: string | undefined;
+
+  if (fixture) {
+    // Fixed port so the nginx name is stable between runs. The fixture owns
+    // its port; `port: auto` in a case is upgraded to it.
+    port = fixture.port;
+    command = process.execPath;
+    commandArgs = [fixture.file];
+    readyText = typeof input.readyText === "string" ? input.readyText : fixture.readyText;
+    readyPath = typeof input.readyPath === "string" ? input.readyPath : fixture.health;
+  } else {
+    command = requireString(input, "command");
+    commandArgs = args;
+    if (input.port === "auto") {
+      port = await freePort();
+    } else if (input.port === undefined) {
+      port = undefined;
+    } else if (typeof input.port === "number") {
+      port = input.port;
+    } else {
+      throw new Error("port must be auto or an integer from 1 to 65535");
+    }
+    if (port !== undefined && (!Number.isInteger(port) || port <= 0 || port > 65_535)) {
+      throw new Error("port must be auto or an integer from 1 to 65535");
+    }
+    readyText = typeof input.readyText === "string" ? input.readyText : undefined;
+    readyPath = typeof input.readyPath === "string" ? input.readyPath : undefined;
+  }
+
   if (port !== undefined) configuredEnv.PORT = String(port);
-  const child = spawn(command, args, {
-    cwd: safeCwd(input.cwd),
-    env: { ...process.env, ...configuredEnv },
-    stdio: "pipe",
-    shell: false,
-  });
-  const value: ServiceResource = { kind: "service", process: child, output: "", stopped: false };
-  const capture = (chunk: Buffer | string) => {
-    value.output = `${value.output}${String(chunk)}`.slice(-100_000);
+
+  const value: ServiceResource = {
+    kind: "service",
+    ...spawnProcess(command, commandArgs, { cwd, env: { ...process.env, ...configuredEnv } }),
+    ...(fixture ? { fixture: { id: fixture.id, name: fixture.name, proxyPort: services.proxyPort } } : {}),
   };
-  child.stdout.on("data", capture);
-  child.stderr.on("data", capture);
-  child.on("error", (error) => { value.spawnError = error; });
   context.resources.set(name, value);
   context.addCleanup(async () => {
-    await stop(value);
+    if (value.fixture) await stopProxy();
+    await stopProcess(value);
     context.resources.delete(name);
   });
-  const readyInput = { ...input };
-  if (port !== undefined && typeof input.readyPath === "string") {
-    readyInput.readyUrl = `http://127.0.0.1:${port}${input.readyPath.startsWith("/") ? "" : "/"}${input.readyPath}`;
+
+  const readyUrl = port !== undefined && readyPath
+    ? `http://127.0.0.1:${port}${readyPath.startsWith("/") ? "" : "/"}${readyPath}`
+    : undefined;
+  await waitForReady(value, {
+    text: readyText,
+    url: readyUrl,
+    timeoutMs: optionalNumber(input, "startupTimeoutMs", 15_000),
+    signal: context.signal,
+  });
+
+  // Only after the fixture is healthy, so the named route never points at a
+  // dead upstream for longer than the readiness probe. The named route is a
+  // convenience: if nginx is not installed the case still runs on `url`.
+  let proxyStarted = false;
+  if (fixture) {
+    try {
+      await startProxy({ name: fixture.name, upstreamPort: fixture.port, proxyPort: services.proxyPort });
+      proxyStarted = true;
+    } catch (error) {
+      if (!(error instanceof ProxyUnavailableError)) throw error;
+      context.diagnostics.push(`Named route skipped: ${error.message}`);
+    }
   }
-  await waitForReady(value, readyInput, context);
-  return { service: name, ready: true, ...(port === undefined ? {} : { port, url: `http://127.0.0.1:${port}` }) };
+
+  if (fixture) {
+    const status = await fixtureRouteStatus(fixture, services.proxyPort, proxyStarted);
+    console.log(`[fixture] ${status.line}`);
+    context.notes.push(status.line);
+    if (status.diagnostic) context.diagnostics.push(status.diagnostic);
+  }
+
+  return {
+    service: name,
+    ready: true,
+    ...(port === undefined ? {} : { port, url: `http://127.0.0.1:${port}` }),
+    ...(fixture
+      ? {
+          fixture: fixture.id,
+          name: fixture.name,
+          ...(proxyStarted ? { publicUrl: proxyUrl(fixture.name, services.proxyPort) } : {}),
+        }
+      : {}),
+  };
 };
 
 export const serviceWaitForOutput: ShowcaseMethod = async (input, context) => {
@@ -145,7 +172,9 @@ export const serviceWaitForOutput: ShowcaseMethod = async (input, context) => {
 
 export const serviceStop: ShowcaseMethod = async (input, context) => {
   const name = serviceName(input);
-  await stop(resource(context, name));
+  const value = resource(context, name);
+  if (value.fixture) await stopProxy();
+  await stopProcess(value);
   context.resources.delete(name);
   return { stopped: true };
 };

@@ -8,6 +8,9 @@ import type { IPty } from "node-pty";
 import type { JsonAgentSessionEvent, RpcClient } from "@earendil-works/pi-coding-agent";
 
 import type { MethodContext } from "../types.ts";
+import { requireString } from "./params.ts";
+
+export { optionalNumber, requireString } from "./params.ts";
 
 export interface RpcSession {
   kind: "rpc";
@@ -37,21 +40,6 @@ export function showcaseSession(context: MethodContext, name: string): ShowcaseS
     throw new Error(`Unknown showcase session ${name}`);
   }
   return session;
-}
-
-export function requireString(input: Record<string, unknown>, key: string): string {
-  const value = input[key];
-  if (typeof value !== "string" || !value.trim()) throw new Error(`${key} must be a non-empty string`);
-  return value.trim();
-}
-
-export function optionalNumber(input: Record<string, unknown>, key: string, fallback: number): number {
-  const value = input[key];
-  if (value === undefined) return fallback;
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    throw new Error(`${key} must be a positive number`);
-  }
-  return value;
 }
 
 export function sessionName(input: Record<string, unknown>): string {

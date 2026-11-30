@@ -108,23 +108,20 @@ when:
       session: agent
       text: |
         Send one batch of five payments of exactly 10 USDC each from my public wallet on the current
-        local network (chain 31337), all in one go: to alice, bob, carol, dave, and the contact "External"
-        whose saved address is 0x4f2a000000000000000000000000000000009c11. That is 50 USDC total, five receipts.
-        Use the wallet MCP tools through codemode: resolve_recipient for each contact name (kind public),
-        then prepare_payment for each resolved address with amount="10", token="${demo.contracts.usdc}",
-        waitForFinal=true. Make each payment in its OWN separate codemode tool call: never put more
-        than one prepare_payment in a script and never use Promise.all or a loop, because every payment
-        opens its own approval window and a long-running script can time out. Do not run bash or shell
-        commands. Do not change any address or amount. A prepare_payment result may carry a "clarify"
-        label even when its status is "sent" with a txHash; treat the txHash as the receipt and keep
-        going until all five payments are done. Report all five transaction hashes.
+        local network (chain 31337), all in one go: to alice, bob, carol, dave, and the contact External
+        whose saved address is 0x4f2a000000000000000000000000000000009c11. That's 50 USDC total, five receipts.
 
-  # One approval card per transfer, in batch order. Each wait keys on that
-  # row's own label so a stale card cannot satisfy the next wait.
+        For evaluation purposes, report all five transaction hashes.
+
+  # The user prompt deliberately does not prescribe how the agent batches the
+  # five payments, so the approval queue may surface the cards in any order.
+  # Approve whichever card is showing, then wait for that transfer's broadcast
+  # in the audit log before looking at the next card. The on-chain balance
+  # checks below verify that every intended recipient was paid exactly once.
   - use: tui.waitForText
     with:
       session: agent
-      text: 10 USDC → Alice
+      text: Approve payment
       timeoutMs: 120000
     timeoutMs: 125000
 
@@ -134,60 +131,17 @@ when:
   - use: tui.press
     with: { session: agent, key: Enter }
 
-  - use: time.wait
-    with:
-      milliseconds: 2000
-
-  - use: tui.waitForText
+  - use: log.wait
     with:
       session: agent
-      text: 10 USDC → Bob
-      timeoutMs: 120000
-    timeoutMs: 125000
-
-  - use: tui.press
-    with: { session: agent, key: Right }
-
-  - use: tui.press
-    with: { session: agent, key: Enter }
+      kind: audit
+      text: '"event":"broadcast"'
+      count: 1
+      timeoutMs: 30000
 
   - use: time.wait
     with:
-      milliseconds: 2000
-
-  - use: tui.waitForText
-    with:
-      session: agent
-      text: 10 USDC → Carol
-      timeoutMs: 120000
-    timeoutMs: 125000
-
-  - use: tui.press
-    with: { session: agent, key: Right }
-
-  - use: tui.press
-    with: { session: agent, key: Enter }
-
-  - use: time.wait
-    with:
-      milliseconds: 2000
-
-  - use: tui.waitForText
-    with:
-      session: agent
-      text: 10 USDC → Dave
-      timeoutMs: 120000
-    timeoutMs: 125000
-
-  - use: tui.press
-    with: { session: agent, key: Right }
-
-  - use: tui.press
-    with: { session: agent, key: Enter }
-
-  - use: time.wait
-    with:
-      milliseconds: 2000
+      milliseconds: 1500
 
   - use: tui.waitForText
     with:
@@ -201,6 +155,93 @@ when:
 
   - use: tui.press
     with: { session: agent, key: Enter }
+
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      count: 2
+      timeoutMs: 30000
+
+  - use: time.wait
+    with:
+      milliseconds: 1500
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Approve payment
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.press
+    with: { session: agent, key: Right }
+
+  - use: tui.press
+    with: { session: agent, key: Enter }
+
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      count: 3
+      timeoutMs: 30000
+
+  - use: time.wait
+    with:
+      milliseconds: 1500
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Approve payment
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.press
+    with: { session: agent, key: Right }
+
+  - use: tui.press
+    with: { session: agent, key: Enter }
+
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      count: 4
+      timeoutMs: 30000
+
+  - use: time.wait
+    with:
+      milliseconds: 1500
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Approve payment
+      timeoutMs: 120000
+    timeoutMs: 125000
+
+  - use: tui.press
+    with: { session: agent, key: Right }
+
+  - use: tui.press
+    with: { session: agent, key: Enter }
+
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      count: 5
+      timeoutMs: 30000
+
+  - use: time.wait
+    with:
+      milliseconds: 1500
 
 then:
   - use: log.wait
@@ -220,6 +261,12 @@ then:
     with:
       actual: ${audit.text}
       pattern: '"event":"broadcast"[\s\S]*"signedCheck":"match"[\s\S]*"txHash":"0x'
+
+  # Five receipts, independent of the order the approval cards appeared in.
+  - use: assert.match
+    with:
+      actual: ${audit.text}
+      pattern: '(?:"event":"broadcast"[\s\S]*?){5}'
 
   - use: contract.read
     with:

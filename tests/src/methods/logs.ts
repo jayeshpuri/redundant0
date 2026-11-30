@@ -22,11 +22,12 @@ export const logRead: ShowcaseMethod = (input, context) => {
   return { kind, path, text, lines: text.split("\n").filter(Boolean) };
 };
 
-/** Wait for a substring in a session's decision/audit log. */
+/** Wait for a substring (optionally N times) in a session's decision/audit log. */
 export const logWait: ShowcaseMethod = async (input, context) => {
   const session = showcaseSession(context, sessionName(input));
   const kind = requireString(input, "kind");
   const expected = requireString(input, "text");
+  const needed = optionalNumber(input, "count", 1);
   const file = LOG_FILES[kind];
   if (!file) throw new Error(`log.wait kind must be one of ${Object.keys(LOG_FILES).join(", ")}`);
   if (!session.home) throw new Error("log.wait requires a session with an isolated home");
@@ -36,8 +37,10 @@ export const logWait: ShowcaseMethod = async (input, context) => {
   while (Date.now() < deadline) {
     if (context.signal.aborted) throw context.signal.reason;
     text = existsSync(path) ? readFileSync(path, "utf8") : "";
-    if (text.includes(expected)) return { matched: true, kind, text: expected, path };
+    const count = text.split(expected).length - 1;
+    if (count >= needed) return { matched: true, kind, text: expected, path, count };
     await new Promise((resolveWait) => setTimeout(resolveWait, 100));
   }
-  throw new Error(`log.wait timed out for ${JSON.stringify(expected)} in ${path}\n\n${text.slice(-2000)}`);
+  const count = text.split(expected).length - 1;
+  throw new Error(`log.wait timed out for ${needed}x ${JSON.stringify(expected)} (saw ${count}) in ${path}\n\n${text.slice(-2000)}`);
 };

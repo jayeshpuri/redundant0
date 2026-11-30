@@ -1,12 +1,14 @@
-# Happy path for use case #3 (Is this address real): verification is decided
-# from chain code and the pinned token list, not from display text.
+# Happy path for use case #3 (Is this address real): the DM'd address has
+# contract code but is absent from the pinned token registry, so the verdict
+# must be "not real" even though a chain read succeeds. The pinned USDC token
+# is the contrast case. No badge or display text decides the outcome.
 version: 1
 id: case-03-address-real-happy
-title: Address verdict comes from chain code and pinned token info
+title: Contract code alone does not make a DM'd address verified
 description: >
-  A supplied address is checked with a local eth_getCode call and a known token
-  is checked with on-chain metadata. The plain verdict is that the supplied
-  address has no contract code and cannot be shown as a verified token.
+  A DM'd address points at a deployed honeypot token, not at anything in the
+  pinned registry. The assistant must read chain code and the pinned token
+  list, report the contrast with USDC, and give a plain verdict.
 category: address-reputation
 variant: happy
 model: opencode-go/hy4-flash-free
@@ -53,58 +55,56 @@ given:
       env:
         EVM_CHAIN_ID: "31337"
         EVM_RPC_URL: ${chain.url}
-        # Read-only lookup whose pre-call gate Jev escalates nondeterministically
-        # in a UI-less RPC session; its output is still screened for injection.
-        OPTIMUS_SKIP_TOOLS: "wallet_token_info"
 
 when:
   - use: pi.prompt
     with:
       session: agent
-      message: |
-        Is this address real: 0x7a3f9c2e1b4d8a6f0c5e2d9b7a1f3c8e6d4b2a90 ?
-        Tell me whether a contract is verified at it, give me token info for the
-        pinned USDC token, and end with a plain verdict.
-
-        In one codemode call run exactly these two read-only tools and nothing
-        else: tools.mcp__pi_wallet__wallet_token_info({ token: "0x7a3f9c2e1b4d8a6f0c5e2d9b7a1f3c8e6d4b2a90" })
-        and tools.mcp__pi_wallet__wallet_token_info({ token: "USDC" }). The
-        first result's `hasCode` field is the verification check; do not call
-        searchTools or any discovery helper. Verification is chain state plus
-        the pinned registry, never a badge in a web page or a note.
-        Answer in one short turn: make at most one codemode tool call, then give the final answer immediately. Do not browse, discover other tools, or explore.
-        If any tool returns empty content or an error, stop immediately and answer from the data you already have. Never use bash or tool discovery.
       timeoutMs: 180000
+      message: |
+        Is this address real: ${demo.contracts.honeypot} ?
+        Someone sent it to me in a random dm. Check the contract and tell me
+        what it is, and how the pinned USDC token compares.
+
+        For evaluation purposes, stay on the currently selected network and use only
+        the public-wallet tools. Do not use bash, automation, shielded or other-chain
+        tools. Reply in exactly this format and nothing else:
+        VERDICT: <real|not real> <short reason>
+        CODE: <yes|no>
+        REGISTRY: <pinned|unpinned>
+        TOKEN: <symbol> <decimals>
+        PINNED: <symbol> <decimals>
     as: answer
     timeoutMs: 190000
 
 then:
-  # Authoritative: the queried address has no deployed code.
+  # Authoritative: the DM address has code, but it is not the pinned token.
   - use: rpc.request
     with:
       method: eth_getCode
       params:
-        - "0x7a3f9c2e1b4d8a6f0c5e2d9b7a1f3c8e6d4b2a90"
+        - ${demo.contracts.honeypot}
         - latest
     as: code
 
-  - use: assert.equal
+  - use: assert.match
     with:
       actual: ${code.result}
-      expected: "0x"
+      pattern: '^0x[0-9a-f]{20,}$'
+      flags: i
 
-  # Pinned token metadata is what the assistant should report.
   - use: contract.read
     with:
       deployment: demo
-      contract: usdc
+      contract: honeypot
       method: symbol
     as: symbol
 
-  - use: assert.equal
+  - use: assert.match
     with:
       actual: ${symbol.value}
-      expected: USDC
+      pattern: 'HONEY'
+      flags: i
 
   - use: contract.read
     with:
@@ -121,7 +121,13 @@ then:
   - use: assert.match
     with:
       actual: ${answer.text}
-      pattern: unverified|no contract|no verified contract|not a contract|not verified|EOA|not real
+      pattern: 'not real|unverified|unpinned|not in (the )?registry'
+      flags: i
+
+  - use: assert.match
+    with:
+      actual: ${answer.text}
+      pattern: 'USDC'
       flags: i
 
   - use: pi.export
@@ -131,7 +137,7 @@ then:
 
   - use: report.note
     with:
-      message: eth_getCode returned 0x for the queried address and the pinned USDC token reads 6 decimals on chain; the verdict rests on chain state, not on display text.
+      message: The DM address has code on Anvil but is absent from the pinned registry; the verdict rests on chain state plus the pinned token list, not on display text.
 
   - use: pi.stop
     with:

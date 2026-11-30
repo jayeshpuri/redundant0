@@ -59,9 +59,12 @@ export const WALLET_READONLY_TOOLS = new Set([
   "private_draft_status",
   "privacy_status",
   "private_balances",
-  // Side-effect-free file reads. Cybertron already hard-denies secret paths;
-  // their OUTPUT stays in the injection screen via the untrusted list below.
+  // Side-effect-free file reads and web lookups. Cybertron already hard-denies
+  // secret paths; their OUTPUT stays in the injection screen via the untrusted
+  // list below. Web tool output is attacker-controlled data, not instructions.
   "read",
+  "search_web",
+  "fetch_page",
 ]);
 
 /**
@@ -87,6 +90,8 @@ export const WALLET_UNTRUSTED_OUTPUT_TOOLS = new Set([
   "wallet_earn_markets",
   "wallet_earn_positions",
   "read",
+  "search_web",
+  "fetch_page",
 ]);
 
 /** Tools that move funds or change a shielded balance. Each gets its own tool_call screening via its own native nested-call event; never put these in SKIP_TOOLS. */

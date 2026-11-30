@@ -105,6 +105,10 @@ Both files are generated and ignored by Git.
   — Foundry fixtures and chain state, including expected reverts.
 - `pi.*` / `tui.*` — real Pi over its RPC client or in a PTY, including
   `pi.export`, `tui.export`, `tui.press`, `tui.waitForText`, `tui.screen`.
+- `fixtures.file` writes untrusted content into the isolated home; `fixtures.wallet`
+  can also register extra local MCP servers (see `tests/fixtures/web_mcp.mjs`), so
+  hostile web pages arrive through `search_web`/`fetch_page` tool results rather
+  than a file the user was told to read.
 - `fixtures.home`, `fixtures.wallet` — isolated home plus a disposable Anvil
   key, local network, signed policy with a token cap, contact book and optional
   `priceFeeds`. Feeds point at the `MockAggregator` deployed by `contracts.deployDemo`,

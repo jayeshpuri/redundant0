@@ -110,6 +110,17 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
     EGRESS_ENABLED: "1",
     WALLET_SIGNER_ENABLED: "0",
   };
+  const extraServers = Object.fromEntries(
+    Object.entries((input.mcpServers ?? {}) as Record<string, Record<string, unknown>>).map(([name, config]) => [
+      name,
+      {
+        ...config,
+        args: Array.isArray(config.args)
+          ? config.args.map((arg) => typeof arg === "string" && arg.endsWith(".mjs") ? resolve(arg) : arg)
+          : config.args,
+      },
+    ]),
+  );
   writeFileSync(join(home, ".pi", "agent", "mcp.json"), `${JSON.stringify({
     mcpServers: {
       "pi-wallet": {
@@ -118,6 +129,7 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
         env: mcpEnv,
         timeout: 180,
       },
+      ...extraServers,
     },
   }, null, 2)}\n`, { mode: 0o600 });
 

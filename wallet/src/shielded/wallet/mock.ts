@@ -11,7 +11,7 @@ import type {
   WalletBackend,
   WalletInfo,
 } from "./backend.ts";
-import { NoBroadcasterError } from "./backend.ts";
+import { BroadcasterRefusedError, NoBroadcasterError, PoiInvalidError } from "./backend.ts";
 
 /**
  * Test double. It behaves like the real backend's default mode
@@ -35,6 +35,12 @@ export class MockBackend implements WalletBackend {
    * proving ("requote").
    */
   noBroadcasterAt: "estimate" | "requote" | null = null;
+  /** Broadcaster mode: the next N broadcasts are refused by a broadcaster (nothing sent). */
+  refuseBroadcasts = 0;
+  refusalReason = "Could not validate Proof of Innocence - Broadcaster cannot process this transaction.";
+  /** Broadcaster mode: our own POI does not validate at proving time. */
+  poiInvalid: string | null = null;
+  proofs = 0;
   private wallets = new Map<string, WalletInfo>();
 
   constructor(opts: { broadcastMode?: "broadcaster" | "public_wallet" } = {}) {
@@ -113,6 +119,10 @@ export class MockBackend implements WalletBackend {
 
   async proveAndPopulate(d: ResolvedDraft, _w: WalletInfo, _enc: string, onProgress?: ProgressCallback): Promise<PopulatedTx> {
     this.noBroadcaster("requote", d);
+    this.proofs += 1;
+    if (this.poiInvalid && this.broadcastMode === "broadcaster" && d.action !== "shield") {
+      throw new PoiInvalidError(`Proof of Innocence for this transaction does not validate locally: ${this.poiInvalid}.`);
+    }
     for (const step of [0.25, 0.5, 1]) {
       this.progress.push(step);
       onProgress?.(step);
@@ -152,6 +162,14 @@ export class MockBackend implements WalletBackend {
   async simulate() { return this.simulateResult; }
 
   async broadcast(tx: PopulatedTx) {
+    if (this.refuseBroadcasts > 0) {
+      this.refuseBroadcasts -= 1;
+      throw new BroadcasterRefusedError(
+        `Received response error from broadcaster. (${this.refusalReason})`,
+        `0zk1mockbroadcaster${this.refuseBroadcasts}`,
+        this.refusalReason,
+      );
+    }
     this.broadcasts.push(tx);
     return { txHash: "0x" + randomBytes(32).toString("hex"), via: this.broadcastMode };
   }

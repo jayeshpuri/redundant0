@@ -104,6 +104,13 @@ export function isolatedEnvironment(input: Record<string, unknown>): { env: Reco
   mkdirSync(join(home, ".pi", "agent"), { recursive: true, mode: 0o700 });
   if (input.credentials === true) shareModelCredentials(home);
   shareSkills(home);
+  // Test sessions run in a throwaway home, so Pi never discovers the repo's
+  // .pi/skills. Also copy the shipped skills into Pi's user skills directory
+  // inside that home: they load without a project-trust prompt and the agent
+  // can read them without leaving its sandbox.
+  if (input.loadSkills !== false) {
+    cpSync(resolve(".pi", "skills"), join(home, ".pi", "agent", "skills"), { recursive: true });
+  }
 
   const configured = input.env;
   if (configured !== undefined && (typeof configured !== "object" || configured === null || Array.isArray(configured))) {

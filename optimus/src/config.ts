@@ -68,6 +68,13 @@ export const BASE_URL = process.env.OPTIMUS_BASE_URL || "https://openrouter.ai/a
  * Keep the env override for local tuning; 45s still bounds a hung request.
  */
 export const TIMEOUT_MS = envInt("OPTIMUS_TIMEOUT_MS", 45_000);
+
+/**
+ * Timeout through zkAPI (OPTIMUS_VIA_ZKAPI=1): a request that needs a new key
+ * waits for the payment proof and Tor (about a minute) and possibly for the
+ * previous key to settle.
+ */
+export const ZKAPI_TIMEOUT_MS = envInt("OPTIMUS_ZKAPI_TIMEOUT_MS", 180_000);
 export const MAX_CONTEXT_ROUNDS = envInt("OPTIMUS_MAX_CONTEXT_ROUNDS", 2);
 export const RECENT_MESSAGES = envInt("OPTIMUS_RECENT_MESSAGES", 6);
 export const TOOL_OUTPUT_CHARS = envInt("OPTIMUS_TOOL_OUTPUT_CHARS", 2_000);

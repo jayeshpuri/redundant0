@@ -10,10 +10,12 @@ export const assertEqual: ShowcaseMethod = (input) => {
 };
 
 export const assertMatch: ShowcaseMethod = (input) => {
-  if (typeof input.actual !== "string" || typeof input.pattern !== "string") {
-    throw new Error("assert.match requires string actual and pattern values");
+  if (input.actual === undefined || typeof input.pattern !== "string") {
+    throw new Error("assert.match requires actual and a string pattern");
   }
-  assert.match(input.actual, new RegExp(input.pattern, typeof input.flags === "string" ? input.flags : undefined));
+  // Objects (e.g. automation records) are matched against their JSON, as in assert.outputContains.
+  const actual = typeof input.actual === "string" ? input.actual : JSON.stringify(input.actual);
+  assert.match(actual, new RegExp(input.pattern, typeof input.flags === "string" ? input.flags : undefined));
   return { passed: true };
 };
 

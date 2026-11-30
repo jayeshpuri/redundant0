@@ -30,6 +30,20 @@ BROADCAST ?=
 WALLET_PHRASE ?=
 # REFRESH_POLICY=1 replaces a hand-edited policy with the generated one (backup kept).
 REFRESH_POLICY ?= 0
+# zkAPI is on by default: `make demo` also starts our zkAPI operator (when
+# deployed), gives Pi the zkapi-clientd MCP server (zkapi_delegate,
+# zkapi_list_models) and sends Optimus's Jev checks through it. Without a
+# deployment or client profile the demo runs without it. ZKAPI=0 turns it off.
+ZKAPI ?= 1
+# ZKAPI_PUBLIC_URL=https://<name>: the public HTTPS origin in front of the
+# operator gateway (127.0.0.1:8480); zkapi-clientd reaches the operator only there.
+ZKAPI_PUBLIC_URL ?=
+ZKAPI_HOME ?= $(HOME)/.pi/wallet/zkapi
+# Seconds clientd reuses one zkAPI key (max 300): requests in the window share
+# a key, so the provider can link them to each other (not to you). 0 = a fresh
+# key per request (about a minute each, too slow for Optimus through zkAPI).
+# Delegations always take a fresh key.
+ZKAPI_KEY_REUSE ?= 300
 DEMO_WALLET_DIR ?= $(HOME)/.pi/wallet
 DEMO_ENV = $(DEMO_WALLET_DIR)/env.sh
 
@@ -37,7 +51,7 @@ DEMO_ENV = $(DEMO_WALLET_DIR)/env.sh
 # clone (or a dependency bump) never needs a manual `npm install`.
 STAMP := node_modules/.install-stamp
 
-.PHONY: setup demo demo-stop
+.PHONY: setup demo demo-stop zkapi-build zkapi-deploy zkapi-up zkapi-down zkapi-status zkapi-client-config zkapi-tunnel zkapi-cloud zkapi-cloud-status zkapi-join zkapi-password zkapi-password-show
 
 setup: $(STAMP)
 
@@ -54,10 +68,18 @@ WITH_NODE = bash "$(CURDIR)/wallet/scripts/with-node22.sh"
 DEMO_SETUP = $(WITH_NODE) $(PYTHON) wallet/scripts/live/live.py setup --wallet-dir "$(DEMO_WALLET_DIR)" \
 	$(if $(strip $(RPC)),--rpc "$(RPC)") $(if $(strip $(WALLET_PHRASE)),--wallet-phrase "$(WALLET_PHRASE)") \
 	$(if $(strip $(BROADCAST)),--broadcast "$(BROADCAST)") \
-	$(if $(filter 1,$(REFRESH_POLICY)),--refresh-policy)
+	$(if $(filter 1,$(REFRESH_POLICY)),--refresh-policy) \
+	$(if $(filter 1,$(ZKAPI)),--zkapi --zkapi-home "$(ZKAPI_HOME)")
+# With zkAPI on and a configured client, Optimus (Jev) also goes through
+# zkAPI: its checks are paid from the private note instead of your OpenRouter
+# account. Without a client profile Optimus stays on your OpenRouter key (it
+# would otherwise ask for approval on every tool call). OPTIMUS_ZKAPI=0 keeps
+# Optimus on your own OpenRouter key.
+OPTIMUS_ZKAPI ?= 1
+OPTIMUS_ZKAPI_ENV = $(if $(filter 1,$(ZKAPI)),$(if $(filter 1,$(OPTIMUS_ZKAPI)),if [ -f "$(ZKAPI_HOME)/client/config.json" ]; then export OPTIMUS_VIA_ZKAPI=1 ZKAPI_HOME="$(ZKAPI_HOME)"; fi;))
 # Opens Pi on the env written by live.py.
 define START_PI
-	@set -a; . "$(DEMO_ENV)"; set +a; \
+	@set -a; . "$(DEMO_ENV)"; set +a; $(OPTIMUS_ZKAPI_ENV) \
 		$(WITH_NODE) sh -c 'command -v "$$0" >/dev/null 2>&1 || { \
 			echo "error: $$0 was not found on PATH."; \
 			echo "The demo is set up; run: source $(DEMO_ENV) && $$0 -e $(CURDIR)/index.ts"; \
@@ -67,6 +89,7 @@ endef
 # Live Sepolia: wallet + real Railgun ZK + x402 sellers + signed policy and Pi.
 # Wallet traffic uses Tor and fails closed unless the user saved `/tor off`.
 demo: setup
+	$(if $(filter 1,$(ZKAPI)),@{ test -f "$(ZKAPI_HOME)/operator/trusted.json" || test -f "$(ZKAPI_HOME)/operator/remote.json"; } && $(ZKAPI_NODE) zkapi/scripts/operator.mjs up $(ZKAPI_RPC) $(ZKAPI_INDEXER_RPC) || echo "zkAPI: operator not deployed or not started (make zkapi-deploy, make zkapi-status); the demo continues without it")
 	$(DEMO_SETUP)
 	$(call START_PI,$(MODEL_FLAG))
 
@@ -74,3 +97,93 @@ demo: setup
 demo-stop: setup
 	@test -f "$(DEMO_ENV)" || { echo "nothing to stop: no demo setup yet."; exit 0; }
 	@set -a; . "$(DEMO_ENV)"; set +a; $(WITH_NODE) npx tsx wallet/scripts/live/x402.ts stop
+
+# ---------------------------------------------------------------- zkAPI
+# Our own zkAPI vault + operator on Sepolia (zkapi/README.md). State and
+# secrets live in $(ZKAPI_HOME) (0700), never in this repository.
+ZKAPI_NODE = ZKAPI_HOME="$(ZKAPI_HOME)" $(WITH_NODE) node
+ZKAPI_RPC = $(if $(strip $(RPC)),--rpc "$(RPC)")
+ZKAPI_INDEXER_RPC = $(if $(strip $(INDEXER_RPC)),--indexer-rpc "$(INDEXER_RPC)")
+ZKAPI_BIN = $(ZKAPI_HOME)/bin
+
+# Rust operator binaries (dev proving setup) and, once the profiles exist,
+# our patched zkapi-clientd (scratch copy; bumblebee/ stays unmodified).
+zkapi-build: setup
+	cd bumblebee && cargo build --release --locked -p zkapi-cli -p zkapi-indexerd -p zkapi-companion --features zkapi-proof/dev-setup
+	@if [ -f "$(ZKAPI_HOME)/deployment-public.json" ]; then ZKAPI_HOME="$(ZKAPI_HOME)" bash zkapi/scripts/build-client.sh; \
+	else echo "zkapi-clientd: not built yet: needs the profiles from make zkapi-deploy ZKAPI_PUBLIC_URL=https://<name>"; fi
+
+# One time: the contracts (needs $(ZKAPI_HOME)/operator/deployer.key, ~0.5
+# test ETH), then the profiles once ZKAPI_PUBLIC_URL is known.
+zkapi-deploy: setup
+	@test -f "$(ZKAPI_HOME)/operator/deployment.json" || $(ZKAPI_NODE) zkapi/scripts/deploy.mjs contracts $(ZKAPI_RPC)
+	@if [ -n "$(strip $(ZKAPI_PUBLIC_URL))" ] || [ -f "$(ZKAPI_HOME)/operator/public-url.txt" ]; then \
+		$(ZKAPI_NODE) zkapi/scripts/deploy.mjs profiles $(if $(strip $(ZKAPI_PUBLIC_URL)),--public-url "$(ZKAPI_PUBLIC_URL)") $(ZKAPI_RPC); \
+	else echo "profiles: pass ZKAPI_PUBLIC_URL=https://<name> (the HTTPS origin in front of the gateway)"; fi
+
+# Indexer + server (server needs openrouter-management.key) + gateway.
+zkapi-up: setup
+	$(ZKAPI_NODE) zkapi/scripts/operator.mjs up $(ZKAPI_RPC) $(ZKAPI_INDEXER_RPC)
+
+zkapi-down:
+	@$(ZKAPI_NODE) zkapi/scripts/operator.mjs down
+
+# A new public URL (a Cloudflare quick tunnel gets a new one every start):
+# stop, new profiles (same contracts, same client RPC), rebuild the client,
+# re-pin its profile (only URL/RPC may differ), start, check.
+#   make zkapi-tunnel URL=https://<words>.trycloudflare.com
+# RPC= is the operator's RPC as for zkapi-up; CLIENT_RPC= changes the
+# client's (default: keep the current profile's).
+# Require a shared testnet password on our operator (only people we give it
+# to can buy keys with test ETH): creates it (0600) or ROTATE=1 makes a new
+# one, saves it for our own client, restarts. A cloud operator gets it with
+# the next make zkapi-cloud.
+zkapi-password: setup
+	$(ZKAPI_NODE) zkapi/scripts/deploy.mjs password $(if $(filter 1,$(ROTATE)),--rotate)
+	@$(ZKAPI_NODE) zkapi/scripts/operator.mjs down
+	@$(ZKAPI_NODE) zkapi/scripts/operator.mjs up $(ZKAPI_RPC) $(ZKAPI_INDEXER_RPC)
+	@if [ -f "$(ZKAPI_HOME)/operator/remote.json" ]; then echo "cloud operator: run make zkapi-cloud HOST=… again to send the password to the VM"; fi
+
+# Prints the password, for you to hand to the people you let in.
+zkapi-password-show:
+	@$(ZKAPI_NODE) zkapi/scripts/deploy.mjs password --show
+
+# Move the operator to a cloud VM (Ubuntu 24.04 x86_64, ports 22/80/443 open,
+# key-based SSH with passwordless sudo). HTTPS on <ip>.sslip.io (or DOMAIN=),
+# no tunnel. This laptop then runs only zkapi-clientd. Run again to update.
+#   make zkapi-cloud HOST=ubuntu@203.0.113.7 [DOMAIN=zkapi.example.org]
+zkapi-cloud: setup
+	@test -n "$(strip $(HOST))" || { echo "usage: make zkapi-cloud HOST=ubuntu@<vm ip> [DOMAIN=zkapi.example.org]"; exit 2; }
+	$(ZKAPI_NODE) zkapi/scripts/cloud.mjs deploy --host "$(HOST)" $(if $(strip $(DOMAIN)),--domain "$(DOMAIN)") $(if $(filter 1,$(YES)),--yes)
+
+zkapi-cloud-status:
+	@$(ZKAPI_NODE) zkapi/scripts/cloud.mjs status
+
+# Anyone else, against our cloud operator (zkapi/deployments/sepolia-pi.json):
+# builds the client, sets up their own zkAPI wallet, starts it. Then make demo.
+zkapi-join: setup
+	$(ZKAPI_NODE) zkapi/scripts/join.mjs
+
+zkapi-tunnel: setup
+	@test -n "$(strip $(URL))" || { echo "usage: make zkapi-tunnel URL=https://<name>.trycloudflare.com (the URL cloudflared printed)"; exit 2; }
+	@$(ZKAPI_NODE) zkapi/scripts/operator.mjs down
+	$(ZKAPI_NODE) zkapi/scripts/deploy.mjs profiles --public-url "$(URL)" $(if $(strip $(CLIENT_RPC)),--rpc "$(CLIENT_RPC)")
+	ZKAPI_HOME="$(ZKAPI_HOME)" bash zkapi/scripts/build-client.sh
+	$(ZKAPI_NODE) zkapi/scripts/deploy.mjs repin
+	$(ZKAPI_NODE) zkapi/scripts/operator.mjs up $(ZKAPI_RPC) $(ZKAPI_INDEXER_RPC)
+	@$(MAKE) --no-print-directory zkapi-status
+
+zkapi-status:
+	@$(ZKAPI_NODE) zkapi/scripts/operator.mjs status
+	@if [ -x "$(ZKAPI_BIN)/zkapi-clientd" ] && [ -f "$(ZKAPI_HOME)/client/config.json" ]; then \
+		"$(ZKAPI_BIN)/zkapi-clientd" --config-dir "$(ZKAPI_HOME)/client" withdraw --allow-expensive-gas=false 2>/dev/null | sed -n '1,5p' | sed 's/^/note      /'; \
+	else echo "note      no zkapi-clientd profile yet (make zkapi-client-config)"; fi
+
+# Once, interactive: wallet setup for our deployment, then Tor routing
+# (delegation refuses to run without tor://; Tor must not set NoIsolateSOCKSAuth).
+zkapi-client-config:
+	@test -x "$(ZKAPI_BIN)/zkapi-clientd" || { echo "error: run make zkapi-build first"; exit 1; }
+	install -d -m 700 "$(ZKAPI_HOME)/client"
+	"$(ZKAPI_BIN)/zkapi-clientd" --config-dir "$(ZKAPI_HOME)/client" config --setup --network sepolia \
+		--zkapi-binary "$(ZKAPI_BIN)/zkapi-walletd" --proof-setup-dir "$(ZKAPI_BIN)/v2-concession-dev"
+	"$(ZKAPI_BIN)/zkapi-clientd" --config-dir "$(ZKAPI_HOME)/client" config --relay-url tor://127.0.0.1:9050 --web-search=false --key-reuse-window-seconds $(ZKAPI_KEY_REUSE)

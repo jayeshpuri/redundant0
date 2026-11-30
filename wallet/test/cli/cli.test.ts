@@ -270,3 +270,21 @@ test("CLI returns pending JSON and can decline that draft with exit 6", async ()
   const declined = run("drafts", "decline", reply.id!, "--json");
   assert.equal(declined.status, 6, declined.stderr);
 });
+
+test("CLI policy set rejects malformed values before prompting or changing anything", async () => {
+  await seed();
+  const before = JSON.parse(run("policy", "--json").stdout);
+  for (const args of [
+    ["--max-fee-bps", "10001"],
+    ["--max-fee-bps", "1.5"],
+    ["--sends-per-hour", "0"],
+    ["--per-tx", "2"], // token caps need --token
+    ["--token", "WETH", "--per-tx", "-1"],
+    [], // nothing to change
+  ]) {
+    const r = run("policy", "set", ...args, "--json");
+    assert.equal(r.status, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
+    assert.doesNotMatch(r.stdout, /interactive terminal/, `${args.join(" ")} must fail validation, not the TTY check`);
+  }
+  assert.deepEqual(JSON.parse(run("policy", "--json").stdout), before);
+});

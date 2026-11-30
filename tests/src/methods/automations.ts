@@ -1,6 +1,9 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
+import { signAuthorization } from "../../../automations/src/store.ts";
+import { parseStore, type Automation, type PaymentAuthorization } from "../../../automations/src/types.ts";
 import type { MethodContext, ShowcaseMethod } from "../types.ts";
 import { piCommand } from "./pi.ts";
 import { optionalNumber, requireString, showcaseSession } from "./sessions.ts";
@@ -55,6 +58,51 @@ export const automationWait: ShowcaseMethod = async (input, context) => {
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
   throw new Error(`Automation did not reach the requested state within ${timeoutMs}ms`);
+};
+
+/**
+ * Seed an existing, human-signed payment automation (e.g. a rent schedule the
+ * user approved earlier) in an isolated home. The authorization is signed with
+ * the product's own signAuthorization and a fresh key in that home, so the
+ * scheduler loads it exactly as one created through the approval card. A
+ * hand-written record would be dropped by the store's validator.
+ */
+export const fixturesAutomation: ShowcaseMethod = (input) => {
+  const walletDir = join(resolve(requireString(input, "home")), ".pi", "wallet");
+  mkdirSync(walletDir, { recursive: true, mode: 0o700 });
+  const now = Date.now();
+  const lifetimeDays = optionalNumber(input, "lifetimeDays", 100);
+  const maxUses = optionalNumber(input, "maxUses", 3);
+  const token = typeof input.token === "string" ? input.token : "USDC";
+  const authorization: PaymentAuthorization = {
+    id: `payauth_${randomBytes(8).toString("hex")}`,
+    to: requireString(input, "to"),
+    amount: requireString(input, "amount"),
+    token,
+    condition: "the cron trigger fires",
+    signedAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + lifetimeDays * 86_400_000).toISOString(),
+    maxUses,
+    uses: 0,
+    mac: "",
+  };
+  authorization.mac = signAuthorization(authorization, join(walletDir, "automations.key"));
+  const record: Automation = {
+    id: `aut_${randomBytes(8).toString("hex")}`,
+    name: requireString(input, "name"),
+    trigger: { type: "cron", cron: requireString(input, "cron") },
+    action: { type: "payment", to: authorization.to, amount: authorization.amount, token },
+    status: "active",
+    createdAt: new Date(now).toISOString(),
+    nextDueAt: requireString(input, "nextDueAt"),
+    runCount: 0,
+    state: {},
+    authorization,
+  };
+  const store = { version: 1 as const, records: [record] };
+  if (parseStore(store).records.length !== 1) throw new Error("fixtures.automation produced a record the store would reject");
+  writeFileSync(join(walletDir, "automations.json"), `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 });
+  return { id: record.id, name: record.name, authorizationId: authorization.id };
 };
 
 export const automationAction: ShowcaseMethod = async (input, context) => {

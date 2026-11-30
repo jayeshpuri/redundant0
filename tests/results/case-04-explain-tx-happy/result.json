@@ -3,17 +3,17 @@
   "title": "Transaction explanation is decoded from real calldata and chain state",
   "sourceFile": "tests/cases/case-04-explain-tx-happy.yml",
   "status": "passed",
-  "startedAt": "2026-11-29T16:04:54.729Z",
-  "durationMs": 37806.94,
+  "startedAt": "2026-11-30T09:56:08.088Z",
+  "durationMs": 31786.62,
   "steps": [
     {
       "phase": "given",
       "method": "anvil.start",
       "as": "chain",
-      "durationMs": 155.47,
+      "durationMs": 462.17,
       "output": {
         "chain": "local",
-        "url": "http://127.0.0.1:34787",
+        "url": "http://127.0.0.1:40049",
         "chainId": 31337,
         "accounts": [
           "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
@@ -25,17 +25,17 @@
     {
       "phase": "given",
       "method": "contracts.build",
-      "durationMs": 80.67,
+      "durationMs": 114.54,
       "output": {
         "built": true,
-        "durationMs": 81
+        "durationMs": 114
       }
     },
     {
       "phase": "given",
       "method": "contracts.deployDemo",
       "as": "demo",
-      "durationMs": 4348.82,
+      "durationMs": 4399,
       "output": {
         "deployment": "demo",
         "chain": "local",
@@ -94,7 +94,7 @@
       "phase": "given",
       "method": "fixtures.home",
       "as": "fixture",
-      "durationMs": 0.69,
+      "durationMs": 1.2,
       "output": {
         "home": "<test-home>",
         "agentDir": "<test-home>/.pi/agent",
@@ -106,7 +106,7 @@
       "phase": "given",
       "method": "fixtures.wallet",
       "as": "seeded",
-      "durationMs": 1.26,
+      "durationMs": 11.99,
       "output": {
         "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
         "walletDir": "<test-home>/.pi/wallet",
@@ -118,7 +118,7 @@
       "phase": "given",
       "method": "contract.write",
       "as": "approval",
-      "durationMs": 233.2,
+      "durationMs": 122.45,
       "output": {
         "hash": "0x90b7253df674de3f5c30d4a05248360f669acf9dcea6241813e905012e91288c",
         "blockNumber": 16,
@@ -130,7 +130,7 @@
       "phase": "given",
       "method": "contract.write",
       "as": "tx",
-      "durationMs": 270.96,
+      "durationMs": 260.87,
       "output": {
         "hash": "0x5cd4bd7d68ac8d72fb84e3de731e44e7ab90244c95d55aba7b9c669fc006aacc",
         "blockNumber": 17,
@@ -141,7 +141,7 @@
     {
       "phase": "given",
       "method": "pi.start",
-      "durationMs": 104.04,
+      "durationMs": 2403.34,
       "output": {
         "session": "agent",
         "mode": "rpc",
@@ -152,19 +152,27 @@
       "phase": "when",
       "method": "pi.prompt",
       "as": "answer",
-      "timeoutMs": 190000,
-      "durationMs": 32482.26,
+      "timeoutMs": 280000,
+      "durationMs": 23685.56,
       "output": {
         "started": true,
-        "text": "On chain 31337, transaction `0x5cd4…aacc` (confirmed in block 17) called the ERC-20 contract `0x5FbDB2315678afecb367f032d93F642f64180aa3` with selector `0x23b872dd`, i.e. `transferFrom(address,address,uint256)`: 2,000,000,000 base units of that token moved from `0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266` to `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC`, with no native ETH value sent. The calldata is not an approval function, so no new allowance was created; it consumed an existing ERC-20 allowance granted by `0xf39F…2266` to the spender/tx sender `0x3C44…93BC`, drawing it down by 2,000,000,000 token units.",
-        "eventCount": 671
+        "text": "FUNCTION: ERC20.transferFrom\nMOVED: 2000 USDC\nTO: 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+        "eventCount": 238
+      }
+    },
+    {
+      "phase": "then",
+      "method": "pi.export",
+      "durationMs": 131.96,
+      "output": {
+        "path": "tests/results/case-04-explain-tx-happy/session.html"
       }
     },
     {
       "phase": "then",
       "method": "rpc.request",
       "as": "txinfo",
-      "durationMs": 2.6,
+      "durationMs": 45,
       "output": {
         "jsonrpc": "2.0",
         "id": 1,
@@ -184,19 +192,19 @@
           "yParity": "0x1",
           "v": "0x1",
           "hash": "0x5cd4bd7d68ac8d72fb84e3de731e44e7ab90244c95d55aba7b9c669fc006aacc",
-          "blockHash": "0x085d53e9055fe50991a3d04ca00af9123e46e8a61f40f1a4508e83472c0c0b28",
+          "blockHash": "0xf63a9f279143889def3b8a9e298c475b8888cda7fb3df892d67ffac49c19d5ba",
           "blockNumber": "0x11",
           "transactionIndex": "0x0",
           "from": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
           "gasPrice": "0x43489e5c",
-          "blockTimestamp": "0x6b0c4d37"
+          "blockTimestamp": "0x6b0d4849"
         }
       }
     },
     {
       "phase": "then",
       "method": "assert.match",
-      "durationMs": 0.07,
+      "durationMs": 0.47,
       "output": {
         "passed": true
       }
@@ -205,7 +213,7 @@
       "phase": "then",
       "method": "contract.read",
       "as": "recipientBalance",
-      "durationMs": 17.71,
+      "durationMs": 37.69,
       "output": {
         "value": "12000000000"
       }
@@ -213,7 +221,7 @@
     {
       "phase": "then",
       "method": "assert.equal",
-      "durationMs": 0.05,
+      "durationMs": 0.83,
       "output": {
         "passed": true
       }
@@ -222,7 +230,7 @@
       "phase": "then",
       "method": "contract.read",
       "as": "remainingAllowance",
-      "durationMs": 21.2,
+      "durationMs": 31.77,
       "output": {
         "value": "3000000000"
       }
@@ -230,7 +238,7 @@
     {
       "phase": "then",
       "method": "assert.equal",
-      "durationMs": 0.05,
+      "durationMs": 0.1,
       "output": {
         "passed": true
       }
@@ -238,23 +246,15 @@
     {
       "phase": "then",
       "method": "assert.match",
-      "durationMs": 0.09,
+      "durationMs": 0.37,
       "output": {
         "passed": true
       }
     },
     {
       "phase": "then",
-      "method": "pi.export",
-      "durationMs": 46.98,
-      "output": {
-        "path": "tests/results/case-04-explain-tx-happy/session.html"
-      }
-    },
-    {
-      "phase": "then",
       "method": "report.note",
-      "durationMs": 0.08,
+      "durationMs": 0.2,
       "output": {
         "recorded": true
       }
@@ -262,7 +262,7 @@
     {
       "phase": "then",
       "method": "pi.stop",
-      "durationMs": 30.74,
+      "durationMs": 49.72,
       "output": {
         "stopped": true
       }
@@ -270,7 +270,7 @@
     {
       "phase": "then",
       "method": "anvil.stop",
-      "durationMs": 3.9,
+      "durationMs": 6.54,
       "output": {
         "stopped": true
       }

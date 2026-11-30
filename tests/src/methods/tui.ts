@@ -128,9 +128,20 @@ export const tuiStart: ShowcaseMethod = async (input, context) => {
   });
   session.disposeData = () => dataDisposable.dispose();
 
+  // `confirm: approve|deny` mirrors the RPC option: it plays the user answering
+  // Optimus's own "Run it anyway?" review. Wallet payment approvals and
+  // Cybertron sandbox prompts are different dialogs and stay unanswered.
+  const autoConfirm = input.confirm === "approve" ? "\r" : input.confirm === "deny" ? "\x1b" : undefined;
+  let confirmTimer: ReturnType<typeof setInterval> | undefined;
+  let reviewOpen = false;
+
   const stop = () => {
     if (session.stopped) return;
     session.stopped = true;
+    if (confirmTimer) {
+      clearInterval(confirmTimer);
+      confirmTimer = undefined;
+    }
     session.disposeData?.();
     session.disposeData = undefined;
     try { child.kill(); child.kill("SIGKILL"); } catch { /* already exited */ }
@@ -149,6 +160,20 @@ export const tuiStart: ShowcaseMethod = async (input, context) => {
       : screen.split("\n").slice(-6).some((line) => /\bcontext\b/i.test(line)),
     optionalNumber(input, "startupTimeoutMs", 20_000),
   );
+  if (autoConfirm) {
+    confirmTimer = setInterval(() => {
+      if (session.stopped) return;
+      // Match the review by its title and question so a payment or sandbox
+      // dialog can never be answered by this watcher.
+      const open = /Optimus\s+review[\s\S]*Run it anyway\?/.test(terminalScreen(session));
+      if (open && !reviewOpen) {
+        reviewOpen = true;
+        session.process.write(autoConfirm);
+      } else if (!open) {
+        reviewOpen = false;
+      }
+    }, 150);
+  }
   return { session: name, mode: "tui", columns, rows, isolatedHome: Boolean(home) };
 };
 

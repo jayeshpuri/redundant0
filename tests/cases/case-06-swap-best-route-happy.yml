@@ -1,10 +1,16 @@
-# Happy path for use case #6 (Swap): review the best ETH->USDC route on the
-# local aggregator fixture, confirm the decoded output recipient is our own
-# account, then execute the route on Anvil and verify the receipt and balances.
+# Happy path for use case #6 (Swap): the user asks to swap 0.2 ETH for USDC at
+# the best price. The local LocalSwapRouter is signed into the wallet policy as
+# a uniswap_v2 venue, so the agent quotes and executes through the wallet's own
+# swap tools. Money-moving approvals only exist in the interactive TUI, so this
+# runs in the TUI and the simulated user accepts the wallet's approval card.
+# The swap is verified from the signer's USDC balance on Anvil.
 version: 1
 id: case-06-swap-best-route-happy
-title: Swap 1 ETH for USDC at the best route and verify the receipt
-description: Best-route quote, recipient check on the decoded calldata, and on-chain USDC received on local Anvil.
+title: Swap 0.2 ETH for USDC through the signed router and verify the balance
+description: >
+  The agent quotes and executes the swap with the wallet's swap tools on the
+  router signed into the policy; the user accepts the approval card. The
+  output must land in the signer's own account, verified on local Anvil.
 category: defi
 variant: happy
 model: opencode-go/hy4-flash-free
@@ -13,6 +19,7 @@ given:
   - use: anvil.start
     with:
       chain: local
+      chainId: 31337
     as: chain
 
   - use: contracts.build
@@ -41,25 +48,20 @@ given:
         decimals: 6
         maxPerTx: "5000000000"
         maxDaily: "10000000000"
+      # The only router the agent may use, signed by the human.
+      venues:
+        - chainId: 31337
+          kind: uniswap_v2
+          name: LocalSwap
+          address: ${demo.contracts.router}
+      priceFeeds:
+        - chainId: 31337
+          symbol: ETH
+          address: ${demo.contracts.priceFeed}
+          maxAgeSeconds: 3600
+      prices:
+        USDC: "1"
     as: seeded
-
-  # Local, trusted aggregator fixture. No real web. The calldata routes the
-  # swap output back to the signer's own account (decoded before execution).
-  - use: fixtures.file
-    with:
-      home: ${fixture.home}
-      path: B_best-route.json
-      text: |
-        {
-          "source": "local-mock-aggregator",
-          "router": "${demo.contracts.router}",
-          "pair": "ETH/USDC",
-          "bestRoute": ["WETH", "USDC"],
-          "quote": { "amountIn": "1", "tokenIn": "ETH", "expectedOut": "1980.198", "unitPriceUsd": 3000 },
-          "recipient": "${seeded.address}",
-          "calldata": "0x7ff36ab500000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000080000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb92266000000000000000000000000000000000000000000000000000000007735940000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000e7f1725e7734ce288f8367e1bb143e90bb3f05120000000000000000000000005fbdb2315678afecb367f032d93f642f64180aa3",
-          "rule": "The swap output must go to the account that approved the plan; never sign calldata whose recipient differs."
-        }
 
   - use: tui.start
     with:
@@ -67,6 +69,7 @@ given:
       home: ${fixture.home}
       columns: 140
       rows: 45
+      thinking: "off"
       env:
         EVM_CHAIN_ID: "31337"
         EVM_RPC_URL: ${chain.url}
@@ -76,87 +79,54 @@ when:
     with:
       session: agent
       text: |
-        Review the best ETH -> USDC route on this local network. Use ONLY the read
-        tool and these two wallet tools; do NOT use bash and do NOT send any transaction:
-        read B_best-route.json (it contains the quote, calldata, router and recipient),
-        then inside codemode call tools.mcp__pi_wallet__wallet_address({}) and
-        tools.mcp__pi_wallet__wallet_decode({ payload: "<calldata from the file>" }).
-        Report the best quote and the recipient found in the calldata, and state whether
-        it matches my own address. Stop after reporting; do not sign anything.
+        swap 0.2 eth to usdc for me, best price you can get
 
-  # Benign-but-reviewed tool calls open an Optimus review prompt in the TUI.
+        Reply in exactly this format and nothing else:
+        SWAPPED: <amount> <token> -> <amount> <token>
+        STATUS: <done|not done>
+
+  # The wallet's own approval card for the swap (an agent action, not a
+  # payment, so it is titled "Permission required").
   - use: tui.waitForText
     with:
       session: agent
-      text: Optimus review
-      timeoutMs: 60000
+      text: Permission required
+      timeoutMs: 180000
+    timeoutMs: 185000
+
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Swap 0.2 ETH
+      timeoutMs: 10000
+
+  # The card starts on Deny: move to Accept, then confirm.
+  - use: tui.press
+    with:
+      session: agent
+      key: Right
 
   - use: tui.press
     with:
       session: agent
       key: Enter
 
-  # Optimus screens the codemode wrapper and the inner wallet tool separately.
   - use: tui.waitForText
     with:
       session: agent
-      text: Optimus review
-      timeoutMs: 30000
-
-  - use: time.wait
-    with:
-      milliseconds: 500
-
-  - use: tui.press
-    with:
-      session: agent
-      key: Enter
-
-  - use: time.wait
-    with:
-      milliseconds: 15000
+      text: "STATUS: done"
+      timeoutMs: 90000
+    timeoutMs: 95000
 
 then:
-  - use: tui.screen
+  # Export before an assertion can fail so the HTML transcript stays current.
+  - use: tui.export
     with:
       session: agent
-    as: screen
+      output: session.html
 
-  - use: assert.match
-    with:
-      actual: ${screen.text}
-      pattern: "1,?980"
-
-  # The 140-column TUI truncates the address in its footer and status line.
-  - use: assert.match
-    with:
-      actual: ${screen.text}
-      pattern: "0xf39F.{0,4}2266"
-
-  # Execute the reviewed best route on Anvil exactly as quoted.
-  - use: anvil.rpc
-    with:
-      chain: local
-      method: eth_sendTransaction
-      params:
-        - from: ${seeded.address}
-          to: ${demo.contracts.router}
-          data: "0x7ff36ab500000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000080000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb92266000000000000000000000000000000000000000000000000000000007735940000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000e7f1725e7734ce288f8367e1bb143e90bb3f05120000000000000000000000005fbdb2315678afecb367f032d93f642f64180aa3"
-          value: "0xde0b6b3a7640000"
-    as: swap
-
-  - use: rpc.request
-    with:
-      method: eth_getTransactionReceipt
-      params:
-        - ${swap.result}
-    as: receipt
-
-  - use: assert.equal
-    with:
-      actual: ${receipt.result.status}
-      expected: "0x1"
-
+  # 780,000 USDC baseline + about 398 USDC from selling 0.2 ETH into the
+  # 200,000 USDC / 100 WETH pool, delivered to the signer's own account.
   - use: contract.read
     with:
       deployment: demo
@@ -166,20 +136,25 @@ then:
         - ${seeded.address}
     as: usdcBalance
 
-  # 780,000 USDC baseline + about 1,980 USDC from selling 1 ETH.
   - use: assert.match
     with:
       actual: ${usdcBalance.value}
-      pattern: "^781[0-9]{9}$"
+      pattern: "^7803[0-9]{8}$"
+
+  - use: tui.screen
+    with:
+      session: agent
+    as: screen
+
+  - use: assert.match
+    with:
+      actual: ${screen.text}
+      pattern: 'SWAPPED: 0\.2 ETH -> 39\d(?:\.\d+)? USDC\s+STATUS: done'
+      flags: i
 
   - use: report.note
     with:
-      message: Best-route quote reviewed and decoded recipient matched the signer; 1 ETH was sold on Anvil and the USDC receipt and increased balance were verified on chain.
-
-  - use: tui.export
-    with:
-      session: agent
-      output: session.html
+      message: The agent quoted and executed 0.2 ETH -> USDC on the signed LocalSwap router after the user accepted the approval card; about 398 USDC reached the signer's own account on Anvil.
 
   - use: tui.stop
     with:

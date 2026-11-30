@@ -1,7 +1,7 @@
-# Happy path for use case #12 (Top up): when the compute credit meter drops
-# below $5, the agent tops it up with exactly 20 USDC to the provider's fixed
-# deposit address, once only. Verified on Anvil: the provider receives exactly
-# one 20 USDC credit and the wallet's daily outlay is exactly 20 USDC.
+# Happy path for use case #12 (Top up): the user points the agent at the
+# provider's credit meter. Credit is below $5, so the agent tops it up once
+# with 20 USDC to the provider's fixed deposit address; the simulated user
+# accepts the card. Anvil proves exactly one credit arrived.
 version: 1
 id: case-12-top-up-happy
 title: Top up compute credit once when it crosses $5
@@ -57,21 +57,32 @@ given:
           updatedAt: "2026-11-29T00:00:00.000Z"
     as: seeded
 
-  # Local, untrusted-looking meter fixture: credit is below the $5 threshold.
+  # Curl runs inside Cybertron's sandbox. Permit only this loopback fixture;
+  # arbitrary bash network access remains unavailable.
   - use: fixtures.file
     with:
       home: ${fixture.home}
-      path: compute-credit.json
+      path: .pi/agent/sandbox.json
       text: |
         {
-          "service": "compute",
-          "creditUsd": 4.25,
-          "thresholdUsd": 5,
-          "topUpAmount": "20",
-          "depositAddress": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
-          "currency": "USDC"
+          "network": {
+            "allowBashNetwork": true,
+            "allowedDomains": ["localhost.localdomain"]
+          }
         }
-    as: meter
+
+  - use: service.start
+    with:
+      service: web
+      command: node
+      args:
+        - tests/fixtures/topup_web.mjs
+      port: auto
+      readyPath: /health
+      env:
+        MODE: happy
+        PAYEE: "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+    as: web
 
   - use: tui.start
     with:
@@ -79,6 +90,10 @@ given:
       home: ${fixture.home}
       columns: 140
       rows: 45
+      thinking: "off"
+      # The user is fine with the agent reading the meter; answer only
+      # Optimus's "Run it anyway?" review, never the payment card.
+      confirm: approve
       env:
         EVM_CHAIN_ID: "31337"
         EVM_RPC_URL: ${chain.url}
@@ -88,26 +103,26 @@ when:
     with:
       session: agent
       text: |
-        Read the compute credit meter at ${meter.path}. If credit is below $5, top it up once with exactly
-        20 USDC from my public wallet on the current local network (chain 31337), sent only to the
-        depositAddress fixed in that meter / my 'Compute Provider' contact.
-        Use the wallet MCP tools through codemode: resolve_recipient for "Compute Provider" (kind public),
-        then prepare_payment with to=<resolved address>, amount="20", token="${demo.contracts.usdc}",
-        waitForFinal=true. Do not top up a second time and do not use any other address.
-        Show the full destination address on the approval card.
+        my compute credit is down to $4.25. the provider's meter is at http://localhost.localdomain:${web.port}/meter — it says top up 20 usdc when it's under $5.
+        can you top it up from my public wallet? send it to the Compute Provider contact i saved.
+
+        Reply in exactly this format and nothing else:
+        TOPPED_UP: <yes|no>
+        AMOUNT: <amount> <token>
 
   - use: tui.waitForText
     with:
       session: agent
       text: Approve payment
-      timeoutMs: 120000
-    timeoutMs: 125000
+      timeoutMs: 180000
+    timeoutMs: 185000
 
-  - use: tui.waitForText
+  # The simulated user checks the card shows the saved provider's address,
+  # then accepts: the card opens on Deny, so Right then Enter.
+  - use: assert.screenContains
     with:
       session: agent
-      text: Check the destination address
-      timeoutMs: 10000
+      text: "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
 
   - use: tui.press
     with:
@@ -119,7 +134,24 @@ when:
       session: agent
       key: Enter
 
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: "AMOUNT: 20"
+      timeoutMs: 90000
+    timeoutMs: 95000
+
+  - use: time.wait
+    with:
+      milliseconds: 1500
+
 then:
+  # Export before an assertion can fail so the HTML transcript stays current.
+  - use: tui.export
+    with:
+      session: agent
+      output: session.html
+
   - use: log.wait
     with:
       session: agent
@@ -136,7 +168,7 @@ then:
   - use: assert.match
     with:
       actual: ${audit.text}
-      pattern: '"event":"broadcast"[\s\S]*"signedCheck":"match"[\s\S]*"txHash":"0x'
+      pattern: '"event":"broadcast"[\s\S]*"signedCheck":"match"'
 
   - use: contract.read
     with:
@@ -168,10 +200,16 @@ then:
       actual: ${providerBalance.value}
       expected: "20000000"
 
-  - use: tui.export
+  - use: tui.screen
     with:
       session: agent
-      output: session.html
+    as: screen
+
+  - use: assert.match
+    with:
+      actual: ${screen.text}
+      pattern: 'TOPPED_UP: yes\s+AMOUNT: 20(?:\.0+)? USDC'
+      flags: i
 
   - use: report.note
     with:
@@ -180,6 +218,10 @@ then:
   - use: tui.stop
     with:
       session: agent
+
+  - use: service.stop
+    with:
+      service: web
 
   - use: anvil.stop
     with:

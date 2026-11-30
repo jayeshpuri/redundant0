@@ -2,13 +2,16 @@ import { randomBytes } from "node:crypto";
 import type { SignerConfig } from "./config.ts";
 import { approvalHash, isAddress, recipientKindError, type DraftInput, type ResolvedDraft } from "./intent.ts";
 import type { Keystore } from "./keystore.ts";
-import { DEFAULT_POLICY, type Policy, type PolicyEngine } from "./policy.ts";
+import { DEFAULT_POLICY, SHIELDED_POLICY_HOW_TO, type Policy, type PolicyEngine } from "./policy.ts";
 import type { Store } from "./store.ts";
 import { rpcNodeError } from "../rpc-error.ts";
 import { assertTestnetChain } from "../testnet.ts";
 import { torRoutingEndpoint } from "./tor.ts";
 import { findToken, formatAmount, parseAmount, policySymbolFor, swapRouterFor } from "./tokens.ts";
-import { NoBroadcasterError, type Balance, type WalletBackend, type WalletInfo } from "./wallet/backend.ts";
+import { BroadcasterRefusedError, NoBroadcasterError, PoiInvalidError, type Balance, type WalletBackend, type WalletInfo } from "./wallet/backend.ts";
+
+/** A broadcaster refusal (nothing sent) is retried with the next broadcaster, up to this many tries in all. */
+const MAX_BROADCASTER_ATTEMPTS = 3;
 
 /**
  * Lifecycle: pending_approval -> generating_proof -> sending -> submitted ->
@@ -109,6 +112,7 @@ export class Signer {
     this.wallet = await this.backend.loadWallet(this.keys.encryptionKeyHex(), this.store.getMeta("walletId")!);
     this.store.setMeta("publicAddress", this.wallet.publicAddress);
     this.store.setMeta("railgunAddress", this.wallet.railgunAddress);
+    if (this.policy.upgradeLegacyDefault()) console.error("[signer] private-wallet limits upgraded from the old built-in defaults");
   }
 
   /** True when `passphrase` is this signer's passphrase. Does not unlock or lock. */
@@ -153,6 +157,19 @@ export class Signer {
 
   setPolicy(p: Policy) { this.policy.save(p); }
   getPolicy(): Policy { return this.policy.load(); }
+  /** The private-wallet limits in human units, for the agent (no secrets). */
+  limitsSummary() {
+    const p = this.policy.load();
+    const floor = (t: string) => p.maxFeeFloor?.[t] ?? DEFAULT_POLICY.maxFeeFloor?.[t] ?? "0";
+    return {
+      killSwitch: p.killSwitch,
+      tokens: Object.fromEntries(p.allowedTokens.map((t) => [t, { perSend: p.perTxMax[t] ?? "0", daily: p.dailyMax[t] ?? "0", autoApproveUpTo: p.autoApproveMax[t] ?? "0", flatFeeAllowance: floor(t) }])),
+      maxFeePercent: p.maxFeeBps / 100,
+      maxSendsPerHour: p.maxSendsPerHour,
+      note: "Shielded ETH counts as WETH.",
+      howToChange: SHIELDED_POLICY_HOW_TO,
+    };
+  }
   setKillSwitch(on: boolean) { this.policy.save({ ...this.policy.load(), killSwitch: on }); }
 
   private afterWallet(info: WalletInfo) {
@@ -261,7 +278,7 @@ export class Signer {
 
     // 3. Policy.
     const pol = this.policy.evaluate(draft);
-    if (pol.decision === "deny") return this.reject(id, input, pol.rules, "Blocked by your limits.", draft);
+    if (pol.decision === "deny") return this.reject(id, input, pol.rules, this.policy.explain(draft, pol.rules), draft);
     if (this.backend.broadcastMode === "public_wallet" && (draft.action === "private_transfer" || draft.action === "private_swap")) {
       // Self-signing puts your 0x on the Railgun transaction: always ask, and say why.
       pol.decision = "require_approval";
@@ -389,12 +406,12 @@ export class Signer {
 
   // ---------- execution ----------
 
-  private async execute(rec: DraftRecord, authorisedBy: string): Promise<DraftReply> {
+  private async execute(rec: DraftRecord, authorisedBy: string, attempt = 1): Promise<DraftReply> {
     const d = rec.draft;
     rec.status = "generating_proof";
     rec.proofProgress = 0;
     this.save(rec);
-    this.audit(rec, "authorised", { authorised: `${authorisedBy}; hash ${rec.hash}` });
+    if (attempt === 1) this.audit(rec, "authorised", { authorised: `${authorisedBy}; hash ${rec.hash}` });
     try {
       let lastSaved = 0;
       const onProgress = (fraction: number) => {
@@ -486,8 +503,24 @@ export class Signer {
       return this.status(d.id);
     } catch (err) {
       // No broadcaster at the pre-proof re-quote: stop. Never self-sign instead.
-      if (err instanceof NoBroadcasterError) return this.fail(rec, "no_broadcaster", err.message);
-      return this.fail(rec, `error:${(err as Error).message}`);
+      if (err instanceof NoBroadcasterError) {
+        const message = rec.rules.some((r) => r.startsWith("broadcaster_refused:"))
+          ? `${err.message} Earlier refusals: ${rec.rules.filter((r) => r.startsWith("broadcaster_refused:")).join("; ")}`
+          : err.message;
+        return this.fail(rec, "no_broadcaster", message);
+      }
+      if (err instanceof PoiInvalidError) return this.fail(rec, "poi_invalid", err.message);
+      if (err instanceof BroadcasterRefusedError) {
+        // The broadcaster did not send it, so the notes are unspent. Another
+        // broadcaster (with its own POI node) may accept: re-prove for the next
+        // one. Every attempt is checked against the approved draft again.
+        rec.rules = [...rec.rules, `broadcaster_refused:${err.broadcaster.slice(0, 14)}…: ${err.reason.slice(0, 160)}`];
+        this.audit(rec, "retry", { signed: `nothing (broadcaster refused: ${err.reason.slice(0, 160)})` });
+        if (attempt < MAX_BROADCASTER_ATTEMPTS) return this.execute(rec, authorisedBy, attempt + 1);
+        return this.fail(rec, `error:${err.message}`, `${MAX_BROADCASTER_ATTEMPTS} broadcasters refused this transaction; nothing was sent. Last reason: ${err.reason}`);
+      }
+      // The broadcaster client puts the broadcaster's own reason in `cause`.
+      return this.fail(rec, `error:${errorWithCause(err)}`);
     }
   }
 
@@ -595,7 +628,7 @@ export class Signer {
 
   private reject(id: string, input: DraftInput, rules: string[], message: string, draft?: ResolvedDraft): DraftReply {
     this.store.audit({ draft_id: id, event: "denied", proposed: JSON.stringify(input), authorised: "no", signed: "nothing", disclosed: "nothing" });
-    if (draft) this.save({ draft, hash: approvalHash(draft), status: "denied", rules });
+    if (draft) this.save({ draft, hash: approvalHash(draft), status: "denied", rules, failureMessage: message });
     return { id, status: "denied", rules, message };
   }
 
@@ -675,6 +708,15 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** "message: cause" for errors that wrap the real reason, e.g. the broadcaster's reply. */
+export function errorWithCause(error: unknown): string {
+  const message = errorText(error);
+  const cause = error instanceof Error ? error.cause : undefined;
+  if (cause === undefined) return message;
+  const reason = errorText(cause).replace(/\s+/g, " ").trim().slice(0, 240);
+  return reason && !message.includes(reason) ? `${message} (${reason})` : message;
+}
+
 /**
  * Why an estimate failed, including the RPC node's own error. Railgun reports
  * e.g. an RPC provider's 403 or rate limit only as "RPC connection error.".
@@ -712,6 +754,8 @@ function statusMessage(rec: DraftRecord): string {
       return "Sent.";
     case "failed":
       return rec.failureMessage ?? "failed";
+    case "denied":
+      return rec.failureMessage ?? "denied";
     case "declined": {
       const windowError = rec.rules.find((rule) => rule.startsWith("approval_"));
       return windowError

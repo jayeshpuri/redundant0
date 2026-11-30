@@ -2,6 +2,7 @@ import { createInterface } from "node:readline/promises";
 
 import { renderCommand } from "../help.ts";
 import { approveDraft } from "./approve.ts";
+import { applyPolicySet, policySetSummary } from "./policy-set.ts";
 import { isBroadcast } from "../shielded/signer.ts";
 import { wakuPeerNotice } from "../shielded/config.ts";
 import { CliError, EXIT, ask, confirm, option, print, type Globals } from "./io.ts";
@@ -141,24 +142,12 @@ async function shellCommand(
         return EXIT.ok;
       }
       if (args[0] === "set") {
-        const token = option(args, "--token")?.toUpperCase();
-        if (!token) throw new CliError(EXIT.usage, "policy set --token SYM [--per-tx N] [--daily N] [--auto N]");
-        const p = runtime.signer.getPolicy();
-        for (const [flag, label] of [["--per-tx", "per-tx"], ["--daily", "daily"], ["--auto", "auto"]] as const) {
-          const value = option(args, flag);
-          if (value !== undefined && !/^\d+(?:\.\d+)?$/.test(value)) {
-            throw new CliError(EXIT.usage, `${label} must be a plain positive decimal.`);
-          }
-        }
-        const perTx = option(args, "--per-tx");
-        const daily = option(args, "--daily");
-        const auto = option(args, "--auto");
-        if (perTx) p.perTxMax[token] = perTx;
-        if (daily) p.dailyMax[token] = daily;
-        if (auto) p.autoApproveMax[token] = auto;
-        if (!(await confirm(`Save policy for ${token}?`, false))) return EXIT.declined;
-        runtime.signer.setPolicy(p);
-        print({ ok: true, policy: p }, globals.json);
+        const current = runtime.signer.getPolicy();
+        const { policy: next, token } = applyPolicySet(current, args);
+        print({ before: policySetSummary(current, token), after: policySetSummary(next, token) }, globals.json);
+        if (!(await confirm(token ? `Save policy for ${token}?` : "Save policy?", false))) return EXIT.declined;
+        runtime.signer.setPolicy(next);
+        print({ ok: true, policy: next }, globals.json);
         return EXIT.ok;
       }
       throw new CliError(EXIT.usage, "policy [show|set|kill on|off]");
@@ -220,3 +209,4 @@ async function shellCommand(
       throw new CliError(EXIT.usage, `Unknown shell command "${command}".`);
   }
 }
+

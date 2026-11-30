@@ -7,7 +7,8 @@
  *
  *   - Optimus sees the proposed action and blocks an injected call;
  *   - Cybertron hard-denies demo wallet secrets whatever the guards say;
- *   - audit blocks never reach the model's context.
+ *   - audit blocks never reach the model's context;
+ *   - the zkAPI guard fails closed on zkapi_delegate and audits it.
  *
  * OpenRouter is mocked; no network, no model.
  */
@@ -149,7 +150,7 @@ const userRun = (prompt: string) => ({
 
 test("every extension registers on the one plugin, in the documented order", async () => {
   const { commands, handlers } = await startSession();
-  for (const command of ["contacts", "networks", "wallets", "policy", "optimus", "automations"]) {
+  for (const command of ["contacts", "networks", "wallets", "policy", "optimus", "automations", "zkapi"]) {
     assert.ok(commands.has(command), `missing /${command}`);
   }
   for (const command of ["help", "wallet-help", "contactbook", "pii-status", "pii-clear", "optimus-reset", "optimus-connect"]) {
@@ -224,4 +225,27 @@ test("audit blocks are filtered out of the model's context", async () => {
   const kept = (out?.messages ?? []) as Array<{ customType?: string }>;
   assert.ok(kept.length > 0);
   assert.ok(!kept.some((m) => ["egress", "pii", "optimus"].includes(String(m.customType))));
+});
+
+test("zkapi_delegate passes Optimus, then the zkAPI guard fails closed without a daemon and audits it", async () => {
+  const { emit, sent } = await startSession();
+  verdict = "allow";
+  bodies.length = 0;
+  await emit("before_agent_start", userRun("ask a frontier model to review this function"));
+  const result = await emit("tool_call", {
+    type: "tool_call", toolCallId: "z1", toolName: "mcp__zkapi__zkapi_delegate",
+    input: { task: "Review this function for off-by-one errors.", context: "func f() {}" },
+  });
+  assert.equal(result?.block, true, JSON.stringify(result));
+  assert.match(String(result.reason), /^zkAPI guard: /);
+  assert.ok(bodies.length > 0, "Optimus reviewed the call before the zkAPI guard");
+
+  const before = sent.length;
+  await emit("agent_end", { type: "agent_end", messages: [] });
+  const block = sent.slice(before).find((message) => message.customType === "egress");
+  assert.ok(block, "an [egress] block was flushed");
+  const content = String(block.content);
+  assert.match(content, /openrouter\.ai \(Tor, zkAPI\)/);
+  assert.match(content, /blocked/);
+  assert.ok(!content.includes("off-by-one"), "no task text in the audit row");
 });

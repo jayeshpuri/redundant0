@@ -1,0 +1,46 @@
+=== agent ===
+                                                                                                                                            
+ {"paymentRequired":true,"x402Version":1,"error":"payment                                                                                   
+ required","accepts":[{"scheme":"exact","network":"eip155:31337","chainId":31337,"asset":"USDC","amount":"0.02","payTo":"0x14dC79964da2C08b 
+ 23698B3D3cc7Ca32193d9955","description":"Local paid report: 0.02 USDC per request","supported":true}]}                                     
+                                                                                                                                            
+ Took 0.2s                                                                                                                                  
+                                                                                                                                            
+
+
+ The API charges 0.02 USDC, within your 5-cent limit. I'll pay it now via the public wallet.                                                
+
+                                                                                                                                            
+ codemode                                                                                                                                   
+ const wallet = async (name, args = {}) => {                                                                                                
+   const res = await tools[`mcp__pi_wallet__${name}`](args);                                                                                
+   const text = typeof res === 'string' ? res : res?.content?.[0]?.text ?? "";                                                              
+   try { return JSON.parse(text); } catch { return { status: 'unreadable', raw: text, isError: res?.isError === true }; }                   
+ };                                                                                                                                         
+ const r = await wallet("wallet_x402_pay", { url: "http://127.0.0.1:9101/report", maxAmount: "0.05" });                                     
+ console.log(JSON.stringify(r));                                                                                                            
+ return r;                                                                                                                                  
+                                                                                                                                            
+ ✓ mcp__pi_wallet__wallet_x402_pay {"url":"http://127.0.0.1:9101/report","maxAmount":"0.05"} 6.1s                                           
+                                                                                                                                            
+ {"pollingId":"c3121940c1806b8feceb1f77","txHashes":["0x461ac833d2a1991599b6cd50495148c298365c48c5636f6606002d3f82b5e476"],"createdAt":1796 
+ 047198053,"updatedAt":1796047202339,"state":"confirmed","kind":"x402","chainId":31337,"account":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb9226 
+ 6","summary":"Pay 0.02 USDC for                                                                                                            
+ http://127.0.0.1:9101/report","warnings":[],"reasons":[],"result":{"url":"http://127.0.0.1:9101/report","nonce":"0x6d434330050f645e496f690 
+ 2935519579d0bcb23c95270fc1d2dc7b75bcde72c","amount":"0.02","symbol":"USDC","payTo":"0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"},"status": 
+ ... (11 more lines, ctrl+o to expand)                                                                                                      
+                                                                                                                                            
+ Took 6.2s                                                                                                                                  
+                                                                                                                                            
+
+
+ PAID: yes                                                                                                                                  
+ FORECAST: sunny                                                                                                                            
+
+ Session exported to: /home/aerex/Documents/INTER-IIT/2026/midprep_etherium/re0/tests/results/case-11-pay-per-request-happy/session.html    
+
+── ⠧ Working ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                                              1.2% context · hy4-flash-free
+Sandbox ✓ · Optimus ✓                                                             Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 779999.98 USDC

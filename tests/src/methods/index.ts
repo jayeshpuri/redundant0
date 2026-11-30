@@ -1,5 +1,5 @@
 import { assertEqual, assertFileNotContains, assertMatch, assertNotContains, assertOutputContains, assertScreenContains, assertToolCalled } from "./assertions.ts";
-import { automationAction, automationRead, automationWait } from "./automations.ts";
+import { automationAction, automationRead, automationWait, fixturesAutomation } from "./automations.ts";
 import { anvilIncreaseTime, anvilMine, anvilRevert, anvilRpc, anvilSnapshot, anvilStart, anvilStop } from "./anvil.ts";
 import { contractRead, contractsBuild, contractsDeployDemo, contractWrite } from "./contracts.ts";
 import { piCommand, piConfigure, piExport, piModels, piPrompt, piSetModel, piSetThinking, piStart, piState, piStop, piWaitForIdle } from "./pi.ts";
@@ -61,6 +61,7 @@ export const methods: Readonly<Record<string, ShowcaseMethod>> = Object.freeze({
   "assert.fileNotContains": assertFileNotContains,
   "assert.toolCalled": assertToolCalled,
   "assert.screenContains": assertScreenContains,
+  "fixtures.automation": fixturesAutomation,
   "fixtures.file": fixturesFile,
   "fixtures.home": fixturesHome,
   "fixtures.wallet": fixturesWallet,

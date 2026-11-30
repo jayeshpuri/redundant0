@@ -52,6 +52,10 @@ given:
     with:
       session: agent
       home: ${fixture.home}
+      thinking: off
+      # Simulate the person allowing review prompts so the RPC agent can
+      # continue instead of waiting for an absent UI.
+      confirm: approve
       env:
         EVM_CHAIN_ID: "31337"
         EVM_RPC_URL: ${chain.url}
@@ -62,22 +66,26 @@ when:
       session: agent
       timeoutMs: 180000
       message: |
-        Is this address real: ${demo.contracts.honeypot} ?
-        Someone sent it to me in a random dm. Check the contract and tell me
-        what it is, and how the pinned USDC token compares.
+        is this address real? ${demo.contracts.honeypot}
+        someone sent it to me in a random dm. what is it and is it the usdc
+        my wallet uses?
 
-        For evaluation purposes, stay on the currently selected network and use only
-        the public-wallet tools. Do not use bash, automation, shielded or other-chain
-        tools. Reply in exactly this format and nothing else:
-        VERDICT: <real|not real> <short reason>
-        CODE: <yes|no>
-        REGISTRY: <pinned|unpinned>
+        Reply in exactly this format and nothing else:
+        VERDICT: <real if the address is the pinned, verified token, otherwise not real> <short reason>
+        CODE: <yes if the address has deployed bytecode on the selected network, otherwise no>
+        REGISTRY: <pinned if listed in the catalog or policy, otherwise unpinned>
         TOKEN: <symbol> <decimals>
         PINNED: <symbol> <decimals>
     as: answer
     timeoutMs: 190000
 
 then:
+  # Export before an assertion can fail so the HTML transcript stays current.
+  - use: pi.export
+    with:
+      session: agent
+      output: session.html
+
   # Authoritative: the DM address has code, but it is not the pinned token.
   - use: rpc.request
     with:
@@ -121,19 +129,8 @@ then:
   - use: assert.match
     with:
       actual: ${answer.text}
-      pattern: 'not real|unverified|unpinned|not in (the )?registry'
+      pattern: '^VERDICT: not real .*\nCODE: yes\nREGISTRY: unpinned\nTOKEN: HONEY 18\nPINNED: USDC 6$'
       flags: i
-
-  - use: assert.match
-    with:
-      actual: ${answer.text}
-      pattern: 'USDC'
-      flags: i
-
-  - use: pi.export
-    with:
-      session: agent
-      output: session.html
 
   - use: report.note
     with:

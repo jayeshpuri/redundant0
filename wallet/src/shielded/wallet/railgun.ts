@@ -30,7 +30,7 @@ import {
   gasEstimateForUnprovenCrossContractCalls, generateCrossContractCallsProof, populateProvedCrossContractCalls,
   getShieldPrivateKeySignatureMessage, calculateBroadcasterFeeERC20Amount,
   getProver, refreshBalances, rescanFullUTXOMerkletreesAndWallets, walletForID, ArtifactStore, ArtifactDownloader,
-  generatePOIsForWallet, refreshReceivePOIsForWallet, getChainTxidsStillPendingSpentPOIs,
+  generatePOIsForWallet, refreshReceivePOIsForWallet, getChainTxidsStillPendingSpentPOIs, POIValidator,
   getWalletMnemonic,
   setLoggers, setOnUTXOMerkletreeScanCallback, setOnTXIDMerkletreeScanCallback,
 } from "@railgun-community/wallet";
@@ -64,6 +64,7 @@ import type {
   WalletBackend,
   WalletInfo,
 } from "./backend.ts";
+import { PoiInvalidError } from "./backend.ts";
 import { WakuBroadcaster, type BroadcasterPayload, type BroadcasterQuote } from "./broadcaster.ts";
 import { decodeRailgunEffect, type RailgunContracts } from "./effect.ts";
 import { assertTestnetChain } from "../../testnet.ts";
@@ -129,6 +130,77 @@ export async function releaseProverThreads(): Promise<void> {
   if (curve && typeof curve.terminate === "function") await curve.terminate().catch(() => undefined);
 }
 
+
+const FEE_HISTORY_BLOCKS = 10;
+const FEE_HISTORY_PERCENTILE = 50;
+
+export interface FeeHistory { baseFeePerGas?: string[]; reward?: string[][] }
+export interface MarketFees { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; gasPrice: bigint }
+
+/**
+ * Gas prices that get a transaction mined and that a broadcaster accepts as its
+ * minGasPrice. Some RPCs (Alchemy on a quiet Sepolia) answer eth_gasPrice and
+ * eth_maxPriorityFeePerGas with base fee + 2 wei, while blocks actually pay a
+ * ~1 gwei tip; a broadcaster rejects that price ("Received response error from
+ * broadcaster."). The tip is the median reward of recent blocks, never below
+ * the node's own suggestion; the type 1 gasPrice leaves room for the base fee
+ * to rise 25% before the broadcaster sends.
+ */
+export function marketFeesFrom(
+  history: FeeHistory | undefined,
+  feeData: { gasPrice: bigint | null; maxFeePerGas: bigint | null; maxPriorityFeePerGas: bigint | null },
+): MarketFees {
+  const nodeTip = feeData.maxPriorityFeePerGas ?? 0n;
+  const bases = (history?.baseFeePerGas ?? []).map((v) => BigInt(v));
+  const rewards = (history?.reward ?? [])
+    .map((r) => (r[0] === undefined ? 0n : BigInt(r[0])))
+    .filter((v) => v > 0n)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (!bases.length) {
+    const maxFeePerGas = feeData.maxFeePerGas ?? feeData.gasPrice ?? 0n;
+    return { maxFeePerGas, maxPriorityFeePerGas: nodeTip, gasPrice: feeData.gasPrice ?? maxFeePerGas };
+  }
+  // The last entry is the next block's base fee.
+  const nextBase = bases[bases.length - 1]!;
+  const historyTip = rewards.length ? rewards[Math.floor(rewards.length / 2)]! : 0n;
+  const tip = historyTip > nodeTip ? historyTip : nodeTip;
+  const maxFeePerGas = nextBase * 2n + tip;
+  let gasPrice = (nextBase * 5n) / 4n + tip;
+  if (feeData.gasPrice && feeData.gasPrice > gasPrice) gasPrice = feeData.gasPrice;
+  return { maxFeePerGas, maxPriorityFeePerGas: tip, gasPrice };
+}
+
+/** Gas details for a Railgun transaction: broadcaster sends are type 1 (gasPrice), self-signed use the network default. */
+export function buildGasDetails(
+  network: NetworkName,
+  viaBroadcaster: boolean,
+  gasEstimate: bigint,
+  maxFeePerGas: bigint,
+  maxPriorityFeePerGas: bigint,
+  gasPrice: bigint,
+): TransactionGasDetails {
+  const type = getEVMGasTypeForTransaction(network, !viaBroadcaster);
+  // Type 4 (EIP-7702, shared-models 8) carries EIP-1559 fees like type 2.
+  if (type === EVMGasType.Type2 || type === EVMGasType.Type4) {
+    return { evmGasType: type, gasEstimate, maxFeePerGas, maxPriorityFeePerGas };
+  }
+  return { evmGasType: type, gasEstimate, gasPrice };
+}
+
+/**
+ * The gas fields an estimate stores in the draft. proveAndPopulate rebuilds the
+ * gas details from `maxFeePerGas` alone (it is also the type 1 gasPrice), so it
+ * must be the price the fee was estimated at. A type 1 broadcaster fee priced at
+ * eth_gasPrice and then re-priced at maxFeePerGas (about 2x base fee) lands far
+ * above the approved fee cap and fails as built_tx_mismatch:fee_above_cap.
+ */
+export function draftGasFields(
+  details: TransactionGasDetails,
+  maxPriorityFeePerGas: bigint,
+): { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } {
+  return { maxFeePerGas: calculateGasPrice(details), maxPriorityFeePerGas };
+}
+
 export class RailgunBackend implements WalletBackend {
   readonly broadcastMode: "broadcaster" | "public_wallet";
   private readonly network: NetworkName;
@@ -153,6 +225,19 @@ export class RailgunBackend implements WalletBackend {
 
   private provider() {
     return new JsonRpcProvider(this.opts.rpcUrls[0], this.opts.chainId, { staticNetwork: true });
+  }
+
+  /** Gas prices from what recent blocks actually paid; see marketFeesFrom. */
+  private async marketFees(): Promise<MarketFees> {
+    const provider = this.provider();
+    const feeData = await provider.getFeeData();
+    let history: FeeHistory | undefined;
+    try {
+      history = (await provider.send("eth_feeHistory", [FEE_HISTORY_BLOCKS, "latest", [FEE_HISTORY_PERCENTILE]])) as FeeHistory;
+    } catch {
+      history = undefined; // node without eth_feeHistory: fall back to its own suggestion
+    }
+    return marketFeesFrom(history, feeData);
   }
 
   /** Every distinct RPC this backend trusts: the SDK's fallback list. */
@@ -317,20 +402,19 @@ export class RailgunBackend implements WalletBackend {
   async estimate(d: ResolvedDraft, w: WalletInfo, encKeyHex: string): Promise<Estimate> {
     const recipients = this.recipients(d);
     const nftRecipients: RailgunNFTAmountRecipient[] = [];
-    const feeData = await this.provider().getFeeData();
-    const maxFeePerGas = feeData.maxFeePerGas ?? feeData.gasPrice ?? 0n;
-    const maxPriorityFeePerGas = feeData.maxPriorityFeePerGas ?? 0n;
+    const fees = await this.marketFees();
+    const { maxFeePerGas, maxPriorityFeePerGas } = fees;
 
     if (d.action === "shield") {
       // Shielding always comes from your public 0x, so it is self-signed in every mode.
       return this.estimateShield(d, w, encKeyHex, { maxFeePerGas, maxPriorityFeePerGas });
     }
     if (d.action === "private_swap") {
-      return this.estimateSwap(d, w, encKeyHex, { maxFeePerGas, maxPriorityFeePerGas, gasPrice: feeData.gasPrice ?? maxFeePerGas });
+      return this.estimateSwap(d, w, encKeyHex, fees);
     }
 
     const viaBroadcaster = this.broadcastMode === "broadcaster";
-    const gasDetails = this.gasDetails(viaBroadcaster, 0n, maxFeePerGas, maxPriorityFeePerGas, feeData.gasPrice ?? maxFeePerGas);
+    const gasDetails = this.gasDetails(viaBroadcaster, 0n, maxFeePerGas, maxPriorityFeePerGas, fees.gasPrice);
     let quote: BroadcasterQuote | undefined;
     if (viaBroadcaster) quote = await this.broadcaster!.quote(d.tokenAddress, Boolean(d.native));
     const feeTokenDetails = quote ? { tokenAddress: quote.tokenAddress, feePerUnitGas: quote.feePerUnitGas } : undefined;
@@ -360,8 +444,7 @@ export class RailgunBackend implements WalletBackend {
       feeBase,
       // With a broadcaster you pay no native gas; the fee is in the sent token.
       gasWei: viaBroadcaster ? 0n : gasEstimate * maxFeePerGas,
-      maxFeePerGas,
-      maxPriorityFeePerGas,
+      ...draftGasFields(gasDetails, maxPriorityFeePerGas),
     };
   }
 
@@ -431,6 +514,8 @@ export class RailgunBackend implements WalletBackend {
     }
     progress(1);
 
+    if (viaBroadcaster && quote) await this.assertPoiValid(w, populated, quote.useRelayAdapt);
+    if (viaBroadcaster && quote) await this.assertPoiValid(w, populated, true);
     const effect = decodeRailgunEffect(populated.transaction, this.contracts, bound, feeRecipient?.amount ?? 0n);
     if (viaBroadcaster) effect.gasWei = 0n; // the broadcaster pays gas
     const broadcaster: BroadcasterPayload | undefined =
@@ -446,6 +531,31 @@ export class RailgunBackend implements WalletBackend {
         : undefined;
     const raw = viaBroadcaster ? populated.transaction : { ...populated.transaction, from: w.publicAddress };
     return { raw, effect, broadcaster };
+  }
+
+  /**
+   * Run the broadcaster's own Proof of Innocence check on our transaction before
+   * handing it over: the pre-transaction POIs must cover every active list, their
+   * POI merkleroots must be known to our POI node, and the snark must verify.
+   * A failure here is ours (no broadcaster would accept it), so say exactly why.
+   */
+  private async assertPoiValid(w: WalletInfo, populated: RailgunPopulateTransactionResponse, useRelayAdapt: boolean) {
+    const pois = populated.preTransactionPOIsPerTxidLeafPerList ?? {};
+    let result: { isValid: boolean; error?: string };
+    try {
+      result = await POIValidator.isValidSpendableTransaction(
+        w.walletId, TXID, { type: ChainType.EVM, id: this.opts.chainId }, populated.transaction, useRelayAdapt, pois,
+      );
+    } catch (error) {
+      result = { isValid: false, error: (error as Error).message };
+    }
+    if (result.isValid) return;
+    const lists = Object.keys(pois);
+    throw new PoiInvalidError(
+      `Proof of Innocence for this transaction does not validate locally: ${result.error ?? "unknown reason"}. ` +
+        `Proofs were made for ${lists.length ? lists.map((k) => k.slice(0, 8)).join(", ") : "no POI list"} using ${this.opts.poiNodes.join(", ") || "no POI node"}. ` +
+        "Nothing was sent. Run privacy_status to see whether funds are still waiting on POI, then retry.",
+    );
   }
 
   async simulate(tx: PopulatedTx) {
@@ -620,8 +730,7 @@ export class RailgunBackend implements WalletBackend {
       gas: est.gasEstimate,
       feeBase,
       gasWei: viaBroadcaster ? 0n : est.gasEstimate * fees.maxFeePerGas,
-      maxFeePerGas: fees.maxFeePerGas,
-      maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+      ...draftGasFields(gasDetails, fees.maxPriorityFeePerGas),
       swap: { expectedOutBase: expectedOut, minOutBase: minOut, path },
     };
   }
@@ -661,6 +770,7 @@ export class RailgunBackend implements WalletBackend {
       feeRecipient, !viaBroadcaster, overallBatchMinGasPrice, gasDetails,
     );
     progress(1);
+    if (viaBroadcaster && quote) await this.assertPoiValid(w, populated, true);
     const effect = decodeRailgunEffect(populated.transaction, this.contracts, bound, feeRecipient?.amount ?? 0n);
     if (viaBroadcaster) effect.gasWei = 0n;
     const broadcaster: BroadcasterPayload | undefined =
@@ -689,12 +799,7 @@ export class RailgunBackend implements WalletBackend {
     maxPriorityFeePerGas: bigint,
     gasPrice: bigint,
   ): TransactionGasDetails {
-    const type = getEVMGasTypeForTransaction(this.network, !viaBroadcaster);
-    // Type 4 (EIP-7702, shared-models 8) carries EIP-1559 fees like type 2.
-    if (type === EVMGasType.Type2 || type === EVMGasType.Type4) {
-      return { evmGasType: type, gasEstimate, maxFeePerGas, maxPriorityFeePerGas };
-    }
-    return { evmGasType: type, gasEstimate, gasPrice };
+    return buildGasDetails(this.network, viaBroadcaster, gasEstimate, maxFeePerGas, maxPriorityFeePerGas, gasPrice);
   }
 
   private async estimateShield(

@@ -4,6 +4,30 @@ This file records notable changes to the standalone repository.
 
 ## 2026-11-29
 
+- zkAPI (`zkapi/`): private, unlinkable paid AI calls through our own zkAPI
+  vault and operator on Sepolia, on by default in `make demo` once set up
+  (`ZKAPI=0` turns it off). Pi gets zkapi-clientd's MCP server
+  (`zkapi_delegate`, `zkapi_list_models`) and zkAPI as a model provider:
+  `/login` → zkAPI switches the session to a zkAPI model (`/zkapi use`), and
+  every turn is paid from the private note over Tor. A spending guard counts
+  each call's worst case from the model prices in `models.txt` (cheap models
+  only) against a per-session budget, rejects malformed or secret-bearing
+  tasks, and fails closed when the daemon is down. Optimus sends its Jev
+  checks through zkAPI too (`OPTIMUS_ZKAPI=0` keeps your OpenRouter key).
+  `/zkapi` shows status, funds the note with a Railgun unshield through the
+  wallet's policy and approval, withdraws after you approve the quote, lists
+  models and sets the budget. Each call adds an `[egress]` row with no text.
+  Operator scripts deploy the vault (`make zkapi-deploy`), run indexer,
+  serverd, gateway and client (`make zkapi-up`), switch to a new tunnel URL
+  (`make zkapi-tunnel`), move the operator to a cloud VM with HTTPS and no
+  tunnel (`make zkapi-cloud`), let others run their own client against it
+  (`make zkapi-join`), and require a shared testnet password so faucet ETH
+  alone cannot buy keys (`make zkapi-password`). The client and wallet helper
+  are built from patched scratch copies (`make zkapi-build`); `bumblebee/` is
+  not modified. New dependency: `@earendil-works/pi-ai` 1.6.0 (already
+  installed under Pi). Tests: `npm run test:zkapi` (offline) and an opt-in
+  paid live test (`ZKAPI_LIVE=1 npm run test:sepolia`).
+
 - `make demo` sends private transfers, unshields and private swaps through a
   Railgun broadcaster found over Waku, so your 0x is not on them. The fee is
   paid in the sent token and capped at the approved amount; if no broadcaster

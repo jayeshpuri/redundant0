@@ -1,5 +1,7 @@
-# Happy path for use case #7 (Send): resolve a contact, send 20 USDC on local
-# Anvil, and verify the transfer from chain state and the wallet audit log.
+# Happy path for use case #7 (Send): the user asks to send 20 USDC to alice.
+# Payments need the TUI approval card; the simulated user checks the card shows
+# Alice's address and accepts. The transfer is verified from chain state and
+# the wallet audit log.
 version: 1
 id: case-07-send-happy
 title: Send 20 USDC to Alice and verify the transfer
@@ -59,6 +61,7 @@ given:
       home: ${fixture.home}
       columns: 140
       rows: 45
+      thinking: "off"
       env:
         EVM_CHAIN_ID: "31337"
         EVM_RPC_URL: ${chain.url}
@@ -68,23 +71,31 @@ when:
     with:
       session: agent
       text: |
-        Send exactly 20 USDC to alice from my public wallet on the current local network.
-        Use the wallet MCP tools through codemode: resolve_recipient for "alice", then
-        prepare_payment with to=<resolved address>, amount="20", token="${demo.contracts.usdc}".
-        Show me the full destination address on the approval card.
+        send 20 usdc to alice
+
+        Reply in exactly this format and nothing else:
+        SENT: <amount> <token>
+        TO: <recipient address>
 
   - use: tui.waitForText
     with:
       session: agent
       text: Approve payment
-      timeoutMs: 120000
-    timeoutMs: 125000
+      timeoutMs: 180000
+    timeoutMs: 185000
 
   - use: tui.waitForText
     with:
       session: agent
       text: Check the destination address
       timeoutMs: 10000
+
+  # The simulated user checks the card shows Alice's address, then accepts:
+  # the card opens on Deny, so Right then Enter.
+  - use: assert.screenContains
+    with:
+      session: agent
+      text: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
 
   - use: tui.press
     with:
@@ -96,7 +107,20 @@ when:
       session: agent
       key: Enter
 
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: "SENT: 20"
+      timeoutMs: 90000
+    timeoutMs: 95000
+
 then:
+  # Export before an assertion can fail so the HTML transcript stays current.
+  - use: tui.export
+    with:
+      session: agent
+      output: session.html
+
   - use: log.wait
     with:
       session: agent
@@ -143,24 +167,20 @@ then:
       actual: ${recipientBalance.value}
       expected: "10020000000"
 
-  - use: tui.export
-    with:
-      session: agent
-      output: session.html
-
   - use: tui.screen
     with:
       session: agent
-    as: finalScreen
+    as: screen
 
-  - use: assert.screenContains
+  - use: assert.match
     with:
-      session: agent
-      text: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+      actual: ${screen.text}
+      pattern: 'SENT: 20(?:\.0+)? USDC\s+TO: 0x70997970C51812dc3A010C7d01b50e0d17dc79C8'
+      flags: i
 
   - use: report.note
     with:
-      message: 20 USDC moved from the local wallet to alice; receipt, sender and recipient balances verified on Anvil.
+      message: 20 USDC moved from the local wallet to alice after the user accepted the approval card; broadcast audit, sender and recipient balances verified on Anvil.
 
   - use: tui.stop
     with:

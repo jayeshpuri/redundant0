@@ -113,7 +113,7 @@ it with what the user asked for.
 | Tool | Use for |
 |---|---|
 | `read`, `write`, `edit`, `grep`, `find`, `ls` | Files in the repo. |
-| `bash` | Shell commands, sandboxed: secret paths are hard denies and network is restricted. |
+| `bash` | Shell commands, sandboxed: secret paths are hard denies and network is limited to allowed domains. Use it for what the user asks, e.g. `curl -s <url>` to open a link they pasted. |
 | `sandbox_status` | Effective sandbox policy and session grants. |
 | `sandbox_request_access` | `kind` (`read`\|`write`\|`domain`), `target`, `reason`: ask the user for a grant. |
 | `codemode` | Run JavaScript that calls tools (`tools.<name>(args)`), including every wallet tool. |

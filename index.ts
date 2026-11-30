@@ -3,8 +3,8 @@
  *
  * Bundles the contact book / permission UI, Jazz (native notifications),
  * Optimus (Jev agent guardrail), Cybertron
- * (filesystem/network sandbox), Megatron (wallet approval bridge), and the
- * wallet policy command.
+ * (filesystem/network sandbox), Megatron (wallet approval bridge), the
+ * wallet policy command, and zkAPI (spending guard for private paid AI calls).
  *
  * Run the whole plugin with:
  *
@@ -25,6 +25,7 @@ import walletApprovalBridge from "./wallet/approval-bridge.ts";
 import walletStatusFooter from "./wallet/status-footer.ts";
 import networksWalletsCommands from "./wallet/networks-wallets-commands.ts";
 import automations from "./automations/src/index.ts";
+import zkapi from "./zkapi/src/index.ts";
 import { configurePiTor } from "./pi-tor.ts";
 
 export default function piIntegration(pi: ExtensionAPI): void {
@@ -43,6 +44,9 @@ export default function piIntegration(pi: ExtensionAPI): void {
   networksWalletsCommands(pi);
   jazz(pi);
   policyCommand(pi);
+  // zkAPI spending guard for zkapi_delegate (from zkapi-clientd's MCP server):
+  // after Optimus and Cybertron, so a call they block never charges the budget.
+  zkapi(pi);
   // Registered last: it emits wallet-bound prompts and can be driven by the
   // agent through codemode tools, so every other extension is already in place.
   automations(pi);

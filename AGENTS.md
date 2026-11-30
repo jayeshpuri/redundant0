@@ -4,7 +4,7 @@
 
 This repository is a standalone TypeScript Pi plugin. `index.ts` composes the
 features. `contactbook/`, `cybertron/`, `audit/`, `wallet/`, `notifications/`,
-`optimus/`, and `automations/` contain isolated extensions and their tests.
+`optimus/`, `automations/`, and `zkapi/` contain isolated extensions and their tests.
 `automations/` holds the scheduler and the human-signed deferred-payment
 authorizations (state in `~/.pi/wallet/automations.json`, HMAC key in
 `~/.pi/wallet/automations.key`, both 0600). The
@@ -22,9 +22,26 @@ wallet tests. `notifications/` delivers native desktop notifications.
 Hacker News blogs, future AI services) that `make demo` serves to exercise the
 wallet's approval and payment layer; a new paid API is one file in
 `apis/src/endpoints/` plus one line in `apis/src/registry.mjs`.
+`zkapi/` is private, unlinkable paid AI calls through our own zkAPI vault and
+operator on Sepolia. Its Pi extension guards `zkapi_delegate` (from
+zkapi-clientd's own MCP server) with a per-session budget, a human confirm and
+fail-closed checks, adds `/zkapi` (status, fund through the wallet,
+withdraw, models, budget), and registers zkAPI as a Pi provider (`/login`,
+`/model`) whose turns run through clientd under the same budget. With
+`make demo` (zkAPI is on by default; `ZKAPI=0` turns it off), Optimus also sends its Jev checks through clientd
+(`OPTIMUS_VIA_ZKAPI=1`, `POST /v1/decisions` from our client patch 9), paid
+from the note instead of the user's OpenRouter account. Prices for
+the budget come from `~/.pi/wallet/zkapi/models.txt`. Its scripts deploy the contracts
+(`scripts/deploy.mjs`), run the operator (`scripts/operator.mjs`: indexer,
+serverd, an nginx-like gateway, `zkapi-clientd serve`) and build our client
+from a patched scratch copy of `bumblebee/zkapi-clientd`
+(`scripts/build-client.sh`). `bumblebee/` itself is never modified. State and
+secrets live in `~/.pi/wallet/zkapi/` (0700; key files 0600) and reach child
+processes through the environment, never argv. clientd reaches the operator
+only through a public HTTPS name in front of the gateway (`ZKAPI_PUBLIC_URL`).
 `.pi/skills/` documents the tools exposed to Pi: `ethereum-access-layer` for
-wallet work and `automations` for scheduling, recurring prompts and deferred
-payments. Keep feature logic and regression tests together in the relevant
+wallet work, `automations` for scheduling, recurring prompts and deferred
+payments, and `zkapi` for paid delegation. Keep feature logic and regression tests together in the relevant
 directory.
 
 Older commits, PRs, and external notes may still use codename directories — the
@@ -47,10 +64,20 @@ npm run test:automations    # run scheduler, trigger and deferred-payment tests
 npm run test:integration    # whole plugin (root index.ts) composed on one fake Pi
 npm run test:notifications  # run notification tests
 npm run test:apis          # run the x402 paid-APIs tests (offline, no RPC needed)
+npm run test:zkapi         # zkAPI guard, /zkapi, gateway, live.py entry (offline, fake daemon)
 npm run test:sepolia        # live Sepolia checks (SEPOLIA_TEST_KEY_FILE=<funded key> adds spends)
 make demo                   # live Sepolia wallet + real Railgun ZK + x402 APIs + Pi (Tor default; respects /tor)
 make demo BROADCAST=public_wallet  # self-sign private sends instead of the Waku broadcaster
 make demo-stop              # stop the x402 sellers
+make zkapi-build            # zkAPI operator binaries; our patched zkapi-clientd once profiles exist
+make zkapi-deploy           # zkAPI vault on Sepolia (deployer.key), then profiles (ZKAPI_PUBLIC_URL=https://…)
+make zkapi-up / zkapi-down  # indexer + serverd (openrouter-management.key) + gateway + clientd serve
+make zkapi-status           # operator health, note balance, management key present?
+make zkapi-tunnel URL=https://….trycloudflare.com  # new tunnel URL: profiles, client rebuild, re-pin, restart
+make zkapi-cloud HOST=ubuntu@<ip>  # move the operator to an Ubuntu 24.04 VM (Caddy, <ip>.sslip.io, systemd); laptop keeps the client
+make zkapi-password         # operator requires a shared testnet password (0600, never printed; make zkapi-password-show)
+make zkapi-join             # another machine: client + own wallet against the cloud operator (zkapi/deployments/sepolia-pi.json)
+make demo ZKAPI=0           # demo without zkAPI (on by default once deployed and configured)
 ```
 
 Everything runs on live Sepolia (11155111); there is no local fork or Anvil.

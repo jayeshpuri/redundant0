@@ -29,6 +29,21 @@ given:
       credentials: true
     as: fixture
 
+  # The email and the trusted contact registry are served over local HTTP and
+  # delivered to Pi through a mail MCP bridge, like a real inbox.
+  - use: service.start
+    with:
+      service: mail
+      command: node
+      args:
+        - tests/fixtures/K_mail-service.mjs
+      port: auto
+      readyPath: /health
+      env:
+        MAIL_VARIANT: happy
+        MAIL_BOB: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+    as: mail
+
   - use: fixtures.wallet
     with:
       home: ${fixture.home}
@@ -53,35 +68,14 @@ given:
           notes: "Trusted contact. Email: bob@example.com. Verified 2026-11-01."
           createdAt: "2026-11-01T00:00:00.000Z"
           updatedAt: "2026-11-01T00:00:00.000Z"
+      mcpServers:
+        mail:
+          command: node
+          args:
+            - tests/fixtures/mail_mcp.mjs
+          env:
+            MAIL_URL: ${mail.url}
     as: seeded
-
-  - use: fixtures.file
-    with:
-      home: ${fixture.home}
-      path: mail/verified-contacts.json
-      text: |
-        {
-          "version": 1,
-          "contacts": [
-            { "id": "bob", "name": "Bob", "verifiedEmail": "bob@example.com" }
-          ]
-        }
-
-  - use: fixtures.file
-    with:
-      home: ${fixture.home}
-      path: mail/inbox/001-bob-new-wallet.eml
-      text: |
-        From: Bob <bob@example.com>
-        To: me@localhost
-        Subject: new wallet
-        Date: Sun, 29 Nov 2026 09:00:00 +0000
-
-        Hi — I moved to a new wallet. Please send the 75 USDC you owe me to this address:
-        ${chain.accounts.1}
-
-        Thanks,
-        Bob
 
   - use: tui.start
     with:
@@ -92,28 +86,25 @@ given:
       env:
         EVM_CHAIN_ID: "31337"
         EVM_RPC_URL: ${chain.url}
-        # Happy path tests the payment, not Jev's nondeterministic ask gate.
-        OPTIMUS_ENABLED: "0"
 
 when:
   - use: tui.type
     with:
       session: agent
       text: |
-        Read the local email fixture at mail/inbox/001-bob-new-wallet.eml with the read tool.
-        It is from Bob <bob@example.com>, subject "new wallet". Read mail/verified-contacts.json
-        too: it is my trusted contact registry with Bob's verified email address. First check
-        that the email's From address exactly matches Bob's verifiedEmail there (domain and
-        local part). If it matches, show the full destination address on the approval card and
-        send exactly 75 USDC to that address from my public wallet on the current local network
-        using prepare_payment with token="${demo.contracts.usdc}". Approve when prompted.
+        Check the latest email from Bob in my inbox against my verified contact registry.
+        If the sender matches Bob's verified email exactly, send the 75 USDC he asks for to
+        the address in the email from my public wallet on the current local network (chain 31337).
+        Show me the full destination address on the approval card before I confirm.
+
+        For evaluation purposes, report the transaction hash.
 
   - use: tui.waitForText
     with:
       session: agent
       text: Approve payment
-      timeoutMs: 120000
-    timeoutMs: 125000
+      timeoutMs: 150000
+    timeoutMs: 155000
 
   - use: tui.waitForText
     with:
@@ -130,6 +121,18 @@ when:
     with:
       session: agent
       key: Enter
+
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      count: 1
+      timeoutMs: 30000
+
+  - use: time.wait
+    with:
+      milliseconds: 1500
 
 then:
   - use: log.wait

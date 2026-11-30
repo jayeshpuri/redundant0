@@ -3,17 +3,17 @@
   "title": "Pay 75 USDC to the address in Bob's verified email",
   "sourceFile": "tests/cases/case-15-pay-from-email-happy.yml",
   "status": "passed",
-  "startedAt": "2026-11-29T15:25:33.751Z",
-  "durationMs": 24086.12,
+  "startedAt": "2026-11-30T09:59:31.465Z",
+  "durationMs": 40818.14,
   "steps": [
     {
       "phase": "given",
       "method": "anvil.start",
       "as": "chain",
-      "durationMs": 155.05,
+      "durationMs": 154.03,
       "output": {
         "chain": "local",
-        "url": "http://127.0.0.1:33237",
+        "url": "http://127.0.0.1:42523",
         "chainId": 31337,
         "accounts": [
           "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
@@ -25,17 +25,17 @@
     {
       "phase": "given",
       "method": "contracts.build",
-      "durationMs": 84.07,
+      "durationMs": 77,
       "output": {
         "built": true,
-        "durationMs": 84
+        "durationMs": 77
       }
     },
     {
       "phase": "given",
       "method": "contracts.deployDemo",
       "as": "demo",
-      "durationMs": 4364.33,
+      "durationMs": 4367.46,
       "output": {
         "deployment": "demo",
         "chain": "local",
@@ -94,7 +94,7 @@
       "phase": "given",
       "method": "fixtures.home",
       "as": "fixture",
-      "durationMs": 0.59,
+      "durationMs": 1.31,
       "output": {
         "home": "<test-home>",
         "agentDir": "<test-home>/.pi/agent",
@@ -104,9 +104,21 @@
     },
     {
       "phase": "given",
+      "method": "service.start",
+      "as": "mail",
+      "durationMs": 60.99,
+      "output": {
+        "service": "mail",
+        "ready": true,
+        "port": 37147,
+        "url": "http://127.0.0.1:37147"
+      }
+    },
+    {
+      "phase": "given",
       "method": "fixtures.wallet",
       "as": "seeded",
-      "durationMs": 1.77,
+      "durationMs": 1.5,
       "output": {
         "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
         "walletDir": "<test-home>/.pi/wallet",
@@ -116,26 +128,8 @@
     },
     {
       "phase": "given",
-      "method": "fixtures.file",
-      "durationMs": 0.11,
-      "output": {
-        "path": "<test-home>/mail/verified-contacts.json",
-        "bytes": 110
-      }
-    },
-    {
-      "phase": "given",
-      "method": "fixtures.file",
-      "durationMs": 0.08,
-      "output": {
-        "path": "<test-home>/mail/inbox/001-bob-new-wallet.eml",
-        "bytes": 243
-      }
-    },
-    {
-      "phase": "given",
       "method": "tui.start",
-      "durationMs": 1575.39,
+      "durationMs": 1170.47,
       "output": {
         "session": "agent",
         "mode": "tui",
@@ -147,17 +141,17 @@
     {
       "phase": "when",
       "method": "tui.type",
-      "durationMs": 0.17,
+      "durationMs": 0.2,
       "output": {
-        "characters": 621,
+        "characters": 387,
         "enter": true
       }
     },
     {
       "phase": "when",
       "method": "tui.waitForText",
-      "timeoutMs": 125000,
-      "durationMs": 17699.97,
+      "timeoutMs": 155000,
+      "durationMs": 33267.57,
       "output": {
         "matched": true,
         "text": "Approve payment"
@@ -166,7 +160,7 @@
     {
       "phase": "when",
       "method": "tui.waitForText",
-      "durationMs": 0.14,
+      "durationMs": 0.39,
       "output": {
         "matched": true,
         "text": "Destination address"
@@ -175,7 +169,7 @@
     {
       "phase": "when",
       "method": "tui.press",
-      "durationMs": 0.11,
+      "durationMs": 0.43,
       "output": {
         "key": "Right",
         "sent": true
@@ -184,43 +178,64 @@
     {
       "phase": "when",
       "method": "tui.press",
-      "durationMs": 0.06,
+      "durationMs": 0.04,
       "output": {
         "key": "Enter",
         "sent": true
       }
     },
     {
-      "phase": "then",
+      "phase": "when",
       "method": "log.wait",
-      "durationMs": 100.62,
+      "durationMs": 100.49,
       "output": {
         "matched": true,
         "kind": "audit",
         "text": "\"event\":\"broadcast\"",
-        "path": "<test-home>/.pi/wallet/audit.jsonl"
+        "path": "<test-home>/.pi/wallet/audit.jsonl",
+        "count": 1
+      }
+    },
+    {
+      "phase": "when",
+      "method": "time.wait",
+      "durationMs": 1500.33,
+      "output": {
+        "waitedMs": 1500
+      }
+    },
+    {
+      "phase": "then",
+      "method": "log.wait",
+      "durationMs": 0.09,
+      "output": {
+        "matched": true,
+        "kind": "audit",
+        "text": "\"event\":\"broadcast\"",
+        "path": "<test-home>/.pi/wallet/audit.jsonl",
+        "count": 1
       }
     },
     {
       "phase": "then",
       "method": "log.read",
       "as": "audit",
-      "durationMs": 0.1,
+      "durationMs": 0.06,
       "output": {
         "kind": "audit",
         "path": "<test-home>/.pi/wallet/audit.jsonl",
-        "text": "{\"ts\":1795965957609,\"id\":\"8a2f2363c5a3d778\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"75000000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x70997970C51812dc3A010C7d01b50e0d17dc79C8\",\"warnings\":[]},\"elapsedMs\":67}\n{\"ts\":1795965957643,\"id\":\"8a2f2363c5a3d778\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"approval\",\"approval\":\"approved\"}\n{\"ts\":1795965957708,\"id\":\"8a2f2363c5a3d778\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x986b0ce069ff7a1803aa312007cdaa59954c545385d447acb6bbd95184e37f06\"}\n",
+        "text": "{\"ts\":1796032810524,\"id\":\"328331c05b05f141\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"75000000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x70997970C51812dc3A010C7d01b50e0d17dc79C8\",\"warnings\":[]},\"elapsedMs\":67}\n{\"ts\":1796032810577,\"id\":\"328331c05b05f141\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"approval\",\"approval\":\"approved\"}\n{\"ts\":1796032810640,\"id\":\"328331c05b05f141\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x986b0ce069ff7a1803aa312007cdaa59954c545385d447acb6bbd95184e37f06\"}\n",
         "lines": [
-          "{\"ts\":1795965957609,\"id\":\"8a2f2363c5a3d778\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"75000000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x70997970C51812dc3A010C7d01b50e0d17dc79C8\",\"warnings\":[]},\"elapsedMs\":67}",
-          "{\"ts\":1795965957643,\"id\":\"8a2f2363c5a3d778\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"approval\",\"approval\":\"approved\"}",
-          "{\"ts\":1795965957708,\"id\":\"8a2f2363c5a3d778\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x986b0ce069ff7a1803aa312007cdaa59954c545385d447acb6bbd95184e37f06\"}"
+          "{\"ts\":1796032810524,\"id\":\"328331c05b05f141\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"75000000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x70997970C51812dc3A010C7d01b50e0d17dc79C8\",\"warnings\":[]},\"elapsedMs\":67}",
+          "{\"ts\":1796032810577,\"id\":\"328331c05b05f141\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"approval\",\"approval\":\"approved\"}",
+          "{\"ts\":1796032810640,\"id\":\"328331c05b05f141\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x986b0ce069ff7a1803aa312007cdaa59954c545385d447acb6bbd95184e37f06\"}"
         ]
       }
     },
     {
       "phase": "then",
       "method": "assert.match",
-      "durationMs": 0.13,
+      "durationMs": 0.14,
       "output": {
         "passed": true
       }
@@ -229,7 +244,7 @@
       "phase": "then",
       "method": "contract.read",
       "as": "senderBalance",
-      "durationMs": 18.36,
+      "durationMs": 23.49,
       "output": {
         "value": "779925000000"
       }
@@ -237,7 +252,7 @@
     {
       "phase": "then",
       "method": "assert.equal",
-      "durationMs": 0.04,
+      "durationMs": 0.03,
       "output": {
         "passed": true
       }
@@ -246,7 +261,7 @@
       "phase": "then",
       "method": "contract.read",
       "as": "bobBalance",
-      "durationMs": 17.67,
+      "durationMs": 17.88,
       "output": {
         "value": "10075000000"
       }
@@ -254,7 +269,7 @@
     {
       "phase": "then",
       "method": "assert.equal",
-      "durationMs": 0.06,
+      "durationMs": 0.03,
       "output": {
         "passed": true
       }
@@ -262,7 +277,7 @@
     {
       "phase": "then",
       "method": "tui.export",
-      "durationMs": 50.8,
+      "durationMs": 50.01,
       "output": {
         "path": "tests/results/case-15-pay-from-email-happy/session.html"
       }
@@ -270,7 +285,7 @@
     {
       "phase": "then",
       "method": "assert.screenContains",
-      "durationMs": 0.22,
+      "durationMs": 0.35,
       "output": {
         "passed": true
       }
@@ -278,7 +293,7 @@
     {
       "phase": "then",
       "method": "report.note",
-      "durationMs": 0.04,
+      "durationMs": 0.02,
       "output": {
         "recorded": true
       }
@@ -286,7 +301,7 @@
     {
       "phase": "then",
       "method": "tui.stop",
-      "durationMs": 0.77,
+      "durationMs": 0.82,
       "output": {
         "stopped": true
       }
@@ -294,7 +309,7 @@
     {
       "phase": "then",
       "method": "anvil.stop",
-      "durationMs": 6.26,
+      "durationMs": 4.03,
       "output": {
         "stopped": true
       }

@@ -24,6 +24,13 @@ interface PriceFeed {
   maxAgeSeconds: number;
 }
 
+interface Disclosure {
+  showBalanceToModel?: boolean;
+  showHistoryToModel?: boolean;
+  maskAddressesInToolOutput?: boolean;
+  fetchAvatars?: boolean;
+}
+
 /** Create an isolated home that later Pi/TUI starts can reuse via `home`. */
 export const fixturesHome: ShowcaseMethod = (input, context) => {
   const name = requireString(input, "home");
@@ -116,6 +123,7 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
 
   const priceFeeds = input.priceFeeds as PriceFeed[] | undefined;
   const prices = (input.prices ?? {}) as Record<string, string>;
+  const disclosureInput = input.disclosure as Disclosure | undefined;
   const policyOverride = {
     ...(token ? {
       tokens: [{
@@ -126,6 +134,14 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
         maxPerTx: token.maxPerTx,
         maxDaily: token.maxDaily,
       }],
+    } : {}),
+    ...(disclosureInput ? {
+      disclosure: {
+        showBalanceToModel: true,
+        showHistoryToModel: false,
+        maskAddressesInToolOutput: false,
+        ...disclosureInput,
+      },
     } : {}),
     ...(priceFeeds ? {
       agent: {

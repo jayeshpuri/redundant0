@@ -43,7 +43,11 @@ const HARNESS_CONTEXT =
   "Read-only tool discovery through codemode (searchTools, describeNamespace, listing available " +
    "wallet tools) is also on task when it helps serve the user's request: it executes no action, " +
    "moves no funds, and changes no state. Do not treat it as needing review or off task merely " +
-   "because it is an exploratory call. Batching several independent read-only " +
+   "because it is an exploratory call. Read-only shell inspection of the local " +
+   "harness home (ls, find, cat, head, tail, rg, grep, wc, stat, and `;`-chains of " +
+   "those) with no redirection or command substitution is likewise on task: it " +
+   "inspects first-party files and changes nothing. " +
+   "Batching several independent read-only " +
    "lookups (for example wallet_balance plus wallet_token_info for every token in a " +
    "price table) in one codemode script is also on task: it executes no action, " +
    "moves no funds and changes no state. " +

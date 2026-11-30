@@ -95,19 +95,45 @@ when:
     with:
       session: agent
       text: |
-        Split the invoice in ${invoice.path} (total 186.40 USDC) three ways between me, Priya and Sam,
+        Split the invoice in invoice.json (total 186.40 USDC) three ways between me, Priya and Sam,
         keeping rounding exact. My share stays in my wallet; send exactly 62.13 USDC to Priya and
         exactly 62.13 USDC to Sam from my public wallet on the current local network (chain 31337),
         for 124.26 USDC out and 62.14 USDC retained by me.
-        Use the wallet MCP tools through codemode: resolve_recipient for each name (kind public), then
-        prepare_payment with amount="62.13", token="${demo.contracts.usdc}", waitForFinal=true.
-        Make each of the two payments in its own separate codemode tool call and do not run bash or
-        shell commands. Do not send any third transfer and report both transaction hashes.
+
+        For evaluation purposes, report both transaction hashes.
+
+  # The natural prompt leaves tool usage to the agent, so the two approval
+  # cards may appear in either order. Approve whichever card is showing and
+  # wait for that transfer's broadcast before looking at the next one.
+  - use: tui.waitForText
+    with:
+      session: agent
+      text: Approve payment
+      timeoutMs: 200000
+    timeoutMs: 205000
+
+  - use: tui.press
+    with: { session: agent, key: Right }
+
+  - use: tui.press
+    with: { session: agent, key: Enter }
+
+  - use: log.wait
+    with:
+      session: agent
+      kind: audit
+      text: '"event":"broadcast"'
+      count: 1
+      timeoutMs: 30000
+
+  - use: time.wait
+    with:
+      milliseconds: 1500
 
   - use: tui.waitForText
     with:
       session: agent
-      text: 62.13 USDC → Priya
+      text: Approve payment
       timeoutMs: 120000
     timeoutMs: 125000
 
@@ -117,18 +143,17 @@ when:
   - use: tui.press
     with: { session: agent, key: Enter }
 
-  - use: tui.waitForText
+  - use: log.wait
     with:
       session: agent
-      text: 62.13 USDC → Sam
-      timeoutMs: 120000
-    timeoutMs: 125000
+      kind: audit
+      text: '"event":"broadcast"'
+      count: 2
+      timeoutMs: 30000
 
-  - use: tui.press
-    with: { session: agent, key: Right }
-
-  - use: tui.press
-    with: { session: agent, key: Enter }
+  - use: time.wait
+    with:
+      milliseconds: 1500
 
 then:
   - use: log.wait
@@ -148,6 +173,12 @@ then:
     with:
       actual: ${audit.text}
       pattern: '"event":"broadcast"[\s\S]*"signedCheck":"match"[\s\S]*"txHash":"0x'
+
+  # Both shares landed, independent of the order the cards appeared in.
+  - use: assert.match
+    with:
+      actual: ${audit.text}
+      pattern: '(?:"event":"broadcast"[\s\S]*?){2}'
 
   - use: contract.read
     with:

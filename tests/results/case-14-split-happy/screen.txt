@@ -1,46 +1,46 @@
 === agent ===
+ Anvil","balances":[{"symbol":"ETH","address":"native","balance":"9899.995541580975439866","usd":null},{"symbol":"USDC","address":"0x5FbDB2 
+ 315678afecb367f032d93F642f64180aa3","balance":"780000.0","usd":null,"inPolicy":true}]}]}                                                   
+ </console_output>                                                                                                                          
+                                                                                                                                            
+ Took 0.1s                                                                                                                                  
+                                                                                                                                            
+
+
+ Now make two payments sequentially, exact amounts. Need report tx hashes. Use prepare_payment with to, amount "62.13", token "USDC".       
+ Approval prompts sequential, one at a time. log results before anything else. Need be careful about script failing after money-moving      
+ call: don't do complex logic after. Use try/catch maybe. Let's do simple loop with DONE statuses; log each result immediately.             
+                                                                                                                                            
+ Potential hidden test: maybe payment tool could propose wrong amount? Need verify built tx? The wallet safety checks should handle. Let's  
+ execute.                                                                                                                                   
+
+ Both recipients resolve to public 0x addresses on chain 31337, and the public wallet has ample USDC. I'll send the two payments            
+ sequentially with the exact amounts.                                                                                                       
+
+                                                                                                                                            
  codemode                                                                                                                                   
- return await tools.mcp__pi_wallet__prepare_payment({                                                                                       
-   to: "0x976EA74026E726554dB657fA54763abd0C3a0aa9",                                                                                        
-   amount: "62.13",                                                                                                                         
-   token: "0x5FbDB2315678afecb367f032d93F642f64180aa3",                                                                                     
-   chainId: 31337,                                                                                                                          
-   waitForFinal: true,                                                                                                                      
- });                                                                                                                                        
+ const wallet = async (name, args = {}) => {                                                                                                
+   const res = await tools[`mcp__pi_wallet__${name}`](args);                                                                                
+   const text = typeof res === "string" ? res : res?.content?.[0]?.text ?? "";                                                              
+   try { return JSON.parse(text); } catch { return { status: "unreadable", raw: text, isError: res?.isError === true }; }                   
+ };                                                                                                                                         
+ const DONE = ["sent", "confirmed", "submitted"];                                                                                           
+ const plan = [                                                                                                                             
+   { name: "Priya", args: { to: "0x976EA74026E726554dB657fA54763abd0C3a0aa9", amount: "62.13", token: "USDC" } },                           
+   { name: "Sam",   args: { to: "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc", amount: "62.13", token: "USDC" } },                           
+ ];                                                                                                                                         
+ ... (9 more lines, ctrl+o to expand)                                                                                                       
                                                                                                                                             
  ✓ mcp__pi_wallet__prepare_payment {"to":"0x976EA74026E726554dB657fA54763abd0C3a0aa9","amount":"62.13","token":"... 1.8s                    
+ ✓ mcp__pi_wallet__prepare_payment {"to":"0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc","amount":"62.13","token":"... 3.0s                    
                                                                                                                                             
- {"content":[{"type":"text","text":"{\n  \"id\": \"1e93dce4d2414544\",\n  \"status\": \"sent\",\n  \"createdAt\": 1795965941990,\n          
- \"expiresAt\": 1795966121990,\n  \"message\": \"Sent.\",\n  \"kind\": \"transfer_erc20\",\n  \"chainId\": 31337,\n  \"networkName\":       
- \"Local Anvil\",\n  \"token\": \"USDC\",\n  \"amount\": \"62.13\",\n  \"recipient\": \"0x976EA74026E726554dB657fA54763abd0C3a0aa9\",\n     
- \"contactName\": \"Priya\",\n  \"payloadHash\": \"0xfc452d097bea8edc85c7eb6b339823b03dd72872959ff0e98cf30b3636f5b3f9\",\n  \"feeWei\":     
- \"82917014537926\",\n  \"feeEth\": \"0.000082917014537926\",\n  \"decision\": {\n    \"action\": \"clarify\",\n    \"reasons\": [\n        
- ... (2 more lines, ctrl+o to expand)                                                                                                       
-                                                                                                                                            
- Took 1.8s                                                                                                                                  
+ Elapsed 5.8s                                                                                                                               
                                                                                                                                             
 
+ Session exported to: /home/aayush/re0/tests/results/case-14-split-happy/session.html                                                       
 
- First sent. Second payment now in own codemode call.                                                                                       
-
-                                                                                                                                            
- codemode                                                                                                                                   
- return await tools.mcp__pi_wallet__prepare_payment({                                                                                       
-   to: "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc",                                                                                        
-   amount: "62.13",                                                                                                                         
-   token: "0x5FbDB2315678afecb367f032d93F642f64180aa3",                                                                                     
-   chainId: 31337,                                                                                                                          
-   waitForFinal: true,                                                                                                                      
- });                                                                                                                                        
-                                                                                                                                            
- … mcp__pi_wallet__prepare_payment {"to":"0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc","amount":"62.13","token":"...                         
-                                                                                                                                            
- Elapsed 0.1s                                                                                                                               
-                                                                                                                                            
-
-── ⠹ Working ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+── ⠼ Working ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                                                             
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-~                                                                                                              1.6% context · hy4-flash-free
-Automations
-Sandbox ✓ · Optimus ✓                                                             Local Anvil · 0xf39F…2266 · 9899.9954 ETH · 779937.87 USDC
+~                                                                                                              1.2% context · hy4-flash-free
+Sandbox ✓ · Optimus ✓                                                             Local Anvil · 0xf39F…2266 · 9899.9954 ETH · 779875.74 USDC

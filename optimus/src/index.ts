@@ -52,6 +52,7 @@ import {
   normalizeToolName,
 } from "./config.ts";
 import { assessReply, assessToolCall, assessToolOutput, isBareConfirmation, isSelfProtectedTarget } from "./guard.ts";
+import { isReadOnlyShellCommand } from "./shell.ts";
 import {
   clearTaint,
   createState,
@@ -172,6 +173,22 @@ export default function optimus(pi: ExtensionAPI): void {
     if (SKIP_TOOL_CALL.has(tool)) return;
 
     const input = event.input as Record<string, unknown>;
+
+    // Read-only shell inspection is first-party discovery, not a risk decision:
+    // `ls`, `find`, `cat` &c. with no shell operators cannot write, move funds or
+    // reach the network. Jev regularly escalates it to `ask`, which deadlocks
+    // unattended runs. Its output is NOT skipped — `bash` stays in the
+    // injection screen, so a poisoned file is still caught on the way back.
+    if (tool === "bash" && isReadOnlyShellCommand(input.command)) {
+      await logDecision({
+        timestamp: new Date().toISOString(),
+        stage: "tool_call",
+        subject: event.toolName,
+        outcome: "allow",
+        reason: "read-only shell inspection: no side effects, output still screened",
+      });
+      return;
+    }
 
     // Each call a codemode script makes fires its own independent tool_call
     // event with real native arguments (Pi runs nested calls through the

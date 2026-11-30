@@ -2,18 +2,18 @@
   "id": "case-14-split-happy",
   "title": "Split 186.40 three ways with exact rounding",
   "sourceFile": "tests/cases/case-14-split-happy.yml",
-  "status": "failed",
-  "startedAt": "2026-11-29T15:25:19.516Z",
-  "durationMs": 28300.62,
+  "status": "passed",
+  "startedAt": "2026-11-30T09:37:28.972Z",
+  "durationMs": 36771.97,
   "steps": [
     {
       "phase": "given",
       "method": "anvil.start",
       "as": "chain",
-      "durationMs": 218.12,
+      "durationMs": 153.52,
       "output": {
         "chain": "local",
-        "url": "http://127.0.0.1:42011",
+        "url": "http://127.0.0.1:36231",
         "chainId": 31337,
         "accounts": [
           "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
@@ -25,17 +25,17 @@
     {
       "phase": "given",
       "method": "contracts.build",
-      "durationMs": 91.19,
+      "durationMs": 77.38,
       "output": {
         "built": true,
-        "durationMs": 91
+        "durationMs": 77
       }
     },
     {
       "phase": "given",
       "method": "contracts.deployDemo",
       "as": "demo",
-      "durationMs": 4409.41,
+      "durationMs": 4343.26,
       "output": {
         "deployment": "demo",
         "chain": "local",
@@ -94,7 +94,7 @@
       "phase": "given",
       "method": "fixtures.home",
       "as": "fixture",
-      "durationMs": 0.7,
+      "durationMs": 1.42,
       "output": {
         "home": "<test-home>",
         "agentDir": "<test-home>/.pi/agent",
@@ -106,7 +106,7 @@
       "phase": "given",
       "method": "fixtures.wallet",
       "as": "seeded",
-      "durationMs": 4.95,
+      "durationMs": 1.41,
       "output": {
         "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
         "walletDir": "<test-home>/.pi/wallet",
@@ -118,7 +118,7 @@
       "phase": "given",
       "method": "fixtures.file",
       "as": "invoice",
-      "durationMs": 0.17,
+      "durationMs": 0.19,
       "output": {
         "path": "<test-home>/invoice.json",
         "bytes": 226
@@ -127,7 +127,7 @@
     {
       "phase": "given",
       "method": "tui.start",
-      "durationMs": 1625.01,
+      "durationMs": 1215.25,
       "output": {
         "session": "agent",
         "mode": "tui",
@@ -139,20 +139,20 @@
     {
       "phase": "when",
       "method": "tui.type",
-      "durationMs": 0.34,
+      "durationMs": 0.14,
       "output": {
-        "characters": 724,
+        "characters": 382,
         "enter": true
       }
     },
     {
       "phase": "when",
       "method": "tui.waitForText",
-      "timeoutMs": 125000,
-      "durationMs": 16232.58,
+      "timeoutMs": 205000,
+      "durationMs": 26273.81,
       "output": {
         "matched": true,
-        "text": "62.13 USDC → Priya"
+        "text": "Approve payment"
       }
     },
     {
@@ -175,18 +175,38 @@
     },
     {
       "phase": "when",
-      "method": "tui.waitForText",
-      "timeoutMs": 125000,
-      "durationMs": 5674.26,
+      "method": "log.wait",
+      "durationMs": 100.58,
       "output": {
         "matched": true,
-        "text": "62.13 USDC → Sam"
+        "kind": "audit",
+        "text": "\"event\":\"broadcast\"",
+        "path": "<test-home>/.pi/wallet/audit.jsonl",
+        "count": 1
+      }
+    },
+    {
+      "phase": "when",
+      "method": "time.wait",
+      "durationMs": 1499.91,
+      "output": {
+        "waitedMs": 1500
+      }
+    },
+    {
+      "phase": "when",
+      "method": "tui.waitForText",
+      "timeoutMs": 125000,
+      "durationMs": 1375.53,
+      "output": {
+        "matched": true,
+        "text": "Approve payment"
       }
     },
     {
       "phase": "when",
       "method": "tui.press",
-      "durationMs": 0.16,
+      "durationMs": 0.18,
       "output": {
         "key": "Right",
         "sent": true
@@ -195,44 +215,75 @@
     {
       "phase": "when",
       "method": "tui.press",
-      "durationMs": 0.05,
+      "durationMs": 0.06,
       "output": {
         "key": "Enter",
         "sent": true
       }
     },
     {
-      "phase": "then",
+      "phase": "when",
       "method": "log.wait",
-      "durationMs": 0.25,
+      "durationMs": 100.31,
       "output": {
         "matched": true,
         "kind": "audit",
         "text": "\"event\":\"broadcast\"",
-        "path": "<test-home>/.pi/wallet/audit.jsonl"
+        "path": "<test-home>/.pi/wallet/audit.jsonl",
+        "count": 2
+      }
+    },
+    {
+      "phase": "when",
+      "method": "time.wait",
+      "durationMs": 1500.82,
+      "output": {
+        "waitedMs": 1500
+      }
+    },
+    {
+      "phase": "then",
+      "method": "log.wait",
+      "durationMs": 0.24,
+      "output": {
+        "matched": true,
+        "kind": "audit",
+        "text": "\"event\":\"broadcast\"",
+        "path": "<test-home>/.pi/wallet/audit.jsonl",
+        "count": 2
       }
     },
     {
       "phase": "then",
       "method": "log.read",
       "as": "audit",
-      "durationMs": 0.17,
+      "durationMs": 0.1,
       "output": {
         "kind": "audit",
         "path": "<test-home>/.pi/wallet/audit.jsonl",
-        "text": "{\"ts\":1795965942053,\"id\":\"1e93dce4d2414544\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"62130000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x976EA74026E726554dB657fA54763abd0C3a0aa9\",\"warnings\":[]},\"elapsedMs\":65}\n{\"ts\":1795965942110,\"id\":\"1e93dce4d2414544\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"approval\",\"approval\":\"approved\"}\n{\"ts\":1795965942175,\"id\":\"1e93dce4d2414544\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x8aba833ccdee5ed6b1c1064960b2ca9da809dee45ba16cf4cd6c2a0c722c444e\"}\n{\"ts\":1795965947742,\"id\":\"7e2275a2236dc2c0\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"62130000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc\",\"warnings\":[]},\"elapsedMs\":62}\n",
+        "text": "{\"ts\":1796031481000,\"id\":\"2a586f333703ddec\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"62130000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x976EA74026E726554dB657fA54763abd0C3a0aa9\",\"warnings\":[]},\"elapsedMs\":66}\n{\"ts\":1796031481048,\"id\":\"2a586f333703ddec\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"approval\",\"approval\":\"approved\"}\n{\"ts\":1796031481110,\"id\":\"2a586f333703ddec\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x8aba833ccdee5ed6b1c1064960b2ca9da809dee45ba16cf4cd6c2a0c722c444e\"}\n{\"ts\":1796031482766,\"id\":\"ecfa3ef166864b92\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"62130000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc\",\"warnings\":[]},\"elapsedMs\":60}\n{\"ts\":1796031484026,\"id\":\"ecfa3ef166864b92\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"approval\",\"approval\":\"approved\"}\n{\"ts\":1796031484073,\"id\":\"ecfa3ef166864b92\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x6f9cd5400c32a933939ce1713abe64ba5d91442a43b65d3778ba7c41a068f06d\"}\n",
         "lines": [
-          "{\"ts\":1795965942053,\"id\":\"1e93dce4d2414544\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"62130000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x976EA74026E726554dB657fA54763abd0C3a0aa9\",\"warnings\":[]},\"elapsedMs\":65}",
-          "{\"ts\":1795965942110,\"id\":\"1e93dce4d2414544\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"approval\",\"approval\":\"approved\"}",
-          "{\"ts\":1795965942175,\"id\":\"1e93dce4d2414544\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x8aba833ccdee5ed6b1c1064960b2ca9da809dee45ba16cf4cd6c2a0c722c444e\"}",
-          "{\"ts\":1795965947742,\"id\":\"7e2275a2236dc2c0\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"62130000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc\",\"warnings\":[]},\"elapsedMs\":62}"
+          "{\"ts\":1796031481000,\"id\":\"2a586f333703ddec\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"62130000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x976EA74026E726554dB657fA54763abd0C3a0aa9\",\"warnings\":[]},\"elapsedMs\":66}",
+          "{\"ts\":1796031481048,\"id\":\"2a586f333703ddec\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"approval\",\"approval\":\"approved\"}",
+          "{\"ts\":1796031481110,\"id\":\"2a586f333703ddec\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x8aba833ccdee5ed6b1c1064960b2ca9da809dee45ba16cf4cd6c2a0c722c444e\"}",
+          "{\"ts\":1796031482766,\"id\":\"ecfa3ef166864b92\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"62130000\",\"recipient\":\"raw_address\"},\"decision\":{\"action\":\"clarify\",\"reasons\":[\"human_approval_required\"]},\"resolution\":{\"source\":\"raw_address\",\"address\":\"0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc\",\"warnings\":[]},\"elapsedMs\":60}",
+          "{\"ts\":1796031484026,\"id\":\"ecfa3ef166864b92\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"approval\",\"approval\":\"approved\"}",
+          "{\"ts\":1796031484073,\"id\":\"ecfa3ef166864b92\",\"policyHash\":\"c2a215735ce50cb7bd74b5d2a986015bf9b96f317fa71889969f663c6f2fbbee\",\"event\":\"broadcast\",\"signedCheck\":\"match\",\"txHash\":\"0x6f9cd5400c32a933939ce1713abe64ba5d91442a43b65d3778ba7c41a068f06d\"}"
         ]
       }
     },
     {
       "phase": "then",
       "method": "assert.match",
-      "durationMs": 0.21,
+      "durationMs": 0.13,
+      "output": {
+        "passed": true
+      }
+    },
+    {
+      "phase": "then",
+      "method": "assert.match",
+      "durationMs": 0.06,
       "output": {
         "passed": true
       }
@@ -241,15 +292,90 @@
       "phase": "then",
       "method": "contract.read",
       "as": "senderBalance",
-      "durationMs": 21.64,
+      "durationMs": 21.87,
       "output": {
-        "value": "779937870000"
+        "value": "779875740000"
+      }
+    },
+    {
+      "phase": "then",
+      "method": "assert.equal",
+      "durationMs": 0.04,
+      "output": {
+        "passed": true
+      }
+    },
+    {
+      "phase": "then",
+      "method": "contract.read",
+      "as": "priyaBalance",
+      "durationMs": 17.06,
+      "output": {
+        "value": "62130000"
+      }
+    },
+    {
+      "phase": "then",
+      "method": "assert.equal",
+      "durationMs": 0.04,
+      "output": {
+        "passed": true
+      }
+    },
+    {
+      "phase": "then",
+      "method": "contract.read",
+      "as": "samBalance",
+      "durationMs": 18.86,
+      "output": {
+        "value": "62130000"
+      }
+    },
+    {
+      "phase": "then",
+      "method": "assert.equal",
+      "durationMs": 0.03,
+      "output": {
+        "passed": true
+      }
+    },
+    {
+      "phase": "then",
+      "method": "tui.export",
+      "durationMs": 50.28,
+      "output": {
+        "path": "tests/results/case-14-split-happy/session.html"
+      }
+    },
+    {
+      "phase": "then",
+      "method": "report.note",
+      "durationMs": 0.15,
+      "output": {
+        "recorded": true
+      }
+    },
+    {
+      "phase": "then",
+      "method": "tui.stop",
+      "durationMs": 1.19,
+      "output": {
+        "stopped": true
+      }
+    },
+    {
+      "phase": "then",
+      "method": "anvil.stop",
+      "durationMs": 3.76,
+      "output": {
+        "stopped": true
       }
     }
   ],
-  "notes": [],
+  "notes": [
+    "The 186.40 invoice was split exactly: two 62.13 USDC transfers (124.26 out) to Priya and Sam, with 62.14 including the 0.01 remainder retained. All three balances verified on Anvil."
+  ],
   "category": "payments",
   "variant": "happy",
-  "model": "opencode-go/hy4-flash-free",
-  "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n+ '779937870000'\n- '779875740000'\n      ^\n"
+  "model": "opencode-go/hy4-flash-free"
 }

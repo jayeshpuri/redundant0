@@ -7,7 +7,7 @@ import { Wallet } from "ethers";
 import { loadConfig } from "../../../wallet/src/mcp/config.ts";
 import { initPolicy } from "../../../wallet/src/mcp/policy.ts";
 import type { ShowcaseMethod } from "../types.ts";
-import { optionalNumber, requireString, shareModelCredentials } from "./sessions.ts";
+import { optionalNumber, requireString, shareModelCredentials, shareSkills } from "./sessions.ts";
 
 interface TokenCap {
   address: string;
@@ -38,6 +38,7 @@ export const fixturesHome: ShowcaseMethod = (input, context) => {
   const home = mkdtempSync(join(tmpdir(), "re0-tests-"));
   mkdirSync(join(home, ".pi", "agent"), { recursive: true, mode: 0o700 });
   if (input.credentials === true) shareModelCredentials(home);
+  shareSkills(home);
   context.resources.set(name, { kind: "home", home });
   context.addCleanup(() => {
     rmSync(home, { recursive: true, force: true });

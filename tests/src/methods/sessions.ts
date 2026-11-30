@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,6 +82,18 @@ export function shareModelCredentials(home: string): void {
   }
 }
 
+/**
+ * Copy the repo's first-party skill docs into an isolated home. Pi runs with
+ * HOME and cwd set to that home, so without this the agent sees the sandbox's
+ * `.pi/skills/ethereum-access-layer` allow-read rule but no actual files, and
+ * detours into failed `find` calls before discovering the wallet tools.
+ */
+export function shareSkills(home: string): void {
+  const source = resolve(".pi/skills");
+  if (!existsSync(source)) return;
+  cpSync(source, join(home, ".pi", "skills"), { recursive: true });
+}
+
 export function isolatedEnvironment(input: Record<string, unknown>): { env: Record<string, string>; home?: string } {
   if (input.inheritHome === true) {
     throw new Error("inheritHome is disabled: tests never use the user's wallet. Set credentials: true to share only model credentials.");
@@ -91,6 +103,7 @@ export function isolatedEnvironment(input: Record<string, unknown>): { env: Reco
     : mkdtempSync(join(tmpdir(), "re0-tests-"));
   mkdirSync(join(home, ".pi", "agent"), { recursive: true, mode: 0o700 });
   if (input.credentials === true) shareModelCredentials(home);
+  shareSkills(home);
 
   const configured = input.env;
   if (configured !== undefined && (typeof configured !== "object" || configured === null || Array.isArray(configured))) {

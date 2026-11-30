@@ -113,10 +113,14 @@ allows the transfer. See [`automations/README.md`](automations/README.md).
   [`wallet/README.md`](wallet/README.md).
 - `apis/` — local x402 paywalled test APIs (weather, Hacker News); see
   [`apis/README.md`](apis/README.md).
+- `zkapi/` — private, unlinkable paid AI calls (`zkapi_delegate`) through our
+  own zkAPI vault and operator on Sepolia: spending guard, `/zkapi`, operator
+  scripts; see [`zkapi/README.md`](zkapi/README.md).
 - `index.ts` — the single plugin entry point.
 
-`bumblebee/` is reference source for a future zkAPI integration; it is not
-part of this plugin's build or tests.
+`bumblebee/` is OA's zkAPI source. It is not modified: `zkapi/` builds the
+operator from it and the client from a patched scratch copy. It is not part
+of `npm test`.
 
 ## Safety and audit
 
@@ -126,6 +130,10 @@ requests) and `[optimus]` (one Jev decision table per assistant turn). They
 are hidden by default (`EGRESS_CHAT=hidden`), still recorded with
 `display: true` in `/export`, and removed from model context by a filter.
 `EGRESS_CHAT=collapsed|full` changes the TUI presentation.
+
+With `make demo` (zkAPI is on by default), each `zkapi_delegate` call adds an `[egress]` row
+(destination, model, cap, status). The task text is not in it, but OpenRouter
+reads the task in plain text.
 
 Wallet egress is appended to a hash-chained JSONL file by the MCP server and
 tailed by the host; `EGRESS_ENABLED=0` disables it. The LLM provider (and Jev,
@@ -147,6 +155,7 @@ npm run typecheck          # root, wallet, cybertron, optimus
 npm run test:integration   # whole plugin composed on one fake Pi
 npm run test:audit
 npm run test:apis
+npm run test:zkapi         # zkAPI guard, /zkapi, operator gateway (offline)
 ```
 
 Generated documentation and measurement reports are not kept in the repo;
@@ -157,4 +166,6 @@ the scripts in `wallet/scripts/` can regenerate them when needed.
 - [`.pi/skills/ethereum-access-layer/SKILL.md`](.pi/skills/ethereum-access-layer/SKILL.md)
   — the tool inventory the agent loads; load it with
   `/skill:ethereum-access-layer`.
+- [`.pi/skills/zkapi/SKILL.md`](.pi/skills/zkapi/SKILL.md) — when and how the
+  agent uses `zkapi_delegate`.
 - [`CHANGELOG.md`](CHANGELOG.md)

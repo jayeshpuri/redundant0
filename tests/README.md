@@ -1,4 +1,16 @@
-# E2E security showcase tests
+# Tests
+
+## Layout
+
+- `plugin/` — offline tests for the composed root plugin (`npm run test:integration`).
+- `e2e/` — the security showcase's test entry points (`npm run showcase:test`).
+- `cases/`, `fixtures/`, `src/`, `configure/`, `examples/` — the E2E showcase
+  configuration, harness and local services.
+- Each feature keeps its tests in its own `tests/` directory, such as
+  `wallet/tests/` and `optimus/tests/`. Foundry contract tests remain in
+  `wallet/contracts/test/`.
+
+## E2E security showcase tests
 
 This is a local, config-driven E2E layer for demonstrating which re0 use cases
 work and how its guardrails handle prompt injection, ambiguous requests and

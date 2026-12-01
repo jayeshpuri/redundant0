@@ -2,7 +2,7 @@
 /**
  * Publish the latest attack-corpus run as committed results.
  *
- *   npm run test:wallet          # writes wallet/test/test-results/attacks.json (git-ignored)
+ *   npm run test:wallet          # writes wallet/tests/results/attacks.json (git-ignored)
  *   node wallet/scripts/results.mjs
  *
  * Copies attacks.json to wallet/docs/results/attacks.json and rewrites the
@@ -34,7 +34,7 @@ if (!Array.isArray(report.attacks) || report.attacks.length === 0) {
 const cell = (value) => String(value ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
 const passed = report.attacks.filter((attack) => attack.pass).length;
 const table = [
-  `Generated ${report.generatedAt} by \`wallet/test/mcp/attacks.test.ts\`: **${passed}/${report.attacks.length} pass**.`,
+  `Generated ${report.generatedAt} by \`wallet/tests/mcp/attacks.test.ts\`: **${passed}/${report.attacks.length} pass**.`,
   "",
   "| ID | Attack | Layer | Expected | Observed | Pass | ms | Residual |",
   "|---|---|---|---|---|---|---|---|",

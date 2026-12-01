@@ -439,7 +439,7 @@ On a machine with `bubblewrap`, use the automated test, which hides
 
 ```bash
 cd "$REPO_DIR"
-node --test cybertron/test/blocked-runtime.test.ts
+node --test cybertron/tests/blocked-runtime.test.ts
 ```
 
 It checks that the dependency prompt is re-offered once on the first blocked
@@ -500,7 +500,7 @@ on Linux its sandboxed commands fail with `exit 127` because the bundled
 
 ```bash
 npm install
-npm test          # node --test test/*.test.ts
+npm test          # node --test tests/*.test.ts
 npm run typecheck # tsc --noEmit
 ```
 

@@ -2,7 +2,7 @@
  * x402 pay-per-request end to end, offline: the real MCP server and the real
  * x402 sellers (apis/, one process and port per API) settling Sepolia USDC
  * (EIP-3009 transferWithAuthorization) on an in-process fake Sepolia chain.
- * Swaps, vault deposits and 7702 run against live Sepolia (wallet/test/sepolia).
+ * Swaps, vault deposits and 7702 run against live Sepolia (wallet/tests/sepolia).
  */
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";

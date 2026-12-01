@@ -2,7 +2,7 @@
 /**
  * Regenerate wallet/src/mcp/agent/trade-probe.ts from a fresh `forge build` of
  * wallet/contracts/src/TradeProbe.sol. The wallet embeds the runtime code so
- * it never needs Foundry at run time; test/mcp/trade-unit.test.ts fails if the
+ * it never needs Foundry at run time; tests/mcp/trade-unit.test.ts fails if the
  * embedded copy and the source drift apart.
  *
  *   node wallet/scripts/gen-trade-probe.mjs

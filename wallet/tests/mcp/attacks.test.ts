@@ -32,7 +32,7 @@ interface AttackResult {
 const results: AttackResult[] = [];
 const tempRoot = mkdtempSync(join(tmpdir(), "wallet-attacks-"));
 after(() => {
-  const file = fileURLToPath(new URL("../test-results/attacks.json", import.meta.url));
+  const file = fileURLToPath(new URL("../results/attacks.json", import.meta.url));
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify({ generatedAt: new Date().toISOString(), attacks: results }, null, 2)}\n`);
   rmSync(tempRoot, { recursive: true, force: true });

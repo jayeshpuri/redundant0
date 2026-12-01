@@ -7,8 +7,8 @@ One local MCP server for both wallets:
 - `src/shielded/` — the Railgun signer: keystore, MAC-signed policy,
   approval-hash binding, prove/populate/broadcast, and the Tor transport check.
 - `scripts/` — Sepolia setup (`live/`), x402 sellers, deploys, and Tor.
-- `test/` — offline MCP, shielded, CLI and setup tests (fake Sepolia chain),
-  and the live Sepolia suite (`test/sepolia/`).
+- `tests/` — offline MCP, shielded, CLI and setup tests (fake Sepolia chain),
+  and the live Sepolia suite (`tests/sepolia/`).
 
 There is no wallet web UI and no separate signer HTTP process. The MCP server
 holds the shielded signer in-process; the model can propose and poll, and the
@@ -25,10 +25,10 @@ wallet/
   src/shielded/     Railgun signer + Tor transport
   src/cli/          human CLI (lock, runtime, approval, commands, shell)
   scripts/live/     make demo setup, wallet bootstrap, x402 sellers, deployment helper
-  test/mcp/         public wallet and MCP tests
-  test/shielded/    policy/approval/tamper/Tor tests
-  test/live/        setup, policy, x402 launcher, deploy tests
-  test/sepolia/     live Sepolia checks (npm run test:sepolia)
+  tests/mcp/         public wallet and MCP tests
+  tests/shielded/    policy/approval/tamper/Tor tests
+  tests/live/        setup, policy, x402 launcher, deploy tests
+  tests/sepolia/     live Sepolia checks (npm run test:sepolia)
   examples/         policy/networks/MCP examples
 ```
 

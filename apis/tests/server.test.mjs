@@ -2,7 +2,7 @@
  * Seller wiring, offline: the registry contract every endpoint must satisfy,
  * the 402 requirement shape, and `X-PAYMENT` header parsing. The paid flow
  * end to end (real settlement on a fake Sepolia chain) lives in
- * wallet/test/mcp/x402-pay.test.ts.
+ * wallet/tests/mcp/x402-pay.test.ts.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

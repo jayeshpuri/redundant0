@@ -10,7 +10,7 @@
  * Other contract calls succeed without effect unless a handler is registered
  * with `onCall` (eth_call) or `onSend` (mined transactions). It is not an EVM:
  * suites that need real contract execution run against live Sepolia
- * (wallet/test/sepolia, `npm run test:sepolia`).
+ * (wallet/tests/sepolia, `npm run test:sepolia`).
  *
  * Default chain: Sepolia (11155111). Every request path and query is accepted,
  * so a URL can carry synthetic credential markers.

@@ -217,7 +217,7 @@ Jev was being asked to gate harmless lookups, and an RPC session cannot answer a
   `stat`, and `;`-chains of those, with no pipes, redirection or substitution)
   also skips only the pre-call gate — its output is still screened. Discovered
   while verifying case 14: Jev had escalated `cat contacts.json; echo …; ls .pi`
-  to `ask`, deadlocking the unattended run. `optimus/test/shell.test.ts` pins
+  to `ask`, deadlocking the unattended run. `optimus/tests/shell.test.ts` pins
   that mutating, piped and substituted commands still go through Jev.
 
 After the fix, with the same vague user prompt:

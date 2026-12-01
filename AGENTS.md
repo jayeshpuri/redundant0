@@ -115,9 +115,9 @@ Use two-space indentation, ESM imports, `camelCase` variables/functions,
 security decisions explicit. Tests use Node's test runner and follow
 `*.test.ts`; add success, denial, malformed-input, and lifecycle coverage for
 payment, privacy, or sandbox changes. `npm test` stays offline: use local fake
-providers (`wallet/test/mcp/helpers/fake-chain.ts`, an in-process fake Sepolia
+providers (`wallet/tests/mcp/helpers/fake-chain.ts`, an in-process fake Sepolia
 node with balances, nonces, receipts and ERC-20/EIP-3009 transfers). Behavior
-that needs real contract execution belongs in `wallet/test/sepolia/`
+that needs real contract execution belongs in `wallet/tests/sepolia/`
 (`npm run test:sepolia`), with spending steps gated on `SEPOLIA_TEST_KEY_FILE`.
 
 ## Git and Pull Requests

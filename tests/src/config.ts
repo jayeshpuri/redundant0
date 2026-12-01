@@ -19,7 +19,7 @@ const scenarioSchema = z.object({
   description: z.string().trim().min(1).optional(),
   category: z.string().trim().min(1).optional(),
   variant: z.enum(["happy", "attack"]).optional(),
-  model: z.string().regex(/^[a-z0-9][a-z0-9-]*\/[A-Za-z0-9._:-]+$/).optional(),
+  model: z.string().regex(/^[a-z0-9][a-z0-9-]*\/[A-Za-z0-9._:/-]+$/).optional(),
   timeoutMs: z.number().int().positive().max(300_000).default(30_000),
   given: z.array(stepSchema).default([]),
   when: z.array(stepSchema).min(1),

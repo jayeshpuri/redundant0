@@ -20,6 +20,88 @@ This directory holds the Pi side (the spending guard, `/zkapi`, audit rows)
 and the operator scripts. The protocol itself is OA's `bumblebee/`, which is
 never modified: the client is built from a patched scratch copy.
 
+## Quick reference (start here)
+
+The same list, in the terminal: `pi-wallet help zkapi` (or `npx pi-wallet help zkapi`).
+
+### Our deployment
+
+| what | value |
+|---|---|
+| Network | Sepolia (chain 11155111) |
+| Vault | `0x4F711A7C11b451aBe17fC66Ba037DD5d9159d421` ([Etherscan](https://sepolia.etherscan.io/address/0x4F711A7C11b451aBe17fC66Ba037DD5d9159d421)) |
+| Proof adapter (Groth16) | `0xe7D25f649B2AF0C8CD1A6450A0f6173Afc545f98` |
+| Poseidon (OA's, reused) | `0xaf1E931fd4a5755AA7aca654530bEAEEc882079B` |
+| Deployed at block | 12,242,233 (finalized), deployment `zkapi-native-eth-sepolia-pi-20261130` |
+| Operator | Civo VM `civo@212.2.253.80`, Ubuntu 24.04: `https://212-2-253-80.sslip.io` (Caddy + systemd `zkapi-server`, `zkapi-indexer`) |
+| Access | shared testnet password required (ask the owner) |
+| Public client profile | `zkapi/deployments/sepolia-pi.json` (no secrets) |
+| Proof setup | `dev` (single-party, test only) |
+
+### Every day
+
+```bash
+make demo                  # Pi with zkAPI; no tunnel needed (the operator is on Civo)
+make zkapi-status          # your client + the operator + note balance + password on?
+make zkapi-cloud-status    # the VM's services and its public /health
+```
+
+In Pi:
+
+| type | does |
+|---|---|
+| `/zkapi status` | operator, client, note balance, budget |
+| `/zkapi budget 0.10` | this session's budget (cheap models: hundreds of calls) |
+| `/login` → **zkAPI** | the whole chat through zkAPI (`zkapi/deepseek/deepseek-v4-flash`) |
+| `/zkapi use [model]` | switch to a zkAPI model again |
+| `/model` → Claude | back to normal; new sessions start there |
+| "use zkAPI to ask a stronger model: …" | one hard question via `zkapi_delegate` |
+| `/zkapi fund 0.005` · `/zkapi withdraw 0x…` | top up the note / take it back |
+| `/export` | `[egress]` rows: model, tokens, cost, never text |
+
+Speed: about 1 minute for the first call after a key change (payment proof +
+Tor), then ~10 s for 5 minutes. Optimus (Jev) checks go through zkAPI too
+(footer `Optimus ✓ (zkAPI)`).
+
+### Owner tasks
+
+```bash
+make zkapi-cloud HOST=civo@212.2.253.80   # update the VM (binaries, config; it keeps its data)
+make zkapi-password-show                  # the password, to give teammates/judges privately
+make zkapi-password ROTATE=1              # new password, then make zkapi-cloud ... again
+ssh civo@212.2.253.80 'sudo journalctl -u zkapi-server -n 50'   # server log on the VM
+```
+
+Keep the OpenRouter credit at $5–10: it is the most anyone can spend.
+
+### Someone else (teammate, judge)
+
+```bash
+git pull && make zkapi-join   # builds their client, sets up their wallet, asks for the password
+make demo                     # then /zkapi fund 0.005 and /login → zkAPI
+```
+
+Needs Node 22.18+, Go, Rust (cargo), Tor on 127.0.0.1:9050 and a little Sepolia ETH.
+
+### When something is wrong
+
+| symptom | fix |
+|---|---|
+| `companion_request_failed` | `make zkapi-status`: is the operator reachable? `make zkapi-cloud-status` for the VM |
+| `/health` unreachable directly, 200 "through Tor" | normal on networks that block sslip.io (office firewall); the client uses Tor |
+| `zkAPI guard: … budget` | `/zkapi budget <usd>`; a model without a price in `models.txt` counts as $1 |
+| a call waits ~5 min, then times out | the previous key is still settling; retry once after a minute |
+| what did the client do? | `~/.pi/wallet/zkapi/operator/logs/clientd.log` |
+
+### Where things live (never in git)
+
+| path | |
+|---|---|
+| `~/.pi/wallet/zkapi/client/` | your zkAPI wallet (`zkapi-clientd --config-dir`), `sepolia-password` |
+| `~/.pi/wallet/zkapi/models.txt` | allowed models + prices (template: `zkapi/models.example.txt`) |
+| `~/.pi/wallet/zkapi/operator/` | `remote.json` (cloud operator URL), deployer key, seeds, management key, testnet password, logs |
+| VM `/etc/zkapi/` | the operator's secrets (root, 0600); `/var/lib/zkapi/` its database |
+
 ## What runs where
 
 | piece | what | where |

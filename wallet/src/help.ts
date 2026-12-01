@@ -6,7 +6,7 @@
  * Plain data and string rendering only: no wallet state, no secrets.
  */
 
-export type TopicId = "start" | "wallet" | "money" | "pi" | "ask" | "advanced" | "settings";
+export type TopicId = "start" | "wallet" | "money" | "pi" | "ask" | "advanced" | "settings" | "zkapi";
 
 interface Topic {
   id: TopicId;
@@ -42,7 +42,7 @@ export const TOPICS: Topic[] = [
       ["make demo RPC=<url>", "Use your own Sepolia RPC (saved to networks.json; /networks in Pi edits it too)"],
       ["make demo WALLET_PHRASE=<file>", "First run: import your own recovery phrase (0600 file) instead of a new one"],
       ["make demo-stop", "Stop the x402 paid-API sellers"],
-      ["make demo ZKAPI=0", "Without zkAPI (on by default once set up: zkapi_delegate, the zkAPI provider, Optimus through zkAPI; zkapi/README.md)"],
+      ["make demo ZKAPI=0", "Without zkAPI (on by default once set up: zkapi_delegate, the zkAPI provider, Optimus through zkAPI). All zkAPI steps: pi-wallet help zkapi"],
       ["make zkapi-build", "zkAPI operator binaries; our patched zkapi-clientd once the profiles exist"],
       ["make zkapi-deploy", "Once: zkAPI vault on Sepolia (deployer.key); ZKAPI_PUBLIC_URL=https://… writes the profiles"],
       ["make zkapi-client-config", "Once: zkapi-clientd wallet setup for our deployment, then Tor routing"],
@@ -127,7 +127,7 @@ export const TOPICS: Topic[] = [
       ["/sandbox-allow <domain|read|write> <value>", "Allow a domain, read path or write path"],
       ["/sandbox-enable | /sandbox-disable", "Turn the sandbox on or off for this session"],
       ["/optimus", "Agent guard status, reset, OpenRouter API key"],
-      ["/zkapi [status|use|fund|withdraw|models|budget]", "zkAPI: status, switch to a zkAPI model, fund by Railgun unshield, withdraw, per-session budget"],
+      ["/zkapi [status|use|fund|withdraw|models|budget]", "zkAPI: status, switch to a zkAPI model, fund by Railgun unshield, withdraw, per-session budget (pi-wallet help zkapi)"],
       ["/permission-test | /notify-test", "Preview the approval popup / a desktop alert"],
       ["/model /new /resume /compact /reload /quit", "Pi's own commands (/hotkeys lists shortcuts)"],
     ],
@@ -200,6 +200,44 @@ export const TOPICS: Topic[] = [
       ["OPENROUTER_API_KEY", "Key for the Optimus agent guard (or connect from /optimus)"],
       ["OPTIMUS_ENABLED=0", "Turn off the Optimus agent guard (nothing is sent to OpenRouter)"],
 
+    ],
+  },
+  {
+    id: "zkapi",
+    title: "8. zkAPI: private, unlinkable paid AI calls (zkapi/README.md)",
+    intro:
+      "Paid from your private zkAPI note on Sepolia, over Tor; on by default in make demo once set up. " +
+      "The first call after a key change takes about a minute (payment proof + Tor), later ones ~10 s for 5 minutes.",
+    rows: [
+      ["── every day", ""],
+      ["make demo", "Pi with zkAPI (zkapi_delegate, the zkAPI provider, Optimus through zkAPI); ZKAPI=0 turns it off"],
+      ["make zkapi-status", "Your client, the operator (direct or through Tor), note balance, password on?"],
+      ["make zkapi-cloud-status", "Cloud operator: services on the VM and its public /health"],
+      ["── in Pi", ""],
+      ["/zkapi status", "Operator, client, note balance, funding address, session budget"],
+      ["/zkapi budget 0.10", "This session's zkAPI budget in USD (cheap models: hundreds of calls)"],
+      ["/login → zkAPI", "Use zkAPI for the whole chat: switches this session to zkapi/deepseek/deepseek-v4-flash"],
+      ["/zkapi use [model]", "Switch to a zkAPI model again later (models from ~/.pi/wallet/zkapi/models.txt)"],
+      ["/model → Claude", "Back to your normal model (new sessions start there anyway)"],
+      ["/zkapi models", "Allowed models with prices and per-call caps (free)"],
+      ["/zkapi fund 0.005", "Top up the note: Railgun unshield to the client's funding address (wallet approval); --public links your 0x"],
+      ["/zkapi withdraw 0x…", "Take the note's balance back (you approve the quote)"],
+      ["/export", "[egress] rows: model, tokens, cost per zkAPI call (never your text)"],
+      ["use zkAPI to ask a stronger model: …", "One hard question through zkapi_delegate, while chatting on another model"],
+      ["── operator (the owner)", ""],
+      ["make zkapi-cloud HOST=civo@<ip>", "Move or update the operator on the cloud VM (HTTPS on <ip>.sslip.io, no tunnel)"],
+      ["make zkapi-password [ROTATE=1]", "Require (or rotate) the shared testnet password; restarts the operator"],
+      ["make zkapi-password-show", "Print it, to give privately to teammates/judges (run it yourself, never paste it to an AI)"],
+      ["make zkapi-up | zkapi-down", "Start/stop: the local operator, or only the client when the operator is in the cloud"],
+      ["make zkapi-tunnel URL=https://…", "Only for a laptop operator behind a Cloudflare quick tunnel (new URL each start)"],
+      ["make zkapi-build", "Rebuild the operator binaries and our patched client"],
+      ["── someone else", ""],
+      ["make zkapi-join", "Build a client against our operator, set up their own wallet (asks the password), start it"],
+      ["── when something is wrong", ""],
+      ["companion_request_failed", "make zkapi-status: operator unreachable? (cloud: make zkapi-cloud-status; laptop: tunnel expired)"],
+      ["zkAPI guard: … budget", "/zkapi budget <usd>; a model without a price in models.txt counts as $1"],
+      ["waits ~5 min, then times out", "The previous key is still settling; retry once after a minute"],
+      ["~/.pi/wallet/zkapi/operator/logs/clientd.log", "What the client did: keys bought, costs, settlements, errors"],
     ],
   },
 ];

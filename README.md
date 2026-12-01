@@ -113,9 +113,12 @@ allows the transfer. See [`automations/README.md`](automations/README.md).
   [`wallet/README.md`](wallet/README.md).
 - `apis/` — local x402 paywalled test APIs (weather, Hacker News); see
   [`apis/README.md`](apis/README.md).
-- `zkapi/` — private, unlinkable paid AI calls (`zkapi_delegate`) through our
-  own zkAPI vault and operator on Sepolia: spending guard, `/zkapi`, operator
-  scripts; see [`zkapi/README.md`](zkapi/README.md).
+- `zkapi/` — private, unlinkable paid AI calls through our own zkAPI vault on
+  Sepolia and our operator on a Civo VM: `zkapi_delegate`, zkAPI as a Pi
+  provider (`/login` → zkAPI), Optimus through zkAPI, `/zkapi`, operator
+  scripts. All commands on one page: the
+  [quick reference](zkapi/README.md#quick-reference-start-here), or
+  `pi-wallet help zkapi` in the terminal.
 - `index.ts` — the single plugin entry point.
 
 `bumblebee/` is OA's zkAPI source. It is not modified: `zkapi/` builds the

@@ -346,7 +346,7 @@ async function deploy(args) {
   if (!existsSync(P.testnetPassword)) console.log("  WARNING: no testnet password: anyone with the URL and faucet ETH can buy keys on our credit (make zkapi-password first)");
   if (first) console.log("          and, the first time, server.db and the indexer cursor (the local operator stops for good)");
   console.log("  then:   this laptop runs only zkapi-clientd (rebuilt for the new URL); no tunnel needed");
-  if (!args.yes && (await ask("Continue? [y/N] ")).trim().toLowerCase() !== "y") fail("cancelled");
+  if (!args.yes && !(await ask("Continue?"))) fail("cancelled");
 
   // 1. The VM answers over SSH and has passwordless sudo.
   const probe = await sshCapture(where.target, "uname -m; . /etc/os-release; echo \"$VERSION_ID\"; sudo -n true && echo sudo-ok");

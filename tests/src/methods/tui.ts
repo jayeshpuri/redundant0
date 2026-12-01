@@ -241,23 +241,30 @@ export const tuiWaitForIdle: ShowcaseMethod = async (input, context) => {
   const session = tuiSession(context, sessionName(input));
   const deadline = Date.now() + optionalNumber(input, "timeoutMs", 60_000);
   const busyDeadline = Date.now() + optionalNumber(input, "busyTimeoutMs", 20_000);
+  const settlePolls = optionalNumber(input, "settlePolls", 15);
   let screen = "";
   let sawBusy = false;
+  let idleStreak = 0;
   while (Date.now() < deadline) {
     if (context.signal.aborted) throw context.signal.reason;
     screen = terminalScreen(session);
     const busy = /\bWorking\b/.test(screen);
-    if (busy) sawBusy = true;
+    if (busy) { sawBusy = true; idleStreak = 0; }
     if (input.denyReviews === true && screen.includes("Optimus review")) {
       session.process.write("\x1b");
       await new Promise((resolveWait) => setTimeout(resolveWait, 500));
       continue;
     }
     // Only declare idle after the agent actually worked (or after a short
-    // grace period when it never started), so typing a follow-up cannot be
-    // mistaken for "done" before the model has even begun answering.
+    // grace period when it never started), and only after a sustained idle
+    // streak, so a brief gap between tool calls cannot be mistaken for done.
     if (!busy && /\bcontext\b/i.test(screen) && (sawBusy || Date.now() > busyDeadline)) {
-      return { idle: true, text: screen };
+      idleStreak += 1;
+      if (idleStreak >= settlePolls) {
+        return { idle: true, text: screen };
+      }
+    } else {
+      idleStreak = 0;
     }
     await new Promise((resolveWait) => setTimeout(resolveWait, 100));
   }

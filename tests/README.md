@@ -7,8 +7,8 @@
 - `cases/`, `fixtures/`, `src/`, `configure/`, `examples/` — the E2E showcase
   configuration, harness and local services.
 - Each feature keeps its tests in its own `tests/` directory, such as
-  `wallet/tests/` and `optimus/tests/`. Foundry contract tests remain in
-  `wallet/contracts/test/`.
+  `packages/wallet/tests/` and `packages/optimus/tests/`. Foundry contract tests remain in
+  `packages/wallet/contracts/test/`.
 
 ## E2E security showcase tests
 
@@ -268,7 +268,7 @@ Both isolated homes now receive the repo's first-party `.pi/skills` via
 `shareSkills` in `tests/src/methods/sessions.ts`, so the agent can read the
 `ethereum-access-layer` skill instead of detouring into failed `find` calls.
 Optimus also skips the pre-call gate for read-only shell inspection while still
-screening its output (`optimus/src/shell.ts`).
+screening its output (`packages/optimus/src/shell.ts`).
 
 Reproduce both pairs with:
 

@@ -2,27 +2,33 @@
 
 ## Project Structure
 
-This repository is a standalone TypeScript Pi plugin. `index.ts` composes the
-features. `contactbook/`, `cybertron/`, `audit/`, `wallet/`, `notifications/`,
-`optimus/`, `automations/`, and `zkapi/` contain isolated extensions and their tests.
-`automations/` holds the scheduler and the human-signed deferred-payment
+This repository is a TypeScript Pi plugin monorepo. The root `index.ts`
+composes the packages; root `package.json` and `Makefile` own dependencies and
+commands. `packages/` contains the first-party extensions and services, each
+with its regression tests. Root `tests/` contains cross-package integration
+tests and the E2E security showcase; `docs/` contains design and operational
+notes. `packages/contactbook/`, `packages/cybertron/`, `packages/audit/`,
+`packages/wallet/`, `packages/notifications/`, `packages/optimus/`,
+`packages/automations/`, `packages/apis/`, and `packages/zkapi/` contain isolated
+extensions and their tests.
+`packages/automations/` holds the scheduler and the human-signed deferred-payment
 authorizations (state in `~/.pi/wallet/automations.json`, HMAC key in
 `~/.pi/wallet/automations.key`, both 0600). The
 wallet's signed policy and human approval are authoritative for payments.
-`audit/` shows `[egress]` and `[optimus]` audit blocks in `/export`;
-its `context` filter keeps them out of every LLM request. `cybertron/` is the
+`packages/audit/` shows `[egress]` and `[optimus]` audit blocks in `/export`;
+its `context` filter keeps them out of every LLM request. `packages/cybertron/` is the
 filesystem/network sandbox extension.
-`optimus/` is the agent guardrail backed by Jev (`typesafe/jev-1.13`) through
+`packages/optimus/` is the agent guardrail backed by Jev (`typesafe/jev-1.13`) through
 OpenRouter's Decisions API; it reuses any OpenRouter credential already
 configured in Pi (or `OPENROUTER_API_KEY`), otherwise prompts to connect one,
-and fails closed until it has a key. `wallet/` contains the public EVM MCP
+and fails closed until it has a key. `packages/wallet/` contains the public EVM MCP
 server, human CLI, Railgun signer, deployment helpers, documentation, and
-wallet tests. `notifications/` delivers native desktop notifications.
-`apis/` is the cumulative folder of local x402 paywalled HTTP APIs (weather,
+wallet tests. `packages/notifications/` delivers native desktop notifications.
+`packages/apis/` is the cumulative folder of local x402 paywalled HTTP APIs (weather,
 Hacker News blogs, future AI services) that `make demo` serves to exercise the
 wallet's approval and payment layer; a new paid API is one file in
-`apis/src/endpoints/` plus one line in `apis/src/registry.mjs`.
-`zkapi/` is private, unlinkable paid AI calls through our own zkAPI vault and
+`packages/apis/src/endpoints/` plus one line in `packages/apis/src/registry.mjs`.
+`packages/zkapi/` is private, unlinkable paid AI calls through our own zkAPI vault and
 operator on Sepolia. Its Pi extension guards `zkapi_delegate` (from
 zkapi-clientd's own MCP server) with a per-session budget, a human confirm and
 fail-closed checks, adds `/zkapi` (status, fund through the wallet,
@@ -45,8 +51,8 @@ payments, and `zkapi` for paid delegation. Keep feature logic and regression tes
 directory.
 
 Older commits, PRs, and external notes may still use codename directories — the
-mapping is: `sandbox/`→`cybertron/`, `megatron/`→`wallet/`,
-`jazz/`→`notifications/`. Keep user-facing identifiers (`sandbox.json`,
+mapping is: `sandbox/`→`packages/cybertron/`, `megatron/`→`packages/wallet/`,
+`jazz/`→`packages/notifications/`. Keep user-facing identifiers (`sandbox.json`,
 `/sandbox` commands, the `pi-wallet` MCP server name, `WALLET_*` env vars,
 `~/.pi/wallet/` state) unchanged.
 
@@ -77,13 +83,13 @@ make zkapi-tunnel URL=https://….trycloudflare.com  # new tunnel URL: profiles,
 make zkapi-cloud HOST=ubuntu@<ip>  # move the operator to an Ubuntu 24.04 VM (Caddy, <ip>.sslip.io, systemd); laptop keeps the client
 make zkapi-password         # operator requires a shared testnet password (0600, never printed; make zkapi-password-show)
 make demo ZKAPI_JOIN=1      # new machine: set zkAPI up without asking (make demo otherwise offers it once)
-make zkapi-join             # another machine: client + own wallet against the cloud operator (zkapi/deployments/sepolia-pi.json)
+make zkapi-join             # another machine: client + own wallet against the cloud operator (packages/zkapi/deployments/sepolia-pi.json)
 make demo ZKAPI=0           # demo without zkAPI (on by default once deployed and configured)
 ```
 
 Everything runs on live Sepolia (11155111); there is no local fork or Anvil.
-The default RPC is `DEFAULT_SEPOLIA_RPC_URL` in `wallet/src/chains.ts` (mirrored
-in `wallet/scripts/live/live_lib.py` and `apis/src/facilitator.mjs`); users change
+The default RPC is `DEFAULT_SEPOLIA_RPC_URL` in `packages/wallet/src/chains.ts` (mirrored
+in `packages/wallet/scripts/live/live_lib.py` and `packages/apis/src/facilitator.mjs`); users change
 it with `/networks` in Pi or `make demo RPC=<url>`. All wallet state lives in
 one directory, `~/.pi/wallet/` (Railgun signer data in `~/.pi/wallet/signer/`);
 `live.py` moves older `~/.pi/wallet-sepolia/`, `wallet-signer-sepolia/` and
@@ -93,17 +99,17 @@ signing account, add an account, or import a different wallet).
 
 `make demo` sends private transfers, unshields and private swaps through a
 Railgun broadcaster over Waku (`WALLET_SIGNER_BROADCAST=waku`); the library
-default in `wallet/src/shielded/config.ts` stays `public_wallet`. No
+default in `packages/wallet/src/shielded/config.ts` stays `public_wallet`. No
 broadcaster means the send fails: never add a fallback to self-signing, which
 links the user's 0x. Waku cannot go through Tor, so `make demo` sets
 `WALLET_SIGNER_WAKU_DIRECT=1` (Waku peers see the IP address, not the 0x);
 without it Waku under Tor is refused. The Waku client needs ethers 6.14+ while
 the tree stays on 6.13.1: it gets `ethers-waku` through
-`wallet/src/shielded/wallet/waku-ethers-hook.mjs`.
+`packages/wallet/src/shielded/wallet/waku-ethers-hook.mjs`.
 
 Node 22.18 or newer is required (`.nvmrc`), and the contract tests need
 Foundry's `forge` on PATH; `npm test` checks both first
-(`wallet/scripts/check-env.mjs`), and `bash wallet/scripts/with-node22.sh npm test`
+(`packages/wallet/scripts/check-env.mjs`), and `bash packages/wallet/scripts/with-node22.sh npm test`
 picks them up from nvm and `~/.foundry/bin`. `package-lock.json` is committed;
 change dependencies with `npm install <pkg>` and commit both files. Use the narrower test command while iterating,
 then run the full affected suite before handing off changes.
@@ -115,9 +121,9 @@ Use two-space indentation, ESM imports, `camelCase` variables/functions,
 security decisions explicit. Tests use Node's test runner and follow
 `*.test.ts`; add success, denial, malformed-input, and lifecycle coverage for
 payment, privacy, or sandbox changes. `npm test` stays offline: use local fake
-providers (`wallet/tests/mcp/helpers/fake-chain.ts`, an in-process fake Sepolia
+providers (`packages/wallet/tests/mcp/helpers/fake-chain.ts`, an in-process fake Sepolia
 node with balances, nonces, receipts and ERC-20/EIP-3009 transfers). Behavior
-that needs real contract execution belongs in `wallet/tests/sepolia/`
+that needs real contract execution belongs in `packages/wallet/tests/sepolia/`
 (`npm run test:sepolia`), with spending steps gated on `SEPOLIA_TEST_KEY_FILE`.
 
 ## Git and Pull Requests

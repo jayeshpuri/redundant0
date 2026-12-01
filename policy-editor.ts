@@ -10,14 +10,14 @@
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { formatEther, formatUnits, isAddress, parseEther, parseUnits } from "ethers";
 
-import { CHAIN_NAMES, KNOWN_CHAIN_ORDER } from "./wallet/src/chains.ts";
-import { tokensForChain } from "./wallet/src/mcp/catalogs.ts";
+import { CHAIN_NAMES, KNOWN_CHAIN_ORDER } from "./packages/wallet/src/chains.ts";
+import { tokensForChain } from "./packages/wallet/src/mcp/catalogs.ts";
 import {
   PolicySchema,
   type Policy,
   type PolicySession,
   type PolicyToken,
-} from "./wallet/src/mcp/policy.schema.ts";
+} from "./packages/wallet/src/mcp/policy.schema.ts";
 
 interface EditorCtx {
   mode: string;

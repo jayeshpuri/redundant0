@@ -2,7 +2,7 @@
  * Pi's own traffic follows the same saved Tor preference as the wallet and the
  * sandbox. No network: routing installation and the resulting global hooks are
  * all that is asserted here (the SOCKS plumbing itself is covered in
- * wallet/tests/shielded/tor-routing.test.ts).
+ * packages/wallet/tests/shielded/tor-routing.test.ts).
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -15,8 +15,8 @@ import {
   torRoutingEndpoint,
   uninstallDirectEgressTap,
   uninstallTorProcessRouting,
-} from "../../wallet/src/shielded/tor.ts";
-import { saveTorPreference } from "../../wallet/src/tor-preference.ts";
+} from "../../packages/wallet/src/shielded/tor.ts";
+import { saveTorPreference } from "../../packages/wallet/src/tor-preference.ts";
 
 const nativeFetch = globalThis.fetch;
 const dirs: string[] = [];

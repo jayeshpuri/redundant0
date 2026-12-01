@@ -4,8 +4,8 @@ import { dirname, join, relative, resolve } from "node:path";
 
 import { Wallet } from "ethers";
 
-import { loadConfig } from "../../../wallet/src/mcp/config.ts";
-import { initPolicy } from "../../../wallet/src/mcp/policy.ts";
+import { loadConfig } from "../../../packages/wallet/src/mcp/config.ts";
+import { initPolicy } from "../../../packages/wallet/src/mcp/policy.ts";
 import type { ShowcaseMethod } from "../types.ts";
 import { optionalNumber, requireString, shareModelCredentials, shareSkills } from "./sessions.ts";
 
@@ -133,7 +133,7 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
     mcpServers: {
       "pi-wallet": {
         command: process.execPath,
-        args: [resolve("wallet/src/mcp/server.ts")],
+        args: [resolve("packages/wallet/src/mcp/server.ts")],
         env: mcpEnv,
         timeout: 180,
       },

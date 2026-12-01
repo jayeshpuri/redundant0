@@ -10,7 +10,7 @@ import { anvilResource, anvilWallet } from "./anvil.ts";
 import { requireString } from "./sessions.ts";
 
 const execFileAsync = promisify(execFile);
-const CONTRACT_ROOT = resolve("wallet/contracts");
+const CONTRACT_ROOT = resolve("packages/wallet/contracts");
 
 interface Artifact {
   abi: InterfaceAbi;

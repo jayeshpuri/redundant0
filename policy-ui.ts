@@ -5,16 +5,16 @@
  * the human sees a field-level diff, one Allow/Deny card, and only then does
  * Pi write a fresh MAC with policy.key. The model never reaches this code.
  */
-import { requestPermission } from "./contactbook/src/index.ts";
-import { isKnownChain } from "./wallet/src/chains.ts";
-import type { WalletMcpConfig } from "./wallet/src/mcp/config.ts";
-import { loadNetworks } from "./wallet/src/mcp/networks.ts";
+import { requestPermission } from "./packages/contactbook/src/index.ts";
+import { isKnownChain } from "./packages/wallet/src/chains.ts";
+import type { WalletMcpConfig } from "./packages/wallet/src/mcp/config.ts";
+import { loadNetworks } from "./packages/wallet/src/mcp/networks.ts";
 import {
   diffPolicyValues,
   type PolicyUpdateResult,
-} from "./wallet/src/mcp/policy-update.ts";
-import { savePolicy, type PolicyError } from "./wallet/src/mcp/policy.ts";
-import type { Policy } from "./wallet/src/mcp/policy.schema.ts";
+} from "./packages/wallet/src/mcp/policy-update.ts";
+import { savePolicy, type PolicyError } from "./packages/wallet/src/mcp/policy.ts";
+import type { Policy } from "./packages/wallet/src/mcp/policy.schema.ts";
 
 export interface PolicyConfirmOptions {
   config: WalletMcpConfig;

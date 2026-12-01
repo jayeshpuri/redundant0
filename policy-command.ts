@@ -9,12 +9,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readFileSync } from "node:fs";
 
-import { requestPermission } from "./contactbook/src/index.ts";
+import { requestPermission } from "./packages/contactbook/src/index.ts";
 import { editPolicy } from "./policy-editor.ts";
 import { confirmAndSignPolicy } from "./policy-ui.ts";
-import { loadConfig } from "./wallet/src/mcp/config.ts";
-import { loadPolicy, PolicyError, savePolicy } from "./wallet/src/mcp/policy.ts";
-import { PolicySchema } from "./wallet/src/mcp/policy.schema.ts";
+import { loadConfig } from "./packages/wallet/src/mcp/config.ts";
+import { loadPolicy, PolicyError, savePolicy } from "./packages/wallet/src/mcp/policy.ts";
+import { PolicySchema } from "./packages/wallet/src/mcp/policy.schema.ts";
 
 export default function policyCommand(pi: ExtensionAPI): void {
   pi.registerCommand("policy", {

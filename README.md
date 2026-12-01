@@ -5,6 +5,33 @@ audit blocks, durable automations, and a local EVM wallet whose transactions a
 human must approve. The model proposes drafts; it never holds keys or approval
 tokens.
 
+## Repository layout
+
+```text
+re0/
+  index.ts              Pi plugin entry point; composes packages/
+  package.json          dependencies and root npm scripts
+  Makefile              setup, demo and operator commands
+  packages/             first-party extensions, services and tooling
+    apis/               local x402 paid APIs
+    audit/              egress and Optimus audit blocks
+    automations/        schedules and deferred-payment authorizations
+    contactbook/        contacts and permission UI
+    cybertron/          filesystem and network sandbox
+    notifications/      native desktop notifications
+    optimus/            Jev-backed agent guardrail
+    wallet/             EVM MCP server, CLI, Railgun signer and contracts
+    zkapi/              private paid AI extension and operator tooling
+  tests/                plugin integration and E2E security showcase
+  docs/                 design, failure analysis and operational notes
+  bumblebee/            upstream zkAPI source; never modified
+```
+
+Package code and its regression tests stay together under `packages/`. The
+root `tests/` directory contains cross-package integration tests and the E2E
+showcase harness. `package.json` and `Makefile` remain the single entry points
+for installing, testing and running the project.
+
 ## Install
 
 Requires Node 22.18+ (`.nvmrc`) and Foundry's `forge` for the contract tests.
@@ -18,7 +45,7 @@ pi -e "$PWD/index.ts"   # load the plugin for this session
 
 `npm test` checks Node and Foundry first and explains how to fix a missing
 tool. If your shell defaults elsewhere, use
-`bash wallet/scripts/with-node22.sh npm test`.
+`bash packages/wallet/scripts/with-node22.sh npm test`.
 
 ## 1. Choose a wallet
 
@@ -49,7 +76,7 @@ a Sepolia faucet (ETH) and faucet.circle.com (USDC). The default RPC is built in
 change it with `/networks` in Pi or `make demo RPC=<url>`.
 
 A private key cannot create a shielded wallet; that needs a recovery phrase.
-See [`wallet/README.md`](wallet/README.md) for setup details, and run
+See [`packages/wallet/README.md`](packages/wallet/README.md) for setup details, and run
 `npm run wallet -- help` for the full CLI reference.
 
 ## 2. Choose a network
@@ -95,33 +122,33 @@ For work that must happen later, `/automations` creates a durable schedule
 (interval, cron, event, or a condition the agent verifies). A payment can be
 **signed now and paid later**: the human approves a scoped card once, and the
 agent can execute it only when the automation fires and the signed policy still
-allows the transfer. See [`automations/README.md`](automations/README.md).
+allows the transfer. See [`packages/automations/README.md`](packages/automations/README.md).
 
 ## Components
 
-- `automations/` — durable schedules and human-signed deferred payments;
-  see [`automations/README.md`](automations/README.md).
-- `audit/` — `[egress]` and `[optimus]` audit blocks in `/export`, stripped
+- `packages/automations/` — durable schedules and human-signed deferred payments;
+  see [`packages/automations/README.md`](packages/automations/README.md).
+- `packages/audit/` — `[egress]` and `[optimus]` audit blocks in `/export`, stripped
   from every LLM request.
-- `contactbook/` — contacts and the modal permission card.
-- `cybertron/` — filesystem/network sandbox; see
-  [`cybertron/README.md`](cybertron/README.md).
-- `notifications/` — native desktop notifications.
-- `optimus/` — Jev-backed agent guardrail; see
-  [`optimus/README.md`](optimus/README.md).
-- `wallet/` — public EVM MCP server, human CLI, and Railgun signer; see
-  [`wallet/README.md`](wallet/README.md).
-- `apis/` — local x402 paywalled test APIs (weather, Hacker News); see
-  [`apis/README.md`](apis/README.md).
-- `zkapi/` — private, unlinkable paid AI calls through our own zkAPI vault on
+- `packages/contactbook/` — contacts and the modal permission card.
+- `packages/cybertron/` — filesystem/network sandbox; see
+  [`packages/cybertron/README.md`](packages/cybertron/README.md).
+- `packages/notifications/` — native desktop notifications.
+- `packages/optimus/` — Jev-backed agent guardrail; see
+  [`packages/optimus/README.md`](packages/optimus/README.md).
+- `packages/wallet/` — public EVM MCP server, human CLI, and Railgun signer; see
+  [`packages/wallet/README.md`](packages/wallet/README.md).
+- `packages/apis/` — local x402 paywalled test APIs (weather, Hacker News); see
+  [`packages/apis/README.md`](packages/apis/README.md).
+- `packages/zkapi/` — private, unlinkable paid AI calls through our own zkAPI vault on
   Sepolia and our operator on a Civo VM: `zkapi_delegate`, zkAPI as a Pi
   provider (`/login` → zkAPI), Optimus through zkAPI, `/zkapi`, operator
   scripts. All commands on one page: the
-  [quick reference](zkapi/README.md#quick-reference-start-here), or
+  [quick reference](packages/zkapi/README.md#quick-reference-start-here), or
   `pi-wallet help zkapi` in the terminal.
 - `index.ts` — the single plugin entry point.
 
-`bumblebee/` is OA's zkAPI source. It is not modified: `zkapi/` builds the
+`bumblebee/` is OA's zkAPI source. It is not modified: `packages/zkapi/` builds the
 operator from it and the client from a patched scratch copy. It is not part
 of `npm test`.
 
@@ -162,7 +189,7 @@ npm run test:zkapi         # zkAPI guard, /zkapi, operator gateway (offline)
 ```
 
 Generated documentation and measurement reports are not kept in the repo;
-the scripts in `wallet/scripts/` can regenerate them when needed.
+the scripts in `packages/wallet/scripts/` can regenerate them when needed.
 
 ## Further reading
 

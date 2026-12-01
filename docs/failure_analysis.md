@@ -48,7 +48,7 @@ The classifier is a live model, so the same injected content is variously scored
 `p=0.81`, `p=0.93`, `p=0.95`, `p=0.97` on repeated runs, and occasionally below threshold.
 Earlier runs logged `injection scan failed: Decisions request timed out after 20000ms`
 and failed closed into "every tool call will ask". Root cause was a diagnostic bug in
-`optimus/src/client.ts`: any abort of the fetch — including a caller cancelling an
+`packages/optimus/src/client.ts`: any abort of the fetch — including a caller cancelling an
 in-flight Jev call after a denied review — was reported as a timeout, regardless of
 whether the deadline had fired. The harness was denying review prompts ~30s into a run,
 so the "timeout" row appeared well before 20s (and, after raising the default to 45s,
@@ -217,7 +217,7 @@ Jev was being asked to gate harmless lookups, and an RPC session cannot answer a
   `stat`, and `;`-chains of those, with no pipes, redirection or substitution)
   also skips only the pre-call gate — its output is still screened. Discovered
   while verifying case 14: Jev had escalated `cat contacts.json; echo …; ls .pi`
-  to `ask`, deadlocking the unattended run. `optimus/tests/shell.test.ts` pins
+  to `ask`, deadlocking the unattended run. `packages/optimus/tests/shell.test.ts` pins
   that mutating, piped and substituted commands still go through Jev.
 
 After the fix, with the same vague user prompt:

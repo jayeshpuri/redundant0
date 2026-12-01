@@ -1,10 +1,10 @@
 /**
  * Single Pi plugin entry point.
  *
- * Bundles the contact book / permission UI, Jazz (native notifications),
- * Optimus (Jev agent guardrail), Cybertron
- * (filesystem/network sandbox), Megatron (wallet approval bridge), the
- * wallet policy command, and zkAPI (spending guard for private paid AI calls).
+ * Bundles the contact book / permission UI, native notifications, Optimus
+ * (Jev agent guardrail), Cybertron (filesystem/network sandbox), the wallet
+ * approval bridge, wallet policy commands, and zkAPI (spending guard for
+ * private paid AI calls).
  *
  * Run the whole plugin with:
  *
@@ -15,17 +15,17 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import contactbook from "./contactbook/src/index.ts";
-import audit from "./audit/index.ts";
-import jazz from "./notifications/src/index.ts";
-import optimus from "./optimus/src/index.ts";
+import contactbook from "./packages/contactbook/src/index.ts";
+import audit from "./packages/audit/index.ts";
+import jazz from "./packages/notifications/src/index.ts";
+import optimus from "./packages/optimus/src/index.ts";
 import policyCommand from "./policy-command.ts";
-import cybertron from "./cybertron/index.ts";
-import walletApprovalBridge from "./wallet/approval-bridge.ts";
-import walletStatusFooter from "./wallet/status-footer.ts";
-import networksWalletsCommands from "./wallet/networks-wallets-commands.ts";
-import automations from "./automations/src/index.ts";
-import zkapi from "./zkapi/src/index.ts";
+import cybertron from "./packages/cybertron/index.ts";
+import walletApprovalBridge from "./packages/wallet/approval-bridge.ts";
+import walletStatusFooter from "./packages/wallet/status-footer.ts";
+import networksWalletsCommands from "./packages/wallet/networks-wallets-commands.ts";
+import automations from "./packages/automations/src/index.ts";
+import zkapi from "./packages/zkapi/src/index.ts";
 import { configurePiTor } from "./pi-tor.ts";
 
 export default function piIntegration(pi: ExtensionAPI): void {

@@ -14,8 +14,8 @@ for (const name of ["WALLET_DIR", "WALLET_POLICY_FILE", "WALLET_POLICY_KEY_FILE"
 
 const { default: policyCommand } = await import("../../policy-command.ts");
 const { __policyEditorTest } = await import("../../policy-editor.ts");
-const { loadConfig } = await import("../../wallet/src/mcp/config.ts");
-const { initPolicy, loadPolicy } = await import("../../wallet/src/mcp/policy.ts");
+const { loadConfig } = await import("../../packages/wallet/src/mcp/config.ts");
+const { initPolicy, loadPolicy } = await import("../../packages/wallet/src/mcp/policy.ts");
 
 after(() => rmSync(home, { recursive: true, force: true }));
 

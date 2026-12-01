@@ -13,11 +13,11 @@ import {
   installTorProcessRouting,
   processTorPlan,
   type ProcessTorPlan,
-} from "./wallet/src/shielded/tor.ts";
+} from "./packages/wallet/src/shielded/tor.ts";
 import {
   applyTorPreferenceToProcess,
   type TorSetting,
-} from "./wallet/src/tor-preference.ts";
+} from "./packages/wallet/src/tor-preference.ts";
 
 export interface PiTorConfig {
   setting: TorSetting;

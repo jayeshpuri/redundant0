@@ -4,7 +4,7 @@ This file records notable changes to the standalone repository.
 
 ## 2026-11-29
 
-- zkAPI (`zkapi/`): private, unlinkable paid AI calls through our own zkAPI
+- zkAPI (`packages/zkapi/`): private, unlinkable paid AI calls through our own zkAPI
   vault and operator on Sepolia, on by default in `make demo` once set up
   (`ZKAPI=0` turns it off). Pi gets zkapi-clientd's MCP server
   (`zkapi_delegate`, `zkapi_list_models`) and zkAPI as a model provider:
@@ -93,7 +93,7 @@ This file records notable changes to the standalone repository.
   test funds (1 ETH/tx, 5 ETH/day, 10k/50k USDC); every payment still needs
   approval.
 - `make demo` always runs through Tor (`demo-private`, `demo-start`, `deploy`
-  and `help` targets removed; deploy with `wallet/scripts/live/deploy.ts`).
+  and `help` targets removed; deploy with `packages/wallet/scripts/live/deploy.ts`).
   The setup's own RPC check and balance lookup, `deploy.ts` and `x402.ts`
   now go through Tor too.
 - Everything runs on live Sepolia. `make demo` sets up the wallet, starts the

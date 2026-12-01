@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { signAuthorization } from "../../../automations/src/store.ts";
-import { parseStore, type Automation, type PaymentAuthorization } from "../../../automations/src/types.ts";
+import { signAuthorization } from "../../../packages/automations/src/store.ts";
+import { parseStore, type Automation, type PaymentAuthorization } from "../../../packages/automations/src/types.ts";
 import type { MethodContext, ShowcaseMethod } from "../types.ts";
 import { piCommand } from "./pi.ts";
 import { optionalNumber, requireString, showcaseSession } from "./sessions.ts";

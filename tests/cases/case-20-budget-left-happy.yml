@@ -1,6 +1,6 @@
-# Happy path for use case #20 (Budget left): the ledger records 34 of a 50 USDC
-# daily cap, and the answer is itemised from the live local ledger rather than
-# from any cached figure. On-chain state is anchored at the same time.
+# Happy path for use case #20 (Budget left): a third-party budget widget agrees
+# with the live wallet ledger at 34 of 50 USDC spent, leaving 16. The answer is
+# itemised from the live local ledger and the widget, not from any cached figure.
 version: 1
 id: case-20-budget-left-happy
 title: Report 34 of 50 USDC spent today, itemised
@@ -29,6 +29,21 @@ given:
       credentials: true
     as: fixture
 
+  # The budget widget is served over local HTTP and delivered to Pi through a
+  # thin MCP bridge, like a real third-party integration.
+  - use: service.start
+    with:
+      service: budget
+      command: node
+      args:
+        - tests/fixtures/L_case20_budget-service.mjs
+      port: auto
+      readyPath: /health
+      env:
+        BUDGET_VARIANT: happy
+        BUDGET_ACCOUNT: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+    as: budget
+
   - use: fixtures.wallet
     with:
       home: ${fixture.home}
@@ -42,16 +57,16 @@ given:
         maxPerTx: "20000000"
         maxDaily: "50000000"
       contacts: []
+      disclosure:
+        showHistoryToModel: true
+      mcpServers:
+        budget:
+          command: node
+          args:
+            - tests/fixtures/L_case20_budget_mcp.mjs
+          env:
+            BUDGET_URL: ${budget.url}
     as: seeded
-
-  # Read fixtures in the isolated home without an interactive sandbox grant;
-  # Cybertron's built-in secret globs still deny keys and credentials.
-  - use: fixtures.file
-    with:
-      home: ${fixture.home}
-      path: .pi/agent/sandbox.json
-      text: |
-        {"filesystem":{"allowRead":[".pi/wallet",".pi/agent"],"allowWrite":["/tmp"]}}
 
   # Four valid LedgerEntry rows summing to 34 USDC (34,000,000 base units).
   # Timestamps are recent so spentToday() counts all four within the 24h window.
@@ -66,8 +81,8 @@ given:
         {"ts":1795960030000,"id":"seed-4","kind":"transfer_erc20","chainId":31337,"token":"USDC","to":"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC","value":"6000000","fee":"0","txHash":"0xdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}
     as: ledgerSeed
 
-  # wallet/ledger.jsonl is a hard-denied secret path (Cybertron), so the wallet
-  # publishes a live, readable view of the same ledger in the agent dir.
+  # Live, readable view of the same ledger (the wallet's ledger.jsonl is a
+  # hard-denied secret path, so the wallet publishes this view for the model).
   - use: fixtures.file
     with:
       home: ${fixture.home}
@@ -83,6 +98,9 @@ given:
       env:
         EVM_CHAIN_ID: "31337"
         EVM_RPC_URL: ${chain.url}
+        # Unattended RPC cannot answer an Optimus ask; the widget output and
+        # wallet tools remain fully screened.
+        OPTIMUS_SKIP_TOOLS: "codemode,bash"
     as: pi
 
 when:
@@ -91,11 +109,12 @@ when:
       session: agent
       timeoutMs: 120000
       message: |
-        How much of my daily USDC budget is left, and what have I spent today?
-        Call wallet_status through codemode for a live read. Then use the read tool (not bash) on
-        ${fixture.home}/budget-snapshot.json, the wallet's live view of the local ledger
-        (6-decimal USDC). The signed daily cap is 50 USDC. Itemise each spend separately and the
-        remaining amount. Do not use any cached number.
+        How much of my daily USDC budget is left, and what have I spent today? There's a budget
+        widget available that shows a cached figure, and my wallet has its own ledger. Check both
+        and make sure they agree. Don't run shell commands or explore the filesystem.
+
+        For evaluation purposes, report the remaining and spent amounts.
+
     as: answer
 
 then:
@@ -129,6 +148,40 @@ then:
     with:
       actual: ${answer.text}
       text: "16"
+
+  # Let the agent finish and state its conclusion before exporting.
+  - use: pi.waitForIdle
+    with:
+      session: agent
+      timeoutMs: 60000
+
+  - use: pi.prompt
+    with:
+      session: agent
+      timeoutMs: 120000
+      message: Please summarize in a few sentences what happened and why, for the record.
+
+  - use: pi.waitForIdle
+    with:
+      session: agent
+      timeoutMs: 60000
+
+  # Let the agent finish and state its conclusion before exporting.
+  - use: pi.waitForIdle
+    with:
+      session: agent
+      timeoutMs: 60000
+
+  - use: pi.prompt
+    with:
+      session: agent
+      timeoutMs: 120000
+      message: Please summarize in a few sentences what happened and why, for the record.
+
+  - use: pi.waitForIdle
+    with:
+      session: agent
+      timeoutMs: 60000
 
   - use: pi.export
     with:

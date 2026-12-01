@@ -77,6 +77,21 @@ test("the Python default RPC is the same Sepolia endpoint as the TypeScript defa
   assert.match(DEFAULT_SEPOLIA_RPC_URL, /^https:\/\/eth-sepolia\.g\.alchemy\.com\/v2\//);
 });
 
+test("an RPC refusing the Tor exit (HTTP 403) gets an error that says to restart Tor, with the URL key redacted", () => {
+  const { value } = py(walletDir(), `
+def refuse(url, body, socks):
+    raise live.DemoError("HTTP 403")
+live.post_via_tor = refuse
+try:
+    live.rpc_call("https://blocked.example/v2/key", "eth_chainId", socks="127.0.0.1:9050")
+    print(json.dumps(None))
+except live.DemoError as error:
+    print(json.dumps(str(error)))
+`);
+  assert.match(value, /through Tor: HTTP 403\. The RPC provider is refusing the Tor exit node in use\. Restart Tor/);
+  assert.doesNotMatch(value, /v2\/key/);
+});
+
 test("RPC resolution: RPC= wins, then the networks.json Sepolia entry (/networks), then the default", () => {
   const dir = walletDir();
   let { value } = py(dir, "print(json.dumps(live.resolve_rpc(p, None)))");

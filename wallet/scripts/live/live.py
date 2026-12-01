@@ -428,7 +428,15 @@ def rpc_call(url: str, method: str, params: list | None = None, socks: str | Non
                 data = json.loads(response.read().decode())
     except (urllib.error.URLError, OSError, http.client.HTTPException, json.JSONDecodeError, DemoError) as error:
         via = " through Tor" if socks and not is_loopback(url) else ""
-        raise DemoError(f"RPC {redact(url)} did not answer {method}{via}: {error}") from error
+        hint = ""
+        if via and str(error) in ("HTTP 401", "HTTP 403"):
+            # Providers block some Tor exit nodes, and Tor reuses a circuit (one exit) for ~10 minutes.
+            hint = (
+                ". The RPC provider is refusing the Tor exit node in use. Restart Tor for new circuits "
+                "(Linux: sudo systemctl restart tor; macOS: brew services restart tor) and run make demo again, "
+                "or pick another RPC with RPC=<url> or /networks in Pi"
+            )
+        raise DemoError(f"RPC {redact(url)} did not answer {method}{via}: {error}{hint}") from error
     if not isinstance(data, dict) or "result" not in data:
         raise DemoError(f"RPC {redact(url)} returned an error for {method}: {data.get('error') if isinstance(data, dict) else data}")
     return data["result"]

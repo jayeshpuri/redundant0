@@ -39,6 +39,7 @@ import {
   SETTLEMENT_GRACE_SECONDS,
   ask,
   fail,
+  getViaTor,
   parseArgs,
   paths,
   redactUrl,
@@ -300,17 +301,21 @@ async function sshCapture(target, script) {
   return run("ssh", [...SSH_OPTIONS, target, script], { capture: true });
 }
 
+/** Direct first; then through Tor (the client's real path), for networks that block the hostname. */
 async function waitForHealth(url, seconds) {
-  for (let i = 0; i < seconds / 5; i += 1) {
+  const deadline = Date.now() + seconds * 1000;
+  while (Date.now() < deadline) {
     try {
       const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(8_000), redirect: "error" });
-      if (response.ok) return response.status;
+      if (response.ok) return `${response.status}`;
     } catch {
-      // not yet
+      // not yet, or blocked here
     }
+    const tor = await getViaTor(`${url}/health`, 40_000);
+    if (tor.ok) return `${tor.status} (through Tor: this network blocks the address directly, the client uses Tor anyway)`;
     await new Promise((resolve) => setTimeout(resolve, 5_000));
   }
-  return 0;
+  return "";
 }
 
 const NODE = process.execPath;

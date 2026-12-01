@@ -37,6 +37,7 @@ import {
   SETTLEMENT_GRACE_SECONDS,
   VAULT_PARAMS,
   fail,
+  getViaTor,
   parseArgs,
   paths,
   privateDir,
@@ -121,6 +122,14 @@ async function health(url, timeoutMs = 4_000) {
   }
 }
 
+/** A cloud operator's URL: direct, else through Tor (some networks block its hostname). */
+async function remoteHealth(url, timeoutMs = 10_000) {
+  const direct = await health(url, timeoutMs);
+  if (direct.ok) return direct;
+  const tor = await getViaTor(url, 40_000);
+  return tor.ok ? tor : direct;
+}
+
 async function waitFor(url, seconds, acceptStatus = (s) => s === 200) {
   for (let i = 0; i < seconds; i += 1) {
     const result = await health(url, 2_000);
@@ -195,8 +204,8 @@ async function up(args) {
   const remote = remoteOperator();
   if (remote) {
     // The operator runs elsewhere (cloud): only our client runs here.
-    const outside = await health(`${remote.url}/health`, 15_000);
-    console.log(`operator: ${remote.url} /health ${outside.status || "unreachable"}${outside.ok ? "" : " (the client retries until it answers)"}`);
+    const outside = await remoteHealth(`${remote.url}/health`, 15_000);
+    console.log(`operator: ${remote.url} /health ${outside.status || "unreachable"}${outside.viaTor ? " (through Tor)" : ""}${outside.ok ? "" : " (the client retries until it answers)"}`);
     privateDir(P.operator);
     startClient({ PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", RUST_LOG: process.env.RUST_LOG ?? "info" });
     return;
@@ -358,11 +367,11 @@ async function down() {
 async function status() {
   const remote = remoteOperator();
   if (remote) {
-    const [server, indexer] = await Promise.all([health(`${remote.url}/health`, 10_000), health(`${remote.url}/indexer/health`, 10_000)]);
+    const [server, indexer] = await Promise.all([remoteHealth(`${remote.url}/health`), remoteHealth(`${remote.url}/indexer/health`)]);
     const facts = (body) => (body && typeof body === "object" ? ["status", "contract_address", "testnet_password_required", "head_block", "current_root"].filter((key) => body[key] !== undefined).map((key) => `${key}=${JSON.stringify(body[key])}`).join(" ") : "");
     console.log(`operator  remote ${remote.url}${remote.host ? ` (${remote.host})` : ""}`);
-    console.log(`server    /health ${server.status || "unreachable"} ${facts(server.body)}`);
-    console.log(`indexer   /health ${indexer.status || "unreachable"} ${facts(indexer.body)}`);
+    console.log(`server    /health ${server.status || "unreachable"}${server.viaTor ? " (through Tor)" : ""} ${facts(server.body)}`);
+    console.log(`indexer   /health ${indexer.status || "unreachable"}${indexer.viaTor ? " (through Tor)" : ""} ${facts(indexer.body)}`);
     console.log(`clientd   ${livePid("clientd", CLIENTD_MARKER) ? "running" : "stopped"}  (zkapi-clientd serve; log ${logFile("clientd")})`);
     return;
   }

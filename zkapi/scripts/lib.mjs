@@ -152,6 +152,26 @@ export function profileDifferences(next, pinned) {
   return [...keys].filter((key) => JSON.stringify(next[key]) !== JSON.stringify(pinned[key])).sort();
 }
 
+/**
+ * GET a public URL through Tor (curl --socks5-hostname), the path our client
+ * really uses. A network that blocks the operator's hostname directly (some
+ * office firewalls block sslip.io) still reaches it this way.
+ */
+export async function getViaTor(url, timeoutMs = 40_000, socks = process.env.ZKAPI_TOR_SOCKS || "127.0.0.1:9050") {
+  if (!/^https:\/\//.test(url)) return { ok: false, status: 0, body: "not https" };
+  const result = await run("curl", ["-s", "-m", String(Math.ceil(timeoutMs / 1000)), "--proto", "=https", "--socks5-hostname", socks, "-w", "\n%{http_code}", url], { capture: true }).catch(() => ({ code: 1, stdout: "", stderr: "curl failed" }));
+  const cut = result.stdout.lastIndexOf("\n");
+  const status = Number(result.stdout.slice(cut + 1)) || 0;
+  const text = cut >= 0 ? result.stdout.slice(0, cut) : "";
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = text.slice(0, 200);
+  }
+  return { ok: status >= 200 && status < 300, status, body, viaTor: true };
+}
+
 /** A public operator URL clientd accepts: https, port 443, no credentials, query or fragment. */
 export function checkPublicUrl(raw) {
   let u;

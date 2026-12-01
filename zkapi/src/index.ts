@@ -38,7 +38,7 @@ import {
   type ClientProfile,
   type Runner,
 } from "./clientd.ts";
-import { DELEGATE_TOOL, loadConfig, normalizeToolName, type ZkapiConfig } from "./config.ts";
+import { DELEGATE_TOOL, loadConfig, normalizeToolName, remoteOperatorUrl, type ZkapiConfig } from "./config.ts";
 import { checkFundAmount, fundingInstruction, type FundingMode } from "./funding.ts";
 import { decideDelegation, isPreSendRejection } from "./guard.ts";
 import { PROVIDER_ID, defaultZkapiModel, providerModels, registerZkapiProvider } from "./provider.ts";
@@ -75,25 +75,41 @@ function tokensOf(structured: unknown): number | undefined {
   return typeof usage?.total_tokens === "number" ? usage.total_tokens : undefined;
 }
 
-async function operatorHealth(fetchImpl: typeof fetch, url: string): Promise<{ up: boolean; detail: string }> {
+function healthDetail(status: number, text: string): string {
   try {
-    const response = await fetchImpl(`${url.replace(/\/+$/, "")}/health`, { redirect: "error", signal: AbortSignal.timeout(4_000) });
-    const text = (await response.text()).slice(0, 64 << 10);
-    let detail = `HTTP ${response.status}`;
-    try {
-      const body = JSON.parse(text) as Record<string, unknown>;
-      const facts: string[] = [];
-      for (const key of ["status", "contract_address", "testnet_password_required", "request_modes", "root_status", "root", "head"]) {
-        if (body[key] !== undefined) facts.push(`${key}=${JSON.stringify(body[key]).slice(0, 80)}`);
-      }
-      if (facts.length) detail = facts.join(" ");
-    } catch {
-      // Not JSON: keep the status code.
+    const body = JSON.parse(text) as Record<string, unknown>;
+    const facts: string[] = [];
+    for (const key of ["status", "contract_address", "testnet_password_required", "request_modes", "root_status", "root", "head"]) {
+      if (body[key] !== undefined) facts.push(`${key}=${JSON.stringify(body[key]).slice(0, 80)}`);
     }
-    return { up: response.ok, detail };
+    if (facts.length) return facts.join(" ");
   } catch {
-    return { up: false, detail: "not reachable" };
+    // Not JSON: keep the status code.
   }
+  return `HTTP ${status}`;
+}
+
+/**
+ * GET <url>/health. A cloud operator (https) that does not answer directly is
+ * tried once more through Tor, the client's real path: some networks block
+ * its hostname (sslip.io) while the client, which uses Tor, works.
+ */
+async function operatorHealth(fetchImpl: typeof fetch, url: string, runner?: Runner): Promise<{ up: boolean; detail: string }> {
+  const target = `${url.replace(/\/+$/, "")}/health`;
+  let direct: { up: boolean; detail: string };
+  try {
+    const response = await fetchImpl(target, { redirect: "error", signal: AbortSignal.timeout(4_000) });
+    direct = { up: response.ok, detail: healthDetail(response.status, (await response.text()).slice(0, 64 << 10)) };
+  } catch {
+    direct = { up: false, detail: "not reachable" };
+  }
+  if (direct.up || !runner || !target.startsWith("https://")) return direct;
+  const tor = await runner("curl", ["-s", "-m", "40", "--proto", "=https", "--socks5-hostname", "127.0.0.1:9050", "-w", "\n%{http_code}", target], { timeoutMs: 45_000 }).catch(() => undefined);
+  if (!tor || tor.code !== 0) return direct;
+  const cut = tor.stdout.lastIndexOf("\n");
+  const status = Number(tor.stdout.slice(cut + 1));
+  if (!(status >= 200 && status < 300)) return direct;
+  return { up: true, detail: `${healthDetail(status, tor.stdout.slice(0, cut))} (through Tor)` };
 }
 
 export function createZkapi(pi: ExtensionAPI, deps: ZkapiDeps = {}): void {
@@ -277,8 +293,8 @@ export function createZkapi(pi: ExtensionAPI, deps: ZkapiDeps = {}): void {
     const busy = progress !== undefined && progress.funding;
     if (profile && !busy) ctx.ui.notify("zkAPI status: checking the note balance through zkapi-clientd (up to 90 s)…", "info");
     const [server, indexer, daemonUp, note] = await Promise.all([
-      operatorHealth(fetchImpl, config.serverUrl),
-      operatorHealth(fetchImpl, config.indexerUrl),
+      operatorHealth(fetchImpl, config.serverUrl, remoteOperatorUrl(config.root) ? runner : undefined),
+      operatorHealth(fetchImpl, config.indexerUrl, remoteOperatorUrl(config.root) ? runner : undefined),
       profile ? api(profile).healthy() : Promise.resolve(false),
       profile && !busy ? cli().status().catch((error: Error) => error) : Promise.resolve(undefined),
     ]);

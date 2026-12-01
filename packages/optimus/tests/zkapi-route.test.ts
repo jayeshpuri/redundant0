@@ -17,99 +17,140 @@ import { ZKAPI_LOCAL_CREDENTIAL, viaZkapi, zkapiDecisions } from "../src/zkapi-r
 
 const home = mkdtempSync(join(tmpdir(), "optimus-zkapi-"));
 const originalFetch = globalThis.fetch;
-const saved = { via: process.env.OPTIMUS_VIA_ZKAPI, zkHome: process.env.ZKAPI_HOME, clientDir: process.env.ZKAPI_CLIENT_DIR };
+const saved = {
+    via: process.env.OPTIMUS_VIA_ZKAPI,
+    zkHome: process.env.ZKAPI_HOME,
+    clientDir: process.env.ZKAPI_CLIENT_DIR,
+};
 const egress: OptimusEgressRecord[] = [];
 const QUESTIONS = { safe: { type: "noul" as const, instructions: "x" } };
 
 function writeProfile(profile: Record<string, unknown> | undefined): void {
-  const dir = join(home, "client");
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  if (profile) writeFileSync(join(dir, "config.json"), JSON.stringify(profile));
+    const dir = join(home, "client");
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    if (profile) writeFileSync(join(dir, "config.json"), JSON.stringify(profile));
 }
 
 beforeEach(() => {
-  process.env.OPTIMUS_VIA_ZKAPI = "1";
-  process.env.ZKAPI_HOME = home;
-  delete process.env.ZKAPI_CLIENT_DIR;
-  writeProfile({ listen: "127.0.0.1:8787", relay_url: "tor://127.0.0.1:9050", require_api_key: false, api_key: "never-sent-unless-required" });
-  egress.length = 0;
-  setOptimusEgressSink((record) => egress.push(record));
+    process.env.OPTIMUS_VIA_ZKAPI = "1";
+    process.env.ZKAPI_HOME = home;
+    delete process.env.ZKAPI_CLIENT_DIR;
+    writeProfile({
+        listen: "127.0.0.1:8787",
+        relay_url: "tor://127.0.0.1:9050",
+        require_api_key: false,
+        api_key: "never-sent-unless-required",
+    });
+    egress.length = 0;
+    setOptimusEgressSink((record) => egress.push(record));
 });
 afterEach(() => {
-  globalThis.fetch = originalFetch;
-  setOptimusEgressSink(undefined);
-  for (const [key, value] of [["OPTIMUS_VIA_ZKAPI", saved.via], ["ZKAPI_HOME", saved.zkHome], ["ZKAPI_CLIENT_DIR", saved.clientDir]] as const) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+    globalThis.fetch = originalFetch;
+    setOptimusEgressSink(undefined);
+    for (const [key, value] of [
+        ["OPTIMUS_VIA_ZKAPI", saved.via],
+        ["ZKAPI_HOME", saved.zkHome],
+        ["ZKAPI_CLIENT_DIR", saved.clientDir],
+    ] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+    }
 });
 after(() => rmSync(home, { recursive: true, force: true }));
 
 test("OPTIMUS_VIA_ZKAPI turns the mode on; off by default", () => {
-  assert.equal(viaZkapi({}), false);
-  assert.equal(viaZkapi({ OPTIMUS_VIA_ZKAPI: "0" }), false);
-  assert.equal(viaZkapi({ OPTIMUS_VIA_ZKAPI: "false" }), false);
-  assert.equal(viaZkapi({ OPTIMUS_VIA_ZKAPI: "1" }), true);
+    assert.equal(viaZkapi({}), false);
+    assert.equal(viaZkapi({ OPTIMUS_VIA_ZKAPI: "0" }), false);
+    assert.equal(viaZkapi({ OPTIMUS_VIA_ZKAPI: "false" }), false);
+    assert.equal(viaZkapi({ OPTIMUS_VIA_ZKAPI: "1" }), true);
 });
 
 test("Jev requests go to zkapi-clientd's /v1/decisions with the local credential", async () => {
-  const calls: Array<{ url: string; auth: string | null; body: string }> = [];
-  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-    calls.push({ url: String(url), auth: new Headers(init?.headers).get("authorization"), body: String(init?.body) });
-    return new Response(JSON.stringify({ model: "typesafe/jev-1.13", answers: { safe: { type: "noul", noul: 0.8 } }, usage: {} }), { status: 200 });
-  }) as typeof fetch;
-  const answers = await askOptimus({ tool: "read" }, QUESTIONS, ZKAPI_LOCAL_CREDENTIAL);
-  assert.equal((answers.safe as { noul: number }).noul, 0.8);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0]!.url, "http://127.0.0.1:8787/v1/decisions");
-  assert.equal(calls[0]!.auth, `Bearer ${ZKAPI_LOCAL_CREDENTIAL}`);
-  assert.match(calls[0]!.body, /"model":"typesafe\/jev-1\.13"/);
-  assert.equal(egress.at(-1)?.dest, "zkapi/jev (Tor)");
+    const calls: Array<{ url: string; auth: string | null; body: string }> = [];
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({
+            url: String(url),
+            auth: new Headers(init?.headers).get("authorization"),
+            body: String(init?.body),
+        });
+        return new Response(
+            JSON.stringify({ model: "typesafe/jev-1.13", answers: { safe: { type: "noul", noul: 0.8 } }, usage: {} }),
+            { status: 200 },
+        );
+    }) as typeof fetch;
+    const answers = await askOptimus({ tool: "read" }, QUESTIONS, ZKAPI_LOCAL_CREDENTIAL);
+    assert.equal((answers.safe as { noul: number }).noul, 0.8);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.url, "http://127.0.0.1:8787/v1/decisions");
+    assert.equal(calls[0]!.auth, `Bearer ${ZKAPI_LOCAL_CREDENTIAL}`);
+    assert.match(calls[0]!.body, /"model":"typesafe\/jev-1\.13"/);
+    assert.equal(egress.at(-1)?.dest, "zkapi/jev (Tor)");
 });
 
 test("a profile that requires a local key sends that key, only to loopback", () => {
-  writeProfile({ listen: "127.0.0.1:8787", relay_url: "tor://127.0.0.1:9050", require_api_key: true, api_key: "local-key" });
-  assert.deepEqual(zkapiDecisions(), { ok: true, url: "http://127.0.0.1:8787/v1/decisions", credential: "local-key" });
-  writeProfile({ listen: "10.0.0.5:8787", relay_url: "tor://127.0.0.1:9050" });
-  const remote = zkapiDecisions();
-  assert.equal(remote.ok, false);
-  assert.match(remote.ok ? "" : remote.reason, /loopback/);
+    writeProfile({
+        listen: "127.0.0.1:8787",
+        relay_url: "tor://127.0.0.1:9050",
+        require_api_key: true,
+        api_key: "local-key",
+    });
+    assert.deepEqual(zkapiDecisions(), {
+        ok: true,
+        url: "http://127.0.0.1:8787/v1/decisions",
+        credential: "local-key",
+    });
+    writeProfile({ listen: "10.0.0.5:8787", relay_url: "tor://127.0.0.1:9050" });
+    const remote = zkapiDecisions();
+    assert.equal(remote.ok, false);
+    assert.match(remote.ok ? "" : remote.reason, /loopback/);
 });
 
 test("no profile or no Tor routing: the request fails closed and nothing is sent", async () => {
-  let sent = 0;
-  globalThis.fetch = (async () => {
-    sent += 1;
-    return new Response("{}", { status: 200 });
-  }) as typeof fetch;
-  writeProfile(undefined);
-  await assert.rejects(() => askOptimus({}, QUESTIONS, ZKAPI_LOCAL_CREDENTIAL), (error: unknown) => error instanceof OptimusApiError && /no zkapi-clientd profile/.test(error.message));
-  writeProfile({ listen: "127.0.0.1:8787", relay_url: "" });
-  await assert.rejects(() => askOptimus({}, QUESTIONS, ZKAPI_LOCAL_CREDENTIAL), /not on Tor routing/);
-  assert.equal(sent, 0);
+    let sent = 0;
+    globalThis.fetch = (async () => {
+        sent += 1;
+        return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    writeProfile(undefined);
+    await assert.rejects(
+        () => askOptimus({}, QUESTIONS, ZKAPI_LOCAL_CREDENTIAL),
+        (error: unknown) => error instanceof OptimusApiError && /no zkapi-clientd profile/.test(error.message),
+    );
+    writeProfile({ listen: "127.0.0.1:8787", relay_url: "" });
+    await assert.rejects(() => askOptimus({}, QUESTIONS, ZKAPI_LOCAL_CREDENTIAL), /not on Tor routing/);
+    assert.equal(sent, 0);
 });
 
 test("resolveApiKey never looks up, asks for or returns an OpenRouter key in zkAPI mode", async () => {
-  let lookedUp = false;
-  const notes: string[] = [];
-  const ctx = {
-    hasUI: true,
-    modelRegistry: { getApiKeyForProvider: async () => { lookedUp = true; return "sk-or-v1-real-account-key"; } },
-    ui: {
-      confirm: async () => { throw new Error("must not prompt"); },
-      input: async () => { throw new Error("must not prompt"); },
-      notify: (message: string) => notes.push(message),
-    },
-  } as never;
-  const state = createState();
-  state.apiKey = "sk-or-v1-real-account-key";
-  assert.equal(await resolveApiKey(ctx, state), ZKAPI_LOCAL_CREDENTIAL);
-  assert.equal(state.apiKey, ZKAPI_LOCAL_CREDENTIAL, "an OpenRouter key in state is replaced");
-  assert.equal(lookedUp, false);
+    let lookedUp = false;
+    const notes: string[] = [];
+    const ctx = {
+        hasUI: true,
+        modelRegistry: {
+            getApiKeyForProvider: async () => {
+                lookedUp = true;
+                return "sk-or-v1-real-account-key";
+            },
+        },
+        ui: {
+            confirm: async () => {
+                throw new Error("must not prompt");
+            },
+            input: async () => {
+                throw new Error("must not prompt");
+            },
+            notify: (message: string) => notes.push(message),
+        },
+    } as never;
+    const state = createState();
+    state.apiKey = "sk-or-v1-real-account-key";
+    assert.equal(await resolveApiKey(ctx, state), ZKAPI_LOCAL_CREDENTIAL);
+    assert.equal(state.apiKey, ZKAPI_LOCAL_CREDENTIAL, "an OpenRouter key in state is replaced");
+    assert.equal(lookedUp, false);
 
-  writeProfile(undefined);
-  assert.equal(await resolveApiKey(ctx, state), undefined);
-  assert.equal(state.apiKey, undefined);
-  assert.match(notes.at(-1) ?? "", /Optimus via zkAPI: no zkapi-clientd profile.*ask for approval/);
+    writeProfile(undefined);
+    assert.equal(await resolveApiKey(ctx, state), undefined);
+    assert.equal(state.apiKey, undefined);
+    assert.match(notes.at(-1) ?? "", /Optimus via zkAPI: no zkapi-clientd profile.*ask for approval/);
 });

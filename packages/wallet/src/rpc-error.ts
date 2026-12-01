@@ -13,22 +13,22 @@ const MAX_DETAIL = 300;
 
 /** The JSON-RPC node's own error message under ethers/Railgun wrappers, if any. */
 export function rpcNodeError(error: unknown): string | undefined {
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && current !== null && typeof current === "object"; depth++) {
-    const wrapped = current as { info?: { error?: unknown }; error?: unknown; cause?: unknown };
-    for (const candidate of [wrapped.info?.error, wrapped.error]) {
-      const message = nodeMessage(candidate);
-      if (message) return message;
+    let current: unknown = error;
+    for (let depth = 0; depth < 4 && current !== null && typeof current === "object"; depth++) {
+        const wrapped = current as { info?: { error?: unknown }; error?: unknown; cause?: unknown };
+        for (const candidate of [wrapped.info?.error, wrapped.error]) {
+            const message = nodeMessage(candidate);
+            if (message) return message;
+        }
+        current = wrapped.cause;
     }
-    current = wrapped.cause;
-  }
-  return undefined;
+    return undefined;
 }
 
 function nodeMessage(value: unknown): string | undefined {
-  if (value === null || typeof value !== "object") return undefined;
-  const { code, message } = value as { code?: unknown; message?: unknown };
-  if (typeof code !== "number" || typeof message !== "string" || !message.trim()) return undefined;
-  const flat = message.replace(/\s+/g, " ").trim();
-  return flat.length > MAX_DETAIL ? `${flat.slice(0, MAX_DETAIL)}…` : flat;
+    if (value === null || typeof value !== "object") return undefined;
+    const { code, message } = value as { code?: unknown; message?: unknown };
+    if (typeof code !== "number" || typeof message !== "string" || !message.trim()) return undefined;
+    const flat = message.replace(/\s+/g, " ").trim();
+    return flat.length > MAX_DETAIL ? `${flat.slice(0, MAX_DETAIL)}…` : flat;
 }

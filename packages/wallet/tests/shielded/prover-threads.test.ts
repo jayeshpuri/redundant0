@@ -25,10 +25,10 @@ const dir = mkdtempSync(join(tmpdir(), "prover-threads-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 function child(callStop: boolean): string {
-  const file = join(dir, `child-${callStop ? "stop" : "control"}.mts`);
-  writeFileSync(
-    file,
-    `
+    const file = join(dir, `child-${callStop ? "stop" : "control"}.mts`);
+    writeFileSync(
+        file,
+        `
 import { buildBn128 } from ${JSON.stringify(FFJAVASCRIPT)};
 import { RailgunBackend } from ${JSON.stringify(RAILGUN)};
 const curve = await buildBn128(); // what snarkjs' groth16 prover does
@@ -42,36 +42,39 @@ if (${callStop}) {
 }
 console.log("finished");
 `,
-  );
-  return file;
+    );
+    return file;
 }
 
 /** Resolves with the exit code, or "alive" if the child is still running after `ms`. */
 function runFor(file: string, ms: number): Promise<{ result: number | "alive"; out: string }> {
-  return new Promise((resolve) => {
-    const proc = spawn(process.execPath, ["--import", "tsx", file], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
-    let out = "";
-    proc.stdout.on("data", (chunk) => (out += chunk));
-    proc.stderr.on("data", (chunk) => (out += chunk));
-    const timer = setTimeout(() => {
-      proc.kill("SIGKILL");
-      resolve({ result: "alive", out });
-    }, ms);
-    proc.on("exit", (code) => {
-      clearTimeout(timer);
-      resolve({ result: code ?? -1, out });
+    return new Promise((resolve) => {
+        const proc = spawn(process.execPath, ["--import", "tsx", file], {
+            cwd: ROOT,
+            stdio: ["ignore", "pipe", "pipe"],
+        });
+        let out = "";
+        proc.stdout.on("data", (chunk) => (out += chunk));
+        proc.stderr.on("data", (chunk) => (out += chunk));
+        const timer = setTimeout(() => {
+            proc.kill("SIGKILL");
+            resolve({ result: "alive", out });
+        }, ms);
+        proc.on("exit", (code) => {
+            clearTimeout(timer);
+            resolve({ result: code ?? -1, out });
+        });
     });
-  });
 }
 
 test("without stop(), snarkjs' cached prover threads keep the process alive (the #20 hazard)", async () => {
-  const { result, out } = await runFor(child(false), 20_000);
-  assert.match(out, /finished/, out);
-  assert.equal(result, "alive", "the control child should hang on the curve's worker threads");
+    const { result, out } = await runFor(child(false), 20_000);
+    assert.match(out, /finished/, out);
+    assert.equal(result, "alive", "the control child should hang on the curve's worker threads");
 });
 
 test("RailgunBackend.stop() releases the prover threads so the process exits on its own (#20)", async () => {
-  const { result, out } = await runFor(child(true), 30_000);
-  assert.match(out, /finished/, out);
-  assert.equal(result, 0, `the child should exit by itself after stop(); output:\n${out}`);
+    const { result, out } = await runFor(child(true), 30_000);
+    assert.match(out, /finished/, out);
+    assert.equal(result, 0, `the child should exit by itself after stop(); output:\n${out}`);
 });

@@ -24,15 +24,15 @@ const PREFIXES = ["WALLET_", "EGRESS_", "EVM_", "SANDBOX_"];
 const NAMES = ["CONTACTBOOK_FILE", "WALLET_PRIVATE_KEY"];
 
 if (process.env.PI_TEST_ENV_CLEAN === "1") {
-  delete process.env.PI_TEST_ENV_CLEAN;
-  let removed = 0;
-  for (const name of Object.keys(process.env)) {
-    if (NAMES.includes(name) || PREFIXES.some((prefix) => name.startsWith(prefix))) {
-      delete process.env[name];
-      removed += 1;
+    delete process.env.PI_TEST_ENV_CLEAN;
+    let removed = 0;
+    for (const name of Object.keys(process.env)) {
+        if (NAMES.includes(name) || PREFIXES.some((prefix) => name.startsWith(prefix))) {
+            delete process.env[name];
+            removed += 1;
+        }
     }
-  }
-  if (removed > 0) {
-    console.warn(`[test-env] removed ${removed} inherited demo wallet/egress env var(s)`);
-  }
+    if (removed > 0) {
+        console.warn(`[test-env] removed ${removed} inherited demo wallet/egress env var(s)`);
+    }
 }

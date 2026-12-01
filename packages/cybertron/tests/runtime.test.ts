@@ -9,254 +9,252 @@ import { createSandboxManager } from "@carderne/sandbox-runtime";
 import { DEFAULT_CONFIG, type SandboxConfig } from "../src/config.ts";
 import { canonicalizePath } from "../src/policy.ts";
 import {
-  buildRuntimeConfig,
-  checkRuntimeDependencies,
-  createSandboxedBashOperations,
-  describeRuntime,
-  initializeRuntime,
-  installCommandForPlatform,
-  installRuntimeDependencies,
-  probeRuntime,
-  resetRuntime,
-  resolveTimeoutMs,
-  runtimeInstallProblem,
+    buildRuntimeConfig,
+    checkRuntimeDependencies,
+    createSandboxedBashOperations,
+    describeRuntime,
+    initializeRuntime,
+    installCommandForPlatform,
+    installRuntimeDependencies,
+    probeRuntime,
+    resetRuntime,
+    resolveTimeoutMs,
+    runtimeInstallProblem,
 } from "../src/runtime.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "sandbox-runtime-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
 
 function makeConfig(project: string): SandboxConfig {
-  return {
-    ...DEFAULT_CONFIG,
-    filesystem: {
-      allowRead: [project],
-      denyRead: [],
-      allowWrite: [project, "/tmp"],
-      denyWrite: [],
-    },
-    network: {
-      allowBashNetwork: false,
-      allowedDomains: ["api.example.com"],
-      deniedDomains: ["evil.example.com"],
-    },
-  };
+    return {
+        ...DEFAULT_CONFIG,
+        filesystem: {
+            allowRead: [project],
+            denyRead: [],
+            allowWrite: [project, "/tmp"],
+            denyWrite: [],
+        },
+        network: {
+            allowBashNetwork: false,
+            allowedDomains: ["api.example.com"],
+            deniedDomains: ["evil.example.com"],
+        },
+    };
 }
 
 test("disabled bash networking maps to an empty proxy allowlist", () => {
-  const project = join(temp, "mapping-off");
-  const runtimeConfig = buildRuntimeConfig(makeConfig(project), project);
+    const project = join(temp, "mapping-off");
+    const runtimeConfig = buildRuntimeConfig(makeConfig(project), project);
 
-  assert.deepEqual(runtimeConfig.network?.allowedDomains, []);
-  assert.deepEqual(runtimeConfig.network?.deniedDomains, []);
-  assert.equal(runtimeConfig.network?.strictAllowlist, true);
+    assert.deepEqual(runtimeConfig.network?.allowedDomains, []);
+    assert.deepEqual(runtimeConfig.network?.deniedDomains, []);
+    assert.equal(runtimeConfig.network?.strictAllowlist, true);
 });
 
 test("enabled bash networking forwards the configured domain lists", () => {
-  const project = join(temp, "mapping-on");
-  const config = makeConfig(project);
-  config.network.allowBashNetwork = true;
-  const runtimeConfig = buildRuntimeConfig(config, project);
+    const project = join(temp, "mapping-on");
+    const config = makeConfig(project);
+    config.network.allowBashNetwork = true;
+    const runtimeConfig = buildRuntimeConfig(config, project);
 
-  assert.deepEqual(runtimeConfig.network?.allowedDomains, ["api.example.com"]);
-  assert.deepEqual(runtimeConfig.network?.deniedDomains, ["evil.example.com"]);
+    assert.deepEqual(runtimeConfig.network?.allowedDomains, ["api.example.com"]);
+    assert.deepEqual(runtimeConfig.network?.deniedDomains, ["evil.example.com"]);
 });
 
 test("configured Tor requires a live bridge and routes the runtime proxy through it", () => {
-  const project = join(temp, "mapping-tor");
-  const config = makeConfig(project);
-  config.network.allowBashNetwork = true;
-  config.network.torSocksEndpoint = "tor://127.0.0.1:9050";
-  assert.throws(() => buildRuntimeConfig(config, project), /Tor is configured/);
-  const runtimeConfig = buildRuntimeConfig(config, project, process.platform, undefined, "http://127.0.0.1:12345");
-  assert.deepEqual(runtimeConfig.network?.parentProxy, {
-    http: "http://127.0.0.1:12345",
-    https: "http://127.0.0.1:12345",
-    noProxy: "",
-  });
+    const project = join(temp, "mapping-tor");
+    const config = makeConfig(project);
+    config.network.allowBashNetwork = true;
+    config.network.torSocksEndpoint = "tor://127.0.0.1:9050";
+    assert.throws(() => buildRuntimeConfig(config, project), /Tor is configured/);
+    const runtimeConfig = buildRuntimeConfig(config, project, process.platform, undefined, "http://127.0.0.1:12345");
+    assert.deepEqual(runtimeConfig.network?.parentProxy, {
+        http: "http://127.0.0.1:12345",
+        https: "http://127.0.0.1:12345",
+        noProxy: "",
+    });
 });
 
 test("exec timeouts resolve to milliseconds with a ten-minute cap", () => {
-  // A regression guard: the cap was once `10 * 60` (600 *milliseconds*),
-  // which SIGKILLed every sandboxed command 600ms in, before a live
-  // network handshake could finish.
-  assert.equal(resolveTimeoutMs(undefined), undefined);
-  assert.equal(resolveTimeoutMs(1), 1_000);
-  assert.equal(resolveTimeoutMs(30), 30_000);
-  assert.equal(resolveTimeoutMs(100), 100_000);
-  assert.equal(resolveTimeoutMs(999_999), 10 * 60 * 1000);
-  assert.throws(() => resolveTimeoutMs(0), /Invalid timeout/);
-  assert.throws(() => resolveTimeoutMs(-1), /Invalid timeout/);
-  assert.throws(() => resolveTimeoutMs(Number.NaN), /Invalid timeout/);
-  assert.throws(() => resolveTimeoutMs(Number.POSITIVE_INFINITY), /Invalid timeout/);
+    // A regression guard: the cap was once `10 * 60` (600 *milliseconds*),
+    // which SIGKILLed every sandboxed command 600ms in, before a live
+    // network handshake could finish.
+    assert.equal(resolveTimeoutMs(undefined), undefined);
+    assert.equal(resolveTimeoutMs(1), 1_000);
+    assert.equal(resolveTimeoutMs(30), 30_000);
+    assert.equal(resolveTimeoutMs(100), 100_000);
+    assert.equal(resolveTimeoutMs(999_999), 10 * 60 * 1000);
+    assert.throws(() => resolveTimeoutMs(0), /Invalid timeout/);
+    assert.throws(() => resolveTimeoutMs(-1), /Invalid timeout/);
+    assert.throws(() => resolveTimeoutMs(Number.NaN), /Invalid timeout/);
+    assert.throws(() => resolveTimeoutMs(Number.POSITIVE_INFINITY), /Invalid timeout/);
 });
 
 test("filesystem policy denies home roots and secrets but allows the project", () => {
-  const project = join(temp, "mapping-fs");
-  mkdirSync(project, { recursive: true });
-  writeFileSync(join(project, ".env"), "SECRET=1\n", "utf8");
-  const runtimeConfig = buildRuntimeConfig(makeConfig(project), project);
-  const denyRead = runtimeConfig.filesystem?.denyRead ?? [];
+    const project = join(temp, "mapping-fs");
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, ".env"), "SECRET=1\n", "utf8");
+    const runtimeConfig = buildRuntimeConfig(makeConfig(project), project);
+    const denyRead = runtimeConfig.filesystem?.denyRead ?? [];
 
-  assert.ok(denyRead.includes("/home"), "home directories are denied");
-  assert.ok(
-    denyRead.includes(canonicalizePath(join(project, ".env"))),
-    "the .env glob inside the project is expanded to a concrete deny path",
-  );
-  assert.ok(
-    runtimeConfig.filesystem?.allowRead?.includes(canonicalizePath(project)),
-    "the project stays readable",
-  );
-  assert.ok(
-    runtimeConfig.filesystem?.allowWrite?.includes(canonicalizePath(project)),
-    "the project stays writable",
-  );
-  assert.equal(
-    runtimeConfig.filesystem?.allowRead?.some((entry) => entry.endsWith(".ssh")),
-    false,
-    "built-in credential paths are not allowed",
-  );
+    assert.ok(denyRead.includes("/home"), "home directories are denied");
+    assert.ok(
+        denyRead.includes(canonicalizePath(join(project, ".env"))),
+        "the .env glob inside the project is expanded to a concrete deny path",
+    );
+    assert.ok(runtimeConfig.filesystem?.allowRead?.includes(canonicalizePath(project)), "the project stays readable");
+    assert.ok(runtimeConfig.filesystem?.allowWrite?.includes(canonicalizePath(project)), "the project stays writable");
+    assert.equal(
+        runtimeConfig.filesystem?.allowRead?.some((entry) => entry.endsWith(".ssh")),
+        false,
+        "built-in credential paths are not allowed",
+    );
 });
 
 test("bash can read the project, but every hard-denied demo secret in it is masked", () => {
-  const project = join(temp, "mapping-demo");
-  mkdirSync(join(project, ".demo", "wallet"), { recursive: true });
-  mkdirSync(join(project, ".demo.bak.20261127-101500"), { recursive: true });
-  for (const file of [
-    join(project, ".demo", "accounts.json"),
-    join(project, ".demo.bak.20261127-101500", "accounts.json"),
-    join(project, ".demo", "wallet", "RECOVERY-PHRASE.txt"),
-    join(project, ".demo", "wallet", "keystore.json"),
-    join(project, ".demo", "wallet", "key"),
-    join(project, "README.md"),
-  ]) writeFileSync(file, "x", "utf8");
-  // No allowRead entry for the project: bash reads it because it is the cwd.
-  const config = { ...makeConfig(project), filesystem: { ...makeConfig(project).filesystem, allowRead: [] } };
-  const runtimeConfig = buildRuntimeConfig(config, project);
-  const denyRead = runtimeConfig.filesystem?.denyRead ?? [];
-  assert.ok(runtimeConfig.filesystem?.allowRead?.includes(canonicalizePath(project)), "bash reads the project (builds, tests, git)");
-  for (const secret of [
-    join(project, ".demo", "accounts.json"),
-    join(project, ".demo.bak.20261127-101500", "accounts.json"),
-    join(project, ".demo", "wallet", "RECOVERY-PHRASE.txt"),
-    join(project, ".demo", "wallet", "keystore.json"),
-    // A multi-segment glob ("**/.demo/wallet/**") below the project root: the
-    // scan used to match it against the file's own folder and miss it.
-    join(project, ".demo", "wallet", "key"),
-  ]) {
-    assert.ok(denyRead.includes(canonicalizePath(secret)), `bash must not read ${secret}`);
-  }
-  assert.ok(!denyRead.includes(canonicalizePath(join(project, "README.md"))));
+    const project = join(temp, "mapping-demo");
+    mkdirSync(join(project, ".demo", "wallet"), { recursive: true });
+    mkdirSync(join(project, ".demo.bak.20261127-101500"), { recursive: true });
+    for (const file of [
+        join(project, ".demo", "accounts.json"),
+        join(project, ".demo.bak.20261127-101500", "accounts.json"),
+        join(project, ".demo", "wallet", "RECOVERY-PHRASE.txt"),
+        join(project, ".demo", "wallet", "keystore.json"),
+        join(project, ".demo", "wallet", "key"),
+        join(project, "README.md"),
+    ])
+        writeFileSync(file, "x", "utf8");
+    // No allowRead entry for the project: bash reads it because it is the cwd.
+    const config = { ...makeConfig(project), filesystem: { ...makeConfig(project).filesystem, allowRead: [] } };
+    const runtimeConfig = buildRuntimeConfig(config, project);
+    const denyRead = runtimeConfig.filesystem?.denyRead ?? [];
+    assert.ok(
+        runtimeConfig.filesystem?.allowRead?.includes(canonicalizePath(project)),
+        "bash reads the project (builds, tests, git)",
+    );
+    for (const secret of [
+        join(project, ".demo", "accounts.json"),
+        join(project, ".demo.bak.20261127-101500", "accounts.json"),
+        join(project, ".demo", "wallet", "RECOVERY-PHRASE.txt"),
+        join(project, ".demo", "wallet", "keystore.json"),
+        // A multi-segment glob ("**/.demo/wallet/**") below the project root: the
+        // scan used to match it against the file's own folder and miss it.
+        join(project, ".demo", "wallet", "key"),
+    ]) {
+        assert.ok(denyRead.includes(canonicalizePath(secret)), `bash must not read ${secret}`);
+    }
+    assert.ok(!denyRead.includes(canonicalizePath(join(project, "README.md"))));
 });
 
 test("windows mapping relies on ACL isolation instead of denying home roots", () => {
-  const project = join(temp, "mapping-win");
-  mkdirSync(project, { recursive: true });
-  writeFileSync(join(project, ".env"), "SECRET=1\n", "utf8");
-  const runtimeConfig = buildRuntimeConfig(makeConfig(project), project, "win32");
-  const denyRead = runtimeConfig.filesystem?.denyRead ?? [];
-  const allowWrite = runtimeConfig.filesystem?.allowWrite ?? [];
+    const project = join(temp, "mapping-win");
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, ".env"), "SECRET=1\n", "utf8");
+    const runtimeConfig = buildRuntimeConfig(makeConfig(project), project, "win32");
+    const denyRead = runtimeConfig.filesystem?.denyRead ?? [];
+    const allowWrite = runtimeConfig.filesystem?.allowWrite ?? [];
 
-  assert.equal(denyRead.includes("/home"), false);
-  assert.equal(denyRead.includes("/Users"), false);
-  assert.equal(allowWrite.includes("/tmp"), false, "the POSIX /tmp entry is dropped");
-  assert.ok(allowWrite.includes(canonicalizePath(project)), "the project stays writable");
-  assert.ok(denyRead.some((entry) => entry.endsWith("id_rsa") || entry.endsWith(".env")));
+    assert.equal(denyRead.includes("/home"), false);
+    assert.equal(denyRead.includes("/Users"), false);
+    assert.equal(allowWrite.includes("/tmp"), false, "the POSIX /tmp entry is dropped");
+    assert.ok(allowWrite.includes(canonicalizePath(project)), "the project stays writable");
+    assert.ok(denyRead.some((entry) => entry.endsWith("id_rsa") || entry.endsWith(".env")));
 });
 
 test("install commands are fixed and platform-specific", () => {
-  assert.equal(installCommandForPlatform("darwin"), undefined);
-  assert.match(installCommandForPlatform("win32") ?? "", /windows-install/);
+    assert.equal(installCommandForPlatform("darwin"), undefined);
+    assert.match(installCommandForPlatform("win32") ?? "", /windows-install/);
 
-  const linux = installCommandForPlatform("linux");
-  if (linux !== undefined) {
-    assert.match(linux, /bubblewrap/);
-    assert.match(linux, /socat/);
-  }
+    const linux = installCommandForPlatform("linux");
+    if (linux !== undefined) {
+        assert.match(linux, /bubblewrap/);
+        assert.match(linux, /socat/);
+    }
 });
 
 test("dependency probing returns a structured status", () => {
-  const status = checkRuntimeDependencies();
-  assert.equal(status.supported, true);
-  assert.ok(Array.isArray(status.errors));
-  assert.ok(Array.isArray(status.warnings));
-  const runtime = describeRuntime();
-  assert.ok(runtime.length > 0, "the Sandbox enabled notice never shows empty parentheses");
-  assert.doesNotMatch(runtime, /@carderne/, "the notice names the OS mechanism, not the library");
+    const status = checkRuntimeDependencies();
+    assert.equal(status.supported, true);
+    assert.ok(Array.isArray(status.errors));
+    assert.ok(Array.isArray(status.warnings));
+    const runtime = describeRuntime();
+    assert.ok(runtime.length > 0, "the Sandbox enabled notice never shows empty parentheses");
+    assert.doesNotMatch(runtime, /@carderne/, "the notice names the OS mechanism, not the library");
 });
 
 test("installed runtime assets are present", () => {
-  assert.equal(runtimeInstallProblem(), undefined);
+    assert.equal(runtimeInstallProblem(), undefined);
 });
 
 test("install runner captures command output", async () => {
-  const result = await installRuntimeDependencies("echo sandbox-install-runner-ok");
-  assert.equal(result.ok, true);
-  assert.match(result.output, /sandbox-install-runner-ok/);
+    const result = await installRuntimeDependencies("echo sandbox-install-runner-ok");
+    assert.equal(result.ok, true);
+    assert.match(result.output, /sandbox-install-runner-ok/);
 });
 
 function dependencySkipReason(): string | false {
-  try {
-    const manager = createSandboxManager();
-    if (!manager.isSupportedPlatform()) return "platform is not supported";
-    const deps = manager.checkDependencies();
-    if (deps.errors.length > 0) return `missing dependencies: ${deps.errors.join("; ")}`;
-    return false;
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
+    try {
+        const manager = createSandboxManager();
+        if (!manager.isSupportedPlatform()) return "platform is not supported";
+        const deps = manager.checkDependencies();
+        if (deps.errors.length > 0) return `missing dependencies: ${deps.errors.join("; ")}`;
+        return false;
+    } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
 }
 
 test(
-  "sandboxed bash isolates the environment, hides secrets, and blocks direct network",
-  { timeout: 120_000, skip: dependencySkipReason() },
-  async (t) => {
-    const project = join(temp, "exec");
-    const runtimeConfigFile = join(project, "data.txt");
-    const envFile = join(project, ".env");
-    mkdirSync(project, { recursive: true });
-    writeFileSync(runtimeConfigFile, "VISIBLE_CONTENT\n", "utf8");
-    writeFileSync(envFile, "SECRET_TOKEN_XYZ=1\n", "utf8");
+    "sandboxed bash isolates the environment, hides secrets, and blocks direct network",
+    { timeout: 120_000, skip: dependencySkipReason() },
+    async (t) => {
+        const project = join(temp, "exec");
+        const runtimeConfigFile = join(project, "data.txt");
+        const envFile = join(project, ".env");
+        mkdirSync(project, { recursive: true });
+        writeFileSync(runtimeConfigFile, "VISIBLE_CONTENT\n", "utf8");
+        writeFileSync(envFile, "SECRET_TOKEN_XYZ=1\n", "utf8");
 
-    const config = makeConfig(project);
-    const runtime = probeRuntime();
-    t.after(async () => {
-      await resetRuntime(runtime);
-    });
-    await initializeRuntime(runtime, config, project);
+        const config = makeConfig(project);
+        const runtime = probeRuntime();
+        t.after(async () => {
+            await resetRuntime(runtime);
+        });
+        await initializeRuntime(runtime, config, project);
 
-    const operations = createSandboxedBashOperations({
-      runtime,
-      config,
-      shellPath: "/bin/sh",
-      cwd: project,
-    });
+        const operations = createSandboxedBashOperations({
+            runtime,
+            config,
+            shellPath: "/bin/sh",
+            cwd: project,
+        });
 
-    let output = "";
-    const result = await operations.exec(
-      [
-        "cat data.txt",
-        "cat .env 2>/dev/null | grep -q SECRET_TOKEN_XYZ && echo ENV_LEAK || echo ENV_HIDDEN",
-        'echo "host_env=$HOST_SECRET_VALUE"',
-        "touch /tmp/sandbox-runtime-write && echo TMP_WRITE",
-        "curl -s -m 5 -o /dev/null https://example.com && echo NET_OK || echo NET_BLOCKED",
-      ].join("; "),
-      project,
-      {
-        onData: (data) => {
-          output += data.toString("utf8");
-        },
-        timeout: 60,
-        env: { ...process.env, HOST_SECRET_VALUE: "leaked" },
-      },
-    );
+        let output = "";
+        const result = await operations.exec(
+            [
+                "cat data.txt",
+                "cat .env 2>/dev/null | grep -q SECRET_TOKEN_XYZ && echo ENV_LEAK || echo ENV_HIDDEN",
+                'echo "host_env=$HOST_SECRET_VALUE"',
+                "touch /tmp/sandbox-runtime-write && echo TMP_WRITE",
+                "curl -s -m 5 -o /dev/null https://example.com && echo NET_OK || echo NET_BLOCKED",
+            ].join("; "),
+            project,
+            {
+                onData: (data) => {
+                    output += data.toString("utf8");
+                },
+                timeout: 60,
+                env: { ...process.env, HOST_SECRET_VALUE: "leaked" },
+            },
+        );
 
-    assert.equal(result.exitCode, 0, output);
-    assert.match(output, /VISIBLE_CONTENT/);
-    assert.match(output, /ENV_HIDDEN/);
-    assert.doesNotMatch(output, /ENV_LEAK/);
-    assert.match(output, /host_env=\n/);
-    assert.doesNotMatch(output, /host_env=leaked/);
-    assert.match(output, /TMP_WRITE/);
-    assert.match(output, /NET_BLOCKED/);
-  },
+        assert.equal(result.exitCode, 0, output);
+        assert.match(output, /VISIBLE_CONTENT/);
+        assert.match(output, /ENV_HIDDEN/);
+        assert.doesNotMatch(output, /ENV_LEAK/);
+        assert.match(output, /host_env=\n/);
+        assert.doesNotMatch(output, /host_env=leaked/);
+        assert.match(output, /TMP_WRITE/);
+        assert.match(output, /NET_BLOCKED/);
+    },
 );

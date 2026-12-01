@@ -19,25 +19,29 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 function contactsFilePath(): string {
-  return process.env.CONTACTBOOK_FILE || join(homedir(), ".pi", "contactbook", "contacts.json");
+    return process.env.CONTACTBOOK_FILE || join(homedir(), ".pi", "contactbook", "contacts.json");
 }
 
 export function resolveContactName(address: string): string | undefined {
-  try {
-    const file = contactsFilePath();
-    if (!existsSync(file)) return undefined;
-    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-    if (!Array.isArray(parsed)) return undefined;
-    const needle = address.toLowerCase();
-    for (const item of parsed) {
-      if (!item || typeof item !== "object") continue;
-      const record = item as Record<string, unknown>;
-      if (typeof record.address === "string" && typeof record.name === "string" && record.address.toLowerCase() === needle) {
-        return record.name;
-      }
+    try {
+        const file = contactsFilePath();
+        if (!existsSync(file)) return undefined;
+        const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+        if (!Array.isArray(parsed)) return undefined;
+        const needle = address.toLowerCase();
+        for (const item of parsed) {
+            if (!item || typeof item !== "object") continue;
+            const record = item as Record<string, unknown>;
+            if (
+                typeof record.address === "string" &&
+                typeof record.name === "string" &&
+                record.address.toLowerCase() === needle
+            ) {
+                return record.name;
+            }
+        }
+    } catch {
+        // Best-effort enrichment only; a bad contact file must never affect the decision.
     }
-  } catch {
-    // Best-effort enrichment only; a bad contact file must never affect the decision.
-  }
-  return undefined;
+    return undefined;
 }

@@ -5,8 +5,8 @@ import { stopProxySync } from "./proxy.ts";
 
 /** Freed synchronously on normal completion and on SIGINT/SIGTERM. */
 function stopAllSync(): void {
-  stopProxySync();
-  stopAllProcessesSync();
+    stopProxySync();
+    stopAllProcessesSync();
 }
 
 const requested = new Set(process.argv.slice(2));
@@ -15,17 +15,17 @@ const requested = new Set(process.argv.slice(2));
 // `-- <case_id>` runs the case, which starts/stops its own fixture.
 const fixtureIds = [...requested].filter((id) => id in loadServices().fixtures);
 if (fixtureIds.length > 0) {
-  if (requested.size !== 1) {
-    throw new Error("Run one fixture at a time: npm run showcase:run -- <fixture_id>");
-  }
-  try {
-    await runFixtureSession(fixtureIds[0]);
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
-  }
-  stopAllSync();
-  process.exit(0);
+    if (requested.size !== 1) {
+        throw new Error("Run one fixture at a time: npm run showcase:run -- <fixture_id>");
+    }
+    try {
+        await runFixtureSession(fixtureIds[0]);
+    } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        process.exit(1);
+    }
+    stopAllSync();
+    process.exit(0);
 }
 
 // Ctrl-C / kill in case mode: `exit` handlers free nginx and every fixture.
@@ -40,15 +40,17 @@ if (scenarios.length === 0) throw new Error(`No test scenarios matched: ${[...re
 
 let failed = false;
 try {
-  for (const scenario of scenarios) {
-    const result = await runScenario(scenario);
-    console.log(`${result.status === "passed" ? "PASS" : "FAIL"} ${scenarioLabel(scenario)} (${result.durationMs}ms)`);
-    for (const note of result.notes) console.log(`  ${note}`);
-    for (const diagnostic of result.diagnostics ?? []) console.log(`  diagnostic: ${diagnostic}`);
-    if (result.error) console.error(`  ${result.error}`);
-    failed ||= result.status === "failed";
-  }
+    for (const scenario of scenarios) {
+        const result = await runScenario(scenario);
+        console.log(
+            `${result.status === "passed" ? "PASS" : "FAIL"} ${scenarioLabel(scenario)} (${result.durationMs}ms)`,
+        );
+        for (const note of result.notes) console.log(`  ${note}`);
+        for (const diagnostic of result.diagnostics ?? []) console.log(`  diagnostic: ${diagnostic}`);
+        if (result.error) console.error(`  ${result.error}`);
+        failed ||= result.status === "failed";
+    }
 } finally {
-  stopAllSync();
+    stopAllSync();
 }
 if (failed) process.exitCode = 1;

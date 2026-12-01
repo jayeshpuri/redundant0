@@ -18,63 +18,66 @@ import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
  * repeated on every tool call.
  */
 export async function resolveApiKey(ctx: ExtensionContext, state: OptimusState): Promise<string | undefined> {
-  // Through zkAPI: the local zkapi-clientd pays for Jev from the private
-  // note. Never ask for, look up or send an OpenRouter key in this mode.
-  if (viaZkapi()) {
-    const route = zkapiDecisions();
-    if (route.ok) {
-      state.apiKey = route.credential;
-      return route.credential;
+    // Through zkAPI: the local zkapi-clientd pays for Jev from the private
+    // note. Never ask for, look up or send an OpenRouter key in this mode.
+    if (viaZkapi()) {
+        const route = zkapiDecisions();
+        if (route.ok) {
+            state.apiKey = route.credential;
+            return route.credential;
+        }
+        state.apiKey = undefined;
+        if (!state.declinedConnect && ctx.hasUI) {
+            ctx.ui.notify(
+                `Optimus via zkAPI: ${route.reason}. Tool calls will ask for approval instead of auto-checking with Jev.`,
+                "warning",
+            );
+        }
+        state.declinedConnect = true;
+        return undefined;
     }
-    state.apiKey = undefined;
-    if (!state.declinedConnect && ctx.hasUI) {
-      ctx.ui.notify(`Optimus via zkAPI: ${route.reason}. Tool calls will ask for approval instead of auto-checking with Jev.`, "warning");
+
+    if (state.apiKey) return state.apiKey;
+
+    const configured = await ctx.modelRegistry.getApiKeyForProvider(PROVIDER_ID).catch(() => undefined);
+    if (configured) {
+        state.apiKey = configured;
+        return configured;
     }
-    state.declinedConnect = true;
-    return undefined;
-  }
 
-  if (state.apiKey) return state.apiKey;
+    if (state.declinedConnect) return undefined;
+    if (!ctx.hasUI) return undefined;
 
-  const configured = await ctx.modelRegistry.getApiKeyForProvider(PROVIDER_ID).catch(() => undefined);
-  if (configured) {
-    state.apiKey = configured;
-    return configured;
-  }
-
-  if (state.declinedConnect) return undefined;
-  if (!ctx.hasUI) return undefined;
-
-  const connect = await ctx.ui.confirm(
-    "Optimus: connect OpenRouter",
-    "Optimus judges tool calls, tool output, and replies with Jev, served through OpenRouter. " +
-      "No OpenRouter API key is configured yet (checked Pi's provider settings and OPENROUTER_API_KEY). " +
-      "Connect one now? Get a key at https://openrouter.ai/settings/keys",
-  );
-  if (!connect) {
-    state.declinedConnect = true;
-    ctx.ui.notify(
-      "Optimus: no OpenRouter key. Tool calls will ask for approval instead of auto-checking with Jev. " +
-        "Choose Connect or retry OpenRouter in /optimus to add one.",
-      "warning",
+    const connect = await ctx.ui.confirm(
+        "Optimus: connect OpenRouter",
+        "Optimus judges tool calls, tool output, and replies with Jev, served through OpenRouter. " +
+            "No OpenRouter API key is configured yet (checked Pi's provider settings and OPENROUTER_API_KEY). " +
+            "Connect one now? Get a key at https://openrouter.ai/settings/keys",
     );
-    return undefined;
-  }
+    if (!connect) {
+        state.declinedConnect = true;
+        ctx.ui.notify(
+            "Optimus: no OpenRouter key. Tool calls will ask for approval instead of auto-checking with Jev. " +
+                "Choose Connect or retry OpenRouter in /optimus to add one.",
+            "warning",
+        );
+        return undefined;
+    }
 
-  const key = await ctx.ui.input("OpenRouter API key", "sk-or-...");
-  const trimmed = key?.trim();
-  if (!trimmed) {
-    state.declinedConnect = true;
-    ctx.ui.notify("Optimus: no key entered. Tool calls will ask for approval.", "warning");
-    return undefined;
-  }
+    const key = await ctx.ui.input("OpenRouter API key", "sk-or-...");
+    const trimmed = key?.trim();
+    if (!trimmed) {
+        state.declinedConnect = true;
+        ctx.ui.notify("Optimus: no key entered. Tool calls will ask for approval.", "warning");
+        return undefined;
+    }
 
-  // Scoped to this process only: never written to a config file or the
-  // repo. `getApiKeyForProvider` also checks this env var, so Pi's own
-  // chat-model auth benefits from it too for the rest of the session.
-  process.env.OPENROUTER_API_KEY = trimmed;
-  state.apiKey = trimmed;
-  state.declinedConnect = false;
-  ctx.ui.notify("Optimus: connected to OpenRouter for this session.", "info");
-  return trimmed;
+    // Scoped to this process only: never written to a config file or the
+    // repo. `getApiKeyForProvider` also checks this env var, so Pi's own
+    // chat-model auth benefits from it too for the rest of the session.
+    process.env.OPENROUTER_API_KEY = trimmed;
+    state.apiKey = trimmed;
+    state.declinedConnect = false;
+    ctx.ui.notify("Optimus: connected to OpenRouter for this session.", "info");
+    return trimmed;
 }

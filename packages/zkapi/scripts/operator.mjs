@@ -29,23 +29,23 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  BUMBLEBEE,
-  CHAIN_ID,
-  LEASE_TTL_SECONDS,
-  PRICE_FEED,
-  SETTLEMENT_DEADLINE_SECONDS,
-  SETTLEMENT_GRACE_SECONDS,
-  VAULT_PARAMS,
-  fail,
-  getViaTor,
-  parseArgs,
-  paths,
-  privateDir,
-  readSecret,
-  redactUrl,
-  resolveRpc,
-  rpc,
-  run,
+    BUMBLEBEE,
+    CHAIN_ID,
+    LEASE_TTL_SECONDS,
+    PRICE_FEED,
+    SETTLEMENT_DEADLINE_SECONDS,
+    SETTLEMENT_GRACE_SECONDS,
+    VAULT_PARAMS,
+    fail,
+    getViaTor,
+    parseArgs,
+    paths,
+    privateDir,
+    readSecret,
+    redactUrl,
+    resolveRpc,
+    rpc,
+    run,
 } from "./lib.mjs";
 
 const P = paths();
@@ -65,90 +65,95 @@ const logFile = (name) => join(P.logs, `${name}.log`);
 
 /** The pid in the pid file, if that process is alive and is still ours. */
 function livePid(name, marker) {
-  const file = pidFile(name);
-  if (!existsSync(file)) return undefined;
-  const pid = Number(readFileSync(file, "utf8").trim());
-  if (!Number.isInteger(pid) || pid <= 1) return undefined;
-  try {
-    process.kill(pid, 0);
-    const cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8");
-    return cmdline.includes(marker) ? pid : undefined;
-  } catch {
-    return undefined;
-  }
+    const file = pidFile(name);
+    if (!existsSync(file)) return undefined;
+    const pid = Number(readFileSync(file, "utf8").trim());
+    if (!Number.isInteger(pid) || pid <= 1) return undefined;
+    try {
+        process.kill(pid, 0);
+        const cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+        return cmdline.includes(marker) ? pid : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 function startDetached(name, command, args, env) {
-  privateDir(P.logs);
-  privateDir(P.run);
-  const out = openSync(logFile(name), "a", 0o600);
-  const child = spawn(command, args, { detached: true, stdio: ["ignore", out, out], env, cwd: P.operator });
-  closeSync(out);
-  writeFileSync(pidFile(name), `${child.pid}\n`, { mode: 0o600 });
-  child.unref();
-  return child.pid;
+    privateDir(P.logs);
+    privateDir(P.run);
+    const out = openSync(logFile(name), "a", 0o600);
+    const child = spawn(command, args, { detached: true, stdio: ["ignore", out, out], env, cwd: P.operator });
+    closeSync(out);
+    writeFileSync(pidFile(name), `${child.pid}\n`, { mode: 0o600 });
+    child.unref();
+    return child.pid;
 }
 
 async function stop(name, marker) {
-  const pid = livePid(name, marker);
-  rmSync(pidFile(name), { force: true });
-  if (!pid) return false;
-  process.kill(pid, "SIGTERM");
-  for (let i = 0; i < 50; i += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    try {
-      process.kill(pid, 0);
-    } catch {
-      return true;
+    const pid = livePid(name, marker);
+    rmSync(pidFile(name), { force: true });
+    if (!pid) return false;
+    process.kill(pid, "SIGTERM");
+    for (let i = 0; i < 50; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        try {
+            process.kill(pid, 0);
+        } catch {
+            return true;
+        }
     }
-  }
-  process.kill(pid, "SIGKILL");
-  return true;
+    process.kill(pid, "SIGKILL");
+    return true;
 }
 
 async function health(url, timeoutMs = 4_000) {
-  try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: "error" });
-    const text = await response.text();
-    let body;
     try {
-      body = JSON.parse(text);
-    } catch {
-      body = text.slice(0, 200);
+        const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: "error" });
+        const text = await response.text();
+        let body;
+        try {
+            body = JSON.parse(text);
+        } catch {
+            body = text.slice(0, 200);
+        }
+        return { ok: response.ok, status: response.status, body };
+    } catch (error) {
+        return { ok: false, status: 0, body: String(error?.cause?.code ?? error?.message ?? error) };
     }
-    return { ok: response.ok, status: response.status, body };
-  } catch (error) {
-    return { ok: false, status: 0, body: String(error?.cause?.code ?? error?.message ?? error) };
-  }
 }
 
 /** A cloud operator's URL: direct, else through Tor (some networks block its hostname). */
 async function remoteHealth(url, timeoutMs = 10_000) {
-  const direct = await health(url, timeoutMs);
-  if (direct.ok) return direct;
-  const tor = await getViaTor(url, 40_000);
-  return tor.ok ? tor : direct;
+    const direct = await health(url, timeoutMs);
+    if (direct.ok) return direct;
+    const tor = await getViaTor(url, 40_000);
+    return tor.ok ? tor : direct;
 }
 
 async function waitFor(url, seconds, acceptStatus = (s) => s === 200) {
-  for (let i = 0; i < seconds; i += 1) {
-    const result = await health(url, 2_000);
-    if (acceptStatus(result.status)) return result;
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-  }
-  return health(url);
+    for (let i = 0; i < seconds; i += 1) {
+        const result = await health(url, 2_000);
+        if (acceptStatus(result.status)) return result;
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+    return health(url);
 }
 
 export function deploymentFacts() {
-  if (!existsSync(P.trusted) || !existsSync(P.deployment)) {
-    fail(`no deployment profile (${P.trusted}); run make zkapi-deploy first`);
-  }
-  const deployment = JSON.parse(readFileSync(P.deployment, "utf8"));
-  const trusted = JSON.parse(readFileSync(P.trusted, "utf8")).trusted_deployment;
-  const vault = trusted?.contract_address ?? deployment.vault;
-  const deployBlock = trusted?.deploy_block ?? deployment.deployBlock;
-  if (!/^0x[0-9a-fA-F]{40}$/.test(String(vault)) || !Number.isSafeInteger(Number(deployBlock))) fail("the deployment profile has no vault address or deploy block");
-  return { vault, deployBlock: Number(deployBlock), requestChargeCap: String(trusted?.request_charge_cap ?? VAULT_PARAMS.REQUEST_CHARGE_CAP) };
+    if (!existsSync(P.trusted) || !existsSync(P.deployment)) {
+        fail(`no deployment profile (${P.trusted}); run make zkapi-deploy first`);
+    }
+    const deployment = JSON.parse(readFileSync(P.deployment, "utf8"));
+    const trusted = JSON.parse(readFileSync(P.trusted, "utf8")).trusted_deployment;
+    const vault = trusted?.contract_address ?? deployment.vault;
+    const deployBlock = trusted?.deploy_block ?? deployment.deployBlock;
+    if (!/^0x[0-9a-fA-F]{40}$/.test(String(vault)) || !Number.isSafeInteger(Number(deployBlock)))
+        fail("the deployment profile has no vault address or deploy block");
+    return {
+        vault,
+        deployBlock: Number(deployBlock),
+        requestChargeCap: String(trusted?.request_charge_cap ?? VAULT_PARAMS.REQUEST_CHARGE_CAP),
+    };
 }
 
 // The indexer reads vault events with eth_getLogs over up to this many blocks
@@ -163,143 +168,204 @@ const INDEXER_RPC_FILE = join(P.operator, "indexer-rpc.txt");
  * retries forever without ever becoming ready.
  */
 export async function logRangeProblem(url, vault) {
-  try {
-    const head = Number(BigInt(await rpc(url, "eth_blockNumber")));
-    const to = head - 20;
-    const from = Math.max(0, to - INDEXER_LOG_RANGE + 1);
-    await rpc(url, "eth_getLogs", [{ address: vault, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}` }]);
-    return undefined;
-  } catch (error) {
-    return String(error?.message ?? error).slice(0, 200);
-  }
+    try {
+        const head = Number(BigInt(await rpc(url, "eth_blockNumber")));
+        const to = head - 20;
+        const from = Math.max(0, to - INDEXER_LOG_RANGE + 1);
+        await rpc(url, "eth_getLogs", [
+            { address: vault, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}` },
+        ]);
+        return undefined;
+    } catch (error) {
+        return String(error?.message ?? error).slice(0, 200);
+    }
 }
 
 /** --indexer-rpc > ZKAPI_INDEXER_RPC_URL > the one remembered from an earlier up > the operator RPC. */
 export function resolveIndexerRpc(args, rpcUrl) {
-  const given = args["indexer-rpc"] ?? process.env.ZKAPI_INDEXER_RPC_URL;
-  if (given) {
-    if (!/^https?:\/\//.test(given)) fail(`--indexer-rpc must be an http(s) URL`);
-    writeFileSync(INDEXER_RPC_FILE, `${given}\n`, { mode: 0o600 });
-    return given;
-  }
-  if (existsSync(INDEXER_RPC_FILE)) return readFileSync(INDEXER_RPC_FILE, "utf8").trim();
-  return rpcUrl;
+    const given = args["indexer-rpc"] ?? process.env.ZKAPI_INDEXER_RPC_URL;
+    if (given) {
+        if (!/^https?:\/\//.test(given)) fail(`--indexer-rpc must be an http(s) URL`);
+        writeFileSync(INDEXER_RPC_FILE, `${given}\n`, { mode: 0o600 });
+        return given;
+    }
+    if (existsSync(INDEXER_RPC_FILE)) return readFileSync(INDEXER_RPC_FILE, "utf8").trim();
+    return rpcUrl;
 }
 
 // ------------------------------------------------------------------ commands
 
 /** The remote operator this machine uses ({url, host?}), when it runs elsewhere. */
 export function remoteOperator() {
-  if (!existsSync(P.remote)) return undefined;
-  try {
-    const value = JSON.parse(readFileSync(P.remote, "utf8"));
-    if (typeof value?.url === "string" && value.url.startsWith("https://")) return value;
-  } catch {
-    // fall through
-  }
-  fail(`${P.remote} is not {"url": "https://…"}; fix or delete it`);
+    if (!existsSync(P.remote)) return undefined;
+    try {
+        const value = JSON.parse(readFileSync(P.remote, "utf8"));
+        if (typeof value?.url === "string" && value.url.startsWith("https://")) return value;
+    } catch {
+        // fall through
+    }
+    fail(`${P.remote} is not {"url": "https://…"}; fix or delete it`);
 }
 
 async function up(args) {
-  const remote = remoteOperator();
-  if (remote) {
-    // The operator runs elsewhere (cloud): only our client runs here.
-    const outside = await remoteHealth(`${remote.url}/health`, 15_000);
-    console.log(`operator: ${remote.url} /health ${outside.status || "unreachable"}${outside.viaTor ? " (through Tor)" : ""}${outside.ok ? "" : " (the client retries until it answers)"}`);
-    privateDir(P.operator);
-    startClient({ PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", RUST_LOG: process.env.RUST_LOG ?? "info" });
-    return;
-  }
-  for (const binary of [ZKAPI, INDEXERD]) {
-    if (!existsSync(binary)) fail(`${binary} is missing; run make zkapi-build`);
-  }
-  const { vault, deployBlock, requestChargeCap } = deploymentFacts();
-  const rpcUrl = resolveRpc(args.rpc);
-  privateDir(P.operator);
-  privateDir(P.indexerDir);
-  const indexerRpc = resolveIndexerRpc(args, rpcUrl);
-  const baseEnv = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", RUST_LOG: process.env.RUST_LOG ?? "info" };
-
-  // 1. Indexer.
-  if (livePid("indexer", "zkapi-indexerd")) console.log("indexer:  already running");
-  else {
-    const problem = await logRangeProblem(indexerRpc, vault);
-    if (problem) {
-      fail(`the indexer's RPC ${redactUrl(indexerRpc)} refuses eth_getLogs over ${INDEXER_LOG_RANGE} blocks:\n  ${problem}\n` +
-        `Give the indexer another Sepolia RPC (it only reads public vault events), once; it is remembered:\n` +
-        `  make zkapi-up INDEXER_RPC=https://ethereum-sepolia-rpc.publicnode.com`);
+    const remote = remoteOperator();
+    if (remote) {
+        // The operator runs elsewhere (cloud): only our client runs here.
+        const outside = await remoteHealth(`${remote.url}/health`, 15_000);
+        console.log(
+            `operator: ${remote.url} /health ${outside.status || "unreachable"}${outside.viaTor ? " (through Tor)" : ""}${outside.ok ? "" : " (the client retries until it answers)"}`,
+        );
+        privateDir(P.operator);
+        startClient({
+            PATH: process.env.PATH ?? "",
+            HOME: process.env.HOME ?? "",
+            RUST_LOG: process.env.RUST_LOG ?? "info",
+        });
+        return;
     }
-    if (indexerRpc !== rpcUrl) console.log(`indexer:  RPC ${redactUrl(indexerRpc)}`);
-    startDetached("indexer", INDEXERD, [
-      "--listen", `${INDEXER.host}:${INDEXER.port}`,
-      "--rpc-url", indexerRpc,
-      "--max-block-range", String(INDEXER_LOG_RANGE),
-      "--contract-address", vault,
-      "--from-block", String(deployBlock),
-      "--chain-id", String(CHAIN_ID),
-      "--confirmations", "12",
-      "--max-head-age-secs", "180",
-      "--cursor-path", join(P.indexerDir, "indexer.cursor"),
-      "--bootstrap-from-state",
-    ], baseEnv);
-    console.log(`indexer:  started (log ${logFile("indexer")})`);
-  }
-  // A replaying or stale indexer answers 503; serverd tolerates that (as in compose.yml).
-  const indexerHealth = await waitFor(`http://${INDEXER.host}:${INDEXER.port}/health`, 30, (s) => s === 200 || s === 503);
-  console.log(`indexer:  /health ${indexerHealth.status || "unreachable"}`);
-  if (args["indexer-only"]) return;
-
-  // 2. Database bound to our deployment (idempotent: create or migrate).
-  const dbInit = await run(ZKAPI, ["--proof-setup-dir", SETUP_DIR, "db", "init", "--deployment", P.trusted, "--db", P.serverDb], { capture: true, env: baseEnv });
-  if (dbInit.code !== 0 && !/held|running/i.test(dbInit.stderr)) fail(`zkapi db init failed: ${dbInit.stderr.trim()}`);
-
-  // 3. Server (needs the OpenRouter management key).
-  if (livePid("server", "serverd")) console.log("server:   already running");
-  else if (!existsSync(P.managementKey)) {
-    console.log(`server:   not started: ${P.managementKey} is missing (the OpenRouter management key; see packages/zkapi/README.md)`);
-  } else {
-    const env = {
-      ...baseEnv,
-      ZKAPI_STATE_SEED: readSecret(P.stateSeed, "state seed"),
-      ZKAPI_CLEAR_SEED: readSecret(P.clearSeed, "clearance seed"),
-      ZKAPI_OPENROUTER_MANAGEMENT_KEY: readSecret(P.managementKey, "OpenRouter management key"),
-      ZKAPI_NATIVE_BILLING_RPC_URL: rpcUrl,
-      ZKAPI_NATIVE_PRICE_FEED_ADDRESS: PRICE_FEED,
-      ZKAPI_NATIVE_PRICE_FEED_DECIMALS: "8",
-      ZKAPI_NATIVE_PRICE_MAX_AGE_SECONDS: "4500",
-      ZKAPI_OPENROUTER_SETTLEMENT_DEADLINE_SECONDS: String(SETTLEMENT_DEADLINE_SECONDS),
-      ZKAPI_DEPLOYMENT_MANIFEST: P.trusted,
-      // With a shared password, every protocol request must carry it.
-      ...(existsSync(P.testnetPassword) ? { ZKAPI_TESTNET_PASSWORD: readSecret(P.testnetPassword, "testnet password") } : {}),
+    for (const binary of [ZKAPI, INDEXERD]) {
+        if (!existsSync(binary)) fail(`${binary} is missing; run make zkapi-build`);
+    }
+    const { vault, deployBlock, requestChargeCap } = deploymentFacts();
+    const rpcUrl = resolveRpc(args.rpc);
+    privateDir(P.operator);
+    privateDir(P.indexerDir);
+    const indexerRpc = resolveIndexerRpc(args, rpcUrl);
+    const baseEnv = {
+        PATH: process.env.PATH ?? "",
+        HOME: process.env.HOME ?? "",
+        RUST_LOG: process.env.RUST_LOG ?? "info",
     };
-    startDetached("server", ZKAPI, [
-      "--protocol-version", "2",
-      "--chain-id", String(CHAIN_ID),
-      "--contract-address", vault,
-      "--request-charge-cap", requestChargeCap,
-      "--proof-setup-dir", SETUP_DIR,
-      "serverd",
-      "--listen", `${SERVER.host}:${SERVER.port}`,
-      "--indexer-url", `http://${INDEXER.host}:${INDEXER.port}`,
-      "--root-poll-interval-ms", "1000",
-      "--openrouter-lease-ttl-seconds", String(LEASE_TTL_SECONDS),
-      "--openrouter-settlement-grace-seconds", String(SETTLEMENT_GRACE_SECONDS),
-      "--db-path", P.serverDb,
-    ], env);
-    console.log(`server:   started (log ${logFile("server")})`);
-    const serverHealth = await waitFor(`http://${SERVER.host}:${SERVER.port}/health`, 60);
-    console.log(`server:   /health ${serverHealth.status || "unreachable"}${serverHealth.ok ? "" : ` (see ${logFile("server")})`}`);
-  }
 
-  // 4. Gateway.
-  if (livePid("gateway", SELF)) console.log("gateway:  already running");
-  else {
-    startDetached("gateway", process.execPath, [SELF, "gateway"], baseEnv);
-    const gatewayHealth = await waitFor(`http://${GATEWAY.host}:${GATEWAY.port}/gateway-health`, 10);
-    console.log(`gateway:  http://${GATEWAY.host}:${GATEWAY.port} ${gatewayHealth.ok ? "up" : "not answering"}; put your public HTTPS name in front of it`);
-  }
-  startClient(baseEnv);
-  console.log(`RPC:      ${redactUrl(rpcUrl)}`);
+    // 1. Indexer.
+    if (livePid("indexer", "zkapi-indexerd")) console.log("indexer:  already running");
+    else {
+        const problem = await logRangeProblem(indexerRpc, vault);
+        if (problem) {
+            fail(
+                `the indexer's RPC ${redactUrl(indexerRpc)} refuses eth_getLogs over ${INDEXER_LOG_RANGE} blocks:\n  ${problem}\n` +
+                    `Give the indexer another Sepolia RPC (it only reads public vault events), once; it is remembered:\n` +
+                    `  make zkapi-up INDEXER_RPC=https://ethereum-sepolia-rpc.publicnode.com`,
+            );
+        }
+        if (indexerRpc !== rpcUrl) console.log(`indexer:  RPC ${redactUrl(indexerRpc)}`);
+        startDetached(
+            "indexer",
+            INDEXERD,
+            [
+                "--listen",
+                `${INDEXER.host}:${INDEXER.port}`,
+                "--rpc-url",
+                indexerRpc,
+                "--max-block-range",
+                String(INDEXER_LOG_RANGE),
+                "--contract-address",
+                vault,
+                "--from-block",
+                String(deployBlock),
+                "--chain-id",
+                String(CHAIN_ID),
+                "--confirmations",
+                "12",
+                "--max-head-age-secs",
+                "180",
+                "--cursor-path",
+                join(P.indexerDir, "indexer.cursor"),
+                "--bootstrap-from-state",
+            ],
+            baseEnv,
+        );
+        console.log(`indexer:  started (log ${logFile("indexer")})`);
+    }
+    // A replaying or stale indexer answers 503; serverd tolerates that (as in compose.yml).
+    const indexerHealth = await waitFor(
+        `http://${INDEXER.host}:${INDEXER.port}/health`,
+        30,
+        (s) => s === 200 || s === 503,
+    );
+    console.log(`indexer:  /health ${indexerHealth.status || "unreachable"}`);
+    if (args["indexer-only"]) return;
+
+    // 2. Database bound to our deployment (idempotent: create or migrate).
+    const dbInit = await run(
+        ZKAPI,
+        ["--proof-setup-dir", SETUP_DIR, "db", "init", "--deployment", P.trusted, "--db", P.serverDb],
+        { capture: true, env: baseEnv },
+    );
+    if (dbInit.code !== 0 && !/held|running/i.test(dbInit.stderr))
+        fail(`zkapi db init failed: ${dbInit.stderr.trim()}`);
+
+    // 3. Server (needs the OpenRouter management key).
+    if (livePid("server", "serverd")) console.log("server:   already running");
+    else if (!existsSync(P.managementKey)) {
+        console.log(
+            `server:   not started: ${P.managementKey} is missing (the OpenRouter management key; see packages/zkapi/README.md)`,
+        );
+    } else {
+        const env = {
+            ...baseEnv,
+            ZKAPI_STATE_SEED: readSecret(P.stateSeed, "state seed"),
+            ZKAPI_CLEAR_SEED: readSecret(P.clearSeed, "clearance seed"),
+            ZKAPI_OPENROUTER_MANAGEMENT_KEY: readSecret(P.managementKey, "OpenRouter management key"),
+            ZKAPI_NATIVE_BILLING_RPC_URL: rpcUrl,
+            ZKAPI_NATIVE_PRICE_FEED_ADDRESS: PRICE_FEED,
+            ZKAPI_NATIVE_PRICE_FEED_DECIMALS: "8",
+            ZKAPI_NATIVE_PRICE_MAX_AGE_SECONDS: "4500",
+            ZKAPI_OPENROUTER_SETTLEMENT_DEADLINE_SECONDS: String(SETTLEMENT_DEADLINE_SECONDS),
+            ZKAPI_DEPLOYMENT_MANIFEST: P.trusted,
+            // With a shared password, every protocol request must carry it.
+            ...(existsSync(P.testnetPassword)
+                ? { ZKAPI_TESTNET_PASSWORD: readSecret(P.testnetPassword, "testnet password") }
+                : {}),
+        };
+        startDetached(
+            "server",
+            ZKAPI,
+            [
+                "--protocol-version",
+                "2",
+                "--chain-id",
+                String(CHAIN_ID),
+                "--contract-address",
+                vault,
+                "--request-charge-cap",
+                requestChargeCap,
+                "--proof-setup-dir",
+                SETUP_DIR,
+                "serverd",
+                "--listen",
+                `${SERVER.host}:${SERVER.port}`,
+                "--indexer-url",
+                `http://${INDEXER.host}:${INDEXER.port}`,
+                "--root-poll-interval-ms",
+                "1000",
+                "--openrouter-lease-ttl-seconds",
+                String(LEASE_TTL_SECONDS),
+                "--openrouter-settlement-grace-seconds",
+                String(SETTLEMENT_GRACE_SECONDS),
+                "--db-path",
+                P.serverDb,
+            ],
+            env,
+        );
+        console.log(`server:   started (log ${logFile("server")})`);
+        const serverHealth = await waitFor(`http://${SERVER.host}:${SERVER.port}/health`, 60);
+        console.log(
+            `server:   /health ${serverHealth.status || "unreachable"}${serverHealth.ok ? "" : ` (see ${logFile("server")})`}`,
+        );
+    }
+
+    // 4. Gateway.
+    if (livePid("gateway", SELF)) console.log("gateway:  already running");
+    else {
+        startDetached("gateway", process.execPath, [SELF, "gateway"], baseEnv);
+        const gatewayHealth = await waitFor(`http://${GATEWAY.host}:${GATEWAY.port}/gateway-health`, 10);
+        console.log(
+            `gateway:  http://${GATEWAY.host}:${GATEWAY.port} ${gatewayHealth.ok ? "up" : "not answering"}; put your public HTTPS name in front of it`,
+        );
+    }
+    startClient(baseEnv);
+    console.log(`RPC:      ${redactUrl(rpcUrl)}`);
 }
 
 /**
@@ -311,160 +377,234 @@ async function up(args) {
 const CLIENTD_MARKER = "clientd-supervise";
 
 function startClient(baseEnv) {
-  const binary = join(P.bin, "zkapi-clientd");
-  if (!existsSync(binary) || !existsSync(join(P.client, "config.json"))) {
-    console.log("clientd:  no client profile yet (make zkapi-build, then make zkapi-client-config)");
-    return;
-  }
-  if (livePid("clientd", CLIENTD_MARKER)) {
-    console.log("clientd:  already running");
-    return;
-  }
-  startDetached("clientd", process.execPath, [SELF, CLIENTD_MARKER], baseEnv);
-  console.log(`clientd:  serve started, restarted if it exits (log ${logFile("clientd")}); it prints the funding address there and waits for /zkapi fund`);
+    const binary = join(P.bin, "zkapi-clientd");
+    if (!existsSync(binary) || !existsSync(join(P.client, "config.json"))) {
+        console.log("clientd:  no client profile yet (make zkapi-build, then make zkapi-client-config)");
+        return;
+    }
+    if (livePid("clientd", CLIENTD_MARKER)) {
+        console.log("clientd:  already running");
+        return;
+    }
+    startDetached("clientd", process.execPath, [SELF, CLIENTD_MARKER], baseEnv);
+    console.log(
+        `clientd:  serve started, restarted if it exits (log ${logFile("clientd")}); it prints the funding address there and waits for /zkapi fund`,
+    );
 }
 
 /** Backoff after serve exits: 5 s doubling to 60 s; reset once it ran 5 minutes. */
 export function nextRestartDelay(previousMs, ranMs) {
-  if (ranMs >= 5 * 60_000) return 5_000;
-  return Math.min(60_000, Math.max(5_000, previousMs * 2));
+    if (ranMs >= 5 * 60_000) return 5_000;
+    return Math.min(60_000, Math.max(5_000, previousMs * 2));
 }
 
 function superviseClient() {
-  const binary = join(P.bin, "zkapi-clientd");
-  let child;
-  let stopping = false;
-  let delay = 0;
-  const startOnce = () => {
-    const started = Date.now();
-    child = spawn(binary, ["--config-dir", P.client, "serve"], { stdio: "inherit", env: process.env });
-    child.on("exit", (code, signal) => {
-      child = undefined;
-      if (stopping) return process.exit(0);
-      delay = nextRestartDelay(delay, Date.now() - started);
-      console.log(`[supervisor] zkapi-clientd serve exited (${signal ?? `code ${code}`}); restarting in ${delay / 1000} s`);
-      setTimeout(() => !stopping && startOnce(), delay);
-    });
-  };
-  const shutdown = () => {
-    stopping = true;
-    if (child) child.kill("SIGTERM");
-    else process.exit(0);
-  };
-  process.on("SIGTERM", shutdown);
-  process.on("SIGINT", shutdown);
-  startOnce();
+    const binary = join(P.bin, "zkapi-clientd");
+    let child;
+    let stopping = false;
+    let delay = 0;
+    const startOnce = () => {
+        const started = Date.now();
+        child = spawn(binary, ["--config-dir", P.client, "serve"], { stdio: "inherit", env: process.env });
+        child.on("exit", (code, signal) => {
+            child = undefined;
+            if (stopping) return process.exit(0);
+            delay = nextRestartDelay(delay, Date.now() - started);
+            console.log(
+                `[supervisor] zkapi-clientd serve exited (${signal ?? `code ${code}`}); restarting in ${delay / 1000} s`,
+            );
+            setTimeout(() => !stopping && startOnce(), delay);
+        });
+    };
+    const shutdown = () => {
+        stopping = true;
+        if (child) child.kill("SIGTERM");
+        else process.exit(0);
+    };
+    process.on("SIGTERM", shutdown);
+    process.on("SIGINT", shutdown);
+    startOnce();
 }
 
 async function down() {
-  const stopped = [];
-  for (const [name, marker] of [["clientd", CLIENTD_MARKER], ["gateway", SELF], ["server", "serverd"], ["indexer", "zkapi-indexerd"]]) {
-    if (await stop(name, marker)) stopped.push(name);
-  }
-  console.log(stopped.length ? `stopped: ${stopped.join(", ")}` : "nothing was running");
+    const stopped = [];
+    for (const [name, marker] of [
+        ["clientd", CLIENTD_MARKER],
+        ["gateway", SELF],
+        ["server", "serverd"],
+        ["indexer", "zkapi-indexerd"],
+    ]) {
+        if (await stop(name, marker)) stopped.push(name);
+    }
+    console.log(stopped.length ? `stopped: ${stopped.join(", ")}` : "nothing was running");
 }
 
 async function status() {
-  const remote = remoteOperator();
-  if (remote) {
-    const [server, indexer] = await Promise.all([remoteHealth(`${remote.url}/health`), remoteHealth(`${remote.url}/indexer/health`)]);
-    const facts = (body) => (body && typeof body === "object" ? ["status", "contract_address", "testnet_password_required", "head_block", "current_root"].filter((key) => body[key] !== undefined).map((key) => `${key}=${JSON.stringify(body[key])}`).join(" ") : "");
-    console.log(`operator  remote ${remote.url}${remote.host ? ` (${remote.host})` : ""}`);
-    console.log(`server    /health ${server.status || "unreachable"}${server.viaTor ? " (through Tor)" : ""} ${facts(server.body)}`);
-    console.log(`indexer   /health ${indexer.status || "unreachable"}${indexer.viaTor ? " (through Tor)" : ""} ${facts(indexer.body)}`);
-    console.log(`clientd   ${livePid("clientd", CLIENTD_MARKER) ? "running" : "stopped"}  (zkapi-clientd serve; log ${logFile("clientd")})`);
-    return;
-  }
-  const publicUrl = existsSync(P.publicUrl) ? readFileSync(P.publicUrl, "utf8").trim() : undefined;
-  const [indexer, server, gateway, outside] = await Promise.all([
-    health(`http://${INDEXER.host}:${INDEXER.port}/health`),
-    health(`http://${SERVER.host}:${SERVER.port}/health`),
-    health(`http://${GATEWAY.host}:${GATEWAY.port}/gateway-health`),
-    publicUrl ? health(`${publicUrl}/health`, 8_000) : Promise.resolve(undefined),
-  ]);
-  const summary = (body) => {
-    if (!body || typeof body !== "object") return String(body ?? "");
-    const keys = ["status", "contract_address", "chain_id", "testnet_password_required", "request_modes", "root_status", "root_agrees", "current_root", "root", "head_block", "stale"];
-    return keys.filter((key) => body[key] !== undefined).map((key) => `${key}=${JSON.stringify(body[key])}`).join(" ") || JSON.stringify(body).slice(0, 300);
-  };
-  console.log(`indexer   ${livePid("indexer", "zkapi-indexerd") ? "running" : "stopped"}  /health ${indexer.status || "-"} ${summary(indexer.body)}`);
-  console.log(`server    ${livePid("server", "serverd") ? "running" : "stopped"}  /health ${server.status || "-"} ${summary(server.body)}`);
-  console.log(`gateway   ${livePid("gateway", SELF) ? "running" : "stopped"}  ${gateway.ok ? "up" : "down"} http://${GATEWAY.host}:${GATEWAY.port}`);
-  console.log(`clientd   ${livePid("clientd", CLIENTD_MARKER) ? "running" : "stopped"}  (zkapi-clientd serve; log ${logFile("clientd")})`);
-  console.log(`public    ${publicUrl ? `${publicUrl} /health ${outside?.status || "unreachable"}` : "no public URL yet (make zkapi-deploy ZKAPI_PUBLIC_URL=…)"}`);
-  console.log(`OpenRouter management key: ${existsSync(P.managementKey) ? "present" : `missing (${P.managementKey})`}`);
-  console.log(`testnet password: ${existsSync(P.testnetPassword) ? `on (server requires it; ${server.body?.testnet_password_required === true ? "confirmed by /health" : "restart the server to apply"})` : "off: anyone with the URL and faucet ETH can buy keys (make zkapi-password)"}`);
-  console.log(`deployment: ${existsSync(P.deployment) ? P.deployment : "not deployed"}`);
+    const remote = remoteOperator();
+    if (remote) {
+        const [server, indexer] = await Promise.all([
+            remoteHealth(`${remote.url}/health`),
+            remoteHealth(`${remote.url}/indexer/health`),
+        ]);
+        const facts = (body) =>
+            body && typeof body === "object"
+                ? ["status", "contract_address", "testnet_password_required", "head_block", "current_root"]
+                      .filter((key) => body[key] !== undefined)
+                      .map((key) => `${key}=${JSON.stringify(body[key])}`)
+                      .join(" ")
+                : "";
+        console.log(`operator  remote ${remote.url}${remote.host ? ` (${remote.host})` : ""}`);
+        console.log(
+            `server    /health ${server.status || "unreachable"}${server.viaTor ? " (through Tor)" : ""} ${facts(server.body)}`,
+        );
+        console.log(
+            `indexer   /health ${indexer.status || "unreachable"}${indexer.viaTor ? " (through Tor)" : ""} ${facts(indexer.body)}`,
+        );
+        console.log(
+            `clientd   ${livePid("clientd", CLIENTD_MARKER) ? "running" : "stopped"}  (zkapi-clientd serve; log ${logFile("clientd")})`,
+        );
+        return;
+    }
+    const publicUrl = existsSync(P.publicUrl) ? readFileSync(P.publicUrl, "utf8").trim() : undefined;
+    const [indexer, server, gateway, outside] = await Promise.all([
+        health(`http://${INDEXER.host}:${INDEXER.port}/health`),
+        health(`http://${SERVER.host}:${SERVER.port}/health`),
+        health(`http://${GATEWAY.host}:${GATEWAY.port}/gateway-health`),
+        publicUrl ? health(`${publicUrl}/health`, 8_000) : Promise.resolve(undefined),
+    ]);
+    const summary = (body) => {
+        if (!body || typeof body !== "object") return String(body ?? "");
+        const keys = [
+            "status",
+            "contract_address",
+            "chain_id",
+            "testnet_password_required",
+            "request_modes",
+            "root_status",
+            "root_agrees",
+            "current_root",
+            "root",
+            "head_block",
+            "stale",
+        ];
+        return (
+            keys
+                .filter((key) => body[key] !== undefined)
+                .map((key) => `${key}=${JSON.stringify(body[key])}`)
+                .join(" ") || JSON.stringify(body).slice(0, 300)
+        );
+    };
+    console.log(
+        `indexer   ${livePid("indexer", "zkapi-indexerd") ? "running" : "stopped"}  /health ${indexer.status || "-"} ${summary(indexer.body)}`,
+    );
+    console.log(
+        `server    ${livePid("server", "serverd") ? "running" : "stopped"}  /health ${server.status || "-"} ${summary(server.body)}`,
+    );
+    console.log(
+        `gateway   ${livePid("gateway", SELF) ? "running" : "stopped"}  ${gateway.ok ? "up" : "down"} http://${GATEWAY.host}:${GATEWAY.port}`,
+    );
+    console.log(
+        `clientd   ${livePid("clientd", CLIENTD_MARKER) ? "running" : "stopped"}  (zkapi-clientd serve; log ${logFile("clientd")})`,
+    );
+    console.log(
+        `public    ${publicUrl ? `${publicUrl} /health ${outside?.status || "unreachable"}` : "no public URL yet (make zkapi-deploy ZKAPI_PUBLIC_URL=…)"}`,
+    );
+    console.log(
+        `OpenRouter management key: ${existsSync(P.managementKey) ? "present" : `missing (${P.managementKey})`}`,
+    );
+    console.log(
+        `testnet password: ${existsSync(P.testnetPassword) ? `on (server requires it; ${server.body?.testnet_password_required === true ? "confirmed by /health" : "restart the server to apply"})` : "off: anyone with the URL and faucet ETH can buy keys (make zkapi-password)"}`,
+    );
+    console.log(`deployment: ${existsSync(P.deployment) ? P.deployment : "not deployed"}`);
 }
 
 // ------------------------------------------------------------------- gateway
 
 /** OA's nginx routes (docker/aws/nginx.conf), minus the static proof files. */
 export function route(method, path) {
-  const bare = path.split("?")[0];
-  if (bare === "/health" || bare === "/v1/attestation" || bare.startsWith("/v2/")) return SERVER;
-  if (bare.startsWith("/v1/tree/")) return INDEXER;
-  return undefined;
+    const bare = path.split("?")[0];
+    if (bare === "/health" || bare === "/v1/attestation" || bare.startsWith("/v2/")) return SERVER;
+    if (bare.startsWith("/v1/tree/")) return INDEXER;
+    return undefined;
 }
 
 const MAX_BODY = 1 << 20; // client_max_body_size 1m
 const POST_RATE = 20; // r/s, with a burst of 200 (zkapi_v2_post)
 
 function gateway() {
-  let tokens = 200;
-  let last = Date.now();
-  const server = createServer((req, res) => {
-    if (req.url === "/gateway-health") return void res.writeHead(200, { "content-type": "application/json" }).end('{"status":"ok"}');
-    const target = route(req.method ?? "GET", req.url ?? "/");
-    if (!target) return void res.writeHead(404).end();
-    if (req.method === "POST") {
-      const now = Date.now();
-      tokens = Math.min(200, tokens + ((now - last) / 1000) * POST_RATE);
-      last = now;
-      if (tokens < 1) return void res.writeHead(503, { "retry-after": "5", "cache-control": "no-store" }).end('{"error":{"code":"rate_limited"}}');
-      tokens -= 1;
-    }
-    const declared = Number(req.headers["content-length"] ?? 0);
-    if (declared > MAX_BODY) return void res.writeHead(413).end();
-    const headers = { ...req.headers, connection: "close" };
-    delete headers["transfer-encoding"];
-    const upstream = httpRequest({ ...target, method: req.method, path: req.url, headers, timeout: 180_000 }, (response) => {
-      res.writeHead(response.statusCode ?? 502, response.headers);
-      response.pipe(res);
+    let tokens = 200;
+    let last = Date.now();
+    const server = createServer((req, res) => {
+        if (req.url === "/gateway-health")
+            return void res.writeHead(200, { "content-type": "application/json" }).end('{"status":"ok"}');
+        const target = route(req.method ?? "GET", req.url ?? "/");
+        if (!target) return void res.writeHead(404).end();
+        if (req.method === "POST") {
+            const now = Date.now();
+            tokens = Math.min(200, tokens + ((now - last) / 1000) * POST_RATE);
+            last = now;
+            if (tokens < 1)
+                return void res
+                    .writeHead(503, { "retry-after": "5", "cache-control": "no-store" })
+                    .end('{"error":{"code":"rate_limited"}}');
+            tokens -= 1;
+        }
+        const declared = Number(req.headers["content-length"] ?? 0);
+        if (declared > MAX_BODY) return void res.writeHead(413).end();
+        const headers = { ...req.headers, connection: "close" };
+        delete headers["transfer-encoding"];
+        const upstream = httpRequest(
+            { ...target, method: req.method, path: req.url, headers, timeout: 180_000 },
+            (response) => {
+                res.writeHead(response.statusCode ?? 502, response.headers);
+                response.pipe(res);
+            },
+        );
+        upstream.on("timeout", () => upstream.destroy(new Error("upstream timeout")));
+        upstream.on("error", () => {
+            if (!res.headersSent) res.writeHead(502).end();
+            else res.destroy();
+        });
+        let seen = 0;
+        req.on("data", (chunk) => {
+            seen += chunk.length;
+            if (seen > MAX_BODY) {
+                upstream.destroy();
+                if (!res.headersSent) res.writeHead(413).end();
+                req.destroy();
+            }
+        });
+        req.pipe(upstream);
     });
-    upstream.on("timeout", () => upstream.destroy(new Error("upstream timeout")));
-    upstream.on("error", () => {
-      if (!res.headersSent) res.writeHead(502).end();
-      else res.destroy();
-    });
-    let seen = 0;
-    req.on("data", (chunk) => {
-      seen += chunk.length;
-      if (seen > MAX_BODY) {
-        upstream.destroy();
-        if (!res.headersSent) res.writeHead(413).end();
-        req.destroy();
-      }
-    });
-    req.pipe(upstream);
-  });
-  server.listen(GATEWAY.port, GATEWAY.host, () => console.log(`gateway listening on http://${GATEWAY.host}:${GATEWAY.port}`));
-  const close = () => server.close(() => process.exit(0));
-  process.on("SIGTERM", close);
-  process.on("SIGINT", close);
+    server.listen(GATEWAY.port, GATEWAY.host, () =>
+        console.log(`gateway listening on http://${GATEWAY.host}:${GATEWAY.port}`),
+    );
+    const close = () => server.close(() => process.exit(0));
+    process.on("SIGTERM", close);
+    process.on("SIGINT", close);
 }
 
 if (process.argv[1] === SELF) {
-  const [command, ...rest] = process.argv.slice(2);
-  const args = parseArgs(rest, { rpc: "value", "indexer-rpc": "value", "indexer-only": "bool" });
-  switch (command) {
-    case "up": await up(args); break;
-    case "down": await down(); break;
-    case "status": await status(); break;
-    case "gateway": gateway(); break;
-    case CLIENTD_MARKER: superviseClient(); break;
-    default:
-      console.error("usage: operator.mjs up [--rpc URL] [--indexer-rpc URL] [--indexer-only] | down | status");
-      process.exit(2);
-  }
+    const [command, ...rest] = process.argv.slice(2);
+    const args = parseArgs(rest, { rpc: "value", "indexer-rpc": "value", "indexer-only": "bool" });
+    switch (command) {
+        case "up":
+            await up(args);
+            break;
+        case "down":
+            await down();
+            break;
+        case "status":
+            await status();
+            break;
+        case "gateway":
+            gateway();
+            break;
+        case CLIENTD_MARKER:
+            superviseClient();
+            break;
+        default:
+            console.error("usage: operator.mjs up [--rpc URL] [--indexer-rpc URL] [--indexer-only] | down | status");
+            process.exit(2);
+    }
 }

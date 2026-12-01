@@ -1,51 +1,33 @@
 export type DraftStatus =
-  | "needs_clarification"
-  | "pending_approval"
-  | "sent"
-  | "denied"
-  | "declined"
-  | "expired"
-  | "failed"
-  | "superseded";
+    "needs_clarification" | "pending_approval" | "sent" | "denied" | "declined" | "expired" | "failed" | "superseded";
 
 export const TERMINAL_STATUSES: ReadonlySet<DraftStatus> = new Set<DraftStatus>([
-  "sent",
-  "denied",
-  "declined",
-  "expired",
-  "failed",
-  "superseded",
+    "sent",
+    "denied",
+    "declined",
+    "expired",
+    "failed",
+    "superseded",
 ]);
 
 /** Only a pending draft can move toward signature; everything else is replay. */
 export function canApprove(status: DraftStatus): boolean {
-  return status === "pending_approval";
+    return status === "pending_approval";
 }
 
 export function isTerminal(status: DraftStatus): boolean {
-  return TERMINAL_STATUSES.has(status);
+    return TERMINAL_STATUSES.has(status);
 }
 
-export function shouldPrune(
-  status: DraftStatus,
-  createdAt: number,
-  now: number,
-  maxAgeMs: number,
-): boolean {
-  return (
-    (isTerminal(status) || status === "needs_clarification") &&
-    now - createdAt > maxAgeMs
-  );
+export function shouldPrune(status: DraftStatus, createdAt: number, now: number, maxAgeMs: number): boolean {
+    return (isTerminal(status) || status === "needs_clarification") && now - createdAt > maxAgeMs;
 }
 
 export type ApprovalChannel = "session" | "window" | "none";
 
 /** A session may only broadcast an unambiguous allow; a window covers clarify. */
-export function canBroadcast(
-  decision: { action: "allow" | "clarify" | "deny" },
-  channel: ApprovalChannel,
-): boolean {
-  if (decision.action === "deny") return false;
-  if (decision.action === "clarify") return channel === "window";
-  return true;
+export function canBroadcast(decision: { action: "allow" | "clarify" | "deny" }, channel: ApprovalChannel): boolean {
+    if (decision.action === "deny") return false;
+    if (decision.action === "clarify") return channel === "window";
+    return true;
 }

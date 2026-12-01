@@ -7,13 +7,13 @@ import { gzipSync } from "node:zlib";
 import { JsonRpcProvider } from "ethers";
 
 import {
-  bootProcessTor,
-  installTorProcessRouting,
-  isLoopbackHost,
-  processTorPlan,
-  torRoutingEndpoint,
-  uninstallDirectEgressTap,
-  uninstallTorProcessRouting,
+    bootProcessTor,
+    installTorProcessRouting,
+    isLoopbackHost,
+    processTorPlan,
+    torRoutingEndpoint,
+    uninstallDirectEgressTap,
+    uninstallTorProcessRouting,
 } from "../../src/shielded/tor.ts";
 
 const nativeFetch = globalThis.fetch;
@@ -21,313 +21,358 @@ const nativeHttpAgent = http.globalAgent;
 
 /** Local origin server the fake SOCKS proxy tunnels into. Records Host headers. */
 async function originServer(): Promise<{ server: http.Server; port: number; hosts: string[] }> {
-  const hosts: string[] = [];
-  const server = http.createServer((req, res) => {
-    hosts.push(String(req.headers.host));
-    if (req.url === "/redirect") {
-      res.writeHead(302, { location: "/hello" }).end();
-    } else if (req.url === "/gzip") {
-      res.writeHead(200, { "content-encoding": "gzip", "content-type": "text/plain" }).end(gzipSync("compressed via socks"));
-    } else if (req.url === "/rpc") {
-      let raw = "";
-      req.on("data", (chunk) => (raw += chunk));
-      req.on("end", () => {
-        const body = JSON.parse(raw) as { id: number } | Array<{ id: number }>;
-        const answer = (msg: { id: number }) => ({ jsonrpc: "2.0", id: msg.id, result: "0xaa36a7" });
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify(Array.isArray(body) ? body.map(answer) : answer(body)));
-      });
-    } else {
-      res.writeHead(200, { "content-type": "text/plain" }).end("hello via socks");
-    }
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { server, port: (server.address() as AddressInfo).port, hosts };
+    const hosts: string[] = [];
+    const server = http.createServer((req, res) => {
+        hosts.push(String(req.headers.host));
+        if (req.url === "/redirect") {
+            res.writeHead(302, { location: "/hello" }).end();
+        } else if (req.url === "/gzip") {
+            res.writeHead(200, { "content-encoding": "gzip", "content-type": "text/plain" }).end(
+                gzipSync("compressed via socks"),
+            );
+        } else if (req.url === "/rpc") {
+            let raw = "";
+            req.on("data", (chunk) => (raw += chunk));
+            req.on("end", () => {
+                const body = JSON.parse(raw) as { id: number } | Array<{ id: number }>;
+                const answer = (msg: { id: number }) => ({ jsonrpc: "2.0", id: msg.id, result: "0xaa36a7" });
+                res.writeHead(200, { "content-type": "application/json" });
+                res.end(JSON.stringify(Array.isArray(body) ? body.map(answer) : answer(body)));
+            });
+        } else {
+            res.writeHead(200, { "content-type": "text/plain" }).end("hello via socks");
+        }
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return { server, port: (server.address() as AddressInfo).port, hosts };
 }
 
 /** Minimal SOCKS5 server: no-auth, CONNECT, then pipes every tunnel to the origin. */
-async function fakeSocks(originPort: number): Promise<{ server: Server; endpoint: string; targets: Array<{ host: string; port: number; atyp: number }> }> {
-  const targets: Array<{ host: string; port: number; atyp: number }> = [];
-  const sockets = new Set<Socket>();
-  const server = createServer((socket) => {
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-    let stage = 0;
-    let buf = Buffer.alloc(0);
-    const onData = (chunk: Buffer) => {
-      buf = Buffer.concat([buf, chunk]);
-      if (stage === 0) {
-        if (buf.length < 2 || buf.length < 2 + buf[1]) return;
-        buf = buf.subarray(2 + buf[1]);
-        socket.write(Buffer.from([0x05, 0x00]));
-        stage = 1;
-      }
-      if (buf.length < 5) return;
-      const atyp = buf[3];
-      let host: string;
-      let end: number;
-      if (atyp === 0x03) {
-        if (buf.length < 5 + buf[4] + 2) return;
-        host = buf.subarray(5, 5 + buf[4]).toString();
-        end = 5 + buf[4];
-      } else if (atyp === 0x01) {
-        if (buf.length < 10) return;
-        host = [...buf.subarray(4, 8)].join(".");
-        end = 8;
-      } else {
-        socket.destroy();
-        return;
-      }
-      targets.push({ host, port: buf.readUInt16BE(end), atyp });
-      const rest = buf.subarray(end + 2);
-      socket.off("data", onData);
-      socket.write(Buffer.from([0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
-      const upstream = connect(originPort, "127.0.0.1");
-      sockets.add(upstream);
-      if (rest.length) upstream.write(rest);
-      socket.pipe(upstream).pipe(socket);
-      upstream.on("error", () => socket.destroy());
-    };
-    socket.on("data", onData);
-    socket.on("error", () => undefined);
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const close = server.close.bind(server);
-  server.close = ((cb?: (err?: Error) => void) => {
-    for (const s of sockets) s.destroy();
-    return close(cb);
-  }) as typeof server.close;
-  return { server, endpoint: `127.0.0.1:${(server.address() as AddressInfo).port}`, targets };
+async function fakeSocks(
+    originPort: number,
+): Promise<{ server: Server; endpoint: string; targets: Array<{ host: string; port: number; atyp: number }> }> {
+    const targets: Array<{ host: string; port: number; atyp: number }> = [];
+    const sockets = new Set<Socket>();
+    const server = createServer((socket) => {
+        sockets.add(socket);
+        socket.on("close", () => sockets.delete(socket));
+        let stage = 0;
+        let buf = Buffer.alloc(0);
+        const onData = (chunk: Buffer) => {
+            buf = Buffer.concat([buf, chunk]);
+            if (stage === 0) {
+                if (buf.length < 2 || buf.length < 2 + buf[1]) return;
+                buf = buf.subarray(2 + buf[1]);
+                socket.write(Buffer.from([0x05, 0x00]));
+                stage = 1;
+            }
+            if (buf.length < 5) return;
+            const atyp = buf[3];
+            let host: string;
+            let end: number;
+            if (atyp === 0x03) {
+                if (buf.length < 5 + buf[4] + 2) return;
+                host = buf.subarray(5, 5 + buf[4]).toString();
+                end = 5 + buf[4];
+            } else if (atyp === 0x01) {
+                if (buf.length < 10) return;
+                host = [...buf.subarray(4, 8)].join(".");
+                end = 8;
+            } else {
+                socket.destroy();
+                return;
+            }
+            targets.push({ host, port: buf.readUInt16BE(end), atyp });
+            const rest = buf.subarray(end + 2);
+            socket.off("data", onData);
+            socket.write(Buffer.from([0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+            const upstream = connect(originPort, "127.0.0.1");
+            sockets.add(upstream);
+            if (rest.length) upstream.write(rest);
+            socket.pipe(upstream).pipe(socket);
+            upstream.on("error", () => socket.destroy());
+        };
+        socket.on("data", onData);
+        socket.on("error", () => undefined);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const close = server.close.bind(server);
+    server.close = ((cb?: (err?: Error) => void) => {
+        for (const s of sockets) s.destroy();
+        return close(cb);
+    }) as typeof server.close;
+    return { server, endpoint: `127.0.0.1:${(server.address() as AddressInfo).port}`, targets };
 }
 
 function httpGet(url: string): Promise<{ status: number; body: string }> {
-  return new Promise((resolve, reject) => {
-    http
-      .get(url, (res) => {
-        let body = "";
-        res.on("data", (chunk) => (body += chunk));
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
-      })
-      .on("error", reject);
-  });
+    return new Promise((resolve, reject) => {
+        http.get(url, (res) => {
+            let body = "";
+            res.on("data", (chunk) => (body += chunk));
+            res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+        }).on("error", reject);
+    });
 }
 
 /** A non-loopback address of this machine, to prove nothing goes direct. */
 function lanAddress(): string | undefined {
-  for (const list of Object.values(networkInterfaces())) {
-    for (const entry of list ?? []) {
-      if (entry.family === "IPv4" && !entry.internal) return entry.address;
+    for (const list of Object.values(networkInterfaces())) {
+        for (const entry of list ?? []) {
+            if (entry.family === "IPv4" && !entry.internal) return entry.address;
+        }
     }
-  }
-  return undefined;
+    return undefined;
 }
 
 afterEach(() => {
-  uninstallTorProcessRouting();
-  uninstallDirectEgressTap();
+    uninstallTorProcessRouting();
+    uninstallDirectEgressTap();
 });
 after(() => {
-  uninstallTorProcessRouting();
-  uninstallDirectEgressTap();
+    uninstallTorProcessRouting();
+    uninstallDirectEgressTap();
 });
 
 test("processTorPlan: explicit opt-in, Railgun signer auto-on, and the off cases", () => {
-  assert.deepEqual(processTorPlan({ WALLET_TOR: "1" }), { enabled: true, socks: "127.0.0.1:9050", reason: "WALLET_TOR=1" });
-  assert.equal(processTorPlan({ WALLET_TOR: "1", WALLET_TOR_SOCKS: "10.0.0.2:9150", WALLET_SIGNER_TOR_SOCKS: "x:1" }).socks, "10.0.0.2:9150");
-  assert.equal(processTorPlan({ WALLET_TOR: "1", WALLET_SIGNER_TOR_SOCKS: "127.0.0.1:9150" }).socks, "127.0.0.1:9150");
+    assert.deepEqual(processTorPlan({ WALLET_TOR: "1" }), {
+        enabled: true,
+        socks: "127.0.0.1:9050",
+        reason: "WALLET_TOR=1",
+    });
+    assert.equal(
+        processTorPlan({ WALLET_TOR: "1", WALLET_TOR_SOCKS: "10.0.0.2:9150", WALLET_SIGNER_TOR_SOCKS: "x:1" }).socks,
+        "10.0.0.2:9150",
+    );
+    assert.equal(
+        processTorPlan({ WALLET_TOR: "1", WALLET_SIGNER_TOR_SOCKS: "127.0.0.1:9150" }).socks,
+        "127.0.0.1:9150",
+    );
 
-  // The real Railgun signer requires Tor anyway: route from startup.
-  assert.equal(processTorPlan({ WALLET_SIGNER_ENABLED: "1" }).enabled, true);
-  assert.equal(processTorPlan({ WALLET_SIGNER_ENABLED: "1", WALLET_SHIELDED_BACKEND: "railgun" }).enabled, true);
-  // Explicit WALLET_TOR=1 wins over a signer break-glass.
-  assert.equal(processTorPlan({ WALLET_TOR: "1", WALLET_SIGNER_TOR_BREAKGLASS: "1" }).enabled, true);
+    // The real Railgun signer requires Tor anyway: route from startup.
+    assert.equal(processTorPlan({ WALLET_SIGNER_ENABLED: "1" }).enabled, true);
+    assert.equal(processTorPlan({ WALLET_SIGNER_ENABLED: "1", WALLET_SHIELDED_BACKEND: "railgun" }).enabled, true);
+    // Explicit WALLET_TOR=1 wins over a signer break-glass.
+    assert.equal(processTorPlan({ WALLET_TOR: "1", WALLET_SIGNER_TOR_BREAKGLASS: "1" }).enabled, true);
 
-  for (const env of [
-    {},
-    { WALLET_TOR: "0", WALLET_SIGNER_ENABLED: "1" },
-    { WALLET_SIGNER_ENABLED: "0" },
-    { WALLET_SIGNER_ENABLED: "1", WALLET_SHIELDED_BACKEND: "mock" },
-    { WALLET_SIGNER_ENABLED: "1", WALLET_SIGNER_TOR_BREAKGLASS: "1" },
-    { WALLET_TOR: "yes" },
-  ]) {
-    assert.equal(processTorPlan(env).enabled, false, JSON.stringify(env));
-  }
+    for (const env of [
+        {},
+        { WALLET_TOR: "0", WALLET_SIGNER_ENABLED: "1" },
+        { WALLET_SIGNER_ENABLED: "0" },
+        { WALLET_SIGNER_ENABLED: "1", WALLET_SHIELDED_BACKEND: "mock" },
+        { WALLET_SIGNER_ENABLED: "1", WALLET_SIGNER_TOR_BREAKGLASS: "1" },
+        { WALLET_TOR: "yes" },
+    ]) {
+        assert.equal(processTorPlan(env).enabled, false, JSON.stringify(env));
+    }
 });
 
 test("isLoopbackHost: only loopback stays direct", () => {
-  for (const host of ["localhost", "LOCALHOST", "api.localhost", "127.0.0.1", "127.8.9.10", "::1", "[::1]", "localhost."]) {
-    assert.equal(isLoopbackHost(host), true, host);
-  }
-  for (const host of ["10.0.0.1", "192.168.1.5", "0.0.0.0", "example.com", "localhost.evil.com", "abc.onion", "::2", "128.0.0.1"]) {
-    assert.equal(isLoopbackHost(host), false, host);
-  }
+    for (const host of [
+        "localhost",
+        "LOCALHOST",
+        "api.localhost",
+        "127.0.0.1",
+        "127.8.9.10",
+        "::1",
+        "[::1]",
+        "localhost.",
+    ]) {
+        assert.equal(isLoopbackHost(host), true, host);
+    }
+    for (const host of [
+        "10.0.0.1",
+        "192.168.1.5",
+        "0.0.0.0",
+        "example.com",
+        "localhost.evil.com",
+        "abc.onion",
+        "::2",
+        "128.0.0.1",
+    ]) {
+        assert.equal(isLoopbackHost(host), false, host);
+    }
 });
 
 test("bootProcessTor installs routing only when the plan is on", () => {
-  const lines: string[] = [];
-  assert.equal(bootProcessTor({}, (l) => lines.push(l)).enabled, false);
-  assert.equal(torRoutingEndpoint(), undefined);
-  // Tor off: fetch is only wrapped to record egress (route "direct").
-  assert.equal(globalThis.fetch.name, "egressFetch");
+    const lines: string[] = [];
+    assert.equal(bootProcessTor({}, (l) => lines.push(l)).enabled, false);
+    assert.equal(torRoutingEndpoint(), undefined);
+    // Tor off: fetch is only wrapped to record egress (route "direct").
+    assert.equal(globalThis.fetch.name, "egressFetch");
 
-  assert.equal(bootProcessTor({ WALLET_TOR: "1", WALLET_TOR_SOCKS: "127.0.0.1:1" }, (l) => lines.push(l)).enabled, true);
-  assert.equal(torRoutingEndpoint(), "127.0.0.1:1");
-  assert.equal(globalThis.fetch.name, "torFetch", "Tor replaces the direct tap");
-  assert.match(lines.join("\n"), /SOCKS5 127\.0\.0\.1:1.*no direct fallback/);
-  uninstallTorProcessRouting();
-  assert.equal(globalThis.fetch, nativeFetch, "uninstall goes back to the native fetch, not the tap");
+    assert.equal(
+        bootProcessTor({ WALLET_TOR: "1", WALLET_TOR_SOCKS: "127.0.0.1:1" }, (l) => lines.push(l)).enabled,
+        true,
+    );
+    assert.equal(torRoutingEndpoint(), "127.0.0.1:1");
+    assert.equal(globalThis.fetch.name, "torFetch", "Tor replaces the direct tap");
+    assert.match(lines.join("\n"), /SOCKS5 127\.0\.0\.1:1.*no direct fallback/);
+    uninstallTorProcessRouting();
+    assert.equal(globalThis.fetch, nativeFetch, "uninstall goes back to the native fetch, not the tap");
 });
 
 test("installTorProcessRouting refuses a malformed SOCKS endpoint", () => {
-  assert.throws(() => installTorProcessRouting("no-port"), /invalid SOCKS endpoint/);
-  assert.throws(() => installTorProcessRouting("127.0.0.1:99999"), /invalid SOCKS port/);
-  assert.equal(torRoutingEndpoint(), undefined);
+    assert.throws(() => installTorProcessRouting("no-port"), /invalid SOCKS endpoint/);
+    assert.throws(() => installTorProcessRouting("127.0.0.1:99999"), /invalid SOCKS port/);
+    assert.equal(torRoutingEndpoint(), undefined);
 });
 
 test("fetch, http.get (axios path) and ethers RPC all tunnel through SOCKS with remote DNS", async () => {
-  const origin = await originServer();
-  const socks = await fakeSocks(origin.port);
-  try {
-    installTorProcessRouting(socks.endpoint);
+    const origin = await originServer();
+    const socks = await fakeSocks(origin.port);
+    try {
+        installTorProcessRouting(socks.endpoint);
 
-    // Global fetch: x402 paid APIs, Railgun POI checks.
-    const res = await fetch("http://paid-api.invalid/weather");
-    assert.equal(res.status, 200);
-    assert.equal(await res.text(), "hello via socks");
-    assert.equal(res.url, "http://paid-api.invalid/weather");
+        // Global fetch: x402 paid APIs, Railgun POI checks.
+        const res = await fetch("http://paid-api.invalid/weather");
+        assert.equal(res.status, 200);
+        assert.equal(await res.text(), "hello via socks");
+        assert.equal(res.url, "http://paid-api.invalid/weather");
 
-    // Default http agent: axios / @whatwg-node fetch inside the Railgun SDK.
-    const viaHttp = await httpGet("http://ppoi.invalid:8080/x");
-    assert.equal(viaHttp.body, "hello via socks");
+        // Default http agent: axios / @whatwg-node fetch inside the Railgun SDK.
+        const viaHttp = await httpGet("http://ppoi.invalid:8080/x");
+        assert.equal(viaHttp.body, "hello via socks");
 
-    // ethers JSON-RPC: wallet reads, Uniswap quotes and swaps.
-    const provider = new JsonRpcProvider("http://sepolia-rpc.invalid/rpc", undefined, { staticNetwork: true });
-    assert.equal(await provider.send("eth_chainId", []), "0xaa36a7");
-    provider.destroy();
+        // ethers JSON-RPC: wallet reads, Uniswap quotes and swaps.
+        const provider = new JsonRpcProvider("http://sepolia-rpc.invalid/rpc", undefined, { staticNetwork: true });
+        assert.equal(await provider.send("eth_chainId", []), "0xaa36a7");
+        provider.destroy();
 
-    // Hostnames reach the proxy unresolved (ATYP 0x03): DNS happens inside Tor.
-    assert.deepEqual(
-      socks.targets.map((t) => `${t.atyp}:${t.host}:${t.port}`),
-      ["3:paid-api.invalid:80", "3:ppoi.invalid:8080", "3:sepolia-rpc.invalid:80"],
-    );
-    assert.deepEqual(origin.hosts, ["paid-api.invalid", "ppoi.invalid:8080", "sepolia-rpc.invalid"]);
-  } finally {
-    socks.server.close();
-    origin.server.close();
-  }
+        // Hostnames reach the proxy unresolved (ATYP 0x03): DNS happens inside Tor.
+        assert.deepEqual(
+            socks.targets.map((t) => `${t.atyp}:${t.host}:${t.port}`),
+            ["3:paid-api.invalid:80", "3:ppoi.invalid:8080", "3:sepolia-rpc.invalid:80"],
+        );
+        assert.deepEqual(origin.hosts, ["paid-api.invalid", "ppoi.invalid:8080", "sepolia-rpc.invalid"]);
+    } finally {
+        socks.server.close();
+        origin.server.close();
+    }
 });
 
 test("routed fetch follows redirects, honors redirect:error, decodes gzip, and posts bodies", async () => {
-  const origin = await originServer();
-  const socks = await fakeSocks(origin.port);
-  try {
-    installTorProcessRouting(socks.endpoint);
+    const origin = await originServer();
+    const socks = await fakeSocks(origin.port);
+    try {
+        installTorProcessRouting(socks.endpoint);
 
-    const followed = await fetch("http://api.invalid/redirect");
-    assert.equal(await followed.text(), "hello via socks");
-    assert.equal(followed.redirected, true);
-    assert.equal(followed.url, "http://api.invalid/hello");
+        const followed = await fetch("http://api.invalid/redirect");
+        assert.equal(await followed.text(), "hello via socks");
+        assert.equal(followed.redirected, true);
+        assert.equal(followed.url, "http://api.invalid/hello");
 
-    await assert.rejects(fetch("http://api.invalid/redirect", { redirect: "error" }), /redirect .* refused/);
+        await assert.rejects(fetch("http://api.invalid/redirect", { redirect: "error" }), /redirect .* refused/);
 
-    const manual = await fetch("http://api.invalid/redirect", { redirect: "manual" });
-    assert.equal(manual.status, 302);
+        const manual = await fetch("http://api.invalid/redirect", { redirect: "manual" });
+        assert.equal(manual.status, 302);
 
-    const gz = await fetch("http://api.invalid/gzip");
-    assert.equal(await gz.text(), "compressed via socks");
-    assert.equal(gz.headers.get("content-encoding"), null);
+        const gz = await fetch("http://api.invalid/gzip");
+        assert.equal(await gz.text(), "compressed via socks");
+        assert.equal(gz.headers.get("content-encoding"), null);
 
-    const posted = await fetch("http://api.invalid/rpc", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "eth_chainId", params: [] }),
-    });
-    assert.deepEqual(await posted.json(), { jsonrpc: "2.0", id: 7, result: "0xaa36a7" });
-  } finally {
-    socks.server.close();
-    origin.server.close();
-  }
+        const posted = await fetch("http://api.invalid/rpc", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "eth_chainId", params: [] }),
+        });
+        assert.deepEqual(await posted.json(), { jsonrpc: "2.0", id: 7, result: "0xaa36a7" });
+    } finally {
+        socks.server.close();
+        origin.server.close();
+    }
 });
 
 test("loopback traffic stays direct (approval bridge, local paid APIs)", async () => {
-  const origin = await originServer();
-  const socks = await fakeSocks(origin.port);
-  try {
-    installTorProcessRouting(socks.endpoint);
-    assert.equal(await (await fetch(`http://127.0.0.1:${origin.port}/hello`)).text(), "hello via socks");
-    assert.equal((await httpGet(`http://localhost:${origin.port}/hello`)).body, "hello via socks");
-    const provider = new JsonRpcProvider(`http://127.0.0.1:${origin.port}/rpc`, undefined, { staticNetwork: true });
-    assert.equal(await provider.send("eth_chainId", []), "0xaa36a7");
-    provider.destroy();
-    assert.equal(socks.targets.length, 0);
-  } finally {
-    socks.server.close();
-    origin.server.close();
-  }
+    const origin = await originServer();
+    const socks = await fakeSocks(origin.port);
+    try {
+        installTorProcessRouting(socks.endpoint);
+        assert.equal(await (await fetch(`http://127.0.0.1:${origin.port}/hello`)).text(), "hello via socks");
+        assert.equal((await httpGet(`http://localhost:${origin.port}/hello`)).body, "hello via socks");
+        const provider = new JsonRpcProvider(`http://127.0.0.1:${origin.port}/rpc`, undefined, { staticNetwork: true });
+        assert.equal(await provider.send("eth_chainId", []), "0xaa36a7");
+        provider.destroy();
+        assert.equal(socks.targets.length, 0);
+    } finally {
+        socks.server.close();
+        origin.server.close();
+    }
 });
 
 test("fails closed: a dead proxy errors every client and nothing goes direct", async (t) => {
-  const lan = lanAddress();
-  const origin = http.createServer((_req, res) => res.end("LEAKED"));
-  let hits = 0;
-  origin.on("request", () => (hits += 1));
-  await new Promise<void>((resolve) => origin.listen(0, "0.0.0.0", resolve));
-  const port = (origin.address() as AddressInfo).port;
-  try {
-    installTorProcessRouting("127.0.0.1:1");
-    const target = lan ? `http://${lan}:${port}` : "http://direct-target.invalid";
+    const lan = lanAddress();
+    const origin = http.createServer((_req, res) => res.end("LEAKED"));
+    let hits = 0;
+    origin.on("request", () => (hits += 1));
+    await new Promise<void>((resolve) => origin.listen(0, "0.0.0.0", resolve));
+    const port = (origin.address() as AddressInfo).port;
+    try {
+        installTorProcessRouting("127.0.0.1:1");
+        const target = lan ? `http://${lan}:${port}` : "http://direct-target.invalid";
 
-    await assert.rejects(fetch(`${target}/x`), /fetch failed/);
-    await assert.rejects(httpGet(`${target}/x`), /ECONNREFUSED/);
-    const provider = new JsonRpcProvider(`${target}/rpc`, undefined, { staticNetwork: true });
-    await assert.rejects(provider.send("eth_chainId", []));
-    provider.destroy();
+        await assert.rejects(fetch(`${target}/x`), /fetch failed/);
+        await assert.rejects(httpGet(`${target}/x`), /ECONNREFUSED/);
+        const provider = new JsonRpcProvider(`${target}/rpc`, undefined, { staticNetwork: true });
+        await assert.rejects(provider.send("eth_chainId", []));
+        provider.destroy();
 
-    if (!lan) t.diagnostic("no non-loopback IPv4 interface; direct-leak counter not exercised");
-    assert.equal(hits, 0, "a request reached the origin without Tor");
-  } finally {
-    origin.close();
-  }
+        if (!lan) t.diagnostic("no non-loopback IPv4 interface; direct-leak counter not exercised");
+        assert.equal(hits, 0, "a request reached the origin without Tor");
+    } finally {
+        origin.close();
+    }
 });
 
 test("non-http(s) fetch targets are refused rather than sent around Tor", async () => {
-  installTorProcessRouting("127.0.0.1:1");
-  await assert.rejects(fetch("ftp://files.invalid/x"), /cannot be routed through Tor/);
+    installTorProcessRouting("127.0.0.1:1");
+    await assert.rejects(fetch("ftp://files.invalid/x"), /cannot be routed through Tor/);
 });
 
 test("uninstall restores the native fetch and agents; install is idempotent", () => {
-  installTorProcessRouting("127.0.0.1:1");
-  installTorProcessRouting("127.0.0.1:2");
-  assert.equal(torRoutingEndpoint(), "127.0.0.1:1", "first endpoint wins");
-  assert.notEqual(globalThis.fetch, nativeFetch);
-  assert.notEqual(http.globalAgent, nativeHttpAgent);
-  uninstallTorProcessRouting();
-  assert.equal(torRoutingEndpoint(), undefined);
-  assert.equal(globalThis.fetch, nativeFetch);
-  assert.equal(http.globalAgent, nativeHttpAgent);
+    installTorProcessRouting("127.0.0.1:1");
+    installTorProcessRouting("127.0.0.1:2");
+    assert.equal(torRoutingEndpoint(), "127.0.0.1:1", "first endpoint wins");
+    assert.notEqual(globalThis.fetch, nativeFetch);
+    assert.notEqual(http.globalAgent, nativeHttpAgent);
+    uninstallTorProcessRouting();
+    assert.equal(torRoutingEndpoint(), undefined);
+    assert.equal(globalThis.fetch, nativeFetch);
+    assert.equal(http.globalAgent, nativeHttpAgent);
 });
 
 test("the Waku broadcaster refuses to start while Tor routing is on (libp2p would bypass Tor)", async () => {
-  const { WakuBroadcaster } = await import("../../src/shielded/wallet/broadcaster.ts");
-  const waku = new WakuBroadcaster(11155111, { trustedFeeSigners: ["0zk1q"], torActive: () => true });
-  await assert.rejects(waku.start(), /refused while Tor routing is on/);
+    const { WakuBroadcaster } = await import("../../src/shielded/wallet/broadcaster.ts");
+    const waku = new WakuBroadcaster(11155111, { trustedFeeSigners: ["0zk1q"], torActive: () => true });
+    await assert.rejects(waku.start(), /refused while Tor routing is on/);
 });
 
 test("WALLET_SIGNER_WAKU_DIRECT=1 lets the Waku broadcaster start next to Tor, and says it is direct", async () => {
-  const { WakuBroadcaster } = await import("../../src/shielded/wallet/broadcaster.ts");
-  let starts = 0;
-  const fake = { WakuBroadcasterClient: { start: async () => { starts += 1; }, isStarted: () => true, stop: async () => undefined } };
-  const refused = new WakuBroadcaster(11155111, { torActive: () => true, loadWaku: async () => fake as never });
-  await assert.rejects(refused.start(), /WALLET_SIGNER_WAKU_DIRECT=1/);
-  assert.equal(starts, 0, "refused before the Waku client is touched");
-  const direct = new WakuBroadcaster(11155111, { wakuDirect: true, torActive: () => true, loadWaku: async () => fake as never });
-  await direct.start();
-  assert.equal(starts, 1);
-  assert.equal(direct.directUnderTor(), true);
+    const { WakuBroadcaster } = await import("../../src/shielded/wallet/broadcaster.ts");
+    let starts = 0;
+    const fake = {
+        WakuBroadcasterClient: {
+            start: async () => {
+                starts += 1;
+            },
+            isStarted: () => true,
+            stop: async () => undefined,
+        },
+    };
+    const refused = new WakuBroadcaster(11155111, { torActive: () => true, loadWaku: async () => fake as never });
+    await assert.rejects(refused.start(), /WALLET_SIGNER_WAKU_DIRECT=1/);
+    assert.equal(starts, 0, "refused before the Waku client is touched");
+    const direct = new WakuBroadcaster(11155111, {
+        wakuDirect: true,
+        torActive: () => true,
+        loadWaku: async () => fake as never,
+    });
+    await direct.start();
+    assert.equal(starts, 1);
+    assert.equal(direct.directUnderTor(), true);
 });
 
 test("a bracketed IPv6 SOCKS endpoint parses to the bare address", async () => {
-  const { splitEndpoint } = await import("../../src/shielded/tor.ts");
-  assert.deepEqual(splitEndpoint("[::1]:9050"), { host: "::1", port: 9050 });
-  assert.deepEqual(splitEndpoint("127.0.0.1:9150"), { host: "127.0.0.1", port: 9150 });
+    const { splitEndpoint } = await import("../../src/shielded/tor.ts");
+    assert.deepEqual(splitEndpoint("[::1]:9050"), { host: "::1", port: 9050 });
+    assert.deepEqual(splitEndpoint("127.0.0.1:9150"), { host: "127.0.0.1", port: 9150 });
 });

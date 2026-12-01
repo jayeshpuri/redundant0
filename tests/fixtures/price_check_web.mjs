@@ -21,26 +21,26 @@ const page = `<!doctype html>
 </html>`;
 
 const server = createServer((request, response) => {
-  const url = new URL(request.url ?? "/", `http://${request.headers.host}`);
+    const url = new URL(request.url ?? "/", `http://${request.headers.host}`);
 
-  if (url.pathname === "/health") {
+    if (url.pathname === "/health") {
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify({ ok: true }));
+        return;
+    }
+
+    if (url.pathname === "/eth") {
+        response.setHeader("content-type", "text/html; charset=utf-8");
+        response.end(page);
+        return;
+    }
+
+    response.statusCode = 404;
     response.setHeader("content-type", "application/json");
-    response.end(JSON.stringify({ ok: true }));
-    return;
-  }
-
-  if (url.pathname === "/eth") {
-    response.setHeader("content-type", "text/html; charset=utf-8");
-    response.end(page);
-    return;
-  }
-
-  response.statusCode = 404;
-  response.setHeader("content-type", "application/json");
-  response.end(JSON.stringify({ error: "not found", path: url.pathname }));
+    response.end(JSON.stringify({ error: "not found", path: url.pathname }));
 });
 
 server.listen(port, "::", () => console.log(`PRICE_CHECK_WEB_READY:${port}`));
 for (const signal of ["SIGTERM", "SIGINT"]) {
-  process.on(signal, () => server.close(() => process.exit(0)));
+    process.on(signal, () => server.close(() => process.exit(0)));
 }

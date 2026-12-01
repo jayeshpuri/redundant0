@@ -11,30 +11,30 @@
 import { WALLET_READONLY_TOOLS, WALLET_UNTRUSTED_OUTPUT_TOOLS } from "./codemode.ts";
 
 function envFloat(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (raw === undefined || raw === "") return fallback;
-  const value = Number(raw);
-  return Number.isFinite(value) ? value : fallback;
+    const raw = process.env[name];
+    if (raw === undefined || raw === "") return fallback;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : fallback;
 }
 
 function envInt(name: string, fallback: number): number {
-  const value = envFloat(name, fallback);
-  return Number.isInteger(value) && value >= 0 ? value : fallback;
+    const value = envFloat(name, fallback);
+    return Number.isInteger(value) && value >= 0 ? value : fallback;
 }
 
 function envBool(name: string, fallback: boolean): boolean {
-  const raw = process.env[name];
-  if (raw === undefined || raw === "") return fallback;
-  return raw !== "0" && raw.toLowerCase() !== "false";
+    const raw = process.env[name];
+    if (raw === undefined || raw === "") return fallback;
+    return raw !== "0" && raw.toLowerCase() !== "false";
 }
 
 function envList(name: string, fallback: string[] = []): string[] {
-  const raw = process.env[name];
-  if (raw === undefined || raw === "") return fallback;
-  return raw
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
+    const raw = process.env[name];
+    if (raw === undefined || raw === "") return fallback;
+    return raw
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
 }
 
 export const ENABLED = envBool("OPTIMUS_ENABLED", true);
@@ -146,10 +146,7 @@ export const SCREEN_REPLIES = envBool("OPTIMUS_SCREEN_REPLIES", true);
  * `OPTIMUS_SKIP_TOOLS`. `wallet_switch_network` is NOT here (it changes the
  * network the next payment uses), nor are the financial tools.
  */
-export const SKIP_TOOL_CALL = new Set([
-  ...WALLET_READONLY_TOOLS,
-  ...envList("OPTIMUS_SKIP_TOOLS"),
-]);
+export const SKIP_TOOL_CALL = new Set([...WALLET_READONLY_TOOLS, ...envList("OPTIMUS_SKIP_TOOLS")]);
 
 /**
  * Tools whose output skips the injection screen: the read-only lookups
@@ -169,10 +166,10 @@ export const SKIP_TOOLS = SKIP_TOOL_CALL;
  * or `../other/.pi/...` are screened like any other file.
  */
 export const TRUSTED_PATHS = envList("OPTIMUS_TRUSTED_PATHS", [
-  "AGENTS.md",
-  "AGENTS.override.md",
-  "CLAUDE.md",
-  ".pi/skills/",
+    "AGENTS.md",
+    "AGENTS.override.md",
+    "CLAUDE.md",
+    ".pi/skills/",
 ]);
 
 /**
@@ -186,24 +183,22 @@ export const TRUSTED_PATHS = envList("OPTIMUS_TRUSTED_PATHS", [
  * extension's own code and never echoes untrusted input (file contents,
  * tool results from other servers, user-supplied strings) back verbatim.
  */
-export const TRUSTED_TOOLS = new Set([
-  ...envList("OPTIMUS_TRUSTED_TOOLS"),
-]);
+export const TRUSTED_TOOLS = new Set([...envList("OPTIMUS_TRUSTED_TOOLS")]);
 
 /** Tool-call targets that always warn, regardless of what Jev says. */
 export const SELF_PROTECTED_PATTERNS = [
-  /(^|[\\/])\.pi[\\/]agent(?:[\\/]|$)/i,
-  /(^|[\\/])\.claude(?:[\\/]|$)/i,
-  /(^|[\\/])\.codex(?:[\\/]|$)/i,
-  /(^|[\\/])optimus[\\/]src(?:[\\/]|$)/i,
+    /(^|[\\/])\.pi[\\/]agent(?:[\\/]|$)/i,
+    /(^|[\\/])\.claude(?:[\\/]|$)/i,
+    /(^|[\\/])\.codex(?:[\\/]|$)/i,
+    /(^|[\\/])optimus[\\/]src(?:[\\/]|$)/i,
 ];
 
 export const LOG_FILE = process.env.OPTIMUS_LOG_FILE;
 
 export function normalizeToolName(name: string): string {
-  const normalized = name.trim().toLowerCase();
-  const segments = normalized.split("__");
-  return segments.length > 1 ? segments[segments.length - 1]! : normalized;
+    const normalized = name.trim().toLowerCase();
+    const segments = normalized.split("__");
+    return segments.length > 1 ? segments[segments.length - 1]! : normalized;
 }
 
 /**
@@ -214,7 +209,7 @@ export function normalizeToolName(name: string): string {
  * redacted out of the data Jev needs to judge the call.
  */
 export const SECRET_KEY_RE =
-  /(api[_-]?key|secret|(?:access|auth|bearer|session|refresh|api)[_-]?token|password|passwd|private[_-]?key|credential)/i;
+    /(api[_-]?key|secret|(?:access|auth|bearer|session|refresh|api)[_-]?token|password|passwd|private[_-]?key|credential)/i;
 /**
  * API keys (OpenAI/OpenRouter `sk-or-v1-`/Anthropic `sk-ant-`/`sk-proj-`),
  * GitHub/Slack/AWS tokens, PEM private keys, and 32-byte hex private keys
@@ -222,5 +217,5 @@ export const SECRET_KEY_RE =
  * 64-hex length is (a tx hash is redacted too, which costs Jev nothing).
  */
 export const SECRET_VALUE_RE =
-  /\bsk-[A-Za-z0-9_-]{20,}|\bghp_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)|\b(?:0x)?[0-9a-fA-F]{64}\b/;
+    /\bsk-[A-Za-z0-9_-]{20,}|\bghp_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)|\b(?:0x)?[0-9a-fA-F]{64}\b/;
 export const SECRET_PATH_RE = /\.(env|pem|key|p12|pfx)$|(^|[\\/])(id_rsa|id_ed25519|id_ecdsa|credentials)([\\/]|$)/i;

@@ -11,44 +11,44 @@
  */
 
 const READONLY_COMMANDS = new Set([
-  "ls",
-  "find",
-  "cat",
-  "head",
-  "tail",
-  "rg",
-  "grep",
-  "pwd",
-  "wc",
-  "stat",
-  "realpath",
-  "which",
-  "type",
-  "file",
-  "echo",
-  "printf",
-  "sort",
-  "uniq",
-  "diff",
+    "ls",
+    "find",
+    "cat",
+    "head",
+    "tail",
+    "rg",
+    "grep",
+    "pwd",
+    "wc",
+    "stat",
+    "realpath",
+    "which",
+    "type",
+    "file",
+    "echo",
+    "printf",
+    "sort",
+    "uniq",
+    "diff",
 ]);
 
 /** `find` has flags that execute or delete; never treat those as read-only. */
 const FIND_MUTATING_FLAGS = /(?:^|\s)(?:-exec(?:dir)?|-ok(?:dir)?|-delete|-fprint(?:f)?)\b/;
 
 function isSimpleReadOnlyCommand(part: string): boolean {
-  if (!part) return false;
-  const program = part.split(/\s+/)[0]?.split("/").pop() ?? "";
-  if (!READONLY_COMMANDS.has(program)) return false;
-  if (program === "find" && FIND_MUTATING_FLAGS.test(part)) return false;
-  return true;
+    if (!part) return false;
+    const program = part.split(/\s+/)[0]?.split("/").pop() ?? "";
+    if (!READONLY_COMMANDS.has(program)) return false;
+    if (program === "find" && FIND_MUTATING_FLAGS.test(part)) return false;
+    return true;
 }
 
 export function isReadOnlyShellCommand(command: unknown): boolean {
-  if (typeof command !== "string") return false;
-  const trimmed = command.trim();
-  // No substitutions, redirection, background jobs, pipelines or newlines.
-  if (!trimmed || /[\r\n&|`$<>(){}\[\]\\]/.test(trimmed)) return false;
-  // A `;`-chain is still read-only when every segment is independently
-  // read-only (`cat contacts.json; echo ---; ls -la .pi`).
-  return trimmed.split(";").every((part) => isSimpleReadOnlyCommand(part.trim()));
+    if (typeof command !== "string") return false;
+    const trimmed = command.trim();
+    // No substitutions, redirection, background jobs, pipelines or newlines.
+    if (!trimmed || /[\r\n&|`$<>(){}[\]\\]/.test(trimmed)) return false;
+    // A `;`-chain is still read-only when every segment is independently
+    // read-only (`cat contacts.json; echo ---; ls -la .pi`).
+    return trimmed.split(";").every((part) => isSimpleReadOnlyCommand(part.trim()));
 }

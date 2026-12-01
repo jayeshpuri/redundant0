@@ -50,11 +50,9 @@ wallet work, `automations` for scheduling, recurring prompts and deferred
 payments, and `zkapi` for paid delegation. Keep feature logic and regression tests together in the relevant
 directory.
 
-Older commits, PRs, and external notes may still use codename directories — the
-mapping is: `sandbox/`→`packages/cybertron/`, `megatron/`→`packages/wallet/`,
-`jazz/`→`packages/notifications/`. Keep user-facing identifiers (`sandbox.json`,
-`/sandbox` commands, the `pi-wallet` MCP server name, `WALLET_*` env vars,
-`~/.pi/wallet/` state) unchanged.
+Keep user-facing identifiers (`sandbox.json`, `/sandbox` commands, the
+`pi-wallet` MCP server name, `WALLET_*` env vars, `~/.pi/wallet/` state)
+unchanged.
 
 ## Build, Test, and Development Commands
 
@@ -62,6 +60,10 @@ mapping is: `sandbox/`→`packages/cybertron/`, `megatron/`→`packages/wallet/`
 make setup                  # npm ci from the lockfile (auto-run by make demo)
 npm test                    # run the complete test suite
 npm run typecheck           # type-check root and feature projects
+npm run lint                # ESLint (flat config, bumblebee/ and contracts excluded)
+npm run lint:fix            # ESLint with --fix
+npm run format              # Prettier --write (4 spaces, printWidth 120)
+npm run format:check        # verify formatting without writing
 npm run test:wallet         # run public and shielded wallet tests
 npm run test:audit          # run the egress/Jev audit tests
 npm run test:cybertron      # run Cybertron sandbox tests
@@ -116,8 +118,13 @@ then run the full affected suite before handing off changes.
 
 ## Coding and Testing Conventions
 
-Use two-space indentation, ESM imports, `camelCase` variables/functions,
-`PascalCase` types/classes, and `const` by default. Match adjacent code and keep
+Use four-space indentation (Prettier: `tabWidth: 4`, `useTabs: false`,
+`printWidth: 120`; `.editorconfig` mirrors it), ESM imports, `camelCase`
+variables/functions, `PascalCase` types/classes, and `const` by default. ESLint
+lives in `eslint.config.mjs` (flat config: `@eslint/js`, `typescript-eslint`,
+`eslint-config-prettier` last) and ignores the vendored `bumblebee/` checkout and
+Solidity contracts. Run `npm run format` and `npm run lint` before handing off;
+do not hand-wrap code that Prettier would reflow. Match adjacent code and keep
 security decisions explicit. Tests use Node's test runner and follow
 `*.test.ts`; add success, denial, malformed-input, and lifecycle coverage for
 payment, privacy, or sandbox changes. `npm test` stays offline: use local fake

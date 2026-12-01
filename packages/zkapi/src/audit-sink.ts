@@ -6,11 +6,11 @@
  */
 
 export interface ZkapiEgressRecord {
-  ts?: string;
-  dest: string;
-  purpose: string;
-  status: string;
-  detail?: string;
+    ts?: string;
+    dest: string;
+    purpose: string;
+    status: string;
+    detail?: string;
 }
 
 type Sink = (record: ZkapiEgressRecord) => void;
@@ -18,13 +18,13 @@ type Sink = (record: ZkapiEgressRecord) => void;
 let sink: Sink | undefined;
 
 export function setZkapiEgressSink(next: Sink | undefined): void {
-  sink = next;
+    sink = next;
 }
 
 export function recordZkapiEgress(record: ZkapiEgressRecord): void {
-  try {
-    sink?.({ ts: new Date().toISOString(), ...record });
-  } catch {
-    // Auditing must never break a tool call.
-  }
+    try {
+        sink?.({ ts: new Date().toISOString(), ...record });
+    } catch {
+        // Auditing must never break a tool call.
+    }
 }

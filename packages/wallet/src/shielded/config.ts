@@ -28,23 +28,23 @@ export type BroadcastMode = "public_wallet" | "waku";
 export type PoiMode = "real" | "off";
 
 export interface SignerConfig {
-  dir: string;              // everything the signer owns lives here (chmod 700)
-  chainId: number;          // pinned; drafts for any other chain are denied
-  idleLockMs: number;       // lock and wipe keys after this much idle time
-  approvalTimeoutMs: number;// a pending approval expires (= declined) after this
-  rpcUrls: string[];        // chain RPC(s); reached through Tor unless break-glass
-  poiNodes: string[];       // self-hosted or user-chosen POI nodes
-  poiMode: PoiMode;
-  broadcastMode: BroadcastMode;
-  wakuFeeSigners: string[]; // optional trusted broadcaster fee signer(s) for broadcastMode "waku"
-  wakuDirect: boolean;      // allow Waku (direct libp2p, peers see your IP) while Tor routes RPC
-  confirmations: number;    // receipts to wait for before a draft is "confirmed"
-  receiptTimeoutMs: number; // stop waiting (draft stays "submitted") after this
-  torMode: TorMode;
-  torSocks: string;         // host:port for the SOCKS5 proxy
-  torBreakglass: boolean;   // developer-only direct-RPC escape; refused in release builds
-  release: boolean;
-  railgunDebug: boolean;
+    dir: string; // everything the signer owns lives here (chmod 700)
+    chainId: number; // pinned; drafts for any other chain are denied
+    idleLockMs: number; // lock and wipe keys after this much idle time
+    approvalTimeoutMs: number; // a pending approval expires (= declined) after this
+    rpcUrls: string[]; // chain RPC(s); reached through Tor unless break-glass
+    poiNodes: string[]; // self-hosted or user-chosen POI nodes
+    poiMode: PoiMode;
+    broadcastMode: BroadcastMode;
+    wakuFeeSigners: string[]; // optional trusted broadcaster fee signer(s) for broadcastMode "waku"
+    wakuDirect: boolean; // allow Waku (direct libp2p, peers see your IP) while Tor routes RPC
+    confirmations: number; // receipts to wait for before a draft is "confirmed"
+    receiptTimeoutMs: number; // stop waiting (draft stays "submitted") after this
+    torMode: TorMode;
+    torSocks: string; // host:port for the SOCKS5 proxy
+    torBreakglass: boolean; // developer-only direct-RPC escape; refused in release builds
+    release: boolean;
+    railgunDebug: boolean;
 }
 
 /**
@@ -53,51 +53,50 @@ export interface SignerConfig {
  * peers see the IP address, never the 0x. Undefined when self-signing.
  */
 export function wakuPeerNotice(mode: BroadcastMode | "broadcaster"): string | undefined {
-  return mode === "public_wallet"
-    ? undefined
-    : "Waku peers see your IP address (not your 0x): Waku connects directly, not through Tor.";
+    return mode === "public_wallet"
+        ? undefined
+        : "Waku peers see your IP address (not your 0x): Waku connects directly, not through Tor.";
 }
 
 export const REAL_POI_NODE = "https://ppoi.fdi.network";
 
 export function loadConfig(env = process.env): SignerConfig {
-  const poiMode: PoiMode = env.WALLET_SIGNER_POI === "off" ? "off" : "real";
-  // Library default public_wallet; `make demo` sets WALLET_SIGNER_BROADCAST=waku.
-  const broadcastMode: BroadcastMode = env.WALLET_SIGNER_BROADCAST === "waku" ? "waku" : "public_wallet";
-  const defaultPoi = poiMode === "real" ? REAL_POI_NODE : "";
-  const mode = env.WALLET_SIGNER_TOR_MODE;
-  const torMode: TorMode =
-    mode === "docker" || mode === "external" ? mode : "system";
-  return {
-    // One wallet directory: the signer lives in <WALLET_DIR>/signer.
-    dir: env.WALLET_SIGNER_DIR ?? join(env.WALLET_DIR ?? join(homedir(), ".pi", "wallet"), "signer"),
-    chainId: Number(env.WALLET_SIGNER_CHAIN_ID ?? SEPOLIA_CHAIN_ID),
-    idleLockMs: Number(env.WALLET_SIGNER_IDLE_LOCK_MS ?? 15 * 60_000),
-    approvalTimeoutMs: Number(env.WALLET_SIGNER_APPROVAL_TIMEOUT_MS ?? 120_000),
-    rpcUrls: (env.WALLET_SIGNER_RPC_URLS || DEFAULT_SEPOLIA_RPC_URL)
-      .split(",")
-      .map((url) => url.trim())
-      .filter(Boolean),
-    poiNodes:
-      poiMode === "off"
-        ? []
-        : (env.WALLET_SIGNER_POI_NODES ?? defaultPoi)
+    const poiMode: PoiMode = env.WALLET_SIGNER_POI === "off" ? "off" : "real";
+    // Library default public_wallet; `make demo` sets WALLET_SIGNER_BROADCAST=waku.
+    const broadcastMode: BroadcastMode = env.WALLET_SIGNER_BROADCAST === "waku" ? "waku" : "public_wallet";
+    const defaultPoi = poiMode === "real" ? REAL_POI_NODE : "";
+    const mode = env.WALLET_SIGNER_TOR_MODE;
+    const torMode: TorMode = mode === "docker" || mode === "external" ? mode : "system";
+    return {
+        // One wallet directory: the signer lives in <WALLET_DIR>/signer.
+        dir: env.WALLET_SIGNER_DIR ?? join(env.WALLET_DIR ?? join(homedir(), ".pi", "wallet"), "signer"),
+        chainId: Number(env.WALLET_SIGNER_CHAIN_ID ?? SEPOLIA_CHAIN_ID),
+        idleLockMs: Number(env.WALLET_SIGNER_IDLE_LOCK_MS ?? 15 * 60_000),
+        approvalTimeoutMs: Number(env.WALLET_SIGNER_APPROVAL_TIMEOUT_MS ?? 120_000),
+        rpcUrls: (env.WALLET_SIGNER_RPC_URLS || DEFAULT_SEPOLIA_RPC_URL)
             .split(",")
             .map((url) => url.trim())
             .filter(Boolean),
-    poiMode,
-    broadcastMode,
-    wakuFeeSigners: (env.WALLET_SIGNER_WAKU_FEE_SIGNER ?? "")
-      .split(",")
-      .map((value) => value.trim())
-      .filter(Boolean),
-    wakuDirect: env.WALLET_SIGNER_WAKU_DIRECT === "1",
-    confirmations: Math.max(0, Number(env.WALLET_SIGNER_CONFIRMATIONS ?? 1) || 0),
-    receiptTimeoutMs: Number(env.WALLET_SIGNER_RECEIPT_TIMEOUT_MS ?? 120_000),
-    torMode,
-    torSocks: env.WALLET_SIGNER_TOR_SOCKS ?? "127.0.0.1:9050",
-    torBreakglass: env.WALLET_SIGNER_TOR_BREAKGLASS === "1",
-    release: env.WALLET_SIGNER_RELEASE === "1",
-    railgunDebug: env.WALLET_SIGNER_RAILGUN_DEBUG === "1",
-  };
+        poiNodes:
+            poiMode === "off"
+                ? []
+                : (env.WALLET_SIGNER_POI_NODES ?? defaultPoi)
+                      .split(",")
+                      .map((url) => url.trim())
+                      .filter(Boolean),
+        poiMode,
+        broadcastMode,
+        wakuFeeSigners: (env.WALLET_SIGNER_WAKU_FEE_SIGNER ?? "")
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean),
+        wakuDirect: env.WALLET_SIGNER_WAKU_DIRECT === "1",
+        confirmations: Math.max(0, Number(env.WALLET_SIGNER_CONFIRMATIONS ?? 1) || 0),
+        receiptTimeoutMs: Number(env.WALLET_SIGNER_RECEIPT_TIMEOUT_MS ?? 120_000),
+        torMode,
+        torSocks: env.WALLET_SIGNER_TOR_SOCKS ?? "127.0.0.1:9050",
+        torBreakglass: env.WALLET_SIGNER_TOR_BREAKGLASS === "1",
+        release: env.WALLET_SIGNER_RELEASE === "1",
+        railgunDebug: env.WALLET_SIGNER_RAILGUN_DEBUG === "1",
+    };
 }

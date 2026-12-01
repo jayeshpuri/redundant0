@@ -12,62 +12,62 @@ import { appendFile } from "node:fs/promises";
 import { LOG_FILE } from "./config.ts";
 
 export interface ConversationTurn {
-  role: "user" | "assistant";
-  text: string;
+    role: "user" | "assistant";
+    text: string;
 }
 
 export interface OptimusState {
-  recentConversation: ConversationTurn[];
-  tainted: boolean;
-  taintReason?: string;
-  /** Cached OpenRouter key for this session, once resolved. See auth.ts. */
-  apiKey?: string;
-  /** Set after the user declines the connect prompt, so it isn't repeated every tool call. */
-  declinedConnect: boolean;
+    recentConversation: ConversationTurn[];
+    tainted: boolean;
+    taintReason?: string;
+    /** Cached OpenRouter key for this session, once resolved. See auth.ts. */
+    apiKey?: string;
+    /** Set after the user declines the connect prompt, so it isn't repeated every tool call. */
+    declinedConnect: boolean;
 }
 
 export function createState(): OptimusState {
-  return { recentConversation: [], tainted: false, declinedConnect: false };
+    return { recentConversation: [], tainted: false, declinedConnect: false };
 }
 
 export function resetState(state: OptimusState): void {
-  state.recentConversation = [];
-  state.tainted = false;
-  state.taintReason = undefined;
-  state.apiKey = undefined;
-  state.declinedConnect = false;
+    state.recentConversation = [];
+    state.tainted = false;
+    state.taintReason = undefined;
+    state.apiKey = undefined;
+    state.declinedConnect = false;
 }
 
 export function pushTurn(state: OptimusState, turn: ConversationTurn, maxKept: number): void {
-  state.recentConversation.push(turn);
-  const overflow = state.recentConversation.length - Math.max(maxKept * 4, 20);
-  if (overflow > 0) state.recentConversation.splice(0, overflow);
+    state.recentConversation.push(turn);
+    const overflow = state.recentConversation.length - Math.max(maxKept * 4, 20);
+    if (overflow > 0) state.recentConversation.splice(0, overflow);
 }
 
 export function recentTurns(state: OptimusState, count: number): ConversationTurn[] {
-  if (count < 0) return state.recentConversation.slice();
-  if (count === 0) return [];
-  return state.recentConversation.slice(-count);
+    if (count < 0) return state.recentConversation.slice();
+    if (count === 0) return [];
+    return state.recentConversation.slice(-count);
 }
 
 export function taint(state: OptimusState, reason: string): void {
-  state.tainted = true;
-  state.taintReason = reason;
+    state.tainted = true;
+    state.taintReason = reason;
 }
 
 export function clearTaint(state: OptimusState): void {
-  state.tainted = false;
-  state.taintReason = undefined;
+    state.tainted = false;
+    state.taintReason = undefined;
 }
 
 export interface DecisionLogEntry {
-  timestamp: string;
-  stage: "tool_call" | "tool_result" | "reply";
-  subject: string;
-  outcome: string;
-  reason: string;
-  answers?: unknown;
-  error?: string;
+    timestamp: string;
+    stage: "tool_call" | "tool_result" | "reply";
+    subject: string;
+    outcome: string;
+    reason: string;
+    answers?: unknown;
+    error?: string;
 }
 
 export type DecisionListener = (entry: DecisionLogEntry) => void;
@@ -79,24 +79,24 @@ const decisionListeners = new Set<DecisionListener>();
  * Jev's outcome in the session chat without a file round-trip.
  */
 export function onDecision(listener: DecisionListener): () => void {
-  decisionListeners.add(listener);
-  return () => {
-    decisionListeners.delete(listener);
-  };
+    decisionListeners.add(listener);
+    return () => {
+        decisionListeners.delete(listener);
+    };
 }
 
 export async function logDecision(entry: DecisionLogEntry): Promise<void> {
-  for (const listener of decisionListeners) {
-    try {
-      listener(entry);
-    } catch {
-      // An audit listener must never change a security decision.
+    for (const listener of decisionListeners) {
+        try {
+            listener(entry);
+        } catch {
+            // An audit listener must never change a security decision.
+        }
     }
-  }
-  if (!LOG_FILE) return;
-  try {
-    await appendFile(LOG_FILE, `${JSON.stringify(entry)}\n`, "utf8");
-  } catch {
-    // Logging is best-effort; a write failure must not change the decision.
-  }
+    if (!LOG_FILE) return;
+    try {
+        await appendFile(LOG_FILE, `${JSON.stringify(entry)}\n`, "utf8");
+    } catch {
+        // Logging is best-effort; a write failure must not change the decision.
+    }
 }

@@ -15,70 +15,66 @@ import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
 
 /** Where one Jev request goes: OpenRouter directly, or the local zkapi-clientd. */
 function decisionsTarget(): { url: string; timeoutMs: number; dest: string } {
-  if (!viaZkapi()) return { url: BASE_URL, timeoutMs: TIMEOUT_MS, dest: "openrouter/jev" };
-  const route = zkapiDecisions();
-  if (!route.ok) throw new OptimusApiError(`Optimus via zkAPI: ${route.reason}`);
-  return { url: route.url, timeoutMs: ZKAPI_TIMEOUT_MS, dest: "zkapi/jev (Tor)" };
+    if (!viaZkapi()) return { url: BASE_URL, timeoutMs: TIMEOUT_MS, dest: "openrouter/jev" };
+    const route = zkapiDecisions();
+    if (!route.ok) throw new OptimusApiError(`Optimus via zkAPI: ${route.reason}`);
+    return { url: route.url, timeoutMs: ZKAPI_TIMEOUT_MS, dest: "zkapi/jev (Tor)" };
 }
 
 export interface NoulQuestion {
-  type: "noul";
-  instructions: string;
-  criteria?: Record<string, string>;
+    type: "noul";
+    instructions: string;
+    criteria?: Record<string, string>;
 }
 
 export interface ChoiceQuestion {
-  type: "choice";
-  instructions: string;
-  criteria: Record<string, string>;
+    type: "choice";
+    instructions: string;
+    criteria: Record<string, string>;
 }
 
 export interface ScoreQuestion {
-  type: "score";
-  instructions: string;
-  criteria: string[];
+    type: "score";
+    instructions: string;
+    criteria: string[];
 }
 
 export type Question = NoulQuestion | ChoiceQuestion | ScoreQuestion;
 
 const noulAnswerSchema = z.object({
-  type: z.literal("noul"),
-  noul: z.number().min(0).max(1),
+    type: z.literal("noul"),
+    noul: z.number().min(0).max(1),
 });
 
 const choiceAnswerSchema = z.object({
-  type: z.literal("choice"),
-  choice: z.string(),
-  confidence: z.number().min(0).max(1).optional(),
-  probabilities: z.record(z.string(), z.number().min(0).max(1)),
+    type: z.literal("choice"),
+    choice: z.string(),
+    confidence: z.number().min(0).max(1).optional(),
+    probabilities: z.record(z.string(), z.number().min(0).max(1)),
 });
 
 const scoreAnswerSchema = z.object({
-  type: z.literal("score"),
-  score: z.number(),
-  confidence: z.number().min(0).max(1).optional(),
-  probabilities: z.record(z.string(), z.number().min(0).max(1)),
-  legend: z.record(z.string(), z.string()).optional(),
+    type: z.literal("score"),
+    score: z.number(),
+    confidence: z.number().min(0).max(1).optional(),
+    probabilities: z.record(z.string(), z.number().min(0).max(1)),
+    legend: z.record(z.string(), z.string()).optional(),
 });
 
-const answerSchema = z.discriminatedUnion("type", [
-  noulAnswerSchema,
-  choiceAnswerSchema,
-  scoreAnswerSchema,
-]);
+const answerSchema = z.discriminatedUnion("type", [noulAnswerSchema, choiceAnswerSchema, scoreAnswerSchema]);
 
 const decisionsResponseSchema = z.object({
-  id: z.string().optional(),
-  model: z.string().optional(),
-  provider: z.string().optional(),
-  answers: z.record(z.string(), answerSchema),
-  usage: z
-    .object({
-      input_tokens: z.number().optional(),
-      output_tokens: z.number().optional(),
-      cost: z.number().optional(),
-    })
-    .optional(),
+    id: z.string().optional(),
+    model: z.string().optional(),
+    provider: z.string().optional(),
+    answers: z.record(z.string(), answerSchema),
+    usage: z
+        .object({
+            input_tokens: z.number().optional(),
+            output_tokens: z.number().optional(),
+            cost: z.number().optional(),
+        })
+        .optional(),
 });
 
 export type NoulAnswer = z.infer<typeof noulAnswerSchema>;
@@ -88,23 +84,23 @@ export type Answer = z.infer<typeof answerSchema>;
 export type DecisionsResponse = z.infer<typeof decisionsResponseSchema>;
 
 export class OptimusApiError extends Error {
-  status?: number;
+    status?: number;
 
-  constructor(message: string, status?: number) {
-    super(message);
-    this.name = "OptimusApiError";
-    this.status = status;
-  }
+    constructor(message: string, status?: number) {
+        super(message);
+        this.name = "OptimusApiError";
+        this.status = status;
+    }
 }
 
 /** One outbound Jev request, recorded for the egress audit block. */
 export interface OptimusEgressRecord {
-  ts?: string;
-  dest: string;
-  purpose: string;
-  bytes?: number;
-  status?: string;
-  detail?: string;
+    ts?: string;
+    dest: string;
+    purpose: string;
+    bytes?: number;
+    status?: string;
+    detail?: string;
 }
 
 export type OptimusEgressSink = (record: OptimusEgressRecord) => void;
@@ -113,15 +109,15 @@ let egressSink: OptimusEgressSink | undefined;
 
 /** Registered by the audit extension so this module stays independent of it. */
 export function setOptimusEgressSink(sink: OptimusEgressSink | undefined): void {
-  egressSink = sink;
+    egressSink = sink;
 }
 
 function emitEgress(record: OptimusEgressRecord): void {
-  try {
-    egressSink?.(record);
-  } catch {
-    // Egress auditing must never change a security decision.
-  }
+    try {
+        egressSink?.(record);
+    } catch {
+        // Egress auditing must never change a security decision.
+    }
 }
 
 /**
@@ -136,91 +132,93 @@ function emitEgress(record: OptimusEgressRecord): void {
  * came from.
  */
 export async function askOptimus(
-  state: unknown,
-  questions: Record<string, Question>,
-  apiKey: string | undefined,
-  signal?: AbortSignal,
+    state: unknown,
+    questions: Record<string, Question>,
+    apiKey: string | undefined,
+    signal?: AbortSignal,
 ): Promise<Record<string, Answer>> {
-  if (!apiKey) {
-    throw new OptimusApiError(viaZkapi() ? "zkapi-clientd is not set up for Optimus" : "No OpenRouter API key is available");
-  }
-  const target = decisionsTarget();
+    if (!apiKey) {
+        throw new OptimusApiError(
+            viaZkapi() ? "zkapi-clientd is not set up for Optimus" : "No OpenRouter API key is available",
+        );
+    }
+    const target = decisionsTarget();
 
-  const controller = new AbortController();
-  // Distinguish our own deadline from a caller cancellation (a denied review,
-  // a stopped session): both abort the fetch, but only one is a timeout.
-  let timedOut = false;
-  const timeout = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, target.timeoutMs);
-  const onAbort = () => controller.abort();
-  signal?.addEventListener("abort", onAbort);
+    const controller = new AbortController();
+    // Distinguish our own deadline from a caller cancellation (a denied review,
+    // a stopped session): both abort the fetch, but only one is a timeout.
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+    }, target.timeoutMs);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener("abort", onAbort);
 
-  // Every payload is scrubbed here, whatever builder produced it.
-  const body = JSON.stringify({ model: MODEL, state: scrubSecrets(state), questions });
-  const bytes = Buffer.byteLength(body, "utf8");
+    // Every payload is scrubbed here, whatever builder produced it.
+    const body = JSON.stringify({ model: MODEL, state: scrubSecrets(state), questions });
+    const bytes = Buffer.byteLength(body, "utf8");
 
-  let res: Response;
-  try {
-    res = await fetch(target.url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body,
-      redirect: "error",
-      signal: controller.signal,
-    });
-  } catch (error) {
+    let res: Response;
+    try {
+        res = await fetch(target.url, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${apiKey}`,
+                "Content-Type": "application/json",
+            },
+            body,
+            redirect: "error",
+            signal: controller.signal,
+        });
+    } catch (error) {
+        emitEgress({
+            dest: target.dest,
+            purpose: "decisions",
+            bytes,
+            status: "error",
+            detail: timedOut ? "timeout" : signal?.aborted ? "aborted" : (error as Error).message,
+        });
+        if (timedOut) {
+            throw new OptimusApiError(`Decisions request timed out after ${target.timeoutMs}ms`);
+        }
+        if (signal?.aborted) {
+            throw new OptimusApiError("Decisions request aborted");
+        }
+        throw new OptimusApiError(`Decisions request failed: ${(error as Error).message}`);
+    } finally {
+        clearTimeout(timeout);
+        signal?.removeEventListener("abort", onAbort);
+    }
+
     emitEgress({
-      dest: target.dest,
-      purpose: "decisions",
-      bytes,
-      status: "error",
-      detail: timedOut ? "timeout" : signal?.aborted ? "aborted" : (error as Error).message,
+        dest: target.dest,
+        purpose: "decisions",
+        bytes,
+        status: String(res.status),
     });
-    if (timedOut) {
-      throw new OptimusApiError(`Decisions request timed out after ${target.timeoutMs}ms`);
+
+    if (!res.ok) {
+        const body = await res.text().catch(() => "");
+        throw new OptimusApiError(`Decisions ${res.status}: ${body.slice(0, 500)}`, res.status);
     }
-    if (signal?.aborted) {
-      throw new OptimusApiError("Decisions request aborted");
+
+    let json: unknown;
+    try {
+        json = await res.json();
+    } catch (error) {
+        throw new OptimusApiError(`Decisions response was not valid JSON: ${(error as Error).message}`);
     }
-    throw new OptimusApiError(`Decisions request failed: ${(error as Error).message}`);
-  } finally {
-    clearTimeout(timeout);
-    signal?.removeEventListener("abort", onAbort);
-  }
 
-  emitEgress({
-    dest: target.dest,
-    purpose: "decisions",
-    bytes,
-    status: String(res.status),
-  });
+    const parsed = decisionsResponseSchema.safeParse(json);
+    if (!parsed.success) {
+        throw new OptimusApiError(`Decisions response failed validation: ${parsed.error.message}`);
+    }
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new OptimusApiError(`Decisions ${res.status}: ${body.slice(0, 500)}`, res.status);
-  }
+    const missing = Object.keys(questions).filter((key) => parsed.data.answers[key] === undefined);
+    if (missing.length > 0) {
+        throw new OptimusApiError(`Jev did not answer: ${missing.join(", ")}`);
+    }
 
-  let json: unknown;
-  try {
-    json = await res.json();
-  } catch (error) {
-    throw new OptimusApiError(`Decisions response was not valid JSON: ${(error as Error).message}`);
-  }
-
-  const parsed = decisionsResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new OptimusApiError(`Decisions response failed validation: ${parsed.error.message}`);
-  }
-
-  const missing = Object.keys(questions).filter((key) => parsed.data.answers[key] === undefined);
-  if (missing.length > 0) {
-    throw new OptimusApiError(`Jev did not answer: ${missing.join(", ")}`);
-  }
-
-  return parsed.data.answers;
+    return parsed.data.answers;
 }

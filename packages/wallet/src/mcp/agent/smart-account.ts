@@ -17,32 +17,57 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { randomUUID } from "node:crypto";
-import { Contract, TypedDataEncoder, ZeroAddress, formatEther, formatUnits, getAddress, isHexString, parseEther, parseUnits, verifyTypedData } from "ethers";
+import {
+    Contract,
+    TypedDataEncoder,
+    ZeroAddress,
+    formatEther,
+    formatUnits,
+    getAddress,
+    isHexString,
+    parseEther,
+    parseUnits,
+    verifyTypedData,
+} from "ethers";
 import { z } from "zod";
 
 import { auditBase, maybeMask, refreshPolicy, runtime, safeAudit } from "../state.ts";
 import { setCodeApprovalHash } from "../wallet.ts";
-import { accounts, askHuman, chunk, errorText, executeCalls, findToken, MAX_WINDOW_LINE, outflow, priceOf, ready, reply, requests, savedContactAddresses, signerChanged } from "./context.ts";
+import {
+    accounts,
+    askHuman,
+    chunk,
+    errorText,
+    executeCalls,
+    findToken,
+    MAX_WINDOW_LINE,
+    outflow,
+    priceOf,
+    ready,
+    reply,
+    requests,
+    savedContactAddresses,
+    signerChanged,
+} from "./context.ts";
 import { decodeCalldata } from "./decode.ts";
 import {
-  DELEGATION_MANAGER,
-  DELEGATION_TYPES,
-  ROOT_AUTHORITY,
-  caveatsFor,
-  delegationDomain,
-  delegationMessage,
-  disableCalldata,
-  encodePermissionContext,
-  newDelegation,
-  parseDelegation,
-  redeemCalldata,
-  serializeDelegation,
-  type Delegation,
-  type PermissionSpec,
+    DELEGATION_MANAGER,
+    DELEGATION_TYPES,
+    ROOT_AUTHORITY,
+    caveatsFor,
+    delegationDomain,
+    delegationMessage,
+    disableCalldata,
+    encodePermissionContext,
+    newDelegation,
+    parseDelegation,
+    redeemCalldata,
+    serializeDelegation,
+    type Delegation,
+    type PermissionSpec,
 } from "./delegation.ts";
 import { agentPolicy, grantWindowExposure, type OutflowItem } from "./policy-agent.ts";
 import { assessCall } from "./threat.ts";
-
 
 /**
  * A confirmed 7702 receipt and the account's `getCode` can be read from
@@ -50,443 +75,722 @@ import { assessCall } from "./threat.ts";
  * failed.
  */
 async function delegatedToAfter(
-  wallet: NonNullable<typeof runtime.wallet>,
-  target: string,
-  timeoutMs = 5_000,
+    wallet: NonNullable<typeof runtime.wallet>,
+    target: string,
+    timeoutMs = 5_000,
 ): Promise<string | undefined> {
-  const deadline = Date.now() + timeoutMs;
-  let now = await wallet.delegatedImplementation();
-  while ((now ?? ZeroAddress) !== target && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    now = await wallet.delegatedImplementation();
-  }
-  return now;
+    const deadline = Date.now() + timeoutMs;
+    let now = await wallet.delegatedImplementation();
+    while ((now ?? ZeroAddress) !== target && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        now = await wallet.delegatedImplementation();
+    }
+    return now;
 }
 
 interface StoredDelegation {
-  hash: string;
-  chainId: number;
-  createdAt: number;
-  summary: string;
-  delegation: ReturnType<typeof serializeDelegation>;
+    hash: string;
+    chainId: number;
+    createdAt: number;
+    summary: string;
+    delegation: ReturnType<typeof serializeDelegation>;
 }
 
 function storeFile(): string {
-  return process.env.WALLET_DELEGATIONS_FILE ?? join(runtime.config.walletDir, "delegations.jsonl");
+    return process.env.WALLET_DELEGATIONS_FILE ?? join(runtime.config.walletDir, "delegations.jsonl");
 }
 
 function loadDelegations(): StoredDelegation[] {
-  const file = storeFile();
-  if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8").split("\n").filter(Boolean).flatMap((line) => {
-    try {
-      return [JSON.parse(line) as StoredDelegation];
-    } catch {
-      return [];
-    }
-  });
+    const file = storeFile();
+    if (!existsSync(file)) return [];
+    return readFileSync(file, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .flatMap((line) => {
+            try {
+                return [JSON.parse(line) as StoredDelegation];
+            } catch {
+                return [];
+            }
+        });
 }
 
 function saveDelegation(entry: StoredDelegation) {
-  const file = storeFile();
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    const file = storeFile();
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
 }
 
 export function delegationHash(d: Delegation): string {
-  return TypedDataEncoder.from(DELEGATION_TYPES).hashStruct("Delegation", delegationMessage(d));
+    return TypedDataEncoder.from(DELEGATION_TYPES).hashStruct("Delegation", delegationMessage(d));
 }
 
 function framework() {
-  const state = ready();
-  if ("error" in state) return { error: state.error } as const;
-  const cfg = agentPolicy(state.policy.policy).delegation;
-  if (!cfg || cfg.chainId !== state.wallet.chainId) {
-    return { error: `no Delegation Framework for chain ${state.wallet.chainId} in the signed policy (agent.delegation)` } as const;
-  }
-  return { ...state, cfg } as const;
+    const state = ready();
+    if ("error" in state) return { error: state.error } as const;
+    const cfg = agentPolicy(state.policy.policy).delegation;
+    if (!cfg || cfg.chainId !== state.wallet.chainId) {
+        return {
+            error: `no Delegation Framework for chain ${state.wallet.chainId} in the signed policy (agent.delegation)`,
+        } as const;
+    }
+    return { ...state, cfg } as const;
 }
 
 const PermissionInput = z.object({
-  type: z.enum(["native-token-allowance", "native-token-periodic", "erc20-token-allowance", "erc20-token-periodic"]),
-  amount: z.string().regex(/^\d+(?:\.\d+)?$/).describe("Cap in token units (total for *-allowance, per period for *-periodic)."),
-  token: z.string().max(42).optional().describe("ERC-20 symbol or address (erc20-* types)."),
-  periodHours: z.number().positive().max(24 * 366).optional().describe("Period length for *-periodic, default 24."),
+    type: z.enum(["native-token-allowance", "native-token-periodic", "erc20-token-allowance", "erc20-token-periodic"]),
+    amount: z
+        .string()
+        .regex(/^\d+(?:\.\d+)?$/)
+        .describe("Cap in token units (total for *-allowance, per period for *-periodic)."),
+    token: z.string().max(42).optional().describe("ERC-20 symbol or address (erc20-* types)."),
+    periodHours: z
+        .number()
+        .positive()
+        .max(24 * 366)
+        .optional()
+        .describe("Period length for *-periodic, default 24."),
 });
 
 export function registerSmartAccountTools(server: McpServer): void {
-  server.registerTool(
-    "wallet_smart_account_status",
-    {
-      description: "Whether the active account is an EIP-7702 smart account (and delegated to the signed EIP7702StatelessDeleGator), plus the configured Delegation Framework. Read-only.",
-      inputSchema: {},
-    },
-    async () => {
-      const wallet = runtime.wallet;
-      if (!wallet?.connected) return reply({ error: runtime.startupError ?? wallet?.error }, true);
-      const cfg = agentPolicy(runtime.policy?.policy).delegation;
-      const implementation = await wallet.delegatedImplementation();
-      return reply({
-        account: wallet.address,
-        delegatedTo: implementation ?? null,
-        smartAccount: Boolean(implementation && cfg && implementation === getAddress(cfg.statelessDeleGator)),
-        framework: cfg && cfg.chainId === wallet.chainId
-          ? { delegationManager: cfg.delegationManager, statelessDeleGator: cfg.statelessDeleGator, enforcers: Object.keys(cfg.enforcers) }
-          : null,
-        enables: ["atomic batches (approve + action in one tx)", "delegations with on-chain spending caps"],
-      });
-    },
-  );
+    server.registerTool(
+        "wallet_smart_account_status",
+        {
+            description:
+                "Whether the active account is an EIP-7702 smart account (and delegated to the signed EIP7702StatelessDeleGator), plus the configured Delegation Framework. Read-only.",
+            inputSchema: {},
+        },
+        async () => {
+            const wallet = runtime.wallet;
+            if (!wallet?.connected) return reply({ error: runtime.startupError ?? wallet?.error }, true);
+            const cfg = agentPolicy(runtime.policy?.policy).delegation;
+            const implementation = await wallet.delegatedImplementation();
+            return reply({
+                account: wallet.address,
+                delegatedTo: implementation ?? null,
+                smartAccount: Boolean(implementation && cfg && implementation === getAddress(cfg.statelessDeleGator)),
+                framework:
+                    cfg && cfg.chainId === wallet.chainId
+                        ? {
+                              delegationManager: cfg.delegationManager,
+                              statelessDeleGator: cfg.statelessDeleGator,
+                              enforcers: Object.keys(cfg.enforcers),
+                          }
+                        : null,
+                enables: ["atomic batches (approve + action in one tx)", "delegations with on-chain spending caps"],
+            });
+        },
+    );
 
-  server.registerTool(
-    "wallet_smart_account_upgrade",
-    {
-      description:
-        "EIP-7702: turn the active EOA into a smart account by delegating its code to the signed EIP7702StatelessDeleGator (same address, same key), or `reset` to remove it. Enables atomic batching and delegations. Opens an approval window. Only when the user asks.",
-      inputSchema: { action: z.enum(["upgrade", "reset"]).default("upgrade"), intent: z.string().max(200).optional() },
-    },
-    async ({ action, intent }) => {
-      const fw = framework();
-      if ("error" in fw) return reply({ state: "denied", error: fw.error }, true);
-      const { wallet, cfg } = fw;
-      const target = action === "upgrade" ? getAddress(cfg.statelessDeleGator) : ZeroAddress;
-      const current = await wallet.delegatedImplementation();
-      if ((current ?? ZeroAddress) === target) return reply({ state: "applied", note: action === "upgrade" ? "already a smart account" : "already a plain EOA" });
-      const request = requests.create({
-        kind: "smart_account", chainId: wallet.chainId, account: wallet.address, intent,
-        summary: action === "upgrade" ? `Upgrade ${wallet.address} to an EIP-7702 smart account` : `Remove smart-account code from ${wallet.address}`,
-        reasons: ["account_code_change_requires_approval"], warnings: [],
-      });
-      const approvedHash = setCodeApprovalHash(wallet.address, target, wallet.chainId);
-      const approval = await askHuman({
-        title: action === "upgrade" ? "Upgrade to a smart account (EIP-7702)" : "Remove smart-account code",
-        lines: [
-          request.summary,
-          action === "upgrade" ? `Code: MetaMask EIP7702StatelessDeleGator at ${target} (from your signed policy)` : "Your account becomes a plain EOA again.",
-          "Your address and key stay the same. Delegations you signed only work while upgraded.",
-        ],
-        counterparty: target, counterpartyLabel: action === "upgrade" ? "EIP7702StatelessDeleGator" : "reset",
-        chainId: wallet.chainId, networkName: wallet.activeNetwork.name, payloadHash: approvedHash,
-        reasons: request.reasons, warnings: [],
-      });
-      if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.reason }), true);
-      try {
-        const hash = await wallet.setCode(target, approvedHash);
-        requests.update(request.pollingId, { state: "submitted", txHashes: [hash] });
-        const receipt = await wallet.waitForReceipt(hash, runtime.config.approvalTimeoutMs);
-        if (receipt.status !== "confirmed") throw new Error(`upgrade transaction ${receipt.status}`);
-        const now = await delegatedToAfter(wallet, target);
-        if ((now ?? ZeroAddress) !== target) throw new Error(`account code is ${now ?? "empty"} after the ${action}`);
-        safeAudit({ ...auditBase(request.pollingId), event: "account_change", proposal: { action: `7702_${action}`, implementation: target }, txHash: hash });
-        return reply(requests.update(request.pollingId, { state: "confirmed", result: { delegatedTo: now ?? null } }));
-      } catch (error) {
-        return reply(requests.update(request.pollingId, { state: "failed", error: errorText(error) }), true);
-      }
-    },
-  );
+    server.registerTool(
+        "wallet_smart_account_upgrade",
+        {
+            description:
+                "EIP-7702: turn the active EOA into a smart account by delegating its code to the signed EIP7702StatelessDeleGator (same address, same key), or `reset` to remove it. Enables atomic batching and delegations. Opens an approval window. Only when the user asks.",
+            inputSchema: {
+                action: z.enum(["upgrade", "reset"]).default("upgrade"),
+                intent: z.string().max(200).optional(),
+            },
+        },
+        async ({ action, intent }) => {
+            const fw = framework();
+            if ("error" in fw) return reply({ state: "denied", error: fw.error }, true);
+            const { wallet, cfg } = fw;
+            const target = action === "upgrade" ? getAddress(cfg.statelessDeleGator) : ZeroAddress;
+            const current = await wallet.delegatedImplementation();
+            if ((current ?? ZeroAddress) === target)
+                return reply({
+                    state: "applied",
+                    note: action === "upgrade" ? "already a smart account" : "already a plain EOA",
+                });
+            const request = requests.create({
+                kind: "smart_account",
+                chainId: wallet.chainId,
+                account: wallet.address,
+                intent,
+                summary:
+                    action === "upgrade"
+                        ? `Upgrade ${wallet.address} to an EIP-7702 smart account`
+                        : `Remove smart-account code from ${wallet.address}`,
+                reasons: ["account_code_change_requires_approval"],
+                warnings: [],
+            });
+            const approvedHash = setCodeApprovalHash(wallet.address, target, wallet.chainId);
+            const approval = await askHuman({
+                title: action === "upgrade" ? "Upgrade to a smart account (EIP-7702)" : "Remove smart-account code",
+                lines: [
+                    request.summary,
+                    action === "upgrade"
+                        ? `Code: MetaMask EIP7702StatelessDeleGator at ${target} (from your signed policy)`
+                        : "Your account becomes a plain EOA again.",
+                    "Your address and key stay the same. Delegations you signed only work while upgraded.",
+                ],
+                counterparty: target,
+                counterpartyLabel: action === "upgrade" ? "EIP7702StatelessDeleGator" : "reset",
+                chainId: wallet.chainId,
+                networkName: wallet.activeNetwork.name,
+                payloadHash: approvedHash,
+                reasons: request.reasons,
+                warnings: [],
+            });
+            if (!approval.allowed)
+                return reply(requests.update(request.pollingId, { state: "declined", error: approval.reason }), true);
+            try {
+                const hash = await wallet.setCode(target, approvedHash);
+                requests.update(request.pollingId, { state: "submitted", txHashes: [hash] });
+                const receipt = await wallet.waitForReceipt(hash, runtime.config.approvalTimeoutMs);
+                if (receipt.status !== "confirmed") throw new Error(`upgrade transaction ${receipt.status}`);
+                const now = await delegatedToAfter(wallet, target);
+                if ((now ?? ZeroAddress) !== target)
+                    throw new Error(`account code is ${now ?? "empty"} after the ${action}`);
+                safeAudit({
+                    ...auditBase(request.pollingId),
+                    event: "account_change",
+                    proposal: { action: `7702_${action}`, implementation: target },
+                    txHash: hash,
+                });
+                return reply(
+                    requests.update(request.pollingId, { state: "confirmed", result: { delegatedTo: now ?? null } }),
+                );
+            } catch (error) {
+                return reply(requests.update(request.pollingId, { state: "failed", error: errorText(error) }), true);
+            }
+        },
+    );
 
-  server.registerTool(
-    "wallet_delegation_create",
-    {
-      description:
-        "Sign a delegation that lets another account (e.g. a sub-agent) spend from this smart account within on-chain caveats (MetaMask Advanced Permissions / ERC-7715 types): native or ERC-20, total allowance or per-period, optional allowed targets/methods, expiry and call limit. Needs a smart account (wallet_smart_account_upgrade). Opens an approval window. Returns the signed delegation to hand to the delegate.",
-      inputSchema: {
-        delegate: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
-        permission: PermissionInput,
-        allowedTargets: z.array(z.string().regex(/^0x[0-9a-fA-F]{40}$/)).max(10).optional(),
-        allowedMethods: z.array(z.string().max(120)).max(10).optional().describe("Selectors (0x12345678) or signatures like 'transfer(address,uint256)'."),
-        expiresInHours: z.number().positive().max(24 * 366).optional(),
-        maxCalls: z.number().int().positive().max(1_000_000).optional(),
-        intent: z.string().max(200).optional(),
-      },
-    },
-    async ({ delegate, permission, allowedTargets, allowedMethods, expiresInHours, maxCalls, intent }) => {
-      const fw = framework();
-      if ("error" in fw) return reply({ state: "denied", error: fw.error }, true);
-      const { wallet, policy, cfg } = fw;
-      if ((await wallet.delegatedImplementation()) !== getAddress(cfg.statelessDeleGator)) {
-        return reply({ state: "denied", error: "this account is not a smart account yet; run wallet_smart_account_upgrade first" }, true);
-      }
-      const agent = agentPolicy(policy.policy);
-      const native = permission.type.startsWith("native");
-      const token = native ? undefined : findToken(wallet.chainId, permission.token ?? "");
-      if (!native && !token) return reply({ state: "denied", error: `unknown token "${permission.token ?? ""}"` }, true);
-      const symbol = native ? wallet.activeNetwork.nativeSymbol : token!.symbol;
-      const decimals = native ? 18 : token!.decimals;
-      let amount: bigint;
-      try {
-        amount = native ? parseEther(permission.amount) : parseUnits(permission.amount, decimals);
-      } catch {
-        return reply({ state: "denied", error: `amount has more than ${decimals} decimals` }, true);
-      }
-      // Periods and expiry use chain time: the enforcers compare against block.timestamp.
-      const chainNow = Number((await wallet.readProvider().getBlock("latest"))?.timestamp ?? Math.floor(Date.now() / 1000));
-      const spec: PermissionSpec = {
-        type: permission.type, amount, token: token?.address,
-        periodSeconds: Math.round((permission.periodHours ?? 24) * 3600),
-        startTimestamp: chainNow,
-        allowedTargets, allowedMethods,
-        validUntil: expiresInHours ? Math.floor(chainNow + expiresInHours * 3600) : undefined,
-        maxCalls,
-      };
-      let caveats;
-      try {
-        caveats = caveatsFor(spec, cfg, chainNow);
-      } catch (error) {
-        return reply({ state: "denied", error: errorText(error) }, true);
-      }
+    server.registerTool(
+        "wallet_delegation_create",
+        {
+            description:
+                "Sign a delegation that lets another account (e.g. a sub-agent) spend from this smart account within on-chain caveats (MetaMask Advanced Permissions / ERC-7715 types): native or ERC-20, total allowance or per-period, optional allowed targets/methods, expiry and call limit. Needs a smart account (wallet_smart_account_upgrade). Opens an approval window. Returns the signed delegation to hand to the delegate.",
+            inputSchema: {
+                delegate: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+                permission: PermissionInput,
+                allowedTargets: z
+                    .array(z.string().regex(/^0x[0-9a-fA-F]{40}$/))
+                    .max(10)
+                    .optional(),
+                allowedMethods: z
+                    .array(z.string().max(120))
+                    .max(10)
+                    .optional()
+                    .describe("Selectors (0x12345678) or signatures like 'transfer(address,uint256)'."),
+                expiresInHours: z
+                    .number()
+                    .positive()
+                    .max(24 * 366)
+                    .optional(),
+                maxCalls: z.number().int().positive().max(1_000_000).optional(),
+                intent: z.string().max(200).optional(),
+            },
+        },
+        async ({ delegate, permission, allowedTargets, allowedMethods, expiresInHours, maxCalls, intent }) => {
+            const fw = framework();
+            if ("error" in fw) return reply({ state: "denied", error: fw.error }, true);
+            const { wallet, policy, cfg } = fw;
+            if ((await wallet.delegatedImplementation()) !== getAddress(cfg.statelessDeleGator)) {
+                return reply(
+                    {
+                        state: "denied",
+                        error: "this account is not a smart account yet; run wallet_smart_account_upgrade first",
+                    },
+                    true,
+                );
+            }
+            const agent = agentPolicy(policy.policy);
+            const native = permission.type.startsWith("native");
+            const token = native ? undefined : findToken(wallet.chainId, permission.token ?? "");
+            if (!native && !token)
+                return reply({ state: "denied", error: `unknown token "${permission.token ?? ""}"` }, true);
+            const symbol = native ? wallet.activeNetwork.nativeSymbol : token!.symbol;
+            const decimals = native ? 18 : token!.decimals;
+            let amount: bigint;
+            try {
+                amount = native ? parseEther(permission.amount) : parseUnits(permission.amount, decimals);
+            } catch {
+                return reply({ state: "denied", error: `amount has more than ${decimals} decimals` }, true);
+            }
+            // Periods and expiry use chain time: the enforcers compare against block.timestamp.
+            const chainNow = Number(
+                (await wallet.readProvider().getBlock("latest"))?.timestamp ?? Math.floor(Date.now() / 1000),
+            );
+            const spec: PermissionSpec = {
+                type: permission.type,
+                amount,
+                token: token?.address,
+                periodSeconds: Math.round((permission.periodHours ?? 24) * 3600),
+                startTimestamp: chainNow,
+                allowedTargets,
+                allowedMethods,
+                validUntil: expiresInHours ? Math.floor(chainNow + expiresInHours * 3600) : undefined,
+                maxCalls,
+            };
+            let caveats;
+            try {
+                caveats = caveatsFor(spec, cfg, chainNow);
+            } catch (error) {
+                return reply({ state: "denied", error: errorText(error) }, true);
+            }
 
-      // Guard mode: the delegate must be allowlisted and its worst-case spend
-      // inside one outflow window must fit what is LEFT of the rolling budget
-      // (on-chain redemptions never reach the ledger, so the grant's exposure
-      // is recorded as outflow when it is signed). In every mode the grant must
-      // expire: a never-expiring spending key is refused even in beast mode.
-      // Re-run after approval against the policy and prices of that moment.
-      const periodic = permission.type.endsWith("periodic");
-      const assess = (current: typeof agent, exceptReservation?: string) => {
-        const findings: string[] = [];
-        const known = new Set([...current.allowlists.addresses, ...savedContactAddresses()].map((a) => a.toLowerCase()));
-        if (!known.has(delegate.toLowerCase())) findings.push(`delegate_not_allowlisted:${delegate}`);
-        const price = priceOf(symbol);
-        const usd = price === undefined ? undefined : Number(formatUnits(amount, decimals)) * price;
-        const exposureUsd = usd === undefined
-          ? undefined
-          : grantWindowExposure({ periodic, amount: usd, periodHours: permission.periodHours ?? 24, windowHours: current.outflow.windowHours, expiresInHours });
-        const usedUsd = outflow.windowUsd(current.outflow.windowHours, Date.now(), exceptReservation);
-        const remainingUsd = Math.max(0, Number(current.outflow.limitUsd) - usedUsd);
-        if (exposureUsd === undefined) findings.push(`unpriced_grant:${symbol}`);
-        else if (exposureUsd > remainingUsd) findings.push(`grant_above_remaining_outflow:${exposureUsd.toFixed(2)}>${remainingUsd.toFixed(2)}USD/${current.outflow.windowHours}h`);
-        const deny = current.mode === "guard" ? [...findings] : [];
-        if (!expiresInHours) deny.push("no_expiry");
-        const warnings = current.mode === "beast" ? findings.map((f) => `beast_mode:${f}`) : [];
-        return { usd, exposureUsd, usedUsd, deny, warnings };
-      };
-      // No await from here to the reservation below.
-      const { usd, exposureUsd, usedUsd, deny, warnings } = assess(agent);
+            // Guard mode: the delegate must be allowlisted and its worst-case spend
+            // inside one outflow window must fit what is LEFT of the rolling budget
+            // (on-chain redemptions never reach the ledger, so the grant's exposure
+            // is recorded as outflow when it is signed). In every mode the grant must
+            // expire: a never-expiring spending key is refused even in beast mode.
+            // Re-run after approval against the policy and prices of that moment.
+            const periodic = permission.type.endsWith("periodic");
+            const assess = (current: typeof agent, exceptReservation?: string) => {
+                const findings: string[] = [];
+                const known = new Set(
+                    [...current.allowlists.addresses, ...savedContactAddresses()].map((a) => a.toLowerCase()),
+                );
+                if (!known.has(delegate.toLowerCase())) findings.push(`delegate_not_allowlisted:${delegate}`);
+                const price = priceOf(symbol);
+                const usd = price === undefined ? undefined : Number(formatUnits(amount, decimals)) * price;
+                const exposureUsd =
+                    usd === undefined
+                        ? undefined
+                        : grantWindowExposure({
+                              periodic,
+                              amount: usd,
+                              periodHours: permission.periodHours ?? 24,
+                              windowHours: current.outflow.windowHours,
+                              expiresInHours,
+                          });
+                const usedUsd = outflow.windowUsd(current.outflow.windowHours, Date.now(), exceptReservation);
+                const remainingUsd = Math.max(0, Number(current.outflow.limitUsd) - usedUsd);
+                if (exposureUsd === undefined) findings.push(`unpriced_grant:${symbol}`);
+                else if (exposureUsd > remainingUsd)
+                    findings.push(
+                        `grant_above_remaining_outflow:${exposureUsd.toFixed(2)}>${remainingUsd.toFixed(2)}USD/${current.outflow.windowHours}h`,
+                    );
+                const deny = current.mode === "guard" ? [...findings] : [];
+                if (!expiresInHours) deny.push("no_expiry");
+                const warnings = current.mode === "beast" ? findings.map((f) => `beast_mode:${f}`) : [];
+                return { usd, exposureUsd, usedUsd, deny, warnings };
+            };
+            // No await from here to the reservation below.
+            const { usd, exposureUsd, usedUsd, deny, warnings } = assess(agent);
 
-      const periodText = permission.type.endsWith("periodic") ? ` per ${permission.periodHours ?? 24}h` : " in total";
-      const summary = `Let ${delegate} spend up to ${permission.amount} ${symbol}${periodText} from ${wallet.address}`;
-      if (deny.length) {
-        const request = requests.create({ kind: "delegation", chainId: wallet.chainId, account: wallet.address, intent, summary, reasons: deny, warnings, state: "denied" });
-        return reply(request, true);
-      }
-      const reservation = `grant:${randomUUID()}`;
-      outflow.reserve(reservation, exposureUsd ?? 0);
-      try {
-        const delegator = wallet.address;
-        const delegation = newDelegation(delegator, delegate, caveats);
-        const domain = delegationDomain(wallet.chainId, cfg.delegationManager);
-        const hash = delegationHash(delegation);
-        const request = requests.create({ kind: "delegation", chainId: wallet.chainId, account: delegator, intent, summary, reasons: ["delegation_grants_spending"], warnings });
-        const approval = await askHuman({
-          title: "Grant a spending permission (delegation)",
-          lines: [
-            ...(intent ? [`Intent (from the agent): ${intent}`] : []),
-            summary,
-            ...(allowedTargets?.length ? [`Only to: ${allowedTargets.join(", ")}`] : []),
-            ...(allowedMethods?.length ? [`Only functions: ${allowedMethods.join(", ")}`] : []),
-            expiresInHours ? `Expires: ${new Date(Date.now() + expiresInHours * 3600_000).toISOString()}` : "Expires: never (revoke with wallet_delegation_revoke)",
-            ...(maxCalls ? [`At most ${maxCalls} redemption(s)`] : []),
-            usd !== undefined ? `Worth up to $${usd.toFixed(2)}${periodText}` : "Unpriced",
-            ...(exposureUsd !== undefined ? [`Counts $${exposureUsd.toFixed(2)} against your ${agent.outflow.windowHours}h outflow limit ($${usedUsd.toFixed(2)} of $${Number(agent.outflow.limitUsd).toFixed(2)} used)`] : []),
-            "Enforced on-chain by MetaMask caveat enforcers; you can revoke it at any time.",
-          ],
-          amount: permission.amount, symbol, counterparty: delegate, counterpartyLabel: "delegate",
-          chainId: wallet.chainId, networkName: wallet.activeNetwork.name,
-          payloadHash: TypedDataEncoder.hash(domain, DELEGATION_TYPES, delegationMessage(delegation)),
-          reasons: request.reasons, warnings,
-        });
-        if (!approval.allowed) return reply(requests.update(request.pollingId, { state: "declined", error: approval.details ?? approval.reason }), true);
-        const moved = signerChanged(wallet, delegator);
-        if (moved) return reply(requests.update(request.pollingId, { state: "failed", error: moved }), true);
-        // The approval window may have been open for minutes: re-check against
-        // the signed policy of this moment before signing anything.
-        const latest = refreshPolicy();
-        if (!latest) return reply(requests.update(request.pollingId, { state: "failed", error: "policy became invalid during approval; nothing was signed" }), true);
-        if (runtime.wallet !== wallet) return reply(requests.update(request.pollingId, { state: "failed", error: "the wallet or network changed after approval; nothing was signed" }), true);
-        const latestAgent = agentPolicy(latest.policy);
-        const latestCfg = latestAgent.delegation;
-        if (!latestCfg || latestCfg.chainId !== wallet.chainId || getAddress(latestCfg.delegationManager) !== getAddress(cfg.delegationManager)) {
-          return reply(requests.update(request.pollingId, { state: "failed", error: "the Delegation Framework in the signed policy changed during approval; nothing was signed" }), true);
-        }
-        const recheck = assess(latestAgent, reservation);
-        if (recheck.deny.length) {
-          safeAudit({ ...auditBase(request.pollingId), event: "agent_denied", error: `post_approval_recheck:${recheck.deny.join(",")}` });
-          return reply(requests.update(request.pollingId, { state: "denied", reasons: recheck.deny, error: "refused by the policy re-check after approval; nothing was signed" }), true);
-        }
-        try {
-          delegation.signature = await wallet.signTypedData(domain, DELEGATION_TYPES, delegationMessage(delegation), [
-            `Grant a delegation to ${delegate}`,
-            `Approval code: ${TypedDataEncoder.hash(domain, DELEGATION_TYPES, delegationMessage(delegation))}`,
-          ]);
-        } catch (error) {
-          return reply(requests.update(request.pollingId, { state: "failed", error: `${errorText(error)} (nothing was signed)` }), true);
-        }
-        outflow.record(request.pollingId, exposureUsd ?? 0);
-        saveDelegation({ hash, chainId: wallet.chainId, createdAt: Date.now(), summary, delegation: serializeDelegation(delegation) });
-        safeAudit({ ...auditBase(request.pollingId), event: "agent_signed", proposal: { kind: "delegation", delegate, hash, type: permission.type } });
-        return reply({
-          ...requests.update(request.pollingId, { state: "signed", result: { delegationHash: hash, delegate } }),
-          delegationHash: hash,
-          delegation: serializeDelegation(delegation),
-          permissionContext: encodePermissionContext([delegation]),
-          delegationManager: cfg.delegationManager,
-          howToUse: "The delegate calls DelegationManager.redeemDelegations([permissionContext], [singleMode], [packed(target, value, callData)]), e.g. with wallet_delegation_redeem.",
-        });
-      } finally {
-        outflow.release(reservation);
-      }
-    },
-  );
+            const periodText = permission.type.endsWith("periodic")
+                ? ` per ${permission.periodHours ?? 24}h`
+                : " in total";
+            const summary = `Let ${delegate} spend up to ${permission.amount} ${symbol}${periodText} from ${wallet.address}`;
+            if (deny.length) {
+                const request = requests.create({
+                    kind: "delegation",
+                    chainId: wallet.chainId,
+                    account: wallet.address,
+                    intent,
+                    summary,
+                    reasons: deny,
+                    warnings,
+                    state: "denied",
+                });
+                return reply(request, true);
+            }
+            const reservation = `grant:${randomUUID()}`;
+            outflow.reserve(reservation, exposureUsd ?? 0);
+            try {
+                const delegator = wallet.address;
+                const delegation = newDelegation(delegator, delegate, caveats);
+                const domain = delegationDomain(wallet.chainId, cfg.delegationManager);
+                const hash = delegationHash(delegation);
+                const request = requests.create({
+                    kind: "delegation",
+                    chainId: wallet.chainId,
+                    account: delegator,
+                    intent,
+                    summary,
+                    reasons: ["delegation_grants_spending"],
+                    warnings,
+                });
+                const approval = await askHuman({
+                    title: "Grant a spending permission (delegation)",
+                    lines: [
+                        ...(intent ? [`Intent (from the agent): ${intent}`] : []),
+                        summary,
+                        ...(allowedTargets?.length ? [`Only to: ${allowedTargets.join(", ")}`] : []),
+                        ...(allowedMethods?.length ? [`Only functions: ${allowedMethods.join(", ")}`] : []),
+                        expiresInHours
+                            ? `Expires: ${new Date(Date.now() + expiresInHours * 3600_000).toISOString()}`
+                            : "Expires: never (revoke with wallet_delegation_revoke)",
+                        ...(maxCalls ? [`At most ${maxCalls} redemption(s)`] : []),
+                        usd !== undefined ? `Worth up to $${usd.toFixed(2)}${periodText}` : "Unpriced",
+                        ...(exposureUsd !== undefined
+                            ? [
+                                  `Counts $${exposureUsd.toFixed(2)} against your ${agent.outflow.windowHours}h outflow limit ($${usedUsd.toFixed(2)} of $${Number(agent.outflow.limitUsd).toFixed(2)} used)`,
+                              ]
+                            : []),
+                        "Enforced on-chain by MetaMask caveat enforcers; you can revoke it at any time.",
+                    ],
+                    amount: permission.amount,
+                    symbol,
+                    counterparty: delegate,
+                    counterpartyLabel: "delegate",
+                    chainId: wallet.chainId,
+                    networkName: wallet.activeNetwork.name,
+                    payloadHash: TypedDataEncoder.hash(domain, DELEGATION_TYPES, delegationMessage(delegation)),
+                    reasons: request.reasons,
+                    warnings,
+                });
+                if (!approval.allowed)
+                    return reply(
+                        requests.update(request.pollingId, {
+                            state: "declined",
+                            error: approval.details ?? approval.reason,
+                        }),
+                        true,
+                    );
+                const moved = signerChanged(wallet, delegator);
+                if (moved) return reply(requests.update(request.pollingId, { state: "failed", error: moved }), true);
+                // The approval window may have been open for minutes: re-check against
+                // the signed policy of this moment before signing anything.
+                const latest = refreshPolicy();
+                if (!latest)
+                    return reply(
+                        requests.update(request.pollingId, {
+                            state: "failed",
+                            error: "policy became invalid during approval; nothing was signed",
+                        }),
+                        true,
+                    );
+                if (runtime.wallet !== wallet)
+                    return reply(
+                        requests.update(request.pollingId, {
+                            state: "failed",
+                            error: "the wallet or network changed after approval; nothing was signed",
+                        }),
+                        true,
+                    );
+                const latestAgent = agentPolicy(latest.policy);
+                const latestCfg = latestAgent.delegation;
+                if (
+                    !latestCfg ||
+                    latestCfg.chainId !== wallet.chainId ||
+                    getAddress(latestCfg.delegationManager) !== getAddress(cfg.delegationManager)
+                ) {
+                    return reply(
+                        requests.update(request.pollingId, {
+                            state: "failed",
+                            error: "the Delegation Framework in the signed policy changed during approval; nothing was signed",
+                        }),
+                        true,
+                    );
+                }
+                const recheck = assess(latestAgent, reservation);
+                if (recheck.deny.length) {
+                    safeAudit({
+                        ...auditBase(request.pollingId),
+                        event: "agent_denied",
+                        error: `post_approval_recheck:${recheck.deny.join(",")}`,
+                    });
+                    return reply(
+                        requests.update(request.pollingId, {
+                            state: "denied",
+                            reasons: recheck.deny,
+                            error: "refused by the policy re-check after approval; nothing was signed",
+                        }),
+                        true,
+                    );
+                }
+                try {
+                    delegation.signature = await wallet.signTypedData(
+                        domain,
+                        DELEGATION_TYPES,
+                        delegationMessage(delegation),
+                        [
+                            `Grant a delegation to ${delegate}`,
+                            `Approval code: ${TypedDataEncoder.hash(domain, DELEGATION_TYPES, delegationMessage(delegation))}`,
+                        ],
+                    );
+                } catch (error) {
+                    return reply(
+                        requests.update(request.pollingId, {
+                            state: "failed",
+                            error: `${errorText(error)} (nothing was signed)`,
+                        }),
+                        true,
+                    );
+                }
+                outflow.record(request.pollingId, exposureUsd ?? 0);
+                saveDelegation({
+                    hash,
+                    chainId: wallet.chainId,
+                    createdAt: Date.now(),
+                    summary,
+                    delegation: serializeDelegation(delegation),
+                });
+                safeAudit({
+                    ...auditBase(request.pollingId),
+                    event: "agent_signed",
+                    proposal: { kind: "delegation", delegate, hash, type: permission.type },
+                });
+                return reply({
+                    ...requests.update(request.pollingId, {
+                        state: "signed",
+                        result: { delegationHash: hash, delegate },
+                    }),
+                    delegationHash: hash,
+                    delegation: serializeDelegation(delegation),
+                    permissionContext: encodePermissionContext([delegation]),
+                    delegationManager: cfg.delegationManager,
+                    howToUse:
+                        "The delegate calls DelegationManager.redeemDelegations([permissionContext], [singleMode], [packed(target, value, callData)]), e.g. with wallet_delegation_redeem.",
+                });
+            } finally {
+                outflow.release(reservation);
+            }
+        },
+    );
 
-  server.registerTool(
-    "wallet_delegations",
-    { description: "Delegations this wallet signed, with their caveats and whether they are revoked on-chain. Read-only.", inputSchema: {} },
-    async () => {
-      const fw = framework();
-      if ("error" in fw) return reply({ error: fw.error }, true);
-      const manager = new Contract(fw.cfg.delegationManager, DELEGATION_MANAGER, fw.wallet.readProvider());
-      const out = [];
-      for (const entry of loadDelegations().filter((d) => d.chainId === fw.wallet.chainId)) {
-        const disabled = (await manager.disabledDelegations(entry.hash).catch(() => undefined)) as boolean | undefined;
-        out.push({ hash: entry.hash, summary: entry.summary, delegate: maybeMask(entry.delegation.delegate), createdAt: new Date(entry.createdAt).toISOString(), revoked: disabled ?? null });
-      }
-      return reply({ delegations: out });
-    },
-  );
+    server.registerTool(
+        "wallet_delegations",
+        {
+            description:
+                "Delegations this wallet signed, with their caveats and whether they are revoked on-chain. Read-only.",
+            inputSchema: {},
+        },
+        async () => {
+            const fw = framework();
+            if ("error" in fw) return reply({ error: fw.error }, true);
+            const manager = new Contract(fw.cfg.delegationManager, DELEGATION_MANAGER, fw.wallet.readProvider());
+            const out = [];
+            for (const entry of loadDelegations().filter((d) => d.chainId === fw.wallet.chainId)) {
+                const disabled = (await manager.disabledDelegations(entry.hash).catch(() => undefined)) as
+                    boolean | undefined;
+                out.push({
+                    hash: entry.hash,
+                    summary: entry.summary,
+                    delegate: maybeMask(entry.delegation.delegate),
+                    createdAt: new Date(entry.createdAt).toISOString(),
+                    revoked: disabled ?? null,
+                });
+            }
+            return reply({ delegations: out });
+        },
+    );
 
-  server.registerTool(
-    "wallet_delegation_revoke",
-    {
-      description: "Revoke a delegation this wallet signed (DelegationManager.disableDelegation). Opens an approval window.",
-      inputSchema: { hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/), intent: z.string().max(200).optional() },
-    },
-    async ({ hash, intent }) => {
-      const fw = framework();
-      if ("error" in fw) return reply({ state: "denied", error: fw.error }, true);
-      const entry = loadDelegations().find((d) => d.hash.toLowerCase() === hash.toLowerCase());
-      if (!entry) return reply({ state: "denied", error: "unknown delegation hash (see wallet_delegations)" }, true);
-      const delegation = parseDelegation(entry.delegation);
-      if (delegation.delegator !== fw.wallet.address) return reply({ state: "denied", error: "only the delegator account can revoke it; switch accounts first" }, true);
-      const result = await executeCalls({
-        kind: "delegation",
-        title: "Revoke a delegation",
-        intent,
-        summary: `Revoke: ${entry.summary}`,
-        calls: [{ to: getAddress(fw.cfg.delegationManager), value: 0n, data: disableCalldata(delegation), label: "disableDelegation" }],
-        outflows: [],
-      });
-      return reply(result.request, !result.ok);
-    },
-  );
+    server.registerTool(
+        "wallet_delegation_revoke",
+        {
+            description:
+                "Revoke a delegation this wallet signed (DelegationManager.disableDelegation). Opens an approval window.",
+            inputSchema: { hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/), intent: z.string().max(200).optional() },
+        },
+        async ({ hash, intent }) => {
+            const fw = framework();
+            if ("error" in fw) return reply({ state: "denied", error: fw.error }, true);
+            const entry = loadDelegations().find((d) => d.hash.toLowerCase() === hash.toLowerCase());
+            if (!entry)
+                return reply({ state: "denied", error: "unknown delegation hash (see wallet_delegations)" }, true);
+            const delegation = parseDelegation(entry.delegation);
+            if (delegation.delegator !== fw.wallet.address)
+                return reply(
+                    { state: "denied", error: "only the delegator account can revoke it; switch accounts first" },
+                    true,
+                );
+            const result = await executeCalls({
+                kind: "delegation",
+                title: "Revoke a delegation",
+                intent,
+                summary: `Revoke: ${entry.summary}`,
+                calls: [
+                    {
+                        to: getAddress(fw.cfg.delegationManager),
+                        value: 0n,
+                        data: disableCalldata(delegation),
+                        label: "disableDelegation",
+                    },
+                ],
+                outflows: [],
+            });
+            return reply(result.request, !result.ok);
+        },
+    );
 
-  server.registerTool(
-    "wallet_delegation_redeem",
-    {
-      description:
-        "Use a delegation granted TO this wallet: call a target as the delegator, within the delegator's on-chain caveats (DelegationManager.redeemDelegations). This wallet pays the gas. Opens an approval window.",
-      inputSchema: {
-        delegation: z.string().min(2).max(32_768).describe("The signed delegation JSON from wallet_delegation_create."),
-        to: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
-        value: z.string().regex(/^\d+(?:\.\d{1,18})?$/).default("0").describe("Native value in ETH units sent from the delegator."),
-        data: z.string().max(5_602).default("0x").describe("Inner calldata, shown byte-for-byte in the approval window (at most ~2,800 bytes)."),
-        intent: z.string().max(200).optional(),
-      },
-    },
-    async ({ delegation: raw, to, value, data, intent }) => {
-      const fw = framework();
-      if ("error" in fw) return reply({ state: "denied", error: fw.error }, true);
-      let delegation: Delegation;
-      try {
-        delegation = parseDelegation(JSON.parse(raw));
-      } catch (error) {
-        return reply({ state: "denied", error: `malformed delegation: ${errorText(error)}` }, true);
-      }
-      const { wallet, policy, cfg } = fw;
-      if (delegation.delegate !== wallet.address) return reply({ state: "denied", error: `this delegation is for ${delegation.delegate}, not the active account` }, true);
-      if (!isHexString(data) || data.length % 2 !== 0) return reply({ state: "denied", error: "data must be 0x-prefixed hex bytes" }, true);
-      if (delegation.authority.toLowerCase() !== ROOT_AUTHORITY) return reply({ state: "denied", error: "only root delegations (no re-delegation chain) can be redeemed" }, true);
-      // The model supplies this JSON: prove the delegator really signed it and
-      // has not revoked it before building anything on top of it.
-      let recovered: string;
-      try {
-        recovered = verifyTypedData(delegationDomain(wallet.chainId, cfg.delegationManager), DELEGATION_TYPES, delegationMessage(delegation), delegation.signature);
-      } catch (error) {
-        return reply({ state: "denied", error: `delegation signature does not verify: ${errorText(error)}` }, true);
-      }
-      if (getAddress(recovered) !== delegation.delegator) {
-        return reply({ state: "denied", error: `delegation is not signed by its delegator ${delegation.delegator} (only EOA / EIP-7702 delegators are supported)` }, true);
-      }
-      const manager = new Contract(cfg.delegationManager, DELEGATION_MANAGER, wallet.readProvider());
-      const revoked = (await manager.disabledDelegations(delegationHash(delegation)).catch(() => undefined)) as boolean | undefined;
-      if (revoked === undefined) return reply({ state: "failed", error: "could not read the delegation's revocation state from the DelegationManager" }, true);
-      if (revoked) return reply({ state: "denied", error: "this delegation was revoked on-chain" }, true);
+    server.registerTool(
+        "wallet_delegation_redeem",
+        {
+            description:
+                "Use a delegation granted TO this wallet: call a target as the delegator, within the delegator's on-chain caveats (DelegationManager.redeemDelegations). This wallet pays the gas. Opens an approval window.",
+            inputSchema: {
+                delegation: z
+                    .string()
+                    .min(2)
+                    .max(32_768)
+                    .describe("The signed delegation JSON from wallet_delegation_create."),
+                to: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+                value: z
+                    .string()
+                    .regex(/^\d+(?:\.\d{1,18})?$/)
+                    .default("0")
+                    .describe("Native value in ETH units sent from the delegator."),
+                data: z
+                    .string()
+                    .max(5_602)
+                    .default("0x")
+                    .describe("Inner calldata, shown byte-for-byte in the approval window (at most ~2,800 bytes)."),
+                intent: z.string().max(200).optional(),
+            },
+        },
+        async ({ delegation: raw, to, value, data, intent }) => {
+            const fw = framework();
+            if ("error" in fw) return reply({ state: "denied", error: fw.error }, true);
+            let delegation: Delegation;
+            try {
+                delegation = parseDelegation(JSON.parse(raw));
+            } catch (error) {
+                return reply({ state: "denied", error: `malformed delegation: ${errorText(error)}` }, true);
+            }
+            const { wallet, policy, cfg } = fw;
+            if (delegation.delegate !== wallet.address)
+                return reply(
+                    { state: "denied", error: `this delegation is for ${delegation.delegate}, not the active account` },
+                    true,
+                );
+            if (!isHexString(data) || data.length % 2 !== 0)
+                return reply({ state: "denied", error: "data must be 0x-prefixed hex bytes" }, true);
+            if (delegation.authority.toLowerCase() !== ROOT_AUTHORITY)
+                return reply(
+                    { state: "denied", error: "only root delegations (no re-delegation chain) can be redeemed" },
+                    true,
+                );
+            // The model supplies this JSON: prove the delegator really signed it and
+            // has not revoked it before building anything on top of it.
+            let recovered: string;
+            try {
+                recovered = verifyTypedData(
+                    delegationDomain(wallet.chainId, cfg.delegationManager),
+                    DELEGATION_TYPES,
+                    delegationMessage(delegation),
+                    delegation.signature,
+                );
+            } catch (error) {
+                return reply(
+                    { state: "denied", error: `delegation signature does not verify: ${errorText(error)}` },
+                    true,
+                );
+            }
+            if (getAddress(recovered) !== delegation.delegator) {
+                return reply(
+                    {
+                        state: "denied",
+                        error: `delegation is not signed by its delegator ${delegation.delegator} (only EOA / EIP-7702 delegators are supported)`,
+                    },
+                    true,
+                );
+            }
+            const manager = new Contract(cfg.delegationManager, DELEGATION_MANAGER, wallet.readProvider());
+            const revoked = (await manager.disabledDelegations(delegationHash(delegation)).catch(() => undefined)) as
+                boolean | undefined;
+            if (revoked === undefined)
+                return reply(
+                    {
+                        state: "failed",
+                        error: "could not read the delegation's revocation state from the DelegationManager",
+                    },
+                    true,
+                );
+            if (revoked) return reply({ state: "denied", error: "this delegation was revoked on-chain" }, true);
 
-      // Caveat `args` are NOT covered by the delegator's signature: whoever
-      // redeems (here, the model) chooses them, and some enforcers read them.
-      // Every non-empty one is shown byte-for-byte and flagged.
-      const argCaveats = delegation.caveats.map((caveat, index) => ({ index, caveat })).filter(({ caveat }) => caveat.args !== "0x" && caveat.args !== "");
-      for (const { caveat } of argCaveats) {
-        if (!isHexString(caveat.args) || caveat.args.length % 2 !== 0) return reply({ state: "denied", error: "caveat args must be 0x-prefixed hex bytes" }, true);
-      }
-      if (argCaveats.reduce((sum, { caveat }) => sum + caveat.args.length, 0) > 2_000) {
-        return reply({ state: "denied", error: "caveat args are too long to show in the approval window" }, true);
-      }
-      const argLines = argCaveats.flatMap(({ index, caveat }) => [
-        `Caveat ${index + 1} (enforcer ${caveat.enforcer}) args, NOT signed by the delegator, chosen by the redeemer:`,
-        ...chunk(caveat.args, MAX_WINDOW_LINE),
-      ]);
+            // Caveat `args` are NOT covered by the delegator's signature: whoever
+            // redeems (here, the model) chooses them, and some enforcers read them.
+            // Every non-empty one is shown byte-for-byte and flagged.
+            const argCaveats = delegation.caveats
+                .map((caveat, index) => ({ index, caveat }))
+                .filter(({ caveat }) => caveat.args !== "0x" && caveat.args !== "");
+            for (const { caveat } of argCaveats) {
+                if (!isHexString(caveat.args) || caveat.args.length % 2 !== 0)
+                    return reply({ state: "denied", error: "caveat args must be 0x-prefixed hex bytes" }, true);
+            }
+            if (argCaveats.reduce((sum, { caveat }) => sum + caveat.args.length, 0) > 2_000) {
+                return reply(
+                    { state: "denied", error: "caveat args are too long to show in the approval window" },
+                    true,
+                );
+            }
+            const argLines = argCaveats.flatMap(({ index, caveat }) => [
+                `Caveat ${index + 1} (enforcer ${caveat.enforcer}) args, NOT signed by the delegator, chosen by the redeemer:`,
+                ...chunk(caveat.args, MAX_WINDOW_LINE),
+            ]);
 
-      const target = getAddress(to);
-      const wei = parseEther(value);
-      const inner = decodeCalldata(data);
-      // The inner call is what actually runs: give it the same threat check and
-      // guard allowlists as a direct call.
-      const agent = agentPolicy(policy.policy);
-      const verified = savedContactAddresses();
-      const allow = new Set([...agent.allowlists.addresses, ...verified, ...policy.policy.tokens.filter((t) => t.chainId === wallet.chainId).map((t) => t.address)].map((a) => a.toLowerCase()));
-      const deny = new Set((agent.denylist ?? []).map((a) => a.toLowerCase()));
-      const hasCode = async (address: string) => ((await wallet.readProvider().getCode(address).catch(() => "0x")) ?? "0x") !== "0x";
-      const threat = assessCall({
-        to: target, data, value: wei, decoded: inner,
-        targetHasCode: await hasCode(target),
-        spenderHasCode: inner.spender ? await hasCode(inner.spender) : undefined,
-        isAllowed: (a) => allow.has(a.toLowerCase()),
-        isDenied: (a) => deny.has(a.toLowerCase()),
-      });
-      // Funds from one of this wallet's own accounts count toward its outflow
-      // limit; a third party's funds are capped by its own on-chain caveats.
-      const ownFunds = accounts.list().some((account) => account.address.toLowerCase() === delegation.delegator.toLowerCase());
-      const outflows: OutflowItem[] = [];
-      if (ownFunds) {
-        if (wei > 0n) outflows.push({ symbol: wallet.activeNetwork.nativeSymbol, amount: wei, decimals: 18 });
-        if (inner.transfer) {
-          const token = findToken(wallet.chainId, target);
-          outflows.push({ symbol: token?.symbol ?? target, amount: BigInt(inner.transfer.amount), decimals: token?.decimals ?? 18 });
-        }
-      }
-      const result = await executeCalls({
-        kind: "delegation",
-        title: "Use a delegation",
-        intent,
-        summary: `As delegate of ${delegation.delegator}: ${inner.summary} [to ${target}${wei > 0n ? `, ${formatEther(wei)} ETH` : ""}]`,
-        calls: [{ to: getAddress(cfg.delegationManager), value: 0n, data: redeemCalldata([delegation], target, wei, data), label: "redeemDelegations" }],
-        outflows,
-        counterparties: [target, ...(inner.spender ? [inner.spender] : [])],
-        tokenRecipients: inner.transfer ? [inner.transfer.to] : [],
-        alwaysDeny: threat.level === "malicious" ? threat.reasons.map((r) => `malicious_inner_call:${r}`) : [],
-        warnings: [
-          ...(threat.level === "flagged" ? threat.reasons.map((r) => `inner_call:${r}`) : []),
-          ...argCaveats.map(({ index }) => `unsigned_caveat_args:${index + 1}`),
-        ],
-        extraLines: [
-          ...argLines,
-          `Funds come from ${delegation.delegator}${ownFunds ? " (one of YOUR accounts: counts toward your outflow limit)" : ""}; its caveats are checked on-chain and revert the call if exceeded.`,
-          `Inner call to ${target}, calldata all ${(data.length - 2) / 2} bytes:`,
-          ...chunk(data, MAX_WINDOW_LINE),
-        ],
-      });
-      return reply(result.request, !result.ok);
-    },
-  );
+            const target = getAddress(to);
+            const wei = parseEther(value);
+            const inner = decodeCalldata(data);
+            // The inner call is what actually runs: give it the same threat check and
+            // guard allowlists as a direct call.
+            const agent = agentPolicy(policy.policy);
+            const verified = savedContactAddresses();
+            const allow = new Set(
+                [
+                    ...agent.allowlists.addresses,
+                    ...verified,
+                    ...policy.policy.tokens.filter((t) => t.chainId === wallet.chainId).map((t) => t.address),
+                ].map((a) => a.toLowerCase()),
+            );
+            const deny = new Set((agent.denylist ?? []).map((a) => a.toLowerCase()));
+            const hasCode = async (address: string) =>
+                ((await wallet
+                    .readProvider()
+                    .getCode(address)
+                    .catch(() => "0x")) ?? "0x") !== "0x";
+            const threat = assessCall({
+                to: target,
+                data,
+                value: wei,
+                decoded: inner,
+                targetHasCode: await hasCode(target),
+                spenderHasCode: inner.spender ? await hasCode(inner.spender) : undefined,
+                isAllowed: (a) => allow.has(a.toLowerCase()),
+                isDenied: (a) => deny.has(a.toLowerCase()),
+            });
+            // Funds from one of this wallet's own accounts count toward its outflow
+            // limit; a third party's funds are capped by its own on-chain caveats.
+            const ownFunds = accounts
+                .list()
+                .some((account) => account.address.toLowerCase() === delegation.delegator.toLowerCase());
+            const outflows: OutflowItem[] = [];
+            if (ownFunds) {
+                if (wei > 0n) outflows.push({ symbol: wallet.activeNetwork.nativeSymbol, amount: wei, decimals: 18 });
+                if (inner.transfer) {
+                    const token = findToken(wallet.chainId, target);
+                    outflows.push({
+                        symbol: token?.symbol ?? target,
+                        amount: BigInt(inner.transfer.amount),
+                        decimals: token?.decimals ?? 18,
+                    });
+                }
+            }
+            const result = await executeCalls({
+                kind: "delegation",
+                title: "Use a delegation",
+                intent,
+                summary: `As delegate of ${delegation.delegator}: ${inner.summary} [to ${target}${wei > 0n ? `, ${formatEther(wei)} ETH` : ""}]`,
+                calls: [
+                    {
+                        to: getAddress(cfg.delegationManager),
+                        value: 0n,
+                        data: redeemCalldata([delegation], target, wei, data),
+                        label: "redeemDelegations",
+                    },
+                ],
+                outflows,
+                counterparties: [target, ...(inner.spender ? [inner.spender] : [])],
+                tokenRecipients: inner.transfer ? [inner.transfer.to] : [],
+                alwaysDeny: threat.level === "malicious" ? threat.reasons.map((r) => `malicious_inner_call:${r}`) : [],
+                warnings: [
+                    ...(threat.level === "flagged" ? threat.reasons.map((r) => `inner_call:${r}`) : []),
+                    ...argCaveats.map(({ index }) => `unsigned_caveat_args:${index + 1}`),
+                ],
+                extraLines: [
+                    ...argLines,
+                    `Funds come from ${delegation.delegator}${ownFunds ? " (one of YOUR accounts: counts toward your outflow limit)" : ""}; its caveats are checked on-chain and revert the call if exceeded.`,
+                    `Inner call to ${target}, calldata all ${(data.length - 2) / 2} bytes:`,
+                    ...chunk(data, MAX_WINDOW_LINE),
+                ],
+            });
+            return reply(result.request, !result.ok);
+        },
+    );
 }

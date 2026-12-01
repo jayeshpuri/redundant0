@@ -20,21 +20,28 @@ import { loadConfig } from "../../zkapi/src/config.ts";
 export const ZKAPI_LOCAL_CREDENTIAL = "zkapi-local";
 
 export function viaZkapi(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = env.OPTIMUS_VIA_ZKAPI;
-  return raw !== undefined && raw !== "" && raw !== "0" && raw.toLowerCase() !== "false";
+    const raw = env.OPTIMUS_VIA_ZKAPI;
+    return raw !== undefined && raw !== "" && raw !== "0" && raw.toLowerCase() !== "false";
 }
 
 export type ZkapiDecisions = { ok: true; url: string; credential: string } | { ok: false; reason: string };
 
 /** Where Jev requests go in zkAPI mode, read from the zkapi-clientd profile. */
 export function zkapiDecisions(env: NodeJS.ProcessEnv = process.env): ZkapiDecisions {
-  try {
-    const profile = readClientProfile(loadConfig(env).clientDir);
-    if (!profile.torRouting) {
-      return { ok: false, reason: "zkapi-clientd is not on Tor routing (config --relay-url tor://127.0.0.1:9050)" };
+    try {
+        const profile = readClientProfile(loadConfig(env).clientDir);
+        if (!profile.torRouting) {
+            return {
+                ok: false,
+                reason: "zkapi-clientd is not on Tor routing (config --relay-url tor://127.0.0.1:9050)",
+            };
+        }
+        return {
+            ok: true,
+            url: `${profile.origin}/v1/decisions`,
+            credential: profile.apiKey ?? ZKAPI_LOCAL_CREDENTIAL,
+        };
+    } catch (error) {
+        return { ok: false, reason: (error as Error).message };
     }
-    return { ok: true, url: `${profile.origin}/v1/decisions`, credential: profile.apiKey ?? ZKAPI_LOCAL_CREDENTIAL };
-  } catch (error) {
-    return { ok: false, reason: (error as Error).message };
-  }
 }

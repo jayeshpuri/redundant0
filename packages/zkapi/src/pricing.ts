@@ -23,23 +23,23 @@ const MIN_USD = 0.000_001;
 
 /** Conservative token count: ~3 UTF-8 bytes per token (real text averages ~4). */
 export function tokensForBytes(bytes: number): number {
-  return Math.ceil(Math.max(0, bytes) / 3);
+    return Math.ceil(Math.max(0, bytes) / 3);
 }
 
 /** The most `inputTokens` in and `outputTokens` out can cost, capped at `capUsd` when given. */
 export function worstCaseUsd(price: ModelPrice, inputTokens: number, outputTokens: number, capUsd?: number): number {
-  const raw = (inputTokens * price.inputPerM + outputTokens * price.outputPerM) / 1_000_000;
-  const estimate = Math.max(MIN_USD, raw * SAFETY_MARGIN);
-  return capUsd !== undefined && capUsd > 0 ? Math.min(estimate, capUsd) : estimate;
+    const raw = (inputTokens * price.inputPerM + outputTokens * price.outputPerM) / 1_000_000;
+    const estimate = Math.max(MIN_USD, raw * SAFETY_MARGIN);
+    return capUsd !== undefined && capUsd > 0 ? Math.min(estimate, capUsd) : estimate;
 }
 
 /** Worst case of one delegation (task + context in, max_output_tokens out). */
 export function delegationWorstCaseUsd(
-  price: ModelPrice,
-  args: { task: string; context?: string; max_output_tokens?: number },
-  capUsd?: number,
+    price: ModelPrice,
+    args: { task: string; context?: string; max_output_tokens?: number },
+    capUsd?: number,
 ): number {
-  const bytes = Buffer.byteLength(args.task, "utf8") + Buffer.byteLength(args.context ?? "", "utf8");
-  const input = tokensForBytes(bytes) + DELEGATE_OVERHEAD_TOKENS;
-  return worstCaseUsd(price, input, args.max_output_tokens ?? DEFAULT_DELEGATE_OUTPUT_TOKENS, capUsd);
+    const bytes = Buffer.byteLength(args.task, "utf8") + Buffer.byteLength(args.context ?? "", "utf8");
+    const input = tokensForBytes(bytes) + DELEGATE_OVERHEAD_TOKENS;
+    return worstCaseUsd(price, input, args.max_output_tokens ?? DEFAULT_DELEGATE_OUTPUT_TOKENS, capUsd);
 }

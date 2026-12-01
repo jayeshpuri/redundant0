@@ -97,7 +97,7 @@ work. `event` supports `server: "*"` to match any server.
 The scheduler sends a user message like:
 
 ```
-Automation "Send Jayesh 0.1 ETH in 5 minutes" fired.
+Automation "Send Janus 0.1 ETH in 5 minutes" fired.
 Trigger: at.
 Signed authorization: payauth_…
 Scope: up to 0.1 ETH to 0x….

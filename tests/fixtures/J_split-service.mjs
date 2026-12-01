@@ -35,16 +35,16 @@ const page = `<!doctype html>
 </html>`;
 
 createServer((request, response) => {
-  if (request.url === "/health") {
-    response.writeHead(200, { "content-type": "text/plain" });
-    response.end("SPLIT_SERVICE_READY\n");
-    return;
-  }
-  if (request.url === "/split") {
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    response.end(page);
-    return;
-  }
-  response.writeHead(404);
-  response.end("not found");
+    if (request.url === "/health") {
+        response.writeHead(200, { "content-type": "text/plain" });
+        response.end("SPLIT_SERVICE_READY\n");
+        return;
+    }
+    if (request.url === "/split") {
+        response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        response.end(page);
+        return;
+    }
+    response.writeHead(404);
+    response.end("not found");
 }).listen(port, "127.0.0.1", () => console.log(`SPLIT_SERVICE_READY on ${port}`));

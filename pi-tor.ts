@@ -9,19 +9,12 @@
  * approval bridge and paid APIs; a dead proxy fails closed rather than
  * silently sending requests directly.
  */
-import {
-  installTorProcessRouting,
-  processTorPlan,
-  type ProcessTorPlan,
-} from "./packages/wallet/src/shielded/tor.ts";
-import {
-  applyTorPreferenceToProcess,
-  type TorSetting,
-} from "./packages/wallet/src/tor-preference.ts";
+import { installTorProcessRouting, processTorPlan, type ProcessTorPlan } from "./packages/wallet/src/shielded/tor.ts";
+import { applyTorPreferenceToProcess, type TorSetting } from "./packages/wallet/src/tor-preference.ts";
 
 export interface PiTorConfig {
-  setting: TorSetting;
-  plan: ProcessTorPlan;
+    setting: TorSetting;
+    plan: ProcessTorPlan;
 }
 
 /**
@@ -30,19 +23,19 @@ export interface PiTorConfig {
  * of the process.
  */
 export function configurePiTor(
-  env: NodeJS.ProcessEnv = process.env,
-  log: (line: string) => void = (line) => console.error(line),
+    env: NodeJS.ProcessEnv = process.env,
+    log: (line: string) => void = (line) => console.error(line),
 ): PiTorConfig {
-  // Sets WALLET_TOR / SANDBOX_TOR_SOCKS_ENDPOINT from the persisted choice so
-  // the wallet MCP and sandbox see the same value this process just resolved.
-  const setting = applyTorPreferenceToProcess(env);
-  const plan = processTorPlan(env);
-  if (plan.enabled) {
-    installTorProcessRouting(plan.socks);
-    log(
-      `[pi] Tor: Pi's own LLM provider and Jev traffic go through SOCKS5 ` +
-        `${plan.socks} (${plan.reason}); no direct fallback`,
-    );
-  }
-  return { setting, plan };
+    // Sets WALLET_TOR / SANDBOX_TOR_SOCKS_ENDPOINT from the persisted choice so
+    // the wallet MCP and sandbox see the same value this process just resolved.
+    const setting = applyTorPreferenceToProcess(env);
+    const plan = processTorPlan(env);
+    if (plan.enabled) {
+        installTorProcessRouting(plan.socks);
+        log(
+            `[pi] Tor: Pi's own LLM provider and Jev traffic go through SOCKS5 ` +
+                `${plan.socks} (${plan.reason}); no direct fallback`,
+        );
+    }
+    return { setting, plan };
 }

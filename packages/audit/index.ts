@@ -35,14 +35,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { setOptimusEgressSink } from "../optimus/src/client.ts";
 import { onDecision } from "../optimus/src/state.ts";
 import { setZkapiEgressSink } from "../zkapi/src/audit-sink.ts";
-import {
-  EGRESS_HEADERS,
-  OPTIMUS_HEADERS,
-  egressRows,
-  optimusRows,
-  renderEgress,
-  renderOptimus,
-} from "./format.ts";
+import { EGRESS_HEADERS, OPTIMUS_HEADERS, egressRows, optimusRows, renderEgress, renderOptimus } from "./format.ts";
 import { createAuditRenderer, createHiddenRenderer, type AuditDetails } from "./renderer.ts";
 import { createEgressTailer } from "./tail.ts";
 import type { EgressEvent, OptimusDecisionRow } from "./types.ts";
@@ -55,207 +48,199 @@ type ChatMode = "hidden" | "collapsed" | "full";
 
 /** `hidden` (default) keeps the transcript clean; `/export` keeps every row. */
 function chatMode(): ChatMode {
-  const raw = (process.env.EGRESS_CHAT ?? "hidden").trim().toLowerCase();
-  return raw === "collapsed" || raw === "full" ? raw : "hidden";
+    const raw = (process.env.EGRESS_CHAT ?? "hidden").trim().toLowerCase();
+    return raw === "collapsed" || raw === "full" ? raw : "hidden";
 }
 
 function isAuditMessage(message: { role?: unknown; customType?: unknown }): boolean {
-  return (
-    message.role === "custom" &&
-    typeof message.customType === "string" &&
-    AUDIT_TYPES.has(message.customType)
-  );
+    return message.role === "custom" && typeof message.customType === "string" && AUDIT_TYPES.has(message.customType);
 }
 
 function normalizeToolName(name: string): string {
-  const normalized = name.trim().toLowerCase();
-  const segments = normalized.split("__");
-  return segments.length > 1 ? segments[segments.length - 1]! : normalized;
+    const normalized = name.trim().toLowerCase();
+    const segments = normalized.split("__");
+    return segments.length > 1 ? segments[segments.length - 1]! : normalized;
 }
 
 function payloadBytes(payload: unknown): number {
-  try {
-    return Buffer.byteLength(JSON.stringify(payload) ?? "", "utf8");
-  } catch {
-    return 0;
-  }
+    try {
+        return Buffer.byteLength(JSON.stringify(payload) ?? "", "utf8");
+    } catch {
+        return 0;
+    }
 }
 
 function payloadModel(payload: unknown): string | undefined {
-  if (payload && typeof payload === "object" && "model" in payload) {
-    const model = (payload as { model?: unknown }).model;
-    if (typeof model === "string") return model;
-  }
-  return undefined;
+    if (payload && typeof payload === "object" && "model" in payload) {
+        const model = (payload as { model?: unknown }).model;
+        if (typeof model === "string") return model;
+    }
+    return undefined;
 }
 
 function clip(value: string, max = 160): string {
-  const oneLine = value.replace(/\s+/g, " ").trim();
-  return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max - 1)}…`;
+    const oneLine = value.replace(/\s+/g, " ").trim();
+    return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max - 1)}…`;
 }
 
 function pushBounded<T>(buffer: T[], row: T): void {
-  buffer.push(row);
-  if (buffer.length > MAX_BUFFER) buffer.splice(0, buffer.length - MAX_BUFFER);
+    buffer.push(row);
+    if (buffer.length > MAX_BUFFER) buffer.splice(0, buffer.length - MAX_BUFFER);
 }
 
 export function registerAudit(pi: ExtensionAPI): void {
-  const egress: EgressEvent[] = [];
-  const optimus: OptimusDecisionRow[] = [];
-  const tailer = createEgressTailer(process.env.EGRESS_LOG_FILE);
-  const mode = chatMode();
+    const egress: EgressEvent[] = [];
+    const optimus: OptimusDecisionRow[] = [];
+    const tailer = createEgressTailer(process.env.EGRESS_LOG_FILE);
+    const mode = chatMode();
 
-  // -------------------------------------------------------------- chat blocks
+    // -------------------------------------------------------------- chat blocks
 
-  const send = (
-    customType: "egress" | "optimus",
-    content: string,
-    details: AuditDetails,
-  ): void => {
-    try {
-      pi.sendMessage(
-        {
-          customType,
-          content,
-          // `display: true` keeps the block in `/export` by default. In hidden
-          // mode the renderer draws nothing, so the chat stays clean.
-          display: true,
-          details,
-        },
-        { triggerTurn: false },
-      );
-    } catch {
-      // Best effort: never let an audit block break the turn or shutdown.
-    }
-  };
-
-  if (mode === "hidden") {
-    pi.registerMessageRenderer<AuditDetails>("egress", createHiddenRenderer());
-    pi.registerMessageRenderer<AuditDetails>("optimus", createHiddenRenderer());
-  } else if (mode === "collapsed") {
-    pi.registerMessageRenderer<AuditDetails>("egress", createAuditRenderer("egress"));
-    pi.registerMessageRenderer<AuditDetails>("optimus", createAuditRenderer("optimus"));
-  }
-
-  // ------------------------------------------------------- agent-proof boundary
-
-  const filterAudit = (event: { messages: unknown[] }) => {
-    const messages = event.messages as Array<{ role?: unknown; customType?: unknown }>;
-    if (!messages.some(isAuditMessage)) return;
-    return {
-      messages: (event.messages as never[]).filter(
-        (message) => !isAuditMessage(message as { role?: unknown; customType?: unknown }),
-      ),
+    const send = (customType: "egress" | "optimus", content: string, details: AuditDetails): void => {
+        try {
+            pi.sendMessage(
+                {
+                    customType,
+                    content,
+                    // `display: true` keeps the block in `/export` by default. In hidden
+                    // mode the renderer draws nothing, so the chat stays clean.
+                    display: true,
+                    details,
+                },
+                { triggerTurn: false },
+            );
+        } catch {
+            // Best effort: never let an audit block break the turn or shutdown.
+        }
     };
-  };
-  pi.on("context", filterAudit);
-  pi.on("context_with_system", filterAudit);
 
-  // ---------------------------------------------------------- provider + sandbox
-
-  pi.on("before_provider_request", (event) => {
-    const model = payloadModel(event.payload);
-    pushBounded(egress, {
-      ts: new Date().toISOString(),
-      dest: "llm provider",
-      purpose: model ? `request (${model})` : "request",
-      bytes: payloadBytes(event.payload),
-      status: "sent",
-    });
-  });
-
-  pi.on("after_provider_response", (event) => {
-    pushBounded(egress, {
-      ts: new Date().toISOString(),
-      dest: "llm provider",
-      purpose: "response",
-      status: String(event.status),
-    });
-  });
-
-  pi.on("tool_call", (event) => {
-    const tool = normalizeToolName(event.toolName);
-    const input = (event.input ?? {}) as Record<string, unknown>;
-
-    if (tool === "sandbox_request_access") {
-      pushBounded(egress, {
-        ts: new Date().toISOString(),
-        dest: clip(String(input.target ?? "sandbox"), 60),
-        purpose: `sandbox ${String(input.kind ?? "access")}`,
-        status: "requested",
-      });
+    if (mode === "hidden") {
+        pi.registerMessageRenderer<AuditDetails>("egress", createHiddenRenderer());
+        pi.registerMessageRenderer<AuditDetails>("optimus", createHiddenRenderer());
+    } else if (mode === "collapsed") {
+        pi.registerMessageRenderer<AuditDetails>("egress", createAuditRenderer("egress"));
+        pi.registerMessageRenderer<AuditDetails>("optimus", createAuditRenderer("optimus"));
     }
-  });
 
-  // ---------------------------------------------------------------- Optimus/Jev
+    // ------------------------------------------------------- agent-proof boundary
 
-  setOptimusEgressSink((record) => {
-    pushBounded(egress, {
-      ts: record.ts ?? new Date().toISOString(),
-      dest: record.dest,
-      purpose: record.purpose,
-      bytes: record.bytes,
-      status: record.status,
-      detail: record.detail ? clip(record.detail) : undefined,
+    const filterAudit = (event: { messages: unknown[] }) => {
+        const messages = event.messages as Array<{ role?: unknown; customType?: unknown }>;
+        if (!messages.some(isAuditMessage)) return;
+        return {
+            messages: (event.messages as never[]).filter(
+                (message) => !isAuditMessage(message as { role?: unknown; customType?: unknown }),
+            ),
+        };
+    };
+    pi.on("context", filterAudit);
+    pi.on("context_with_system", filterAudit);
+
+    // ---------------------------------------------------------- provider + sandbox
+
+    pi.on("before_provider_request", (event) => {
+        const model = payloadModel(event.payload);
+        pushBounded(egress, {
+            ts: new Date().toISOString(),
+            dest: "llm provider",
+            purpose: model ? `request (${model})` : "request",
+            bytes: payloadBytes(event.payload),
+            status: "sent",
+        });
     });
-  });
 
-  setZkapiEgressSink((record) => {
-    pushBounded(egress, {
-      ts: record.ts ?? new Date().toISOString(),
-      dest: record.dest,
-      purpose: record.purpose,
-      status: record.status,
-      detail: record.detail ? clip(record.detail) : undefined,
+    pi.on("after_provider_response", (event) => {
+        pushBounded(egress, {
+            ts: new Date().toISOString(),
+            dest: "llm provider",
+            purpose: "response",
+            status: String(event.status),
+        });
     });
-  });
 
-  const unsubscribeDecisions = onDecision((entry) => {
-    pushBounded(optimus, {
-      ts: entry.timestamp,
-      stage: entry.stage,
-      subject: clip(entry.subject),
-      outcome: entry.outcome,
-      reason: clip(entry.reason),
+    pi.on("tool_call", (event) => {
+        const tool = normalizeToolName(event.toolName);
+        const input = (event.input ?? {}) as Record<string, unknown>;
+
+        if (tool === "sandbox_request_access") {
+            pushBounded(egress, {
+                ts: new Date().toISOString(),
+                dest: clip(String(input.target ?? "sandbox"), 60),
+                purpose: `sandbox ${String(input.kind ?? "access")}`,
+                status: "requested",
+            });
+        }
     });
-  });
 
-  // ------------------------------------------------------- end-of-turn flushes
+    // ---------------------------------------------------------------- Optimus/Jev
 
-  /** One Jev table per assistant turn, so a burst of decisions is one block. */
-  const flushOptimus = (): void => {
-    if (optimus.length === 0) return;
-    const rows = optimus.splice(0, optimus.length);
-    send("optimus", renderOptimus(rows), {
-      kind: "optimus",
-      headers: OPTIMUS_HEADERS,
-      rows: optimusRows(rows),
+    setOptimusEgressSink((record) => {
+        pushBounded(egress, {
+            ts: record.ts ?? new Date().toISOString(),
+            dest: record.dest,
+            purpose: record.purpose,
+            bytes: record.bytes,
+            status: record.status,
+            detail: record.detail ? clip(record.detail) : undefined,
+        });
     });
-  };
 
-  const flushEgress = (): void => {
-    for (const row of tailer.readNew()) pushBounded(egress, row);
-    if (egress.length === 0) return;
-    const rows = egress.splice(0, egress.length);
-    send("egress", renderEgress(rows), {
-      kind: "egress",
-      headers: EGRESS_HEADERS,
-      rows: egressRows(rows),
+    setZkapiEgressSink((record) => {
+        pushBounded(egress, {
+            ts: record.ts ?? new Date().toISOString(),
+            dest: record.dest,
+            purpose: record.purpose,
+            status: record.status,
+            detail: record.detail ? clip(record.detail) : undefined,
+        });
     });
-  };
 
-  pi.on("turn_end", () => flushOptimus());
-  pi.on("agent_end", () => {
-    flushOptimus();
-    flushEgress();
-  });
-  pi.on("session_shutdown", () => {
-    flushOptimus();
-    flushEgress();
-    unsubscribeDecisions();
-    setOptimusEgressSink(undefined);
-    setZkapiEgressSink(undefined);
-  });
+    const unsubscribeDecisions = onDecision((entry) => {
+        pushBounded(optimus, {
+            ts: entry.timestamp,
+            stage: entry.stage,
+            subject: clip(entry.subject),
+            outcome: entry.outcome,
+            reason: clip(entry.reason),
+        });
+    });
+
+    // ------------------------------------------------------- end-of-turn flushes
+
+    /** One Jev table per assistant turn, so a burst of decisions is one block. */
+    const flushOptimus = (): void => {
+        if (optimus.length === 0) return;
+        const rows = optimus.splice(0, optimus.length);
+        send("optimus", renderOptimus(rows), {
+            kind: "optimus",
+            headers: OPTIMUS_HEADERS,
+            rows: optimusRows(rows),
+        });
+    };
+
+    const flushEgress = (): void => {
+        for (const row of tailer.readNew()) pushBounded(egress, row);
+        if (egress.length === 0) return;
+        const rows = egress.splice(0, egress.length);
+        send("egress", renderEgress(rows), {
+            kind: "egress",
+            headers: EGRESS_HEADERS,
+            rows: egressRows(rows),
+        });
+    };
+
+    pi.on("turn_end", () => flushOptimus());
+    pi.on("agent_end", () => {
+        flushOptimus();
+        flushEgress();
+    });
+    pi.on("session_shutdown", () => {
+        flushOptimus();
+        flushEgress();
+        unsubscribeDecisions();
+        setOptimusEgressSink(undefined);
+        setZkapiEgressSink(undefined);
+    });
 }
 
 export default registerAudit;

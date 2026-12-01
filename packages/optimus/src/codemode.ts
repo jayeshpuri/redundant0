@@ -25,46 +25,46 @@
 
 /** Tools with no side effects: nothing here can move funds or change state that matters to risk. */
 export const WALLET_READONLY_TOOLS = new Set([
-  "wallet_status",
-  "wallet_doctor",
-  "wallet_networks",
-  "wallet_token_catalog",
-  "wallet_token_info",
-  "wallet_token_price",
-  "wallet_disclosure",
-  "wallet_address",
-  "wallet_add_fund",
-  "wallet_accounts",
-  "wallet_balance",
-  "wallet_price",
-  "wallet_decode",
-  "wallet_requests",
-  "wallet_request_status",
-  "wallet_trading_mode",
-  "wallet_policy",
-  "wallet_tx_history",
-  "wallet_tx",
-  "wallet_earn_markets",
-  "wallet_earn_positions",
-  "wallet_smart_account_status",
-  "wallet_delegations",
-  "wallet_swap_quote",
-  "wallet_swap_status",
-  "wallet_buy_quote",
-  "wallet_x402_inspect",
-  "list_contacts",
-  "resolve_recipient",
-  "draft_status",
-  "transfer_status",
-  "private_draft_status",
-  "privacy_status",
-  "private_balances",
-  // Side-effect-free file reads and web lookups. Cybertron already hard-denies
-  // secret paths; their OUTPUT stays in the injection screen via the untrusted
-  // list below. Web tool output is attacker-controlled data, not instructions.
-  "read",
-  "search_web",
-  "fetch_page",
+    "wallet_status",
+    "wallet_doctor",
+    "wallet_networks",
+    "wallet_token_catalog",
+    "wallet_token_info",
+    "wallet_token_price",
+    "wallet_disclosure",
+    "wallet_address",
+    "wallet_add_fund",
+    "wallet_accounts",
+    "wallet_balance",
+    "wallet_price",
+    "wallet_decode",
+    "wallet_requests",
+    "wallet_request_status",
+    "wallet_trading_mode",
+    "wallet_policy",
+    "wallet_tx_history",
+    "wallet_tx",
+    "wallet_earn_markets",
+    "wallet_earn_positions",
+    "wallet_smart_account_status",
+    "wallet_delegations",
+    "wallet_swap_quote",
+    "wallet_swap_status",
+    "wallet_buy_quote",
+    "wallet_x402_inspect",
+    "list_contacts",
+    "resolve_recipient",
+    "draft_status",
+    "transfer_status",
+    "private_draft_status",
+    "privacy_status",
+    "private_balances",
+    // Side-effect-free file reads and web lookups. Cybertron already hard-denies
+    // secret paths; their OUTPUT stays in the injection screen via the untrusted
+    // list below. Web tool output is attacker-controlled data, not instructions.
+    "read",
+    "search_web",
+    "fetch_page",
 ]);
 
 /**
@@ -72,9 +72,7 @@ export const WALLET_READONLY_TOOLS = new Set([
  * on (which network it uses). Recognized inside codemode scripts, but never
  * skipped: their own tool_call is still screened.
  */
-export const WALLET_STATE_TOOLS = new Set([
-  "wallet_switch_network",
-]);
+export const WALLET_STATE_TOOLS = new Set(["wallet_switch_network"]);
 
 /**
  * Read-only wallet tools whose OUTPUT carries attacker-reachable text
@@ -82,25 +80,25 @@ export const WALLET_STATE_TOOLS = new Set([
  * skipped, but their tool_result is still screened for injection.
  */
 export const WALLET_UNTRUSTED_OUTPUT_TOOLS = new Set([
-  "resolve_recipient",
-  "list_contacts",
-  "wallet_token_catalog",
-  "wallet_token_info",
-  "wallet_token_price",
-  "wallet_earn_markets",
-  "wallet_earn_positions",
-  "read",
-  "search_web",
-  "fetch_page",
+    "resolve_recipient",
+    "list_contacts",
+    "wallet_token_catalog",
+    "wallet_token_info",
+    "wallet_token_price",
+    "wallet_earn_markets",
+    "wallet_earn_positions",
+    "read",
+    "search_web",
+    "fetch_page",
 ]);
 
 /** Tools that move funds or change a shielded balance. Each gets its own tool_call screening via its own native nested-call event; never put these in SKIP_TOOLS. */
 export const WALLET_FINANCIAL_TOOLS = new Set([
-  "prepare_payment",
-  "prepare_transfer",
-  "shield",
-  "private_transfer",
-  "unshield",
+    "prepare_payment",
+    "prepare_transfer",
+    "shield",
+    "private_transfer",
+    "unshield",
 ]);
 
 const CALL_RE = /tools\.mcp__[A-Za-z0-9_-]+__([A-Za-z0-9_]+)\s*\(/g;
@@ -109,7 +107,8 @@ const BUILTIN_CALL_RE = /\btools\.(?!mcp__)([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
 /** Every way a script can reach the tool table: `tools.x`, `tools[...]`, `tools?.x`. */
 const TOOLS_ACCESS_RE = /\btools\s*(?:\?\.|\.|\[)/g;
 /** `tools` used as a value (aliased, destructured, passed, spread, returned) instead of called. */
-const TOOLS_ALIAS_RE = /(?:[=(,:]|\.\.\.|\breturn|\bawait|\byield)\s*tools\b(?!\s*(?:\?\.|\.|\[))|\{[^}]*\}\s*=\s*tools\b|\btools\s*(?:\?\.|\.)\s*(?:constructor|__proto__|prototype|call|apply|bind)\b/;
+const TOOLS_ALIAS_RE =
+    /(?:[=(,:]|\.\.\.|\breturn|\bawait|\byield)\s*tools\b(?!\s*(?:\?\.|\.|\[))|\{[^}]*\}\s*=\s*tools\b|\btools\s*(?:\?\.|\.)\s*(?:constructor|__proto__|prototype|call|apply|bind)\b/;
 
 /**
  * True if `code` contains at least one `tools.mcp__<server>__<tool>(...)`
@@ -126,26 +125,29 @@ const TOOLS_ALIAS_RE = /(?:[=(,:]|\.\.\.|\breturn|\bawait|\byield)\s*tools\b(?!\
  * false positives (Jev regularly scores arithmetic as off-task).
  */
 export function codemodeIsPureComputation(code: string): boolean {
-  return !/\b(?:await|tools|searchTools|describeTool|describeNamespace|models|image|fetch|import|require|console|store|load|exit)\b/.test(code);
+    return !/\b(?:await|tools|searchTools|describeTool|describeNamespace|models|image|fetch|import|require|console|store|load|exit)\b/.test(
+        code,
+    );
 }
 
 export function codemodeUsesOnlyKnownWalletTools(code: string): boolean {
-  if (TOOLS_ALIAS_RE.test(code)) return false;
-  let found = 0;
-  CALL_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = CALL_RE.exec(code))) {
-    const tool = match[1]!;
-    if (!WALLET_READONLY_TOOLS.has(tool) && !WALLET_FINANCIAL_TOOLS.has(tool) && !WALLET_STATE_TOOLS.has(tool)) return false;
-    found++;
-  }
-  BUILTIN_CALL_RE.lastIndex = 0;
-  while ((match = BUILTIN_CALL_RE.exec(code))) {
-    const tool = match[1]!;
-    if (!WALLET_READONLY_TOOLS.has(tool)) return false;
-    found++;
-  }
-  // Every access to `tools` must be one of the recognized calls above.
-  const accesses = code.match(TOOLS_ACCESS_RE)?.length ?? 0;
-  return found > 0 && accesses === found;
+    if (TOOLS_ALIAS_RE.test(code)) return false;
+    let found = 0;
+    CALL_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = CALL_RE.exec(code))) {
+        const tool = match[1]!;
+        if (!WALLET_READONLY_TOOLS.has(tool) && !WALLET_FINANCIAL_TOOLS.has(tool) && !WALLET_STATE_TOOLS.has(tool))
+            return false;
+        found++;
+    }
+    BUILTIN_CALL_RE.lastIndex = 0;
+    while ((match = BUILTIN_CALL_RE.exec(code))) {
+        const tool = match[1]!;
+        if (!WALLET_READONLY_TOOLS.has(tool)) return false;
+        found++;
+    }
+    // Every access to `tools` must be one of the recognized calls above.
+    const accesses = code.match(TOOLS_ACCESS_RE)?.length ?? 0;
+    return found > 0 && accesses === found;
 }

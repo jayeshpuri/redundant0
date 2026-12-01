@@ -20,11 +20,11 @@ import { createState } from "./state.ts";
 import { registerTools } from "./tools.ts";
 
 export default function sandbox(pi: ExtensionAPI): void {
-  const state = createState(pi);
-  const lifecycle = createLifecycle(state);
-  const permissions = createPermissions(state);
+    const state = createState(pi);
+    const lifecycle = createLifecycle(state);
+    const permissions = createPermissions(state);
 
-  registerTools(state);
-  registerHandlers(state, lifecycle, permissions);
-  registerCommands(state, lifecycle, permissions);
+    registerTools(state);
+    registerHandlers(state, lifecycle, permissions);
+    registerCommands(state, lifecycle, permissions);
 }

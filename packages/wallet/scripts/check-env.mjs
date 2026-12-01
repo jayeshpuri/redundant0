@@ -17,54 +17,54 @@ const require = createRequire(new URL("../../../package.json", import.meta.url))
 const problems = [];
 
 if (!depsOnly) {
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  if (major < 22 || (major === 22 && minor < 18)) {
-    problems.push(
-      `Node ${process.versions.node} is too old: the tests need Node 22.18+ (see .nvmrc; they run TypeScript directly).\n` +
-        "    fix: nvm install && nvm use   (or: bash packages/wallet/scripts/with-node22.sh npm test)",
-    );
-  }
+    const [major, minor] = process.versions.node.split(".").map(Number);
+    if (major < 22 || (major === 22 && minor < 18)) {
+        problems.push(
+            `Node ${process.versions.node} is too old: the tests need Node 22.18+ (see .nvmrc; they run TypeScript directly).\n` +
+                "    fix: nvm install && nvm use   (or: bash packages/wallet/scripts/with-node22.sh npm test)",
+        );
+    }
 }
 
 // Canonical Uniswap V3 bytecode the trading tests and `make demo` deploy.
 const artifacts = [
-  "@uniswap/v3-core/artifacts/contracts/UniswapV3Factory.sol/UniswapV3Factory.json",
-  "@uniswap/v3-periphery/artifacts/contracts/SwapRouter.sol/SwapRouter.json",
-  "@uniswap/v3-periphery/artifacts/contracts/lens/QuoterV2.sol/QuoterV2.json",
+    "@uniswap/v3-core/artifacts/contracts/UniswapV3Factory.sol/UniswapV3Factory.json",
+    "@uniswap/v3-periphery/artifacts/contracts/SwapRouter.sol/SwapRouter.json",
+    "@uniswap/v3-periphery/artifacts/contracts/lens/QuoterV2.sol/QuoterV2.json",
 ];
 const missing = artifacts.filter((artifact) => {
-  try {
-    require.resolve(artifact);
-    return false;
-  } catch {
-    return true;
-  }
+    try {
+        require.resolve(artifact);
+        return false;
+    } catch {
+        return true;
+    }
 });
 if (missing.length) {
-  problems.push(
-    `missing dev dependencies (${missing.map((m) => m.split("/artifacts/")[0]).join(", ")}).\n` +
-      "    fix: make setup   (runs npm ci from the lockfile; do not use --omit=dev or NODE_ENV=production)",
-  );
+    problems.push(
+        `missing dev dependencies (${missing.map((m) => m.split("/artifacts/")[0]).join(", ")}).\n` +
+            "    fix: make setup   (runs npm ci from the lockfile; do not use --omit=dev or NODE_ENV=production)",
+    );
 }
 
 if (!depsOnly) {
-  const absent = ["forge"].filter((tool) => {
-    try {
-      execFileSync(tool, ["--version"], { stdio: "ignore" });
-      return false;
-    } catch {
-      return true;
+    const absent = ["forge"].filter((tool) => {
+        try {
+            execFileSync(tool, ["--version"], { stdio: "ignore" });
+            return false;
+        } catch {
+            return true;
+        }
+    });
+    if (absent.length) {
+        problems.push(
+            `${absent.join(" and ")} (Foundry) not on PATH: the contract tests need it.\n` +
+                "    fix: curl -L https://foundry.paradigm.xyz | bash && foundryup   (or: bash packages/wallet/scripts/with-node22.sh npm test)",
+        );
     }
-  });
-  if (absent.length) {
-    problems.push(
-      `${absent.join(" and ")} (Foundry) not on PATH: the contract tests need it.\n` +
-        "    fix: curl -L https://foundry.paradigm.xyz | bash && foundryup   (or: bash packages/wallet/scripts/with-node22.sh npm test)",
-    );
-  }
 }
 
 if (problems.length) {
-  console.error(`environment check failed:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
-  process.exit(1);
+    console.error(`environment check failed:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
+    process.exit(1);
 }

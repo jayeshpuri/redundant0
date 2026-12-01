@@ -17,7 +17,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import contactbook from "./packages/contactbook/src/index.ts";
 import audit from "./packages/audit/index.ts";
-import jazz from "./packages/notifications/src/index.ts";
+import notifications from "./packages/notifications/src/index.ts";
 import optimus from "./packages/optimus/src/index.ts";
 import policyCommand from "./policy-command.ts";
 import cybertron from "./packages/cybertron/index.ts";
@@ -29,25 +29,25 @@ import zkapi from "./packages/zkapi/src/index.ts";
 import { configurePiTor } from "./pi-tor.ts";
 
 export default function piIntegration(pi: ExtensionAPI): void {
-  // Apply the user's saved Tor choice before Cybertron reads its proxy config,
-  // and route Pi's own LLM/Jev traffic through the same SOCKS5 proxy. The wallet
-  // MCP applies the same file independently at its own startup.
-  configurePiTor();
-  // Audit blocks ([egress], [optimus]). Registered first so its context
-  // filter is in place before any other extension can add messages, and before
-  // Optimus runs.
-  audit(pi);
-  optimus(pi);
-  cybertron(pi);
-  contactbook(pi);
-  walletApprovalBridge(pi, walletStatusFooter(pi));
-  networksWalletsCommands(pi);
-  jazz(pi);
-  policyCommand(pi);
-  // zkAPI spending guard for zkapi_delegate (from zkapi-clientd's MCP server):
-  // after Optimus and Cybertron, so a call they block never charges the budget.
-  zkapi(pi);
-  // Registered last: it emits wallet-bound prompts and can be driven by the
-  // agent through codemode tools, so every other extension is already in place.
-  automations(pi);
+    // Apply the user's saved Tor choice before Cybertron reads its proxy config,
+    // and route Pi's own LLM/Jev traffic through the same SOCKS5 proxy. The wallet
+    // MCP applies the same file independently at its own startup.
+    configurePiTor();
+    // Audit blocks ([egress], [optimus]). Registered first so its context
+    // filter is in place before any other extension can add messages, and before
+    // Optimus runs.
+    audit(pi);
+    optimus(pi);
+    cybertron(pi);
+    contactbook(pi);
+    walletApprovalBridge(pi, walletStatusFooter(pi));
+    networksWalletsCommands(pi);
+    notifications(pi);
+    policyCommand(pi);
+    // zkAPI spending guard for zkapi_delegate (from zkapi-clientd's MCP server):
+    // after Optimus and Cybertron, so a call they block never charges the budget.
+    zkapi(pi);
+    // Registered last: it emits wallet-bound prompts and can be driven by the
+    // agent through codemode tools, so every other extension is already in place.
+    automations(pi);
 }

@@ -41,91 +41,113 @@ export const DECLINED_MARKER = join(P.root, "join-declined");
  *   join  set it up without asking (ZKAPI_JOIN=1)
  */
 export function joinDecision({ hasClient, hasProfile, isOperatorHere, declined, tty, force, never }) {
-  if (hasClient || isOperatorHere || !hasProfile) return "skip";
-  if (force) return "join";
-  if (never || declined || !tty) return "hint";
-  return "ask";
+    if (hasClient || isOperatorHere || !hasProfile) return "skip";
+    if (force) return "join";
+    if (never || declined || !tty) return "hint";
+    return "ask";
 }
 
 /** The operator URL in a public clientd profile, checked. */
 export function operatorUrlOf(profile) {
-  const url = profile?.protocol_server_url;
-  if (profile?.deployment_status !== "deployed" || typeof url !== "string" || !/^https:\/\/[a-z0-9.-]+(\/|$)/i.test(url)) {
-    throw new Error("the shared profile is not a deployed zkAPI profile with an https:// operator URL");
-  }
-  if (/trycloudflare\.com/i.test(url)) {
-    throw new Error(`the shared profile names a temporary tunnel (${url}); the operator owner must run make zkapi-cloud first`);
-  }
-  return url.replace(/\/+$/, "");
+    const url = profile?.protocol_server_url;
+    if (
+        profile?.deployment_status !== "deployed" ||
+        typeof url !== "string" ||
+        !/^https:\/\/[a-z0-9.-]+(\/|$)/i.test(url)
+    ) {
+        throw new Error("the shared profile is not a deployed zkAPI profile with an https:// operator URL");
+    }
+    if (/trycloudflare\.com/i.test(url)) {
+        throw new Error(
+            `the shared profile names a temporary tunnel (${url}); the operator owner must run make zkapi-cloud first`,
+        );
+    }
+    return url.replace(/\/+$/, "");
 }
 
 function torListening(port = 9050) {
-  return new Promise((resolve) => {
-    const socket = createConnection({ host: "127.0.0.1", port, timeout: 2_000 }, () => {
-      socket.end();
-      resolve(true);
+    return new Promise((resolve) => {
+        const socket = createConnection({ host: "127.0.0.1", port, timeout: 2_000 }, () => {
+            socket.end();
+            resolve(true);
+        });
+        socket.on("error", () => resolve(false));
+        socket.on("timeout", () => {
+            socket.destroy();
+            resolve(false);
+        });
     });
-    socket.on("error", () => resolve(false));
-    socket.on("timeout", () => {
-      socket.destroy();
-      resolve(false);
-    });
-  });
 }
 
 function sh(command, args, env = process.env) {
-  return new Promise((resolve) => {
-    const child = spawn(command, args, { stdio: "inherit", env });
-    child.on("close", (code) => resolve(code ?? 1));
-    child.on("error", () => resolve(1));
-  });
+    return new Promise((resolve) => {
+        const child = spawn(command, args, { stdio: "inherit", env });
+        child.on("close", (code) => resolve(code ?? 1));
+        child.on("error", () => resolve(1));
+    });
 }
 
 async function join_({ fromDemo = false } = {}) {
-  // 0. Tools.
-  const missing = [["go", "Go 1.25+ (https://go.dev/dl/)"], ["cargo", "Rust (https://rustup.rs)"]].filter(([bin]) => !which(bin));
-  if (missing.length) fail(`missing: ${missing.map(([, what]) => what).join(", ")}`);
-  if (!(await torListening())) fail("Tor is not listening on 127.0.0.1:9050 (Ubuntu: sudo apt install tor && sudo systemctl enable --now tor)");
-  if (!existsSync(SHARED_PROFILE)) fail(`${SHARED_PROFILE} is missing: the operator owner commits it after make zkapi-cloud`);
-  const profileText = readFileSync(SHARED_PROFILE, "utf8");
-  let url;
-  try {
-    url = operatorUrlOf(JSON.parse(profileText));
-  } catch (error) {
-    fail(error.message);
-  }
-  console.log(`operator: ${url}`);
+    // 0. Tools.
+    const missing = [
+        ["go", "Go 1.25+ (https://go.dev/dl/)"],
+        ["cargo", "Rust (https://rustup.rs)"],
+    ].filter(([bin]) => !which(bin));
+    if (missing.length) fail(`missing: ${missing.map(([, what]) => what).join(", ")}`);
+    if (!(await torListening()))
+        fail(
+            "Tor is not listening on 127.0.0.1:9050 (Ubuntu: sudo apt install tor && sudo systemctl enable --now tor)",
+        );
+    if (!existsSync(SHARED_PROFILE))
+        fail(`${SHARED_PROFILE} is missing: the operator owner commits it after make zkapi-cloud`);
+    const profileText = readFileSync(SHARED_PROFILE, "utf8");
+    let url;
+    try {
+        url = operatorUrlOf(JSON.parse(profileText));
+    } catch (error) {
+        fail(error.message);
+    }
+    console.log(`operator: ${url}`);
 
-  // 1. Profile and remote mode.
-  mkdirSync(P.root, { recursive: true, mode: 0o700 });
-  mkdirSync(P.operator, { recursive: true, mode: 0o700 });
-  writePublic(P.clientdProfile, profileText);
-  writeFileSync(P.remote, `${JSON.stringify({ url }, null, 2)}\n`, { mode: 0o600 });
-  const models = join(P.root, "models.txt");
-  if (!existsSync(models) && existsSync(MODELS_EXAMPLE)) copyFileSync(MODELS_EXAMPLE, models);
+    // 1. Profile and remote mode.
+    mkdirSync(P.root, { recursive: true, mode: 0o700 });
+    mkdirSync(P.operator, { recursive: true, mode: 0o700 });
+    writePublic(P.clientdProfile, profileText);
+    writeFileSync(P.remote, `${JSON.stringify({ url }, null, 2)}\n`, { mode: 0o600 });
+    const models = join(P.root, "models.txt");
+    if (!existsSync(models) && existsSync(MODELS_EXAMPLE)) copyFileSync(MODELS_EXAMPLE, models);
 
-  // 2. Client build (the first walletd build takes several minutes).
-  const env = { ...process.env, ZKAPI_HOME: P.root };
-  if ((await sh("bash", [join(REPO, "packages", "zkapi", "scripts", "build-client.sh")], env)) !== 0) fail("the client build failed (see above)");
-  if ((await sh(process.execPath, [join(REPO, "packages", "zkapi", "scripts", "deploy.mjs"), "repin"], env)) !== 0) fail("repin failed");
+    // 2. Client build (the first walletd build takes several minutes).
+    const env = { ...process.env, ZKAPI_HOME: P.root };
+    if ((await sh("bash", [join(REPO, "packages", "zkapi", "scripts", "build-client.sh")], env)) !== 0)
+        fail("the client build failed (see above)");
+    if ((await sh(process.execPath, [join(REPO, "packages", "zkapi", "scripts", "deploy.mjs"), "repin"], env)) !== 0)
+        fail("repin failed");
 
-  // 3. Your wallet (once; interactive).
-  if (!existsSync(join(P.client, "config.json"))) {
-    console.log("\nSetting up your own zkAPI wallet (zkapi-clientd config --setup). Answer its questions.");
-    console.log("When it asks for the Sepolia password, enter the one the operator's owner gave you.");
-    if ((await sh("make", ["--no-print-directory", "-C", REPO, "zkapi-client-config", `ZKAPI_HOME=${P.root}`], env)) !== 0) fail("the wallet setup failed (see above); run make zkapi-join again");
-  }
+    // 3. Your wallet (once; interactive).
+    if (!existsSync(join(P.client, "config.json"))) {
+        console.log("\nSetting up your own zkAPI wallet (zkapi-clientd config --setup). Answer its questions.");
+        console.log("When it asks for the Sepolia password, enter the one the operator's owner gave you.");
+        if (
+            (await sh(
+                "make",
+                ["--no-print-directory", "-C", REPO, "zkapi-client-config", `ZKAPI_HOME=${P.root}`],
+                env,
+            )) !== 0
+        )
+            fail("the wallet setup failed (see above); run make zkapi-join again");
+    }
 
-  // 4. Serve.
-  await sh(process.execPath, [join(REPO, "packages", "zkapi", "scripts", "operator.mjs"), "up"], env);
-  if (fromDemo) {
-    console.log(`
+    // 4. Serve.
+    await sh(process.execPath, [join(REPO, "packages", "zkapi", "scripts", "operator.mjs"), "up"], env);
+    if (fromDemo) {
+        console.log(`
 zkAPI is set up against ${url}. Continuing make demo. In Pi:
   /zkapi fund 0.005   fund your private note (once; serve deposits it in a few minutes)
   /login → zkAPI      then chat; /zkapi status shows the balance`);
-    return;
-  }
-  console.log(`
+        return;
+    }
+    console.log(`
 done: this machine uses the zkAPI operator at ${url}.
 Next:
   1. Fund your private note with Sepolia test ETH (0.005 is plenty):
@@ -137,36 +159,40 @@ Next:
 
 /** make demo: offer to set up zkAPI once, when it is not set up yet. Never fails the demo. */
 async function offer(args) {
-  const decision = joinDecision({
-    hasClient: existsSync(join(P.client, "config.json")),
-    hasProfile: existsSync(SHARED_PROFILE),
-    isOperatorHere: existsSync(P.trusted),
-    declined: existsSync(DECLINED_MARKER),
-    tty: Boolean(process.stdin.isTTY && process.stdout.isTTY),
-    force: process.env.ZKAPI_JOIN === "1" || args.yes,
-    never: process.env.ZKAPI_JOIN === "0",
-  });
-  if (decision === "skip") return;
-  if (decision === "hint") {
-    console.log("zkAPI: not set up on this machine (private paid AI). make demo ZKAPI_JOIN=1 sets it up; ZKAPI=0 hides this.");
-    return;
-  }
-  if (decision === "ask") {
-    console.log("\nzkAPI: private, unlinkable paid AI calls through our operator. Setting it up builds the client");
-    console.log("(needs Go, Rust and Tor; the first build takes several minutes), creates your own zkAPI wallet,");
-    console.log("and asks for the Sepolia password the operator's owner gave you.");
-    if (!(await ask("Set up zkAPI now?"))) {
-      mkdirSync(P.root, { recursive: true, mode: 0o700 });
-      writeFileSync(DECLINED_MARKER, `${new Date().toISOString()}\n`, { mode: 0o600 });
-      console.log("zkAPI: skipped; not asking again. make demo ZKAPI_JOIN=1 (or make zkapi-join) sets it up later.");
-      return;
+    const decision = joinDecision({
+        hasClient: existsSync(join(P.client, "config.json")),
+        hasProfile: existsSync(SHARED_PROFILE),
+        isOperatorHere: existsSync(P.trusted),
+        declined: existsSync(DECLINED_MARKER),
+        tty: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+        force: process.env.ZKAPI_JOIN === "1" || args.yes,
+        never: process.env.ZKAPI_JOIN === "0",
+    });
+    if (decision === "skip") return;
+    if (decision === "hint") {
+        console.log(
+            "zkAPI: not set up on this machine (private paid AI). make demo ZKAPI_JOIN=1 sets it up; ZKAPI=0 hides this.",
+        );
+        return;
     }
-  }
-  await join_({ fromDemo: true });
+    if (decision === "ask") {
+        console.log("\nzkAPI: private, unlinkable paid AI calls through our operator. Setting it up builds the client");
+        console.log("(needs Go, Rust and Tor; the first build takes several minutes), creates your own zkAPI wallet,");
+        console.log("and asks for the Sepolia password the operator's owner gave you.");
+        if (!(await ask("Set up zkAPI now?"))) {
+            mkdirSync(P.root, { recursive: true, mode: 0o700 });
+            writeFileSync(DECLINED_MARKER, `${new Date().toISOString()}\n`, { mode: 0o600 });
+            console.log(
+                "zkAPI: skipped; not asking again. make demo ZKAPI_JOIN=1 (or make zkapi-join) sets it up later.",
+            );
+            return;
+        }
+    }
+    await join_({ fromDemo: true });
 }
 
 if (process.argv[1] === SELF) {
-  const args = parseArgs(process.argv.slice(2), { ask: "bool", yes: "bool" });
-  if (args.ask) await offer(args);
-  else await join_();
+    const args = parseArgs(process.argv.slice(2), { ask: "bool", yes: "bool" });
+    if (args.ask) await offer(args);
+    else await join_();
 }

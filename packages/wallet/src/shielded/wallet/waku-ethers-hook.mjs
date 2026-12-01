@@ -13,8 +13,8 @@
 const WAKU_PACKAGE = "/@railgun-community/waku-broadcaster-client-node/";
 
 export async function resolve(specifier, context, nextResolve) {
-  if (specifier === "ethers" && context.parentURL?.includes(WAKU_PACKAGE)) {
-    return nextResolve("ethers-waku", context);
-  }
-  return nextResolve(specifier, context);
+    if (specifier === "ethers" && context.parentURL?.includes(WAKU_PACKAGE)) {
+        return nextResolve("ethers-waku", context);
+    }
+    return nextResolve(specifier, context);
 }

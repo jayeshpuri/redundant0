@@ -11,21 +11,21 @@ let current: WalletStatusSource | undefined;
 let refreshHook: (() => void) | undefined;
 
 export function setStatusSource(next: WalletStatusSource | undefined): void {
-  current = next;
+    current = next;
 }
 
 export function statusSource(): WalletStatusSource | undefined {
-  return current;
+    return current;
 }
 
 export function setFooterRefresh(hook: (() => void) | undefined): void {
-  refreshHook = hook;
+    refreshHook = hook;
 }
 
 export function requestFooterRefresh(): void {
-  try {
-    refreshHook?.();
-  } catch {
-    // Rendering is best-effort; never fail a command over it.
-  }
+    try {
+        refreshHook?.();
+    } catch {
+        // Rendering is best-effort; never fail a command over it.
+    }
 }

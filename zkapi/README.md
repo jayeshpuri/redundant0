@@ -77,9 +77,16 @@ Keep the OpenRouter credit at $5–10: it is the most anyone can spend.
 ### Someone else (teammate, judge)
 
 ```bash
-git pull && make zkapi-join   # builds their client, sets up their wallet, asks for the password
-make demo                     # then /zkapi fund 0.005 and /login → zkAPI
+git pull && make demo     # answers "y" to "Set up zkAPI now?" once: builds the client,
+                          # creates their zkAPI wallet, asks for the password, then opens Pi
+# then in Pi: /zkapi fund 0.005, and /login → zkAPI
 ```
+
+`make demo` asks only on a machine where zkAPI is not set up, in a terminal,
+and only until they answer (a "no" is remembered in
+`~/.pi/wallet/zkapi/join-declined`). `make demo ZKAPI_JOIN=1` sets it up
+without asking, `ZKAPI_JOIN=0` never asks, `make zkapi-join` does the setup
+on its own.
 
 Needs Node 22.18+, Go, Rust (cargo), Tor on 127.0.0.1:9050 and a little Sepolia ETH.
 

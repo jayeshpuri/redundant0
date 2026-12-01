@@ -30,6 +30,10 @@ BROADCAST ?=
 WALLET_PHRASE ?=
 # REFRESH_POLICY=1 replaces a hand-edited policy with the generated one (backup kept).
 REFRESH_POLICY ?= 0
+# ZKAPI_JOIN=1: set zkAPI up without asking when it is not set up on this
+# machine (make demo otherwise asks once, in a terminal); ZKAPI_JOIN=0: never ask.
+ZKAPI_JOIN ?=
+export ZKAPI_JOIN
 # zkAPI is on by default: `make demo` also starts our zkAPI operator (when
 # deployed), gives Pi the zkapi-clientd MCP server (zkapi_delegate,
 # zkapi_list_models) and sends Optimus's Jev checks through it. Without a
@@ -89,6 +93,7 @@ endef
 # Live Sepolia: wallet + real Railgun ZK + x402 sellers + signed policy and Pi.
 # Wallet traffic uses Tor and fails closed unless the user saved `/tor off`.
 demo: setup
+	$(if $(filter 1,$(ZKAPI)),@$(ZKAPI_NODE) zkapi/scripts/join.mjs --ask || echo "zkAPI: setup did not finish (see above); the demo continues without it. make zkapi-join retries.")
 	$(if $(filter 1,$(ZKAPI)),@{ test -f "$(ZKAPI_HOME)/operator/trusted.json" || test -f "$(ZKAPI_HOME)/operator/remote.json"; } && $(ZKAPI_NODE) zkapi/scripts/operator.mjs up $(ZKAPI_RPC) $(ZKAPI_INDEXER_RPC) || echo "zkAPI: operator not deployed or not started (make zkapi-deploy, make zkapi-status); the demo continues without it")
 	$(DEMO_SETUP)
 	$(call START_PI,$(MODEL_FLAG))

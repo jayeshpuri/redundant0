@@ -102,8 +102,9 @@ test("make demo: ZKAPI=0 and OPTIMUS_ZKAPI=0 turn zkAPI and Optimus-through-zkAP
   const plain = dry();
   assert.match(plain, /--zkapi --zkapi-home/);
   assert.match(plain, /export OPTIMUS_VIA_ZKAPI=1/);
+  assert.match(plain, /join\.mjs --ask \|\| echo "zkAPI: setup did not finish/, "make demo offers the zkAPI setup and never fails on it");
   const off = dry("ZKAPI=0");
-  assert.doesNotMatch(off, /--zkapi|operator\.mjs up|OPTIMUS_VIA_ZKAPI/);
+  assert.doesNotMatch(off, /--zkapi|operator\.mjs up|OPTIMUS_VIA_ZKAPI|join\.mjs/);
   const optimusOff = dry("OPTIMUS_ZKAPI=0");
   assert.match(optimusOff, /--zkapi --zkapi-home/);
   assert.doesNotMatch(optimusOff, /OPTIMUS_VIA_ZKAPI/);

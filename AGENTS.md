@@ -76,6 +76,7 @@ make zkapi-status           # operator health, note balance, management key pres
 make zkapi-tunnel URL=https://….trycloudflare.com  # new tunnel URL: profiles, client rebuild, re-pin, restart
 make zkapi-cloud HOST=ubuntu@<ip>  # move the operator to an Ubuntu 24.04 VM (Caddy, <ip>.sslip.io, systemd); laptop keeps the client
 make zkapi-password         # operator requires a shared testnet password (0600, never printed; make zkapi-password-show)
+make demo ZKAPI_JOIN=1      # new machine: set zkAPI up without asking (make demo otherwise offers it once)
 make zkapi-join             # another machine: client + own wallet against the cloud operator (zkapi/deployments/sepolia-pi.json)
 make demo ZKAPI=0           # demo without zkAPI (on by default once deployed and configured)
 ```

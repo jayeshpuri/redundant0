@@ -24,12 +24,28 @@ import { createConnection } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { REPO, fail, paths, which, writePublic } from "./lib.mjs";
+import { REPO, ask, fail, parseArgs, paths, which, writePublic } from "./lib.mjs";
 
 const P = paths();
 const SELF = fileURLToPath(import.meta.url);
 export const SHARED_PROFILE = join(REPO, "zkapi", "deployments", "sepolia-pi.json");
 export const MODELS_EXAMPLE = join(REPO, "zkapi", "models.example.txt");
+/** Written when the user says no to make demo's offer, so it does not ask on every run. */
+export const DECLINED_MARKER = join(P.root, "join-declined");
+
+/**
+ * What `make demo` (join.mjs --ask) does about zkAPI on this machine:
+ *   skip  nothing to offer (set up already, the operator runs here, no shared profile)
+ *   hint  not set up and not asking (declined before, ZKAPI_JOIN=0, no terminal): one line
+ *   ask   offer it (y/N)
+ *   join  set it up without asking (ZKAPI_JOIN=1)
+ */
+export function joinDecision({ hasClient, hasProfile, isOperatorHere, declined, tty, force, never }) {
+  if (hasClient || isOperatorHere || !hasProfile) return "skip";
+  if (force) return "join";
+  if (never || declined || !tty) return "hint";
+  return "ask";
+}
 
 /** The operator URL in a public clientd profile, checked. */
 export function operatorUrlOf(profile) {
@@ -65,7 +81,7 @@ function sh(command, args, env = process.env) {
   });
 }
 
-async function join_() {
+async function join_({ fromDemo = false } = {}) {
   // 0. Tools.
   const missing = [["go", "Go 1.25+ (https://go.dev/dl/)"], ["cargo", "Rust (https://rustup.rs)"]].filter(([bin]) => !which(bin));
   if (missing.length) fail(`missing: ${missing.map(([, what]) => what).join(", ")}`);
@@ -102,6 +118,13 @@ async function join_() {
 
   // 4. Serve.
   await sh(process.execPath, [join(REPO, "zkapi", "scripts", "operator.mjs"), "up"], env);
+  if (fromDemo) {
+    console.log(`
+zkAPI is set up against ${url}. Continuing make demo. In Pi:
+  /zkapi fund 0.005   fund your private note (once; serve deposits it in a few minutes)
+  /login → zkAPI      then chat; /zkapi status shows the balance`);
+    return;
+  }
   console.log(`
 done: this machine uses the zkAPI operator at ${url}.
 Next:
@@ -112,4 +135,38 @@ Next:
   2. In Pi: /login → zkAPI (or /zkapi use), and chat.`);
 }
 
-if (process.argv[1] === SELF) await join_();
+/** make demo: offer to set up zkAPI once, when it is not set up yet. Never fails the demo. */
+async function offer(args) {
+  const decision = joinDecision({
+    hasClient: existsSync(join(P.client, "config.json")),
+    hasProfile: existsSync(SHARED_PROFILE),
+    isOperatorHere: existsSync(P.trusted),
+    declined: existsSync(DECLINED_MARKER),
+    tty: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    force: process.env.ZKAPI_JOIN === "1" || args.yes,
+    never: process.env.ZKAPI_JOIN === "0",
+  });
+  if (decision === "skip") return;
+  if (decision === "hint") {
+    console.log("zkAPI: not set up on this machine (private paid AI). make demo ZKAPI_JOIN=1 sets it up; ZKAPI=0 hides this.");
+    return;
+  }
+  if (decision === "ask") {
+    console.log("\nzkAPI: private, unlinkable paid AI calls through our operator. Setting it up builds the client");
+    console.log("(needs Go, Rust and Tor; the first build takes several minutes), creates your own zkAPI wallet,");
+    console.log("and asks for the Sepolia password the operator's owner gave you.");
+    if (!(await ask("Set up zkAPI now?"))) {
+      mkdirSync(P.root, { recursive: true, mode: 0o700 });
+      writeFileSync(DECLINED_MARKER, `${new Date().toISOString()}\n`, { mode: 0o600 });
+      console.log("zkAPI: skipped; not asking again. make demo ZKAPI_JOIN=1 (or make zkapi-join) sets it up later.");
+      return;
+    }
+  }
+  await join_({ fromDemo: true });
+}
+
+if (process.argv[1] === SELF) {
+  const args = parseArgs(process.argv.slice(2), { ask: "bool", yes: "bool" });
+  if (args.ask) await offer(args);
+  else await join_();
+}

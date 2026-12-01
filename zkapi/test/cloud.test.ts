@@ -192,3 +192,37 @@ test("the cloud server unit loads the password as a credential only when there i
   assert.match(on, /ZKAPI_TESTNET_PASSWORD="\$\$\(cat "\$\$CREDENTIALS_DIRECTORY\/testnet_password"\)"/);
   assert.match(cloud.installScript(), /if \[ -f secrets\/testnet-password \]; then install -m 600 -o root -g root secrets\/testnet-password \/etc\/zkapi\/testnet-password; else rm -f \/etc\/zkapi\/testnet-password; fi/);
 });
+
+// ------------------------------------------------- make demo offers the join
+
+const JOIN = join(SCRIPTS, "join.mjs");
+type Decision = (state: { hasClient: boolean; hasProfile: boolean; isOperatorHere: boolean; declined: boolean; tty: boolean; force: boolean; never: boolean }) => string;
+const { joinDecision } = (await import(JOIN)) as { joinDecision: Decision };
+
+test("make demo's zkAPI offer: skip when set up, ask once in a terminal, otherwise a one-line hint", () => {
+  const base = { hasClient: false, hasProfile: true, isOperatorHere: false, declined: false, tty: true, force: false, never: false };
+  assert.equal(joinDecision(base), "ask");
+  assert.equal(joinDecision({ ...base, hasClient: true }), "skip", "already set up");
+  assert.equal(joinDecision({ ...base, isOperatorHere: true }), "skip", "the operator's own machine");
+  assert.equal(joinDecision({ ...base, hasProfile: false }), "skip", "no shared profile to join");
+  assert.equal(joinDecision({ ...base, declined: true }), "hint", "said no before");
+  assert.equal(joinDecision({ ...base, tty: false }), "hint", "no terminal to ask in");
+  assert.equal(joinDecision({ ...base, never: true }), "hint", "ZKAPI_JOIN=0");
+  assert.equal(joinDecision({ ...base, declined: true, tty: false, force: true }), "join", "ZKAPI_JOIN=1 wins");
+  assert.equal(joinDecision({ ...base, hasClient: true, force: true }), "skip", "never re-joins a configured client");
+});
+
+test("join.mjs --ask without a terminal only prints the hint (no build, no prompt), and is silent when set up", () => {
+  const home = tempHome();
+  const env = { ...process.env, ZKAPI_HOME: home, HOME: home, ZKAPI_JOIN: "" };
+  const fresh = spawnSync(process.execPath, [JOIN, "--ask"], { env, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.match(fresh.stdout, /^zkAPI: not set up on this machine .*ZKAPI_JOIN=1 sets it up/m);
+  assert.doesNotMatch(fresh.stdout, /building|Set up zkAPI now/);
+
+  mkdirSync(join(home, "client"), { recursive: true });
+  writeFileSync(join(home, "client", "config.json"), "{}");
+  const configured = spawnSync(process.execPath, [JOIN, "--ask"], { env, encoding: "utf8" });
+  assert.equal(configured.status, 0);
+  assert.equal(configured.stdout, "", "nothing to say when zkAPI is set up");
+});

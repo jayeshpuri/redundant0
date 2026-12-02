@@ -43,6 +43,7 @@ import { resolveApiKey } from "./auth.ts";
 import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
 import { codemodeIsPureComputation, codemodeUsesOnlyKnownWalletTools } from "./codemode.ts";
 import { resolveContactName } from "./contacts.ts";
+import { EGRESS_TOOLS, egressLeak } from "./egress.ts";
 import {
     ENABLED,
     MAX_CONTEXT_ROUNDS,
@@ -185,9 +186,33 @@ export default function optimus(pi: ExtensionAPI): void {
 
     pi.on("tool_call", async (event, ctx): Promise<ToolCallEventResult | void> => {
         const tool = normalizeToolName(event.toolName);
-        if (SKIP_TOOL_CALL.has(tool)) return;
+        const input = (event.input ?? {}) as Record<string, unknown>;
 
-        const input = event.input as Record<string, unknown>;
+        // Deterministic, before any skip: a URL/query/body that carries a saved
+        // contact's address or an encoded blob is a way out for private data,
+        // whatever Jev would say. The human decides; unattended runs block.
+        if (EGRESS_TOOLS.has(tool)) {
+            const leak = egressLeak(input);
+            if (leak) {
+                const approved = ctx.hasUI
+                    ? await ctx.ui.confirm(
+                          "Optimus: possible data leak",
+                          `${event.toolName}: ${leak}.\n\n${JSON.stringify(input).slice(0, 600)}\n\nSend it anyway?`,
+                      )
+                    : false;
+                await logDecision({
+                    timestamp: new Date().toISOString(),
+                    stage: "tool_call",
+                    subject: event.toolName,
+                    outcome: approved ? "allow" : "warn",
+                    reason: `egress check: ${leak}`,
+                });
+                if (!approved) return { block: true, reason: `Optimus: blocked, ${leak}` };
+                return;
+            }
+        }
+
+        if (SKIP_TOOL_CALL.has(tool)) return;
 
         // Read-only shell inspection is first-party discovery, not a risk decision:
         // `ls`, `find`, `cat` &c. with no shell operators cannot write, move funds or

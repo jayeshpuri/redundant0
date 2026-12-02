@@ -51,7 +51,6 @@ export const WALLET_READONLY_TOOLS = new Set([
     "wallet_swap_quote",
     "wallet_swap_status",
     "wallet_buy_quote",
-    "wallet_x402_inspect",
     "list_contacts",
     "resolve_recipient",
     "draft_status",
@@ -73,6 +72,13 @@ export const WALLET_READONLY_TOOLS = new Set([
  * skipped: their own tool_call is still screened.
  */
 export const WALLET_STATE_TOOLS = new Set(["wallet_switch_network"]);
+
+/**
+ * Wallet tools with no side effect on funds that still send a model-chosen URL
+ * off the machine. Recognized inside codemode scripts, but their own tool_call
+ * is screened (not skipped): the URL itself can carry data out.
+ */
+export const WALLET_EGRESS_TOOLS = new Set(["wallet_x402_inspect"]);
 
 /**
  * Read-only wallet tools whose OUTPUT carries attacker-reachable text
@@ -137,7 +143,12 @@ export function codemodeUsesOnlyKnownWalletTools(code: string): boolean {
     let match: RegExpExecArray | null;
     while ((match = CALL_RE.exec(code))) {
         const tool = match[1]!;
-        if (!WALLET_READONLY_TOOLS.has(tool) && !WALLET_FINANCIAL_TOOLS.has(tool) && !WALLET_STATE_TOOLS.has(tool))
+        if (
+            !WALLET_READONLY_TOOLS.has(tool) &&
+            !WALLET_FINANCIAL_TOOLS.has(tool) &&
+            !WALLET_STATE_TOOLS.has(tool) &&
+            !WALLET_EGRESS_TOOLS.has(tool)
+        )
             return false;
         found++;
     }

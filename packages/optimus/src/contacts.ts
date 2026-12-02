@@ -45,3 +45,18 @@ export function resolveContactName(address: string): string | undefined {
     }
     return undefined;
 }
+
+/** Every saved 0x address in the contact book (for the egress leak check). Never throws. */
+export function savedContactAddresses(): string[] {
+    try {
+        const file = contactsFilePath();
+        if (!existsSync(file)) return [];
+        const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+        if (!Array.isArray(parsed)) return [];
+        return parsed
+            .map((item) => (item && typeof item === "object" ? (item as Record<string, unknown>).address : undefined))
+            .filter((address): address is string => typeof address === "string" && /^0x[0-9a-fA-F]{40}$/.test(address));
+    } catch {
+        return [];
+    }
+}

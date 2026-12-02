@@ -35,6 +35,7 @@ import {
     savedContactAddresses,
     signerChanged,
 } from "./context.ts";
+import { gateOutbound } from "./egress-gate.ts";
 import { checkAgentPolicy } from "./policy-agent.ts";
 
 /** x402 network names (v1) and CAIP-2 ids. */
@@ -227,6 +228,8 @@ export function registerX402Tools(server: McpServer): void {
             const wallet = runtime.wallet;
             const target = urlAllowed(url);
             if (!target) return reply({ error: "URL must be https (or http on localhost) without credentials" }, true);
+            const gate = await gateOutbound(target, method);
+            if (!gate.allowed) return reply({ error: gate.error, message: gate.details }, true);
             try {
                 const response = await fetch(target, {
                     method,
@@ -287,6 +290,10 @@ export function registerX402Tools(server: McpServer): void {
                 body: method === "POST" ? body : undefined,
             };
 
+            // The first request already carries the model's URL and body off the
+            // machine, before any price is known, so it passes the egress gate.
+            const gate = await gateOutbound(target, method, method === "POST" ? body : undefined);
+            if (!gate.allowed) return reply({ state: "denied", error: gate.error, message: gate.details }, true);
             let first: Response;
             try {
                 first = await fetch(target, { ...init, signal: AbortSignal.timeout(15_000) });

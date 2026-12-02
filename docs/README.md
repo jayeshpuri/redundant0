@@ -6,6 +6,7 @@ outside the model and signed only after the user sees what will be signed.
 
 - `docs/components.md`: every component, what it sees, whether it can sign, how to replace it, and what happens if it disappears or turns malicious. Also what each signature authorises.
 - `docs/who-sees-what.md`: per data type (prompts, addresses, IP, keys…), which party sees it.
+- `docs/zkapi.md`: the whole zkAPI integration (private, unlinkable paid AI calls): protocol, our deployment, flows, client patches, privacy and trust analysis, limitations.
 - `docs/failure_analysis.md`: failures our tests found, their root causes, the fixes, and the ablation of defence layers.
 - `tests/README.md`, `tests/COVERAGE.md`: the E2E attack and utility suite and its per-case results.
 

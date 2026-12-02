@@ -65,7 +65,7 @@ test("make demo asks about Tor first; zkAPI steps are skipped when Tor is off", 
     assert.match(recipe.slice(0, tor + 20), /TOR="\$\(TOR\)"/, "TOR=0/1 is passed through");
     assert.match(recipe, /if \$\(TOR_OFF\); then echo "zkAPI: skipped/, "no zkAPI offer without Tor");
     assert.match(recipe, /if ! \$\(TOR_OFF\); then \{ test -f/, "no clientd start without Tor");
-    assert.match(makefile, /\$\(ZKAPI_CLIENT_READY\) && ! \$\(TOR_OFF\); then export OPTIMUS_VIA_ZKAPI=1/);
+    assert.match(makefile, /\$\(ZKAPI_CLIENT_READY\) && ! \$\(TOR_OFF\) && [^;]*; then export OPTIMUS_VIA_ZKAPI=1/);
     const live = readFileSync(join(ROOT, "packages", "wallet", "scripts", "live", "live.py"), "utf8");
     assert.match(live, /zkapi_mcp_entry\(zkapi_home\) if zkapi_home and tor else None/, "no zkapi tools in Pi");
 });

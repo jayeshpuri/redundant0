@@ -87,7 +87,7 @@ ZKAPI_CLIENT_READY = [ -f "$(ZKAPI_HOME)/client/config.json" ] && { [ -f "$(ZKAP
 # A saved `/tor off` (make demo's Tor question, or /tor off in Pi): zkAPI only
 # works over Tor, so make demo then skips it.
 TOR_OFF = python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); sys.exit(0 if v.get("enabled") is False else 1)' "$(DEMO_WALLET_DIR)/tor.json" 2>/dev/null
-OPTIMUS_ZKAPI_ENV = $(if $(filter 1,$(ZKAPI)),$(if $(filter 1,$(OPTIMUS_ZKAPI)),if $(ZKAPI_CLIENT_READY) && ! $(TOR_OFF); then export OPTIMUS_VIA_ZKAPI=1 ZKAPI_HOME="$(ZKAPI_HOME)"; fi;))
+OPTIMUS_ZKAPI_ENV = $(if $(filter 1,$(ZKAPI)),$(if $(filter 1,$(OPTIMUS_ZKAPI)),if $(ZKAPI_CLIENT_READY) && ! $(TOR_OFF) && [ "$${ZKAPI_NOTE_FUNDED:-0}" = 1 ]; then export OPTIMUS_VIA_ZKAPI=1 ZKAPI_HOME="$(ZKAPI_HOME)"; fi;))
 # Opens Pi on the env written by live.py.
 define START_PI
 	@set -a; . "$(DEMO_ENV)"; set +a; $(OPTIMUS_ZKAPI_ENV) \
@@ -201,7 +201,7 @@ zkapi-status:
 zkapi-client-config:
 	@test -x "$(ZKAPI_BIN)/zkapi-clientd" || { echo "error: run make zkapi-build first"; exit 1; }
 	install -d -m 700 "$(ZKAPI_HOME)/client"
-	"$(ZKAPI_BIN)/zkapi-clientd" --config-dir "$(ZKAPI_HOME)/client" config --setup --network sepolia \
+	PI_ZKAPI_DEFER_FUNDING=1 "$(ZKAPI_BIN)/zkapi-clientd" --config-dir "$(ZKAPI_HOME)/client" config --setup --network sepolia \
 		--zkapi-binary "$(ZKAPI_BIN)/zkapi-walletd" --proof-setup-dir "$(ZKAPI_BIN)/v2-concession-dev" \
 		--relay-url tor://127.0.0.1:9050 --web-search=false --key-reuse-window-seconds $(ZKAPI_KEY_REUSE)
 	@touch "$(ZKAPI_HOME)/client-setup-complete"

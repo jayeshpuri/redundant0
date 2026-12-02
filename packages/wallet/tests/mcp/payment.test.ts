@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { JsonRpcProvider, getAddress, parseEther } from "ethers";
+import { JsonRpcProvider, Wallet, getAddress, parseEther } from "ethers";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -489,6 +489,35 @@ test("prepare_payment refuses a multi-line memo before drafting anything", async
         assert.match(response.content?.[0]?.text ?? "", /single line/);
         const ledger = existsSync(env.WALLET_LEDGER_FILE!) ? readFileSync(env.WALLET_LEDGER_FILE!, "utf8") : "";
         assert.equal(ledger.trim(), "");
+    } finally {
+        await client.close();
+        await stopChain(chain);
+    }
+});
+
+test("an empty wallet gets a clear insufficient-funds answer with a faucet hint, and no approval window", async () => {
+    const chain = await startChain();
+    const env = sessionEnv(join(temp, "empty-wallet"), chain.url, {
+        sessionCap: parseEther("0.1").toString(),
+        autoApprove: parseEther("0.1").toString(),
+        perTx: parseEther("0.5").toString(),
+        daily: parseEther("1").toString(),
+    });
+    // A fresh key the fake chain never funded: a new user with no test ETH.
+    env.WALLET_PRIVATE_KEY = Wallet.createRandom().privateKey;
+    const windowsBefore = denyBridge.seen.length;
+    const client = await connect(env);
+    try {
+        const result = await call(client, "prepare_payment", { to: RECIPIENT, amount: "0.01", token: "ETH" });
+        assert.equal(result.status, "failed");
+        assert.deepEqual(result.reasons, ["insufficient_funds"]);
+        assert.match(String(result.message), /^Insufficient /);
+        assert.match(String(result.message), /Sepolia test ETH/);
+        assert.doesNotMatch(String(result.message), /transaction=|payload|"jsonrpc"/, "no raw RPC dump");
+        assert.equal(denyBridge.seen.length, windowsBefore, "no approval window for a payment that cannot be paid");
+        // The wallet still answers read-only questions normally.
+        const status = await call(client, "wallet_status", {});
+        assert.notEqual(status.__isError, true);
     } finally {
         await client.close();
         await stopChain(chain);

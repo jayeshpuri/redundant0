@@ -85,22 +85,27 @@ test("write_mcp adds zkapi with ZKAPI=1 and removes it on a plain run, keeping o
     assert.deepEqual(Object.keys(servers).sort(), ["other", "pi-wallet"]);
 });
 
-test("the banner line reports the note balance, or what is missing", () => {
+test("the banner line reports the note balance, or what is missing; an empty note is not a dead end", () => {
+    const summary = (home: string, balance: string | null) =>
+        String(
+            py(
+                `print(json.dumps(live.zkapi_summary(Path(${JSON.stringify(home)}), ${balance === null ? "None" : JSON.stringify(balance)})))`,
+            ),
+        );
     const home = zkapiHome(true);
-    assert.match(String(py(`print(json.dumps(live.zkapi_summary(Path(${JSON.stringify(home)}))))`)), /not deployed/);
+    assert.match(summary(home, null), /not set up on this machine \(make demo offers it/);
+    // A machine that joined the cloud operator has remote.json, not deployment.json.
     mkdirSync(join(home, "operator"), { recursive: true });
-    writeFileSync(join(home, "operator", "deployment.json"), "{}");
-    assert.match(
-        String(py(`print(json.dumps(live.zkapi_summary(Path(${JSON.stringify(home)}))))`)),
-        /note balance 0\.0042 ETH; session budget \$1/,
-    );
+    writeFileSync(join(home, "operator", "remote.json"), "{}");
+    // The balance comes from the client's read-only status (the stand-in prints 0.0042).
+    assert.equal(py(`print(json.dumps(live.zkapi_note_balance(Path(${JSON.stringify(home)}))))`), "0.0042");
+    assert.match(summary(home, "0.0042"), /note balance 0\.0042 ETH; session budget \$1/);
+    assert.match(summary(home, "0.000000000"), /note not funded yet: in Pi run \/zkapi fund 0\.005/);
+    assert.match(summary(home, null), /note balance unknown/);
     const bare = zkapiHome(false);
     mkdirSync(join(bare, "operator"), { recursive: true });
     writeFileSync(join(bare, "operator", "deployment.json"), "{}");
-    assert.match(
-        String(py(`print(json.dumps(live.zkapi_summary(Path(${JSON.stringify(bare)}))))`)),
-        /client not configured/,
-    );
+    assert.match(summary(bare, null), /client setup not finished/);
 });
 
 test("make demo has zkAPI on by default, reaches live.py and starts the operator first", () => {
@@ -117,7 +122,11 @@ test("make demo has zkAPI on by default, reaches live.py and starts the operator
     // Optimus switches to zkAPI only when a client profile exists.
     // Only a finished client setup routes Optimus through zkAPI (not a half-finished one).
     // ...and only while Tor is on (zkAPI only works over Tor).
-    assert.match(makefile, /if \$\(ZKAPI_CLIENT_READY\) && ! \$\(TOR_OFF\); then export OPTIMUS_VIA_ZKAPI=1/);
+    // ...and only when the note can pay (an empty note would fail every check).
+    assert.match(
+        makefile,
+        /if \$\(ZKAPI_CLIENT_READY\) && ! \$\(TOR_OFF\) && \[ "\$\$\{ZKAPI_NOTE_FUNDED:-0\}" = 1 \]; then export OPTIMUS_VIA_ZKAPI=1/,
+    );
     assert.match(makefile, /^ZKAPI_CLIENT_READY = .*client\/config\.json.*client-setup-complete.*sepolia-password/m);
 });
 

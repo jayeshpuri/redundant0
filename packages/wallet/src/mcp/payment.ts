@@ -250,6 +250,22 @@ export async function handlePreparePayment(args: {
         draft.status = "failed";
         draft.message = error instanceof Error ? error.message : String(error);
         draft.reasons = ["prepare_failed"];
+        // An empty or short wallet is normal on a new machine: say how to fix it,
+        // and open no approval window.
+        // The RPC's own error (gas estimation) is a raw dump of the transaction:
+        // replace it with one plain sentence.
+        const rpcShortfall =
+            (error as { code?: unknown }).code === "INSUFFICIENT_FUNDS" || /insufficient funds/i.test(draft.message);
+        if (rpcShortfall && !/^Insufficient /.test(draft.message)) {
+            draft.message = `Insufficient ${wallet.activeNetwork.nativeSymbol} in ${wallet.address} for this payment plus network fees`;
+        }
+        if (/^Insufficient /.test(draft.message)) {
+            draft.reasons = ["insufficient_funds"];
+            draft.message +=
+                chainId === 11155111
+                    ? `. Fund ${wallet.address} with Sepolia test ETH (e.g. https://cloud.google.com/application/web3/faucet/ethereum/sepolia; USDC: https://faucet.circle.com), then try again.`
+                    : `. Fund ${wallet.address} on ${networkName}, then try again.`;
+        }
         drafts.set(draft.id, draft);
         safeAudit({ ...auditBase(draft.id), event: "failure", error: draft.message });
         announce(draft);

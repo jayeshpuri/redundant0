@@ -377,6 +377,12 @@ make zkapi-password-show       # prints it, to hand privately to the people you 
   (`make demo` offers to set it up; otherwise `systemctl status tor`) and run `make zkapi-join` again. On networks that
   intercept TLS (a firewall re-signing certificates), direct HTTPS to the
   operator always fails, so only the Tor route works.
+- Setup does not wait for a deposit (build-client.sh patch 10,
+  `PI_ZKAPI_DEFER_FUNDING=1`): a user without test ETH still gets through
+  `make demo` into Pi. Fund the note later with `/zkapi fund 0.005`;
+  `zkapi-clientd serve` opens it when ETH reaches the funding address. Until the
+  note has a balance, Optimus uses the user's own OpenRouter key (`ZKAPI_NOTE_FUNDED`
+  in env.sh).
 - A setup that stopped half-way is resumed: the client counts as set up only
   with `client/config.json` plus `client-setup-complete` (written when
   `make zkapi-client-config` succeeds) or a saved `client/sepolia-password`.

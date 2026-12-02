@@ -685,13 +685,11 @@ def zkapi_client_ready(zkapi_home: Path) -> bool:
     return (client / "sepolia-password").is_file()
 
 
-def zkapi_summary(zkapi_home: Path) -> str:
-    """One banner line: the note balance from the client's read-only status, or what is missing."""
+def zkapi_note_balance(zkapi_home: Path) -> str | None:
+    """The private note balance in ETH from the client's read-only status, or None when unknown."""
     binary = zkapi_home / "bin" / "zkapi-clientd"
-    if not (zkapi_home / "operator" / "deployment.json").is_file():
-        return "not deployed (make zkapi-deploy)"
     if zkapi_mcp_entry(zkapi_home) is None:
-        return "client not configured (make zkapi-build, make zkapi-client-config)"
+        return None
     try:
         out = subprocess.run(
             [str(binary), "--config-dir", str(zkapi_home / "client"), "withdraw", "--allow-expensive-gas=false"],
@@ -700,8 +698,24 @@ def zkapi_summary(zkapi_home: Path) -> str:
     except (OSError, subprocess.TimeoutExpired):
         out = ""
     balance = re.search(r"^Private balance: ([0-9.]+) ETH$", out, re.M)
+    return balance.group(1) if balance else None
+
+
+def zkapi_summary(zkapi_home: Path, balance: str | None = None) -> str:
+    """One banner line: the note balance, or what is missing. Never a dead end: an
+    empty note is normal on a new machine and is funded from Pi."""
+    operator = zkapi_home / "operator"
+    if not any((operator / name).is_file() for name in ("deployment.json", "trusted.json", "remote.json")):
+        return "not set up on this machine (make demo offers it; or make zkapi-join)"
+    if zkapi_mcp_entry(zkapi_home) is None:
+        return "client setup not finished (make demo offers it again; or make zkapi-join)"
     budget = os.environ.get("ZKAPI_SESSION_BUDGET_USD", "1")
-    note = f"note balance {balance.group(1)} ETH" if balance else "note balance unknown (is zkapi-clientd serve running?)"
+    if balance is None:
+        note = "note balance unknown (is zkapi-clientd serve running?)"
+    elif float(balance) <= 0:
+        return "set up, note not funded yet: in Pi run /zkapi fund 0.005 (needs Sepolia ETH; Optimus uses your own key until then)"
+    else:
+        note = f"note balance {balance} ETH"
     return f"{note}; session budget ${budget} (/zkapi budget); fund with /zkapi fund <eth>"
 
 
@@ -943,6 +957,11 @@ def cmd_setup(args: argparse.Namespace) -> None:
     # zkAPI's client reaches the operator only through Tor: without Tor (a saved
     # /tor off), Pi gets no zkapi tools rather than tools that cannot connect.
     zkapi_entry = zkapi_mcp_entry(zkapi_home) if zkapi_home and tor else None
+    # Optimus pays its checks from the note only when the note can pay; an
+    # empty note would fail every check (make demo reads this from env.sh).
+    zkapi_balance = zkapi_note_balance(zkapi_home) if zkapi_entry else None
+    values["ZKAPI_NOTE_FUNDED"] = "1" if zkapi_balance is not None and float(zkapi_balance) > 0 else "0"
+    write_env(p, values)
     write_mcp(values, zkapi_entry)
 
     address = wallet.get("signing") or wallet.get("address", "")
@@ -975,7 +994,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     if zkapi_home and not tor:
         log("zkAPI:    off: it only works over Tor (/tor on in Pi, or make demo TOR=1)")
     elif zkapi_home:
-        log(f"zkAPI:    {zkapi_summary(zkapi_home)}")
+        log(f"zkAPI:    {zkapi_summary(zkapi_home, zkapi_balance)}")
         if zkapi_entry is None:
             log("          (the zkapi MCP server is not added until the client is configured)")
     log(f"Pi MCP:   {PROJECT_MCP}")

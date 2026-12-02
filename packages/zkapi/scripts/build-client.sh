@@ -39,6 +39,12 @@
 #      OpenRouter Decisions API request (Jev, for Pi's Optimus guard) sent
 #      with a zkAPI key, the way /v1/chat/completions is, so Optimus checks
 #      are paid from the note instead of the user's own OpenRouter account.
+#  10. with PI_ZKAPI_DEFER_FUNDING=1 (make zkapi-client-config sets it), the
+#      setup wizard saves the configuration and the Sepolia password but does
+#      not wait for a deposit: it used to watch the funding address until ETH
+#      arrived, so a user without test ETH could never get through make demo
+#      (Ctrl+C stops make too). `zkapi-clientd serve` opens the note when ETH
+#      reaches the funding address, and /zkapi fund in Pi sends it.
 #   W. zkapi-walletd is built from a scratch copy of the Rust workspace (into
 #      $ZKAPI_HOME/build/rust-target) with one change: it accepts direct
 #      OpenRouter leases from our own serverd. clientd requires its companion
@@ -154,6 +160,21 @@ patch("cmd/zkapi-clientd/main.go",
   "Handler: server.LogRequests(api, logger),",
   "Handler: server.LogRequests(withDecisions(api, wallet, c.APIKey, c.RequireAPIKey), logger),",
   "POST /v1/decisions for Pi's Optimus guard");
+patch("cmd/zkapi-clientd/guided_funding.go",
+  '\t"net/http"\n\t"strconv"\n',
+  '\t"net/http"\n\t"os"\n\t"strconv"\n',
+  "deferred funding: import os");
+patch("cmd/zkapi-clientd/guided_funding.go",
+  "func runGuidedFunding(ctx context.Context, c config.Config, usdText, _ string, ui setupPrompter) error {\n",
+  "func runGuidedFunding(ctx context.Context, c config.Config, usdText, _ string, ui setupPrompter) error {\n" +
+  "\t// Pi operator, patch 10 (packages/zkapi/scripts/build-client.sh): make demo must\n" +
+  "\t// finish without test ETH. serve opens the note when ETH reaches the funding\n" +
+  "\t// address; /zkapi fund in Pi sends it.\n" +
+  "\tif os.Getenv(\"PI_ZKAPI_DEFER_FUNDING\") == \"1\" {\n" +
+  "\t\tui.Printf(\"Funding skipped for now: configuration and password are saved. Fund the private note later from Pi with /zkapi fund 0.005; zkapi-clientd serve deposits what arrives at its funding address.\\n\")\n" +
+  "\t\treturn nil\n" +
+  "\t}\n",
+  "deferred funding");
 EOF
 
 # 9. The /v1/decisions route (our own files, see their headers).

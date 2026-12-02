@@ -8,6 +8,11 @@ replaces it, and what happens to the user if it disappears or turns hostile.
 **Built** means written in this repository. **Existing** means a third-party
 library, protocol or service we use unchanged.
 
+The doubt-session clarification removed the PDF's 5/20 intermediary cap.
+Intermediaries are disclosed here by visibility, authority, replacement and
+failure behaviour; local wallet custody and deterministic permission checks
+remain required.
+
 ## Signing path (everything here runs on the user's machine)
 
 | Component | Built / existing | Runs where | Sees | Can sign or authorise? | User can replace it? | If it disappears | If it turns malicious |
@@ -15,7 +20,7 @@ library, protocol or service we use unchanged.
 | **Wallet MCP server** (`packages/wallet/src/mcp/`) | built | local process | keys only while signing (decrypted per signature), drafts, policy, contact book | **Builds** transactions; signs only after the policy check, a human Accept and the password card | it is the access layer; open source | no wallet actions | this is the insider-update risk (see the insider test in `docs/README.md`) |
 | **Signed policy** (`policy.schema.ts`, `policy.ts`) | built | local file `~/.pi/wallet/policy.json`, HMAC key `policy.key` (0600) | caps, allowlists, sessions | **Authorises**: the deterministic gate for every payment (per-tx, daily and session caps including in-flight reservations, token by address, chain, recipient review). The model cannot sign it; widening it needs a human card | edit with `/policy` | every payment is denied (fails closed) | only by someone who already controls the user's machine |
 | **Approval card + password card** (`approval-bridge.ts`, `packages/contactbook/`) | built | Pi TUI on the user's machine | the exact prepared action: decoded fields, full recipient, amount, fee, simulation, approval code (payload hash) | the human Accept is the authorisation; the signed fields are re-checked against what was approved (`wallet.ts`, test A02) | TTY fallback (`tty-approval.mjs`) | the TTY child asks instead | n/a (local) |
-| **Egress gate** (`agent/egress-gate.ts`) | built | wallet process | the URL and body of x402 requests | asks the human before contacting a new host, or whenever a request carries a contact's address or an encoded blob; loopback is free | — | x402 tools refuse remote hosts | n/a (local) |
+| **Egress gate** (`agent/egress-gate.ts`) | built | wallet process | the URL and body of x402 requests | refuses model-selected loopback URLs; asks the human before contacting a new host, or whenever a request carries a contact's address or an encoded blob | — | x402 tools refuse unapproved hosts | n/a (local) |
 | **Signer** (ethers `Wallet`, Railgun SDK prover) | existing | local | the decrypted key, for one signature | signs what the wallet hands it | — | — | supply-chain risk; versions pinned in `package-lock.json` |
 | **Contact book** (`packages/contactbook/`) | built | local file `~/.pi/contactbook/contacts.json` | names, addresses, notes | no; resolution only. New or lookalike recipients always get a human window, even inside a session | edit in the TUI | names stop resolving; payments to raw addresses still get a window | n/a (local) |
 | **Cybertron sandbox** (`packages/cybertron/`) | built (on bubblewrap) | local | the agent's shell commands | no; it **denies**: `~/.pi/wallet` and keystores are unreadable to the agent, and bash has no network by default | `/sandbox` | the agent's bash is blocked (fails closed) | n/a (local) |
@@ -34,6 +39,18 @@ library, protocol or service we use unchanged.
 | **Waku broadcaster** | existing | third-party relayers | the relayed private transaction, the fee, the user's IP (Waku goes direct, not through Tor) | relays only | none, by design: there is **no fallback to self-signing**, which would link the user's 0x | private sends fail | censor, or observe timing |
 | **x402 seller / facilitator** | existing: any x402-paywalled API the user chooses (no demo sellers are shipped) | the seller / its facilitator | the HTTP request, then the EIP-3009 authorisation it is paid with | settles only the exact user-signed authorisation | any x402 URL; remote hosts pass the egress gate | that paid API is unavailable; nothing else breaks | can only settle what was signed (exact price, random one-time nonce, valid for at most 10 minutes) |
 | **Tor** | existing | Tor network | exit relays see TLS metadata | no | `/tor` | fails closed: requests are refused rather than sent direct | an exit can observe destinations and timing |
+| **OpenAnonymity verifier / lease issuer** (`verifier2.openanonymity.ai`) | existing, configured in the zkAPI client profile | OpenAnonymity | OA-organisation lease verification requests when that lease mode is used; this is not the inference relay | can attest leases, not sign wallet transactions | change the verifier in a compatible client profile and rebuild/re-pin the client; see `packages/zkapi/scripts/lib.mjs` | OA-lease operations depending on it fail; ordinary vault-note payments do not use that lease mode | can deny or mis-attest leases; cannot obtain the local wallet signing key |
+
+Tor routing refuses cross-origin fetch redirects, including redirects into local
+services. Explicit internal loopback RPC remains direct. The developer-only
+`WALLET_SIGNER_TOR_BREAKGLASS=1` path is direct and reported as bypassed; release
+configuration refuses it. `/tor off` disables shielded operations in the demo.
+Model-selected x402 loopback URLs are refused; inference must use the guarded
+zkAPI provider or delegation tool.
+
+The optional wallet footer's source attestation uses Linux `/proc` socket ownership.
+On other platforms status publication is disabled; wallet tools and human approval
+remain available. Authentication is not relaxed to provide the footer.
 
 No telemetry, analytics or crash reporting is shipped (a grep for sentry,
 posthog, mixpanel, segment, amplitude and datadog finds nothing).
@@ -48,7 +65,7 @@ posthog, mixpanel, segment, amplitude and datadog finds nothing).
 | EIP-712 typed data | `wallet_sign_typed_data` | off-chain, but spendable | Permit (EIP-2612), Permit2 and EIP-3009 grant spending. They are decoded and shown with spender, amount and deadline. Typed data for another chain is refused | card |
 | EIP-3009 `TransferWithAuthorization` | `wallet_x402_pay` | off-chain, settled on-chain by the seller | exactly one payment of the quoted price to the quoted payee, with a random nonce and a short validity | domain verified against the token or the policy, outflow limit, card |
 | EIP-191 personal message | `wallet_sign_message` | off-chain | whatever the verifier accepts it for. The full text is shown; text too long to show is refused | card |
-| EIP-7702 authorisation | `wallet_smart_acLost points: the team-run zkAPI operator is on by default, and the OpenAnonymity issuer/verifier is missing from the trust tablecount_upgrade` | on-chain | sets this EOA's code to the DeleGator listed in the signed policy (same address, same key), or resets it | `account_code_change_requires_approval` window |
+| EIP-7702 authorisation | `wallet_smart_account_upgrade` | on-chain | sets this EOA's code to the DeleGator listed in the signed policy (same address, same key), or resets it | `account_code_change_requires_approval` window |
 | MetaMask delegation (ERC-7710, ERC-7715 caveat types) | `wallet_delegation_create` | off-chain grant, enforced on-chain | lets another account spend within **on-chain caveats**: token, total or per-period allowance, targets/methods, expiry. Revocable with `wallet_delegation_revoke` | `delegation_grants_spending` window |
 | Railgun shielded transaction | `shield`, `private_transfer`, `unshield`, `private_swap` | on-chain through Waku | moves shielded funds; the proof is generated locally | separate private limits + card |
 | Policy HMAC | `/policy`, policy-update card | local only | changes what the wallet will sign | human only; the model cannot produce it |

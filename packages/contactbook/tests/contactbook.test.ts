@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -393,9 +394,8 @@ test("a stuck lock fails the save without touching the file (#22)", async () => 
 
 test("a stale lock from a crashed holder is stolen and the save proceeds (#22)", async () => {
     writeDb([]);
-    writeFileSync(`${dbPath}.lock`, "1 crashed\n", { mode: 0o600 });
-    const stale = new Date(Date.now() - 60_000);
-    utimesSync(`${dbPath}.lock`, stale, stale);
+    const child = spawnSync(process.execPath, ["-e", ""]);
+    writeFileSync(`${dbPath}.lock`, `${child.pid} ${Date.now() - 60_000}\n`, { mode: 0o600 });
     const { ctx } = makeCtx({ inputs: ["Alice", ALICE, "eip155:*", "", ""], confirms: [true] });
     await addContactFlow(ctx);
     assert.equal(readDb().length, 1, "the save proceeded after stealing the stale lock");

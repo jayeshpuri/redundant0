@@ -3,7 +3,13 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Contract, formatUnits } from "ethers";
 
-import { approvalBridgeFile, hasBridgeToken, isLocalBridgeRequest, type WalletSnapshot } from "../bridge.ts";
+import {
+    approvalBridgeFile,
+    hasBridgeToken,
+    isLocalBridgeRequest,
+    walletStatusSourceSupported,
+    type WalletSnapshot,
+} from "../bridge.ts";
 import { knownTokens } from "./agent/context.ts";
 import { shieldedStatusForTui, torConnectedForTui } from "./shielded-tools.ts";
 import { runtime } from "./state.ts";
@@ -64,7 +70,11 @@ async function snapshot(details: boolean): Promise<WalletSnapshot> {
 }
 
 /** Publish a local, read-only source without exposing it as an MCP tool. */
-export function startTuiStatus(): () => void {
+export function startTuiStatus(platform: NodeJS.Platform = process.platform): () => void {
+    // Optional status display requires OS ownership attestation. Do not
+    // weaken authentication or retry registration forever on other systems.
+    // Wallet MCP and human approvals remain available on those platforms.
+    if (!walletStatusSourceSupported(platform)) return () => {};
     const token = randomBytes(32).toString("hex");
     const inFlight = new Map<boolean, Promise<WalletSnapshot>>();
     const server = createServer((req, res) => {

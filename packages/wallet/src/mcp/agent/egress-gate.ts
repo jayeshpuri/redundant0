@@ -7,7 +7,9 @@
  * attacker runs ("exfiltration via a URL query"). The rule is enforced here,
  * outside the model:
  *
- * - loopback (services on this machine, e.g. a local x402 seller) is always allowed;
+ * - model-chosen loopback URLs are refused: local inference can spend funds
+ *   or forward private data upstream. Trusted wallet/approval RPC calls do
+ *   not pass through this model-chosen-URL gate;
  * - a host the user already allowed in this wallet session is allowed;
  * - anything else opens a human approval window that shows the full URL and
  *   body before a single byte leaves the machine;
@@ -20,7 +22,7 @@ import { runtime } from "../state.ts";
 import { askHuman, revealInvisible, savedContactAddresses } from "./context.ts";
 import { chunk } from "./display.ts";
 
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+import { isLoopbackHost } from "../../shielded/tor.ts";
 /** A run this long of base64/base64url/hex/percent characters is treated as an encoded payload. */
 const ENCODED_RUN = /[A-Za-z0-9+/_=%-]{32,}/;
 const MAX_BODY_SHOWN = 600;
@@ -31,7 +33,7 @@ const allowedHosts = new Set<string>();
 export type GateResult = { allowed: true } | { allowed: false; error: string; details?: string };
 
 export function isLoopback(target: URL): boolean {
-    return LOOPBACK.has(target.hostname);
+    return isLoopbackHost(target.hostname) || /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/i.test(target.hostname);
 }
 
 function decoded(text: string): string {
@@ -63,7 +65,13 @@ export function resetEgressGate(): void {
 }
 
 export async function gateOutbound(target: URL, method: string, body?: string): Promise<GateResult> {
-    if (isLoopback(target)) return { allowed: true };
+    if (isLoopback(target))
+        return {
+            allowed: false,
+            error: "local_service_refused",
+            details:
+                "Model-chosen local service requests are not permitted. Use the guarded zkAPI provider or delegation tool for inference.",
+        };
     const host = target.host.toLowerCase();
     const full = `${target.href}${body ? `\n${body}` : ""}`;
     const markers = findLeakMarkers(full, {

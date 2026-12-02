@@ -12,7 +12,8 @@ import { type TUI, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@eare
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { tryContactLock } from "./file-lock.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -121,9 +122,10 @@ function exclusive<T>(fn: () => Promise<T>): Promise<T> {
  * Two processes sharing the file (two Pi sessions, a script) must not
  * interleave load→mutate→save cycles: the last rename would silently drop
  * the other's already-acknowledged addition. Fail closed with a clear error
- * after the wait; a lock left behind by a crash is stolen once stale.
+ * after the wait; a stale lock is recovered only after its holder has exited.
+ * A stranded .lock.recovery directory requires stopping all writers before
+ * manual removal; it is never stolen while another recoverer may be active.
  */
-const LOCK_STALE_MS = 30_000;
 function lockWaitMs(): number {
     const override = Number(process.env.CONTACTBOOK_LOCK_WAIT_MS);
     return Number.isFinite(override) && override >= 0 ? override : 10_000;
@@ -132,22 +134,19 @@ async function acquireFileLock(): Promise<() => Promise<void>> {
     const lockPath = `${DB_PATH}.lock`;
     const deadline = Date.now() + lockWaitMs();
     for (;;) {
-        try {
-            const handle = await open(lockPath, "wx", 0o600);
-            await handle.write(`${process.pid} ${Date.now()}\n`);
-            await handle.close();
+        const release = tryContactLock(lockPath);
+        if (release) {
             return async () => {
-                await unlink(lockPath).catch(() => {});
+                const releaseDeadline = Date.now() + lockWaitMs();
+                while (!release()) {
+                    if (Date.now() >= releaseDeadline)
+                        throw new Error(
+                            "contact lock recovery is busy; stop writers before removing the recovery directory",
+                        );
+                    await new Promise((resolve) => setTimeout(resolve, 50));
+                }
             };
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-            try {
-                // Stale lock (crashed holder): remove it and retry.
-                const info = await stat(lockPath);
-                if (Date.now() - info.mtimeMs > LOCK_STALE_MS) await unlink(lockPath).catch(() => {});
-            } catch {
-                /* the lock vanished; just retry */
-            }
+        } else {
             if (Date.now() > deadline) {
                 throw new Error("the contact book is locked by another process; try again in a moment");
             }

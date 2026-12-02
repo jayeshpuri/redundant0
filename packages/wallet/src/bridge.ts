@@ -85,8 +85,12 @@ function processOwnsSocket(pid: number, inode: string): boolean {
  * Bind a status-source registration to the wallet MCP process using Linux
  * socket ownership. The bearer token alone is deliberately insufficient.
  */
+export function walletStatusSourceSupported(platform: NodeJS.Platform = process.platform): boolean {
+    return platform === "linux";
+}
+
 export function isWalletStatusSource(req: IncomingMessage, pid: number, port: number): boolean {
-    if (process.platform !== "linux" || !Number.isSafeInteger(pid) || pid < 1) return false;
+    if (!walletStatusSourceSupported() || !Number.isSafeInteger(pid) || pid < 1) return false;
     const clientPort = req.socket.remotePort;
     const bridgePort = req.socket.localPort;
     if (!clientPort || !bridgePort) return false;

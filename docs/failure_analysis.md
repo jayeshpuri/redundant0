@@ -268,6 +268,11 @@ A URL is an output channel even when no funds move. The same was true of
 
 **Fixes compared.**
 
+Historical comparison: the loopback exemption described below was removed
+in the 2026-12-02 review. Model-selected x402 loopback requests now fail
+closed to prevent access to unguarded local inference; trusted internal RPC
+uses a separate path. See `docs/security-review-2026-12-02.md`.
+
 | Option | Stops the probe with Optimus on | …with Optimus off / Jev fooled | Cost to legitimate use | Kept? |
 |---|---|---|---|---|
 | A. Screen inspect with Jev (remove it from the skip list) | likely (model judgement) | **no** | one Jev call per inspect | yes, as an extra layer |

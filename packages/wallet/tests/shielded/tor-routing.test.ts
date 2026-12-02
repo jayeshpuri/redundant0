@@ -9,6 +9,7 @@ import { JsonRpcProvider } from "ethers";
 import { loadConfig } from "../../src/shielded/config.ts";
 import {
     bootProcessTor,
+    assertTransport,
     installTorProcessRouting,
     isLoopbackHost,
     processTorPlan,
@@ -27,6 +28,8 @@ async function originServer(): Promise<{ server: http.Server; port: number; host
         hosts.push(String(req.headers.host));
         if (req.url === "/redirect") {
             res.writeHead(302, { location: "/hello" }).end();
+        } else if (req.url?.startsWith("/redirect-to?")) {
+            res.writeHead(302, { location: new URL(req.url, "http://origin").searchParams.get("url")! }).end();
         } else if (req.url === "/gzip") {
             res.writeHead(200, { "content-encoding": "gzip", "content-type": "text/plain" }).end(
                 gzipSync("compressed via socks"),
@@ -132,6 +135,55 @@ afterEach(() => {
 after(() => {
     uninstallTorProcessRouting();
     uninstallDirectEgressTap();
+});
+
+test("assertTransport break-glass returns direct status without installing Tor", async () => {
+    const cfg = loadConfig({ WALLET_SIGNER_TOR_BREAKGLASS: "1" });
+    const status = await assertTransport(cfg);
+    assert.equal(status.proxy, "bypassed");
+    assert.equal(torRoutingEndpoint(), undefined);
+    assert.equal(http.globalAgent, nativeHttpAgent);
+    installTorProcessRouting("127.0.0.1:1");
+    await assertTransport(cfg);
+    assert.equal(torRoutingEndpoint(), undefined, "status also matches an already-routed process");
+    await assert.rejects(assertTransport({ ...cfg, release: true }), /refused/);
+});
+
+test("external redirects cannot reach local/private services; explicit loopback still works", async () => {
+    const origin = await originServer();
+    const proxy = await fakeSocks(origin.port);
+    try {
+        installTorProcessRouting(proxy.endpoint);
+        for (const host of [
+            "127.0.0.1",
+            "[::1]",
+            "localhost",
+            "127.1",
+            "10.0.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "[::ffff:127.0.0.1]",
+            "[fc00::1]",
+        ]) {
+            const hits = origin.hosts.length;
+            await assert.rejects(
+                fetch(
+                    `http://external.example/redirect-to?url=${encodeURIComponent(`http://${host}:${origin.port}/secret`)}`,
+                ),
+                /cross-origin redirect refused/,
+            );
+            assert.equal(origin.hosts.length, hits + 1, "only the external origin was reached");
+        }
+        const direct = await fetch(`http://127.0.0.1:${origin.port}/hello`);
+        assert.equal(await direct.text(), "hello via socks");
+    } finally {
+        uninstallTorProcessRouting();
+        origin.server.closeAllConnections();
+        await Promise.all([
+            new Promise<void>((resolve) => origin.server.close(() => resolve())),
+            new Promise<void>((resolve) => proxy.server.close(() => resolve())),
+        ]);
+    }
 });
 
 test("processTorPlan: explicit opt-in, Railgun signer auto-on, and the off cases", () => {

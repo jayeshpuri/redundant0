@@ -189,8 +189,13 @@ export async function assertTransport(
                 "The only bypass is WALLET_SIGNER_TOR_BREAKGLASS=1 and it is refused in release builds.",
         );
     }
-    // Route the whole process (ethers, fetch, http agents) through SOCKS5 from here on.
-    installTorProcessRouting(cfg.torSocks);
+    // Developer bypass must describe the route actually in use.
+    if (status.proxy === "bypassed") {
+        uninstallTorProcessRouting();
+        installDirectEgressTap();
+    } else {
+        installTorProcessRouting(cfg.torSocks);
+    }
     return status;
 }
 
@@ -498,8 +503,14 @@ async function fetchThroughAgents(
                     const nextHeaders = new Headers(request.headers);
                     if (toGet) for (const name of ["content-type", "content-length"]) nextHeaders.delete(name);
                     const next = new URL(location, url);
+                    // Never let an external response select a new authority,
+                    // including loopback, private IPs or DNS aliases for them.
+                    // DNS stays inside Tor; resolving here would leak DNS and
+                    // still leave a rebinding race. Intentional loopback calls
+                    // enter via the native-fetch path, not this redirect path.
                     if (next.origin !== url.origin) {
-                        for (const name of ["authorization", "cookie", "proxy-authorization"]) nextHeaders.delete(name);
+                        reject(new TypeError("fetch failed: cross-origin redirect refused"));
+                        return;
                     }
                     const nextRequest = new Request(next, {
                         method,

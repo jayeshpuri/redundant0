@@ -109,7 +109,7 @@ export function startTuiStatus(): () => void {
             const response = await fetch(`${bridge.url}/wallet-status-source`, {
                 method: "POST",
                 headers: { authorization: `Bearer ${bridge.token}` },
-                body: `${address.port} ${token}`,
+                body: `${process.pid} ${address.port} ${token}`,
                 redirect: "error",
                 signal: AbortSignal.timeout(2_000),
             });

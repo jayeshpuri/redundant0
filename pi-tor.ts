@@ -19,8 +19,8 @@ export interface PiTorConfig {
 
 /**
  * Apply the saved Tor choice (or launch default) to this process before any
- * network client is created. Idempotent: the first endpoint wins for the life
- * of the process.
+ * network client is created. Repeating the same endpoint is idempotent; a
+ * conflicting endpoint fails closed.
  */
 export function configurePiTor(
     env: NodeJS.ProcessEnv = process.env,

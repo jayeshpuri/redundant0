@@ -240,6 +240,27 @@ export function assessTrade(input: {
     return out;
 }
 
+export async function refreshTradeOutflowAtSendTime(
+    provider: JsonRpcProvider,
+    quoter: string,
+    path: string,
+    amountIn: bigint,
+    minOut: bigint,
+    output: Pick<ResolvedToken, "symbol" | "decimals">,
+    outflow: OutflowItem,
+): Promise<bigint> {
+    const fresh = await quotePath(provider, quoter, path, amountIn);
+    if (!fresh || fresh.amountOut < minOut) {
+        throw new Error(
+            `price moved: output now ${
+                fresh ? formatUnits(fresh.amountOut, output.decimals) : "unavailable"
+            } < minimum ${formatUnits(minOut, output.decimals)} ${output.symbol}`,
+        );
+    }
+    if (outflow.valueAs) outflow.valueAs.amount = fresh.amountOut;
+    return fresh.amountOut;
+}
+
 interface TradeArgs {
     token: string;
     spend: string;
@@ -753,6 +774,20 @@ export function registerTradeTools(server: McpServer): void {
                     summary: `Buy at least ${formatUnits(quote.minOut, quote.to.decimals)} ${label(quote.to)} for ${formatUnits(quote.amountIn, quote.from.decimals)} ${label(quote.from)} on ${quote.venue.name}`,
                     calls,
                     outflows: [outflowItem],
+                    // The approval window can remain open while the pool moves.
+                    // Re-quote immediately before send and use that output for
+                    // both the minimum-output refusal and the outflow ledger.
+                    sendTimeRefresh: async () => {
+                        await refreshTradeOutflowAtSendTime(
+                            wallet.readProvider(),
+                            quote.venue.quoter,
+                            quote.route.path,
+                            quote.amountIn,
+                            quote.minOut,
+                            quote.to,
+                            outflowItem,
+                        );
+                    },
                     // The unlisted cap again at send time, with the prices read then.
                     sendTimeFindings: (prices) =>
                         unlistedFindings(quote.from, quote.to, usdValue(outflowItem, prices), limits),

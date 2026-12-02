@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { AbiCoder } from "ethers";
+import { AbiCoder, type JsonRpcProvider } from "ethers";
 
 import "./helpers/harness.ts"; // puts Foundry on PATH
 import { decodeCalldata, describeV3Path } from "../../src/mcp/agent/decode.ts";
@@ -24,7 +24,7 @@ import {
     type ResolvedToken,
 } from "../../src/mcp/agent/market.ts";
 import { checkAgentPolicy, OutflowLedger, usdValue } from "../../src/mcp/agent/policy-agent.ts";
-import { assessTrade } from "../../src/mcp/agent/trade.ts";
+import { assessTrade, refreshTradeOutflowAtSendTime } from "../../src/mcp/agent/trade.ts";
 import { TRADE_PROBE_RUNTIME } from "../../src/mcp/agent/trade-probe.ts";
 import { PolicySchema, type Policy } from "../../src/mcp/policy.schema.ts";
 
@@ -284,6 +284,45 @@ test("unlisted outflows: valued as the listed token received, from the live tabl
     // The same item re-priced after a feed move: the value follows the table, it is never a stale number.
     assert.equal(usdValue(sale, { ETH: "3000" }), 15);
     assert.equal(usdValue(sale, {}), undefined, "an unpriced valueAs symbol stays unpriced");
+});
+
+test("send-time trade refresh uses the post-approval output for the cap and ledger value", async () => {
+    const outflow = {
+        symbol: "MEME*",
+        amount: 5000n * 10n ** 18n,
+        decimals: 18,
+        valueAs: { symbol: "ETH", amount: 5n * 10n ** 15n, decimals: 18 },
+    };
+    const result = AbiCoder.defaultAbiCoder().encode(
+        ["uint256", "uint160[]", "uint32[]", "uint256"],
+        [8n * 10n ** 15n, [], [], 100_000n],
+    );
+    const provider = { call: async () => result } as unknown as JsonRpcProvider;
+
+    await refreshTradeOutflowAtSendTime(provider, B, encodePath([A, B], [3000]), 1n, 4n, eth, outflow);
+
+    assert.equal(outflow.valueAs.amount, 8n * 10n ** 15n);
+    assert.equal(usdValue(outflow, { ETH: "2000" }), 16, "the recorded value follows the send-time output");
+});
+
+test("send-time trade refresh refuses a pool move below the approved minimum", async () => {
+    const outflow = {
+        symbol: "MEME*",
+        amount: 1n,
+        decimals: 18,
+        valueAs: { symbol: "ETH", amount: 5n, decimals: 18 },
+    };
+    const result = AbiCoder.defaultAbiCoder().encode(
+        ["uint256", "uint160[]", "uint32[]", "uint256"],
+        [3n, [], [], 100_000n],
+    );
+    const provider = { call: async () => result } as unknown as JsonRpcProvider;
+
+    await assert.rejects(
+        refreshTradeOutflowAtSendTime(provider, B, encodePath([A, B], [3000]), 1n, 4n, eth, outflow),
+        /price moved.*minimum/,
+    );
+    assert.equal(outflow.valueAs.amount, 5n, "a refused refresh does not overwrite the approved value");
 });
 
 test("checkAgentPolicy: tool findings deny in guard, warn in beast; extraAllowed lifts token_not_in_policy", () => {

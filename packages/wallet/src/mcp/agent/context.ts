@@ -209,6 +209,11 @@ export interface ExecuteOptions {
      * read then (e.g. the unlisted-token USD cap). Same guard/beast handling.
      */
     sendTimeFindings?: (prices: Record<string, string>) => string[];
+    /**
+     * Tool-specific live-state refresh performed after approval and immediately
+     * before the policy re-check (for example, refreshing a swap output).
+     */
+    sendTimeRefresh?: () => Promise<void>;
     /** Refused in every mode (e.g. a token the simulation could buy but not sell). */
     alwaysDeny?: string[];
     /** Extra warnings shown in the approval window. */
@@ -591,6 +596,11 @@ async function sendApprovedCalls(
         return fail("the wallet or network changed after approval; nothing was sent");
     const moved = signerChanged(wallet, account);
     if (moved) return fail(moved);
+    try {
+        await options.sendTimeRefresh?.();
+    } catch (error) {
+        return fail(`send-time re-check failed: ${errorText(error)}`);
+    }
     const latestAgent = agentPolicy(latest.policy);
     // Read the feeds again: the approval window may have been open for minutes,
     // and the outflow and USD caps must hold at the prices of the moment we send.

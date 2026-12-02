@@ -6,6 +6,7 @@ import { after, afterEach, test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { JsonRpcProvider } from "ethers";
 
+import { loadConfig } from "../../src/shielded/config.ts";
 import {
     bootProcessTor,
     installTorProcessRouting,
@@ -141,6 +142,10 @@ test("processTorPlan: explicit opt-in, Railgun signer auto-on, and the off cases
     });
     assert.equal(
         processTorPlan({ WALLET_TOR: "1", WALLET_TOR_SOCKS: "10.0.0.2:9150", WALLET_SIGNER_TOR_SOCKS: "x:1" }).socks,
+        "10.0.0.2:9150",
+    );
+    assert.equal(
+        loadConfig({ WALLET_TOR_SOCKS: "10.0.0.2:9150", WALLET_SIGNER_TOR_SOCKS: "x:1" }).torSocks,
         "10.0.0.2:9150",
     );
     assert.equal(
@@ -328,10 +333,11 @@ test("non-http(s) fetch targets are refused rather than sent around Tor", async 
     await assert.rejects(fetch("ftp://files.invalid/x"), /cannot be routed through Tor/);
 });
 
-test("uninstall restores the native fetch and agents; install is idempotent", () => {
+test("uninstall restores the native fetch and agents; repeated installs must use the same endpoint", () => {
     installTorProcessRouting("127.0.0.1:1");
-    installTorProcessRouting("127.0.0.1:2");
-    assert.equal(torRoutingEndpoint(), "127.0.0.1:1", "first endpoint wins");
+    installTorProcessRouting("127.0.0.1:1");
+    assert.throws(() => installTorProcessRouting("127.0.0.1:2"), /Tor SOCKS endpoint mismatch/);
+    assert.equal(torRoutingEndpoint(), "127.0.0.1:1");
     assert.notEqual(globalThis.fetch, nativeFetch);
     assert.notEqual(http.globalAgent, nativeHttpAgent);
     uninstallTorProcessRouting();

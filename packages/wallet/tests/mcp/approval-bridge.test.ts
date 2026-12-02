@@ -139,8 +139,16 @@ test("wallet display reads authenticated balances even when the model is denied"
                         headers: { authorization },
                         body,
                     });
-                assert.equal((await register("Bearer invalid", "1 " + "a".repeat(64))).status, 401);
-                assert.equal((await register(`Bearer ${info.token}`, "65536 " + "a".repeat(64))).status, 400);
+                assert.equal((await register("Bearer invalid", `${process.pid} 1 ` + "a".repeat(64))).status, 401);
+                assert.equal(
+                    (await register(`Bearer ${info.token}`, `${process.pid} 65536 ` + "a".repeat(64))).status,
+                    400,
+                );
+                assert.equal(
+                    (await register(`Bearer ${info.token}`, `${process.pid} 1 ` + "a".repeat(64))).status,
+                    403,
+                    "the approval bearer alone cannot spoof a status source",
+                );
                 for (let i = 0; !source() && i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 100));
                 const statusSource = source();
                 assert.ok(statusSource, "wallet announces its local status source");

@@ -16,7 +16,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { requestPermission, type PermissionHost } from "../contactbook/src/index.ts";
 import { confirmAndSignPolicy } from "../../policy-ui.ts";
-import { approvalBridgeFile, hasBridgeToken, isLocalBridgeRequest, type WalletStatusSource } from "./src/bridge.ts";
+import {
+    approvalBridgeFile,
+    hasBridgeToken,
+    isLocalBridgeRequest,
+    isWalletStatusSource,
+    type WalletStatusSource,
+} from "./src/bridge.ts";
 import { isKnownChain, isMainnetChain, MAINNET_WARNING } from "./src/chains.ts";
 import { revealInvisible } from "./src/mcp/agent/display.ts";
 import type { ApprovalRequest } from "./src/mcp/approval.ts";
@@ -202,10 +208,12 @@ async function handle(
 
     if (req.url === "/wallet-status-source") {
         if (!registerStatusSource) return send(404, { error: "not found" });
-        const match = /^(\d{1,5}) ([a-f0-9]{64})$/.exec(body);
-        const port = Number(match?.[1]);
+        const match = /^(\d{1,10}) (\d{1,5}) ([a-f0-9]{64})$/.exec(body);
+        const pid = Number(match?.[1]);
+        const port = Number(match?.[2]);
         if (!match || port < 1 || port > 65535) return send(400, { error: "invalid status source" });
-        registerStatusSource({ port, token: match[2] });
+        if (!isWalletStatusSource(req, pid, port)) return send(403, { error: "untrusted status source" });
+        registerStatusSource({ port, token: match[3] });
         return send(200, { ok: true });
     }
 

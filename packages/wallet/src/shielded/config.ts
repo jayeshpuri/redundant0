@@ -94,7 +94,10 @@ export function loadConfig(env = process.env): SignerConfig {
         confirmations: Math.max(0, Number(env.WALLET_SIGNER_CONFIRMATIONS ?? 1) || 0),
         receiptTimeoutMs: Number(env.WALLET_SIGNER_RECEIPT_TIMEOUT_MS ?? 120_000),
         torMode,
-        torSocks: env.WALLET_SIGNER_TOR_SOCKS ?? "127.0.0.1:9050",
+        // Whole-process routing and the signer must resolve the same endpoint.
+        // WALLET_TOR_SOCKS is the canonical process-wide setting; retain the
+        // signer-specific name as a backwards-compatible fallback.
+        torSocks: env.WALLET_TOR_SOCKS?.trim() || env.WALLET_SIGNER_TOR_SOCKS?.trim() || "127.0.0.1:9050",
         torBreakglass: env.WALLET_SIGNER_TOR_BREAKGLASS === "1",
         release: env.WALLET_SIGNER_RELEASE === "1",
         railgunDebug: env.WALLET_SIGNER_RAILGUN_DEBUG === "1",

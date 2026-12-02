@@ -572,10 +572,20 @@ export function torRoutingEndpoint(): string | undefined {
  * artifact downloads). Loopback stays direct. Fails closed: when the proxy is
  * down requests error, they are never retried without Tor.
  *
- * Idempotent; the first endpoint wins for the life of the process.
+ * Idempotent for the same endpoint. A conflicting endpoint fails closed.
  */
 export function installTorProcessRouting(endpoint: string): void {
-    if (routing) return;
+    // Validate even repeated calls so malformed configuration never hides
+    // behind an earlier installation.
+    splitEndpoint(endpoint);
+    if (routing) {
+        if (routing.endpoint !== endpoint) {
+            throw new Error(
+                `Tor SOCKS endpoint mismatch: process routing uses ${routing.endpoint}, but ${endpoint} was requested`,
+            );
+        }
+        return;
+    }
     uninstallDirectEgressTap();
     const agents = createTorAgent(endpoint);
     const previous = {

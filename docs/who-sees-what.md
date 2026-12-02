@@ -1,5 +1,7 @@
 # Who sees what
 
+See `docs/components.md` for each component's replaceability and the walkaway and insider analysis.
+
 This table describes the main data flows in `re0` as implemented. It is meant
 to answer the hackathon privacy question directly: what stays local, what
 reaches an AI provider, what reaches the chain or third-party infrastructure,
@@ -105,10 +107,10 @@ ordinary public Ethereum transactions private.
 | zkapi-clientd local daemon | zkAPI chat/delegate/Optimus-via-zkAPI | Task/context or provider turn payload on loopback, profile/auth config | Loopback only, profile checks, budget/confirm guard, fail closed when unavailable |
 | zkAPI operator gateway/serverd/indexer | When using zkAPI | Delegated task/provider payload as routed by clientd; operator infra metadata | Own operator, HTTPS/Tor path, no task text in local egress rows, secret/0zk guard for delegation args |
 | OpenRouter model API (via zkAPI) | zkAPI provider turns and delegations | Plain-text task/conversation sent for inference | Private note payment/unlinkable keys at zkAPI layer; content is still plaintext to provider |
-| Ethereum RPC provider | Wallet reads/sends, shielded flows, simulations, receipts | Public addresses, txs, calldata, chain queries, IP metadata | Tor option, local signing/approval, egress logging |
+| Ethereum RPC provider (default: Alchemy, using **the team's own API key**, `packages/wallet/src/chains.ts`) | Wallet reads/sends, shielded flows, simulations, receipts | Public addresses, txs, calldata, chain queries, IP metadata; the key owner (the team) sees request metadata for that key | Replace with `/networks` or `make demo RPC=<url>` (any RPC or your own node); Tor option; local signing/approval; egress logging |
 | Waku broadcasters / peers | `WALLET_SIGNER_BROADCAST=waku` | Broadcast payload needed for Railgun tx relay; peer IP visibility | No 0x sender linkage; explicit Waku-direct disclosure; no fallback to self-sign |
 | Railgun POI / Railgun infra | Shielded operations | Protocol-required proof/sync data | Real POI default; Tor/process routing for HTTP(S) where applicable; Waku caveat |
-| x402 resource server | `wallet_x402_*` / paid API calls | Requested URL/path, HTTP request, payment response | HTTPS required except localhost; domain/amount/policy checks before signing |
+| x402 resource server | `wallet_x402_*` / paid API calls | Requested URL/path, HTTP request, payment response | HTTPS required except localhost; **egress gate**: a human window before contacting a new host, and always when the URL/body carries a saved contact's address, this wallet's address or an encoded blob (`packages/wallet/src/mcp/agent/egress-gate.ts`); Optimus applies the same deterministic check to web fetch/search tools (`packages/optimus/src/egress.ts`); domain/amount/policy checks before signing |
 | x402 facilitator / token chain contracts | After x402 payment authorization | EIP-3009 authorization/settlement details, on-chain transfer | One approval window, no automatic retry, policy/threat checks |
 
 ## Code references

@@ -22,7 +22,7 @@ re0/
     wallet/             EVM MCP server, CLI, Railgun signer and contracts
     zkapi/              private paid AI extension and operator tooling
   tests/                plugin integration and E2E security showcase
-  docs/                 design, failure analysis and operational notes
+  docs/                 README (tasks, core flow, walkaway/insider), components, who-sees-what, failure analysis
   bumblebee/            upstream zkAPI source; never modified
 ```
 

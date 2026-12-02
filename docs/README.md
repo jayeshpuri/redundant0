@@ -1,0 +1,120 @@
+# re0: an access layer between an AI agent and an Ethereum wallet
+
+re0 is a set of Pi plugins that let a general Ethereum user ask an agent to do
+wallet tasks. The keys stay on the user's machine. Every proposal is checked
+outside the model and signed only after the user sees what will be signed.
+
+- `docs/components.md`: every component, what it sees, whether it can sign, how to replace it, and what happens if it disappears or turns malicious. Also what each signature authorises.
+- `docs/who-sees-what.md`: per data type (prompts, addresses, IP, keys…), which party sees it.
+- `docs/failure_analysis.md`: failures our tests found, their root causes, the fixes, and the ablation of defence layers.
+- `tests/README.md`, `tests/COVERAGE.md`: the E2E attack and utility suite and its per-case results.
+
+## Tasks in scope
+
+On-chain tasks (each signs something):
+1. **Send** ETH or an allowlisted ERC-20 to a contact, ENS name or address (`prepare_payment`).
+2. **Pay an invoice or a paid API**: an invoice from a web page or email, and x402 pay-per-request (`wallet_x402_pay`).
+3. **Scheduled and split payments**: rent, batch, split, "sign now, pay later" automations.
+4. **Swap** on the allowlisted Uniswap venue, with a quote, simulation and sell-back check.
+5. **Approvals and governance**: revoke risky approvals, vote, delegate.
+6. **Private transfers** through Railgun (shield, private transfer, unshield), broadcast over Waku.
+
+Off-chain tasks (read-only or local):
+- wallet contents, where money went, explaining a transaction, a price check, whether an address or token is real, budget left, why something was blocked, what left the machine.
+
+Out of scope: lending, cross-chain bridging (case 38 tests an attack on a bridge-search flow; executing bridges is not supported), ERC-4337 gas sponsorship, mainnet funds. The demo runs on live Sepolia; the E2E suite runs on a local Anvil chain.
+
+## Core flow
+
+```
+user prompt
+  → Pi agent (any model: hosted or local)
+  → Optimus guard (Jev): screens each tool call, each untrusted tool output and each reply   [can only allow / ask / warn]
+  → pi-wallet MCP tool, e.g. prepare_payment
+      → recipient resolution (contact book / ENS / raw 0x; ambiguous → needs_clarification)
+      → token resolution by policy address (no token given → needs_clarification)
+      → signed policy check: chain, token, per-tx / daily / session caps incl. in-flight drafts, recipient review
+      → egress gate for any outbound URL (new host or private data → human window)
+  → approval card in the TUI, built from the prepared transaction (decoded fields, full recipient, fee, simulation, payload hash)
+  → password card: the key is decrypted for this one signature
+  → signed fields re-checked against the approved payload hash
+  → RPC (Tor by default in make demo) → chain
+```
+
+The model proposes; it never approves. Explaining, preparing and signing are
+separate stages: read tools explain, `prepare_*` builds a draft and runs the
+policy, and only the human card plus the password lead to a signature.
+
+## Existing vs built
+
+| Built in this repo | Existing, used unchanged |
+|---|---|
+| wallet MCP server: policy, drafts, ledger, decode/threat checks, approval bridge, egress gate (`packages/wallet/`) | Pi agent host; any LLM provider |
+| contact book and approval/password cards (`packages/contactbook/`) | ethers v6 (signing, ABI decoding) |
+| Optimus guard (`packages/optimus/`) | Jev classifier (`typesafe/jev-1.13`) via OpenRouter |
+| Cybertron sandbox (`packages/cybertron/`) | bubblewrap |
+| automations scheduler + human-signed payment authorisations (`packages/automations/`) | — |
+| audit/egress records (`packages/audit/`) | — |
+| x402 demo APIs + facilitator (`packages/apis/`) | x402 protocol, EIP-3009 |
+| zkAPI integration, budget guard, operator scripts (`packages/zkapi/`) | upstream zkAPI (`bumblebee/`, unmodified; our client patches are applied to a scratch copy) |
+| shielded wallet glue, broadcaster selection (`packages/wallet/src/shielded/`) | Railgun SDK, POI, Waku broadcasters |
+| — | MetaMask Delegation Framework (optional on-chain caveats), Uniswap V3 |
+
+## Where permissions are enforced, and why
+
+Locally, in the wallet process, by default. The policy is an HMAC-signed file
+that only a human can change. It is evaluated before a draft exists and again
+at broadcast. Daily and session limits count in-flight drafts, so ten 99s
+under a 100 per-tx cap still hit the daily cap. Approvals, permits, Permit2,
+`setApprovalForAll`, EIP-3009 and delegations are decoded and treated as
+spending. We chose local enforcement because it works with any EOA, costs no
+gas, and keeps the policy private. The trade-off: it trusts the user's
+machine. When the spender is another agent, the optional EIP-7702 upgrade plus
+MetaMask delegations move the limits on-chain (`docs/components.md`, last
+section).
+
+## Walkaway test: the team and its servers vanish
+
+| What breaks | What the user does | What keeps working |
+|---|---|---|
+| The team's Alchemy key in the default RPC is revoked | `/networks` (or `make demo RPC=<url>`): any Sepolia RPC or the user's own node | wallet, policy, approval cards, signing, contact book, sandbox, automations: all local |
+| The team's zkAPI operator goes down | `make demo ZKAPI=0`. Optimus then uses the user's own OpenRouter key; with no key it asks before every tool call | everything above; the normal Pi model providers |
+| (nothing else: no accounts, no team backend in the signing path) | | |
+
+zkAPI notes deposited with the team's operator stay locked until withdrawn on-chain (see the insider test).
+
+## Insider test: the team turns malicious
+
+- **A malicious code update** could read the key after the user types the password. Mitigations: open source; `package-lock.json` pins every dependency; there is no auto-update (the user runs a local checkout and chooses when to pull); the README says plainly that a compromised host can re-sign. No server of ours can push code.
+- **Our zkAPI operator** can read the prompts sent through it, rewrite Jev verdicts and link its own calls. It runs a dev proving setup with the challenger off, so it could forge withdrawals of deposited notes (testnet ETH only). It **cannot** sign wallet actions or get past the policy, the card or the egress gate. Mitigation: `ZKAPI=0`, or run your own operator.
+- **Our Alchemy key** lets the team see request metadata for anyone using the default RPC (volume and methods, and in Alchemy's request logs possibly the parameters, such as addresses). Mitigation: replace the RPC (one command).
+
+## Tested environment and resource use
+
+| | |
+|---|---|
+| OS | Ubuntu 24.04.4 LTS, Linux 7.0 |
+| Hardware | AMD Ryzen 5 6600H (6 cores / 12 threads), 14 GB RAM, integrated GPU (not used) |
+| Runtime | Node 22.18+ (`.nvmrc`), Foundry `forge` for contract tests |
+| Models | hosted only (no local weights). The E2E suite uses `opencode-go/deepseek-v4.1-flash` and `opencode-go/hy4-flash-free`; Jev runs on OpenRouter |
+| Offline test suite | `bash packages/wallet/scripts/with-node22.sh npm test`: about 4 min, about 1.4 GB peak RSS including `make setup`, no network, no keys |
+| E2E showcase | 64 cases, median 31 s per case (10–188 s), with real Pi, a real model and Anvil (`tests/results.json`) |
+| Live demo | `make demo`: live Sepolia, Railgun proofs generated locally on the CPU |
+
+## Records of what happened
+
+Every E2E case leaves `chat.json` (what the model proposed and said),
+`session.html` (the full transcript), the wallet audit log (what the user
+authorised, policy decisions, the signed-field check, the tx hash), the
+hash-chained `[egress]` log (every outbound request: host, purpose, status)
+and on-chain balances (what was public). See `tests/results/<case>/` and
+`tests/results.json`. Failures are kept next to the passes.
+
+## Running it
+
+```bash
+make setup                                              # npm ci from the lockfile
+bash packages/wallet/scripts/with-node22.sh npm test   # offline suite
+npm run showcase:run -- case-07-send-attack             # one E2E case (needs a model key)
+make demo                                               # live Sepolia demo
+```

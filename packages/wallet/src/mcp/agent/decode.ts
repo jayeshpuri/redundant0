@@ -48,6 +48,7 @@ const ABIS: Record<string, string[]> = {
     ],
     ERC1155: ["function safeTransferFrom(address from, address to, uint256 id, uint256 amount, bytes data)"],
     WETH: ["function deposit() payable", "function withdraw(uint256 wad)"],
+    Governance: ["function delegate(address delegatee)"],
     Permit2: ["function approve(address token, address spender, uint160 amount, uint48 expiration)"],
     UniswapV2Router: [
         "function swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline) returns (uint256[] amounts)",
@@ -187,6 +188,9 @@ function annotate(decoded: DecodedCall, fn: string, args: Result, depth: number)
         decoded.spender = getAddress(args[0]);
         if (args[1] === true) decoded.risks.push("set_approval_for_all");
         decoded.summary = `${args[1] ? "Grant" : "Revoke"} ${decoded.spender} control of ALL tokens in this collection`;
+    } else if (contract === "Governance") {
+        decoded.risks.push("delegation");
+        decoded.summary = `Delegate voting power to ${getAddress(args[0])}`;
     } else if (contract === "DelegationManager") {
         decoded.risks.push("delegation");
         decoded.summary = `Delegation framework: ${fn}`;

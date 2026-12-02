@@ -71,6 +71,20 @@ test("a high auto-approve limit still asks, since the shielded wallet has no add
     assert.ok(r.rules!.includes("recipient_requires_review"));
 });
 
+test("lost exit verification after approval prevents proof and broadcast", async () => {
+    const proposal = await send();
+    // Exercise the network-backend branch without performing network I/O:
+    // there is no installed proxy, so verification must fail immediately.
+    Object.defineProperty(backend, "offline", { value: false });
+    backend.proveAndPopulate = async () => {
+        assert.fail("proof must not start");
+    };
+    const done = await signer.approve(proposal.id!, signer.describe(proposal.id!)!.hash);
+    assert.equal(done.status, "failed");
+    assert.match(JSON.stringify(done), /does not match the installed route/);
+    assert.equal(backend.broadcasts.length, 0);
+});
+
 test("tampering: SDK/RPC builds a different recipient after approval -> nothing is sent", async () => {
     const r = await send();
     backend.tamper = { recipientAddress: ATTACKER };
@@ -202,7 +216,7 @@ test("the disclosure says Tor only when Tor routing is really installed", async 
         torKeys,
         new PolicyEngine(torStore, torKeys),
         new MockBackend(),
-        () => routed,
+        () => (routed ? "tor" : "socks"),
     );
     await viaTor.createWallet(PASS);
     const r = await viaTor.submit({
@@ -215,6 +229,7 @@ test("the disclosure says Tor only when Tor routing is really installed", async 
     assert.ok(viaTor.describe(r.id!)!.becomesPublic.includes("RPC (via Tor): reads only, not your IP"));
     routed = false;
     assert.ok(!viaTor.describe(r.id!)!.becomesPublic.some((line) => line.includes("via Tor")));
+    assert.ok(viaTor.describe(r.id!)!.becomesPublic.some((line) => line.includes("Tor exit unverified")));
 });
 
 test("break-glass (direct RPC): the disclosure never claims Tor, before approval or in the audit", async () => {

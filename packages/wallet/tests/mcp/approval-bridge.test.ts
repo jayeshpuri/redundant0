@@ -108,87 +108,109 @@ async function withBridge(
     }
 }
 
-test("wallet display reads authenticated balances even when the model is denied", async () => {
-    await withBridge(async ({ file, source }) => {
-        const chain = await startFundedChain();
-        try {
-            const dir = dirname(file);
-            const password = join(dir, "password");
-            writeFileSync(password, "test password", { mode: 0o600 });
-            const env = {
-                ...process.env,
-                WALLET_DIR: dir,
-                WALLET_PASSWORD_FILE: password,
-                WALLET_KEYSTORE_SCRYPT_N: "1024",
-                WALLET_APPROVAL_MODE: "auto",
-                WALLET_PRIVATE_KEY: TEST_KEY_0,
-                WALLET_APPROVAL_BRIDGE: file,
-                WALLET_SIGNER_ENABLED: "0",
-                EVM_CHAIN_ID: String(SEPOLIA),
-                EVM_RPC_URL: chain.url,
-            };
-            const config = loadConfig(env);
-            const { policy } = initPolicy(config, { force: true });
-            savePolicy(config, { ...policy, disclosure: { ...policy.disclosure, showBalanceToModel: false } });
-            const client = await connect(env);
+test(
+    "wallet display reads authenticated balances even when the model is denied",
+    { skip: process.platform !== "linux" },
+    async () => {
+        await withBridge(async ({ file, source }) => {
+            const chain = await startFundedChain();
             try {
-                const info = JSON.parse(readFileSync(file, "utf8")) as { url: string; token: string };
-                const register = (authorization: string, body: string) =>
-                    fetch(`${info.url}/wallet-status-source`, {
-                        method: "POST",
-                        headers: { authorization },
-                        body,
-                    });
-                assert.equal((await register("Bearer invalid", `${process.pid} 1 ` + "a".repeat(64))).status, 401);
-                assert.equal(
-                    (await register(`Bearer ${info.token}`, `${process.pid} 65536 ` + "a".repeat(64))).status,
-                    400,
-                );
-                assert.equal(
-                    (await register(`Bearer ${info.token}`, `${process.pid} 1 ` + "a".repeat(64))).status,
-                    403,
-                    "the approval bearer alone cannot spoof a status source",
-                );
-                for (let i = 0; !source() && i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 100));
-                const statusSource = source();
-                assert.ok(statusSource, "wallet announces its local status source");
-                const url = `http://127.0.0.1:${statusSource.port}/status`;
-                assert.equal((await fetch(url)).status, 401);
-                assert.equal((await fetch(url, { headers: { authorization: `Bearer ${info.token}` } })).status, 401);
+                const dir = dirname(file);
+                const password = join(dir, "password");
+                writeFileSync(password, "test password", { mode: 0o600 });
+                const env = {
+                    ...process.env,
+                    WALLET_DIR: dir,
+                    WALLET_PASSWORD_FILE: password,
+                    WALLET_KEYSTORE_SCRYPT_N: "1024",
+                    WALLET_APPROVAL_MODE: "auto",
+                    WALLET_PRIVATE_KEY: TEST_KEY_0,
+                    WALLET_APPROVAL_BRIDGE: file,
+                    WALLET_SIGNER_ENABLED: "0",
+                    EVM_CHAIN_ID: String(SEPOLIA),
+                    EVM_RPC_URL: chain.url,
+                };
+                const config = loadConfig(env);
+                const { policy } = initPolicy(config, { force: true });
+                savePolicy(config, { ...policy, disclosure: { ...policy.disclosure, showBalanceToModel: false } });
+                const client = await connect(env);
+                try {
+                    const info = JSON.parse(readFileSync(file, "utf8")) as { url: string; token: string };
+                    const register = (authorization: string, body: string) =>
+                        fetch(`${info.url}/wallet-status-source`, {
+                            method: "POST",
+                            headers: { authorization },
+                            body,
+                        });
+                    assert.equal((await register("Bearer invalid", `${process.pid} 1 ` + "a".repeat(64))).status, 401);
+                    assert.equal(
+                        (await register(`Bearer ${info.token}`, `${process.pid} 65536 ` + "a".repeat(64))).status,
+                        400,
+                    );
+                    assert.equal(
+                        (await register(`Bearer ${info.token}`, `${process.pid} 1 ` + "a".repeat(64))).status,
+                        403,
+                        "the approval bearer alone cannot spoof a status source",
+                    );
+                    for (let i = 0; !source() && i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+                    const statusSource = source();
+                    assert.ok(statusSource, "wallet announces its local status source");
+                    const url = `http://127.0.0.1:${statusSource.port}/status`;
+                    assert.equal((await fetch(url)).status, 401);
+                    assert.equal(
+                        (await fetch(url, { headers: { authorization: `Bearer ${info.token}` } })).status,
+                        401,
+                    );
 
-                const response = await fetch(url, { headers: { authorization: `Bearer ${statusSource.token}` } });
-                assert.equal(response.status, 200);
-                const snapshot = (await response.json()) as WalletSnapshot;
-                assert.equal(snapshot.account?.address, TEST_ADDR_0);
-                assert.deepEqual(snapshot.public[0], { symbol: "ETH", amount: "10000.0" });
-                assert.equal(snapshot.torConnected, false);
-                assert.equal((await call(client, "wallet_balance")).hidden, true);
-                const tools = await client.listTools();
-                assert.ok(!tools.tools.some(({ name }) => name === "wallet_tui_status"));
+                    const response = await fetch(url, { headers: { authorization: `Bearer ${statusSource.token}` } });
+                    assert.equal(response.status, 200);
+                    const snapshot = (await response.json()) as WalletSnapshot;
+                    assert.equal(snapshot.account?.address, TEST_ADDR_0);
+                    assert.deepEqual(snapshot.public[0], { symbol: "ETH", amount: "10000.0" });
+                    assert.equal(snapshot.torConnected, false);
+                    assert.equal((await call(client, "wallet_balance")).hidden, true);
+                    const tools = await client.listTools();
+                    assert.ok(!tools.tools.some(({ name }) => name === "wallet_tui_status"));
 
-                const created = await call(client, "wallet_account_create", { label: "second" });
-                assert.equal(created.state, "applied", JSON.stringify(created));
-                const { address } = created.result as { address: string };
-                const selected = await call(client, "wallet_account_select", { address });
-                assert.equal(selected.state, "applied", JSON.stringify(selected));
-                const next = await fetch(url, { headers: { authorization: `Bearer ${statusSource.token}` } });
-                const updated = (await next.json()) as WalletSnapshot;
-                assert.equal(updated.account?.address, address);
-                assert.equal(updated.public[0].amount, "0.0");
+                    const created = await call(client, "wallet_account_create", { label: "second" });
+                    assert.equal(created.state, "applied", JSON.stringify(created));
+                    const { address } = created.result as { address: string };
+                    const selected = await call(client, "wallet_account_select", { address });
+                    assert.equal(selected.state, "applied", JSON.stringify(selected));
+                    const next = await fetch(url, { headers: { authorization: `Bearer ${statusSource.token}` } });
+                    const updated = (await next.json()) as WalletSnapshot;
+                    assert.equal(updated.account?.address, address);
+                    assert.equal(updated.public[0].amount, "0.0");
 
-                // /wallets runs in Pi's process and changes wallets.json directly. The
-                // status endpoint must adopt that disk change before answering rather
-                // than waiting for an MCP restart/reload.
-                new AccountStore(config).select(TEST_ADDR_0);
-                const external = await fetch(url, { headers: { authorization: `Bearer ${statusSource.token}` } });
-                const externallyUpdated = (await external.json()) as WalletSnapshot;
-                assert.equal(externallyUpdated.account?.address, TEST_ADDR_0);
-                assert.equal(externallyUpdated.public[0].amount, "10000.0");
+                    // /wallets runs in Pi's process and changes wallets.json directly. The
+                    // status endpoint must adopt that disk change before answering rather
+                    // than waiting for an MCP restart/reload.
+                    new AccountStore(config).select(TEST_ADDR_0);
+                    const external = await fetch(url, { headers: { authorization: `Bearer ${statusSource.token}` } });
+                    const externallyUpdated = (await external.json()) as WalletSnapshot;
+                    assert.equal(externallyUpdated.account?.address, TEST_ADDR_0);
+                    assert.equal(externallyUpdated.public[0].amount, "10000.0");
+                } finally {
+                    await client.close();
+                }
             } finally {
-                await client.close();
+                await chain.close();
             }
+        });
+    },
+);
+
+test("unsupported footer platform still accepts a human-reviewed payment", async () => {
+    await withBridge(async ({ source, post, prompts }) => {
+        const { startTuiStatus } = await import("../../src/mcp/tui-status.ts");
+        const stop = startTuiStatus("darwin");
+        try {
+            assert.equal(source(), undefined);
+            assert.deepEqual(await (await post(transferRequest())).json(), { allowed: true, reason: "approved" });
+            assert.equal(prompts(), 1);
+            assert.equal(source(), undefined);
         } finally {
-            await chain.close();
+            stop();
         }
     });
 });

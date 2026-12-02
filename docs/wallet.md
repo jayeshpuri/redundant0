@@ -154,7 +154,7 @@ MetaMask Delegation Framework permissions. From a terminal:
 | `WALLET_SIGNER_RECEIPT_TIMEOUT_MS` | `120000` | after this a draft stays `submitted`; polling re-checks |
 | `WALLET_SIGNER_TOR_MODE` | `system` | `system`, `external`, or `docker` (legacy) |
 | `WALLET_SIGNER_TOR_SOCKS` | `127.0.0.1:9050` | SOCKS5 endpoint |
-| `WALLET_SIGNER_TOR_BREAKGLASS` | unset | developer-only direct RPC; refused in release |
+| `WALLET_SIGNER_TOR_BREAKGLASS` | unset | developer-only direct RPC; refused in release or with explicit `WALLET_TOR=1`. A conflict leaves the process-wide route intact. |
 | `WALLET_TOR` | auto | `1`: route **all** wallet traffic through Tor from startup (public RPC, Uniswap quotes/swaps, x402 paid APIs, Railgun POI/artifacts/quick-sync). Auto-on when the Railgun signer is enabled without break-glass. Loopback stays direct; no direct fallback when Tor is down. `wallet_status.transport` shows it |
 | `WALLET_TOR_SOCKS` | `WALLET_SIGNER_TOR_SOCKS` | SOCKS5 endpoint for `WALLET_TOR` |
 | `TOR_BOOTSTRAP_TIMEOUT` | `300` | seconds `tor.sh up` waits for a confirmed Tor exit |
@@ -240,7 +240,7 @@ off (notes that need POI then stay unspendable).
 ## Tests
 
 ```bash
-npm run test:wallet        # offline: mock backend, calldata decoder, MCP flows on a fake Sepolia chain
+npm run test:wallet        # offline: mock backend, fake Sepolia RPC, disposable Anvil router and delegation contracts
 npm run test:sepolia       # live Sepolia: pinned contracts, prices, quotes; spends with SEPOLIA_TEST_KEY_FILE
 ```
 

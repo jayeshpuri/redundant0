@@ -5,7 +5,7 @@ import { Keystore } from "../shielded/keystore.ts";
 import { PolicyEngine } from "../shielded/policy.ts";
 import { Signer } from "../shielded/signer.ts";
 import { Store } from "../shielded/store.ts";
-import { assertTransport, checkTransport, type TransportStatus } from "../shielded/tor.ts";
+import { assertTransport, verifySigningRoute, type TransportStatus } from "../shielded/tor.ts";
 import type { WalletBackend } from "../shielded/wallet/backend.ts";
 import { MockBackend } from "../shielded/wallet/mock.ts";
 import { acquireWalletLock } from "./lock.ts";
@@ -55,7 +55,11 @@ export async function openRuntime(globals: Globals, command: string): Promise<Cl
         }
         await backend.start();
         const signer = new Signer(cfg, store, keys, policy, backend);
-        return { cfg, store, keys, signer, backend, transport, release };
+        const runtime = { cfg, store, keys, signer, backend, transport, release };
+        signer.onTransportChecked = (status) => {
+            runtime.transport = status;
+        };
+        return runtime;
     } catch (error) {
         release();
         throw error;
@@ -96,12 +100,15 @@ export async function unlock(signer: Signer, keys: Keystore): Promise<void> {
     }
 }
 
-/** Cheap fail-closed check before every proposal. */
+/** Read-only startup may be cheap, but a proposal needs an accurate disclosure. */
 export async function requireTransport(runtime: CliRuntime): Promise<void> {
     if (!runtime.transport) return;
-    const current = await checkTransport(runtime.cfg, { probeExit: false });
-    runtime.transport = current;
-    if (!current.ready) {
-        throw new CliError(EXIT.transport, `Privacy transport unavailable: ${current.detail}`);
+    try {
+        runtime.transport = await verifySigningRoute(runtime.cfg);
+    } catch (error) {
+        throw new CliError(
+            EXIT.transport,
+            `Privacy transport unavailable: ${error instanceof Error ? error.message : String(error)}`,
+        );
     }
 }

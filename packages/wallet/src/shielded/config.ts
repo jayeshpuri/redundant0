@@ -43,6 +43,7 @@ export interface SignerConfig {
     torMode: TorMode;
     torSocks: string; // host:port for the SOCKS5 proxy
     torBreakglass: boolean; // developer-only direct-RPC escape; refused in release builds
+    explicitTor?: boolean;
     release: boolean;
     railgunDebug: boolean;
 }
@@ -99,6 +100,7 @@ export function loadConfig(env = process.env): SignerConfig {
         // signer-specific name as a backwards-compatible fallback.
         torSocks: env.WALLET_TOR_SOCKS?.trim() || env.WALLET_SIGNER_TOR_SOCKS?.trim() || "127.0.0.1:9050",
         torBreakglass: env.WALLET_SIGNER_TOR_BREAKGLASS === "1",
+        explicitTor: env.WALLET_TOR === "1",
         release: env.WALLET_SIGNER_RELEASE === "1",
         railgunDebug: env.WALLET_SIGNER_RAILGUN_DEBUG === "1",
     };

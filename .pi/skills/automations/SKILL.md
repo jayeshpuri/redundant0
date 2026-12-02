@@ -82,7 +82,10 @@ work. `event` supports `server: "*"` to match any server.
    `automation_fulfill`. Do not retry a failed money-moving call — report it.
 5. **Names need resolving first.** For a payment automation to a name or ENS,
    call `resolve_recipient({ input, kind: "public" })` and put the returned
-   address in `action.to`.
+   address in `action.to`. For a saved contact you can also pass the name
+   and `chainId` to `automation_create`; it resolves the name locally before
+   review and signs the address, not the changeable contact label. If multiple
+   contacts match, ask which one the user means.
 6. **A denied popup stops the task.** If the human declines the card, report
    that nothing was created. Never re-submit the same request to get a second
    prompt.

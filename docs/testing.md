@@ -9,6 +9,14 @@
 - Each feature keeps its tests in its own `tests/` directory, such as
   `packages/wallet/tests/` and `packages/optimus/tests/`. Foundry contract tests remain in
   `packages/wallet/contracts/test/`.
+- `npm run test:wallet` includes two deterministic execution suites,
+  `trade-router02.test.ts` and `smart-account-anvil.test.ts`, using Foundry's
+  `anvil` and `forge` on PATH. They start disposable loopback chains without
+  a fork. The first exercises the registered quote/execute tools while a pool
+  moves during human approval and checks actual deadline expiry. The second
+  executes a scoped grant, redemption and revocation. Neither calls a model.
+- `node --test tests/e2e/payment-preview.test.ts` exercises the rent driver's
+  date assertion offline without starting Pi or writing E2E results.
 
 ## E2E security showcase tests
 

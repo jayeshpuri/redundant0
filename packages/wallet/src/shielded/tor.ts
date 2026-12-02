@@ -91,6 +91,9 @@ async function checkTorExitOnce(endpoint: string, timeoutMs = 20_000): Promise<{
         const { stdout } = await run(
             "curl",
             [
+                "--disable", // Ignore .curlrc and NO_PROXY for the attestation request.
+                "--noproxy",
+                "",
                 "--socks5-hostname",
                 endpoint,
                 "--silent",
@@ -103,17 +106,14 @@ async function checkTorExitOnce(endpoint: string, timeoutMs = 20_000): Promise<{
         );
         const body = JSON.parse(stdout) as { IsTor?: boolean; IP?: string };
         if (body.IsTor === true) return { tor: true, detail: "public Tor exit confirmed" };
-        return { tor: false, detail: `proxy exits directly (${body.IP ?? "unknown IP"})` };
+        return { tor: false, detail: "checker did not identify a public Tor exit" };
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return { tor: false, detail: `could not confirm a Tor exit: ${message}` };
     }
 }
 
-export async function checkTransport(
-    cfg: SignerConfig,
-    options: { probeExit?: boolean } = {},
-): Promise<TransportStatus> {
+export async function checkTransport(cfg: SignerConfig, options: ProbeOptions = {}): Promise<TransportStatus> {
     const status = await evaluateTransport(cfg, options);
     // The cheap per-draft probe runs often; log only full checks.
     if (options.probeExit !== false) {
@@ -128,11 +128,18 @@ export async function checkTransport(
     return status;
 }
 
-async function evaluateTransport(cfg: SignerConfig, options: { probeExit?: boolean } = {}): Promise<TransportStatus> {
+interface ProbeOptions {
+    probeExit?: boolean;
+    exitCheck?: typeof checkTorExit;
+}
+
+async function evaluateTransport(cfg: SignerConfig, options: ProbeOptions = {}): Promise<TransportStatus> {
     const endpoint = cfg.torSocks;
     const base = { mode: cfg.torMode, endpoint } as const;
 
     if (cfg.torBreakglass) {
+        if (cfg.explicitTor || routing?.explicit)
+            throw new Error("WALLET_TOR=1 conflicts with signer break-glass; routing was not changed.");
         if (cfg.release) {
             throw new Error("WALLET_SIGNER_TOR_BREAKGLASS is refused in release builds. Start Tor.");
         }
@@ -162,11 +169,11 @@ async function evaluateTransport(cfg: SignerConfig, options: { probeExit?: boole
             proxy: "up",
             exit: "unchecked",
             ready: true,
-            detail: handshake.detail,
+            detail: "SOCKS connected; Tor exit unverified",
         };
     }
 
-    const exit = await checkTorExit(endpoint);
+    const exit = await (options.exitCheck ?? checkTorExit)(endpoint);
     return {
         ...base,
         proxy: "up",
@@ -177,10 +184,7 @@ async function evaluateTransport(cfg: SignerConfig, options: { probeExit?: boole
 }
 
 /** Fail closed: a signer with no proven private transport does not start. */
-export async function assertTransport(
-    cfg: SignerConfig,
-    options: { probeExit?: boolean } = {},
-): Promise<TransportStatus> {
+export async function assertTransport(cfg: SignerConfig, options: ProbeOptions = {}): Promise<TransportStatus> {
     const status = await checkTransport(cfg, options);
     if (!status.ready) {
         throw new Error(
@@ -191,10 +195,15 @@ export async function assertTransport(
     }
     // Developer bypass must describe the route actually in use.
     if (status.proxy === "bypassed") {
+        if (routing?.explicit) throw new Error("Signer break-glass conflicts with the installed explicit Tor route.");
         uninstallTorProcessRouting();
         installDirectEgressTap();
     } else {
         installTorProcessRouting(cfg.torSocks);
+        if (routing) {
+            routing.verified = status.exit === "tor";
+            if (cfg.explicitTor) routing.explicit = true;
+        }
     }
     return status;
 }
@@ -388,12 +397,13 @@ export function noteEgress(rawUrl: string, purpose: string, via: "tor" | "direct
     } catch {
         return;
     }
-    const key = `${host}|${purpose}|${via}`;
+    const route = via === "tor" && installedRpcRoute() !== "tor" ? "SOCKS (Tor exit unverified)" : via;
+    const key = `${host}|${purpose}|${route}`;
     const last = lastNoted.get(key);
     if (last !== undefined && now - last < EGRESS_COALESCE_MS) return;
     if (lastNoted.size > 1_000) lastNoted.clear();
     lastNoted.set(key, now);
-    recordWalletEgress({ ts: new Date(now).toISOString(), dest: host, purpose, detail: `via ${via}` });
+    recordWalletEgress({ ts: new Date(now).toISOString(), dest: host, purpose, detail: `via ${route}` });
 }
 
 /** "rpc eth_call", "rpc batch(3)", or "http POST" for an ethers request. */
@@ -565,10 +575,32 @@ async function fetchThroughAgents(
 
 interface TorRouting {
     endpoint: string;
+    explicit?: boolean;
+    verified?: boolean;
     restore: () => void;
 }
 
 let routing: TorRouting | undefined;
+
+export function installedRpcRoute(): "direct" | "tor" | "socks" {
+    return routing ? (routing.verified ? "tor" : "socks") : "direct";
+}
+
+/** Verify the route used by the signer, not merely a reachable configured proxy. */
+export async function verifySigningRoute(
+    cfg: SignerConfig,
+    options: Pick<ProbeOptions, "exitCheck"> = {},
+): Promise<TransportStatus> {
+    const installed = routing;
+    if (cfg.torBreakglass && !installed) return checkTransport(cfg);
+    if (!installed || installed.endpoint !== cfg.torSocks || cfg.torBreakglass)
+        throw new Error("Signing transport does not match the installed route.");
+    installed.verified = false;
+    const status = await checkTransport(cfg, options);
+    if (routing !== installed || status.exit !== "tor") throw new Error(`Tor exit unverified: ${status.detail}`);
+    installed.verified = true;
+    return status;
+}
 
 /** The SOCKS endpoint the whole process is routed through, if routing is on. */
 export function torRoutingEndpoint(): string | undefined {
@@ -697,6 +729,7 @@ export function bootProcessTor(
     const plan = processTorPlan(env);
     if (plan.enabled) {
         installTorProcessRouting(plan.socks);
+        if (routing && env.WALLET_TOR === "1") routing.explicit = true;
         log(
             `[pi-wallet] Tor: all non-local traffic goes through SOCKS5 ${plan.socks} (${plan.reason}); no direct fallback`,
         );

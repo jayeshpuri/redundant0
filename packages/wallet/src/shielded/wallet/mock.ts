@@ -20,6 +20,7 @@ import { BroadcasterRefusedError, NoBroadcasterError, PoiInvalidError } from "./
  * backend/SDK/RPC that builds something different from what was approved.
  */
 export class MockBackend implements WalletBackend {
+    readonly offline = true;
     readonly broadcastMode: "broadcaster" | "public_wallet";
     tamper: Partial<TxEffect> | null = null;
     simulateResult: { ok: boolean; reason?: string } = { ok: true };

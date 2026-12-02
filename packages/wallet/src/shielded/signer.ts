@@ -6,7 +6,7 @@ import { DEFAULT_POLICY, SHIELDED_POLICY_HOW_TO, type Policy, type PolicyEngine 
 import type { Store } from "./store.ts";
 import { rpcNodeError } from "../rpc-error.ts";
 import { assertTestnetChain } from "../testnet.ts";
-import { torRoutingEndpoint } from "./tor.ts";
+import { installedRpcRoute, verifySigningRoute, type TransportStatus } from "./tor.ts";
 import { findToken, formatAmount, parseAmount, policySymbolFor, swapRouterFor } from "./tokens.ts";
 import {
     BroadcasterRefusedError,
@@ -77,6 +77,7 @@ export class Signer {
     onApprovalNeeded: (id: string) => void = () => {};
     /** Fail closed before a draft when the private transport is gone. */
     onBeforePropose: () => Promise<void> = async () => {};
+    onTransportChecked: (status: TransportStatus) => void = () => {};
 
     private readonly cfg: SignerConfig;
     private readonly store: Store;
@@ -84,7 +85,7 @@ export class Signer {
     private readonly policy: PolicyEngine;
     private readonly backend: WalletBackend;
 
-    private readonly torActive: () => boolean;
+    private readonly route: typeof installedRpcRoute;
 
     constructor(
         cfg: SignerConfig,
@@ -92,10 +93,10 @@ export class Signer {
         keys: Keystore,
         policy: PolicyEngine,
         backend: WalletBackend,
-        torActive: () => boolean = () => Boolean(torRoutingEndpoint()),
+        route: typeof installedRpcRoute = installedRpcRoute,
     ) {
         assertTestnetChain(cfg.chainId, "shielded signer");
-        this.torActive = torActive;
+        this.route = route;
         this.cfg = cfg;
         this.store = store;
         this.keys = keys;
@@ -170,8 +171,12 @@ export class Signer {
      * and break-glass never get Tor, so they must never be described as Tor.
      */
     private rpcTransport(): RpcTransport {
-        if (this.cfg.torBreakglass) return "breakglass";
-        return this.torActive() ? "tor" : "direct";
+        const route = this.route();
+        return route === "direct" && this.cfg.torBreakglass ? "breakglass" : route;
+    }
+
+    private async verifyBeforeSign(): Promise<void> {
+        if (this.backend.offline !== true) this.onTransportChecked(await verifySigningRoute(this.cfg));
     }
 
     async balances(): Promise<Balance[]> {
@@ -536,6 +541,7 @@ export class Signer {
         if (attempt === 1) this.audit(rec, "authorised", { authorised: `${authorisedBy}; hash ${rec.hash}` });
         try {
             let lastSaved = 0;
+            await this.verifyBeforeSign();
             const onProgress = (fraction: number) => {
                 rec.proofProgress = Math.round(fraction * 100) / 100;
                 // Persist in 10% steps so draft_status can show progress without hammering SQLite.
@@ -599,9 +605,9 @@ export class Signer {
 
             // Re-check policy right before sending (kill switch may have been flipped meanwhile).
             // Our own reservation is already in the ledger, so exclude it by checking only the hard stops.
+            await this.verifyBeforeSign();
             const p = this.policy.load();
             if (p.killSwitch) return this.fail(rec, "kill_switch");
-
             const sent = await this.backend.broadcast(tx, this.wallet!, this.keys.encryptionKeyHex());
             // The transaction is already on the wire. From here, persistence failures
             // are audit-only: never report a sent payment as failed. The reservation
@@ -935,14 +941,12 @@ function statusMessage(rec: DraftRecord): string {
 }
 
 /** How the signer's RPC traffic leaves the machine. */
-export type RpcTransport = "tor" | "breakglass" | "direct";
+export type RpcTransport = "tor" | "socks" | "breakglass" | "direct";
 
 /**
  * What leaves the device and who sees it, per action. Shown before approval,
- * logged after. `rpc` is how the signer reaches its RPC: "tor" only when Tor
- * routing is installed; "breakglass" under WALLET_SIGNER_TOR_BREAKGLASS=1
- * (e.g. `make demo`); "direct" otherwise (mock). Only "tor" may ever be
- * described as Tor.
+ * logged after. Only an installed route with a confirmed exit is "tor".
+ * An unchecked proxy and an explicit direct developer bypass are separate.
  */
 export function disclosure(
     d: ResolvedDraft,
@@ -968,9 +972,11 @@ export function disclosure(
     out.push(
         rpc === "tor"
             ? "RPC (via Tor): reads only, not your IP"
-            : rpc === "breakglass"
-              ? "RPC (direct, developer break-glass, NO Tor): sees your IP and every read"
-              : "RPC (direct, NO Tor): sees your IP and every read",
+            : rpc === "socks"
+              ? "RPC (SOCKS connected; Tor exit unverified): exit privacy not confirmed"
+              : rpc === "breakglass"
+                ? "RPC (direct, developer break-glass, NO Tor): sees your IP and every read"
+                : "RPC (direct, NO Tor): sees your IP and every read",
     );
     return out;
 }

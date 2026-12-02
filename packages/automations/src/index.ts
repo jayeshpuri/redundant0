@@ -25,6 +25,8 @@ import type {
 import { Type } from "typebox";
 
 import { requestPermission } from "../../contactbook/src/index.ts";
+import { loadContacts, resolveRecipient } from "../../wallet/src/mcp/contacts.ts";
+import { loadConfig as walletConfig } from "../../wallet/src/mcp/config.ts";
 import { executeAutomation, type ExecutorDeps } from "./executor.ts";
 import { freezeAt, nextDue, parseAt, parseDuration } from "./schedule.ts";
 import { findAutomation, mutateStore, readStore, signAuthorization, upsert, verifyAuthorization } from "./store.ts";
@@ -648,6 +650,27 @@ export default function automations(pi: ExtensionAPI): void {
         const needsHuman = input.action.type === "payment" || input.action.type === "shell";
         if (!needsHuman) return {};
 
+        // Pin a saved name to an address *before* showing or signing the series.
+        // A later edit to the book must not redirect a recurring payment.
+        if (input.action.type === "payment" && !ADDRESS_RE.test(input.action.to) && !/\.eth$/i.test(input.action.to)) {
+            const chainId = input.action.chainId ?? Number(process.env.EVM_CHAIN_ID);
+            if (!Number.isSafeInteger(chainId) || chainId <= 0) {
+                ctx.ui.notify("Specify the chain to resolve a saved payment contact.", "error");
+                return undefined;
+            }
+            const resolved = await resolveRecipient(input.action.to, {
+                contacts: loadContacts(walletConfig().contactbookFile),
+                chainId,
+                addressKind: "evm",
+                allowRailgun: false,
+            });
+            if (resolved.needsClarification || !resolved.address || !ADDRESS_RE.test(resolved.address)) {
+                ctx.ui.notify("Select one saved contact with a public address on this chain.", "error");
+                return undefined;
+            }
+            input.action.to = resolved.address;
+            input.action.chainId = chainId;
+        }
         let authorization: PaymentAuthorization | undefined;
         const approvalReasons = [
             `Runs: ${triggerText(input.trigger)}`,

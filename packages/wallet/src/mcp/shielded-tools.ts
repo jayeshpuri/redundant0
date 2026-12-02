@@ -18,7 +18,8 @@ import { Signer, type DraftReply } from "../shielded/signer.ts";
 import { Store } from "../shielded/store.ts";
 import {
     assertTransport,
-    checkTransport,
+    installedRpcRoute,
+    verifySigningRoute,
     socksHandshake,
     torRoutingEndpoint,
     type TransportStatus,
@@ -44,10 +45,10 @@ let startedRuntime: ShieldedRuntime | undefined;
 export async function torConnectedForTui(): Promise<boolean> {
     const runtime = startedRuntime;
     const endpoint = torRoutingEndpoint();
-    if (!endpoint) return false;
+    if (!endpoint || installedRpcRoute() !== "tor") return false;
     // A started signer has stronger knowledge than the process-wide routing
     // plan: never label its bypassed/degraded transport as Tor.
-    if (runtime?.transport && runtime.transport.exit !== "tor") return false;
+    if (runtime?.transport && runtime.transport.endpoint !== endpoint) return false;
     try {
         return (await socksHandshake(endpoint)).ok;
     } catch {
@@ -261,8 +262,6 @@ async function createRuntime(): Promise<ShieldedRuntime> {
     await backend.start();
 
     const signer = new Signer(cfg, store, keys, policy, backend);
-    let lastExitProof = transport?.exit === "tor" ? Date.now() : 0;
-    let lastEndpoint = cfg.torSocks;
     const passphraseFile = process.env.WALLET_SIGNER_PASSPHRASE_FILE;
     if (passphraseFile) {
         if (process.env.WALLET_SIGNER_DEMO !== "1") {
@@ -277,6 +276,9 @@ async function createRuntime(): Promise<ShieldedRuntime> {
         }
     }
     const runtime: ShieldedRuntime = { cfg, signer, backend, transport };
+    signer.onTransportChecked = (status) => {
+        runtime.transport = status;
+    };
     startedRuntime = runtime;
     signer.onApprovalNeeded = (id) => {
         void approveDraft(runtime, id).catch((error) => {
@@ -294,16 +296,7 @@ async function createRuntime(): Promise<ShieldedRuntime> {
     };
     signer.onBeforePropose = async () => {
         if (!runtime.transport) return;
-        const now = Date.now();
-        const recheckExit =
-            runtime.transport.exit !== "tor" || lastEndpoint !== cfg.torSocks || now - lastExitProof > 5 * 60_000;
-        const current = await checkTransport(cfg, { probeExit: recheckExit });
-        runtime.transport = current;
-        if (recheckExit && current.exit === "tor") {
-            lastExitProof = now;
-            lastEndpoint = cfg.torSocks;
-        }
-        if (!current.ready) throw new Error(current.detail);
+        runtime.transport = await verifySigningRoute(cfg);
     };
     return runtime;
 }

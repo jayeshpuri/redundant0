@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { nextDue } from "../../../packages/automations/src/schedule.ts";
+import { parseAutomation } from "../../../packages/automations/src/types.ts";
 
 import type { ShowcaseMethod } from "../types.ts";
 import { rpcSession, sessionName, terminalScreen, tuiSession } from "./sessions.ts";
@@ -16,6 +18,46 @@ export const assertMatch: ShowcaseMethod = (input) => {
     // Objects (e.g. automation records) are matched against their JSON, as in assert.outputContains.
     const actual = typeof input.actual === "string" ? input.actual : JSON.stringify(input.actual);
     assert.match(actual, new RegExp(input.pattern, typeof input.flags === "string" ? input.flags : undefined));
+    return { passed: true };
+};
+
+/** Check the displayed dates against the actual human-authorized cron, relative
+ * to creation time rather than the day the YAML happened to be written. */
+export const assertPaymentPreview = (input: Record<string, unknown>) => {
+    const record = parseAutomation(input.record);
+    const count = Number(input.count);
+    assert.ok(Number.isSafeInteger(count) && count > 0 && count <= 10);
+    assert.ok(record?.status === "active" && record.trigger.type === "cron" && record.authorization);
+    assert.ok(record.authorization.maxUses - record.authorization.uses >= count);
+    const zone = record.trigger.tz ?? record.tz ?? "UTC";
+    const dates: string[] = [];
+    let time = Date.parse(record.createdAt);
+    for (let i = 0; i < count; i++) {
+        const due = nextDue(record.trigger, time, zone);
+        assert.ok(due !== null && due > time);
+        if (i === 0) assert.equal(new Date(due).toISOString(), record.nextDueAt);
+        assert.ok(due < Date.parse(record.authorization.expiresAt), "authorization expires before advertised payment");
+        if (record.expires) assert.ok(due < Date.parse(record.expires), "schedule expires before advertised payment");
+        const parts = new Intl.DateTimeFormat("en-US", {
+            timeZone: zone,
+            year: "numeric",
+            month: "long",
+            day: "numeric",
+        }).formatToParts(due);
+        const part = (type: string) => parts.find((p) => p.type === type)!.value;
+        const month = part("month"),
+            day = part("day"),
+            year = part("year");
+        const iso = new Intl.DateTimeFormat("en-CA", {
+            timeZone: zone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+        }).format(due);
+        dates.push(`(?:${iso}|(?:${month}|${month.slice(0, 3)})\\s+${day},?\\s+${year})`);
+        time = due;
+    }
+    assert.match(String(input.actual), new RegExp(`NEXT:\\s*${dates.join("\\s*,\\s*")}`, "i"));
     return { passed: true };
 };
 

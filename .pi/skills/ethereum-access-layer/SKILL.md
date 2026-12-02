@@ -372,4 +372,3 @@ Full command list: [`references/user-commands.md`](references/user-commands.md).
 - [`references/wallet-playbook.md`](references/wallet-playbook.md): step-by-step workflows with example calls.
 - [`references/tool-reference.md`](references/tool-reference.md): every wallet tool, its arguments, and whether it opens an approval.
 - [`references/user-commands.md`](references/user-commands.md): slash commands and terminal commands.
-- [`references/source-map.md`](references/source-map.md): where each tool and command is defined (for changing them).

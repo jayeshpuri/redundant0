@@ -76,6 +76,10 @@ export const AgentPolicySchema = z
         /** Addresses that are always refused (local threat list). */
         // Optional, never defaulted: the MAC covers the parsed body, so defaults would break external signers.
         denylist: z.array(Address).optional(),
+        /** One human-selected voting delegate per governor on a chain. */
+        governanceDelegates: z
+            .array(z.object({ chainId: z.number().int().positive(), governor: Address, delegate: Address }).strict())
+            .optional(),
         /**
          * Swap routers and yield vaults the agent may use, signed by the human so
          * the model can never substitute its own router. uniswap_v2: Router02

@@ -28,6 +28,12 @@ remain required.
 
 ## Outside services (someone else runs these)
 
+Governance `delegate(address)` calls are bound to the human-signed
+`agent.governanceDelegates` choice (`chainId`, `governor`, `delegate`).
+Allowlisting the governor or saving an address as a contact does not select
+a delegate. The wallet refuses an absent, ambiguous or mismatching choice
+before approval and rechecks before sending.
+
 | Component | Built / existing | Operated by | Sees | Can sign or authorise? | How the user replaces it | If it disappears | If it turns malicious |
 |---|---|---|---|---|---|---|---|
 | **LLM provider** (any Pi provider: Anthropic, OpenRouter, opencode-go, zkAPI, a local model) | existing | provider | the whole conversation and tool results, including public addresses, contact names, amounts and balances | **no**: it proposes tool calls; every one goes through the policy and the card | `/model`, `/login` (any Pi provider, including local) | switch provider | can propose bad actions (the policy and card stop them) or mislead in chat text. It cannot put text on the approval card: the memo is one sanitised line labelled "unverified" |

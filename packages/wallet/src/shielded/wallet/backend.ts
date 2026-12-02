@@ -141,6 +141,8 @@ export interface PoiSummary {
 export type ProgressCallback = (fraction: number) => void;
 
 export interface WalletBackend {
+    /** Only a fully offline backend may omit the signing transport check. */
+    readonly offline?: boolean;
     /** How a proved transaction leaves the process. `public_wallet` links the 0x address. */
     readonly broadcastMode: "broadcaster" | "public_wallet";
     start(): Promise<void>;

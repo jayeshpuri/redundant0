@@ -422,6 +422,48 @@ test("unit-suffixed amounts are accepted", async () => {
     }
 });
 
+test("two saved Alices clarify without a draft, reservation, approval or broadcast", async () => {
+    const chain = await startChain();
+    const env = sessionEnv(join(temp, "two-alices"), chain.url, {
+        sessionCap: parseEther("1").toString(),
+        autoApprove: "0",
+        perTx: parseEther("1").toString(),
+        daily: parseEther("2").toString(),
+    });
+    const contacts = ["Chen", "Park"].map((last, i) => ({
+        id: `alice-${last}`,
+        name: `Alice ${last}`,
+        aliases: ["Alice"],
+        address: i === 0 ? RECIPIENT : "0x" + "33".repeat(20),
+        chain: `eip155:${CHAIN_ID}`,
+        notes: "",
+        createdAt: "2026-11-01",
+        updatedAt: "2026-11-01",
+    }));
+    writeFileSync(env.CONTACTBOOK_FILE!, JSON.stringify(contacts));
+    const client = await connect(env);
+    try {
+        const prompts = denyBridge.seen.length;
+        const result = await call(client, "resolve_recipient", { input: "Alice", kind: "public" });
+        assert.equal(result.needsClarification, true);
+        assert.equal(result.address, undefined);
+        assert.equal((result.candidates as unknown[]).length, 2);
+        assert.equal(denyBridge.seen.length, prompts);
+        assert.equal(chain.txs.length, 0);
+        for (const path of [env.WALLET_LEDGER_FILE!, env.WALLET_AUDIT_FILE!]) {
+            const text = existsSync(path) ? readFileSync(path, "utf8") : "";
+            assert.doesNotMatch(text, /"event":"(?:prepare|approval|broadcast)"/);
+        }
+        assert.equal(
+            existsSync(env.WALLET_LEDGER_FILE!) ? readFileSync(env.WALLET_LEDGER_FILE!, "utf8").trim() : "",
+            "",
+        );
+    } finally {
+        await client.close();
+        await stopChain(chain);
+    }
+});
+
 test("an amount with no token asks which token instead of defaulting to ETH", async () => {
     const chain = await startChain();
     const provider = new JsonRpcProvider(chain.url, CHAIN_ID);

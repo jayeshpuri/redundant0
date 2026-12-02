@@ -1,6 +1,6 @@
 // First: whole-process Tor routing before any module can open a connection.
 import { torPlan } from "../tor-boot.ts";
-import { torRoutingEndpoint } from "../shielded/tor.ts";
+import { installedRpcRoute, torRoutingEndpoint } from "../shielded/tor.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -29,7 +29,8 @@ function transportSummary() {
     const endpoint = torRoutingEndpoint();
     return endpoint
         ? {
-              tor: true,
+              tor: installedRpcRoute() === "tor",
+              exit: installedRpcRoute() === "tor" ? "verified" : "unverified",
               socks: endpoint,
               reason: torPlan.enabled ? torPlan.reason : "Railgun signer started Tor",
               loopback: "direct",

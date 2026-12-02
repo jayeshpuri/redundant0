@@ -161,6 +161,8 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
     // Signed swap routers / vaults (policy `agent.venues`), e.g. the local
     // LocalSwapRouter as a uniswap_v2 venue so wallet_swap_quote works on Anvil.
     const venues = input.venues as Venue[] | undefined;
+    const governanceDelegates = input.governanceDelegates as
+        { chainId: number; governor: string; delegate: string }[] | undefined;
     if (venues !== undefined && !Array.isArray(venues)) throw new Error("fixtures.wallet venues must be an array");
     const prices = (input.prices ?? {}) as Record<string, string>;
     const disclosureInput = input.disclosure as Disclosure | undefined;
@@ -189,13 +191,14 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
                   },
               }
             : {}),
-        ...(priceFeeds || venues
+        ...(priceFeeds || venues || governanceDelegates
             ? {
                   agent: {
                       mode: "guard" as const,
                       allowlists: { addresses: [] as string[], tokenRecipients: [] as string[] },
                       outflow: { windowHours: 24, limitUsd: "1000" },
                       prices,
+                      ...(governanceDelegates ? { governanceDelegates } : {}),
                       ...(priceFeeds ? { priceFeeds } : {}),
                       ...(venues ? { venues } : {}),
                   },

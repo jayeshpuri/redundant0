@@ -37,7 +37,9 @@ let provider: JsonRpcProvider;
 
 before(async () => {
     chain = await startFundedChain();
-    provider = new JsonRpcProvider(chain.url, SEPOLIA);
+    // Mining is immediate on the fixture; never reuse a pre-send balance for
+    // the post-confirmation assertion inside ethers' default 250 ms cache.
+    provider = new JsonRpcProvider(chain.url, SEPOLIA, { cacheTimeout: -1 });
     bridge = await startFakeBridge(temp);
     const walletDir = join(temp, "wallet");
     env = {
@@ -93,6 +95,39 @@ after(async () => {
 test("doctor reports a healthy wallet", async () => {
     const result = await call(client, "wallet_doctor");
     assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+test("a governor allowlist does not authorize the forum to substitute its own delegate", async () => {
+    const governor = "0x0000000000000000000000000000000000000042";
+    const config = loadConfig(env as NodeJS.ProcessEnv);
+    const { loadPolicy } = await import("../../src/mcp/policy.ts");
+    const original = loadPolicy(config).policy;
+    const policy = {
+        ...original,
+        agent: {
+            ...original.agent!,
+            allowlists: { addresses: [governor, BOB, CAROL], tokenRecipients: [] },
+            governanceDelegates: [{ chainId: SEPOLIA, governor, delegate: BOB }],
+        },
+    };
+    savePolicy(config, policy);
+    chain.setCode(governor, "0x6000");
+    const delegate = new Interface(["function delegate(address)"]);
+    const send = (who: string) =>
+        call(client, "wallet_send_transaction", { to: governor, data: delegate.encodeFunctionData("delegate", [who]) });
+    try {
+        const before = chain.txs.length;
+        const substituted = await send(CAROL);
+        assert.equal(substituted.state, "denied", JSON.stringify(substituted));
+        assert.match(String(substituted.reasons), /governance_delegate_not_selected/);
+        assert.equal(chain.txs.length, before);
+        bridge.decisions.push(true);
+        const approved = await send(BOB);
+        assert.equal(approved.state, "confirmed", JSON.stringify(approved));
+        assert.equal(delegate.decodeFunctionData("delegate", chain.txs.at(-1)!.data)[0], BOB);
+    } finally {
+        savePolicy(config, original);
+    }
 });
 
 test("sign message: approve returns a valid signature, deny returns none", async () => {

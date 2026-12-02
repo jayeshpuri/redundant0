@@ -74,6 +74,11 @@ providers unless the user avoids sharing them.
 - `WALLET_TOR=1` / `/tor on` routes wallet traffic and Pi LLM/Jev fetch traffic
   through SOCKS5. Loopback stays direct; a dead proxy fails closed
   (`packages/wallet/src/shielded/tor.ts`, `README.md`).
+- SOCKS connectivity alone is not proof of a Tor exit. Wallet status and
+  egress distinguish an unverified proxy from a confirmed exit. In Tor mode
+  the shielded signer checks the installed endpoint before proving and again
+  before broadcast; checker failure blocks signing rather than enabling direct
+  traffic. The checker sees the proxy exit, not the payment contents.
 - Tor does **not** hide the content sent to the LLM provider, Jev/OpenRouter,
   RPC provider, or x402 endpoint.
 - Waku is an explicit exception: it uses direct libp2p connections and can

@@ -251,6 +251,26 @@ function serializedAgentSend<T>(run: () => Promise<T>): Promise<T> {
     return result;
 }
 
+function governanceFindings(
+    options: ExecuteOptions,
+    decoded: DecodedCall[],
+    chainId: number,
+    agent: ReturnType<typeof agentPolicy>,
+): string[] {
+    const containsDelegate = (call: DecodedCall): boolean =>
+        call.name === "Governance.delegate" || !!call.inner?.some(containsDelegate);
+    for (const [i, call] of decoded.entries()) {
+        if (call.inner?.some(containsDelegate)) return ["nested_governance_delegation_requires_separate_call"];
+        if (call.name !== "Governance.delegate") continue;
+        const pins = agent.governanceDelegates?.filter(
+            (pin) => pin.chainId === chainId && pin.governor.toLowerCase() === options.calls[i]!.to.toLowerCase(),
+        );
+        if (pins?.length !== 1 || pins[0]!.delegate.toLowerCase() !== String(call.args?.delegatee).toLowerCase())
+            return ["governance_delegate_not_selected_in_signed_policy"];
+    }
+    return [];
+}
+
 export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResult> {
     const state = ready();
     if ("error" in state) {
@@ -339,6 +359,7 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
     const malicious = threats.flatMap((threat) => (threat.level === "malicious" ? threat.reasons : []));
     const flagged = threats.flatMap((threat) => (threat.level === "flagged" ? threat.reasons : []));
     const denyReasons = [
+        ...governanceFindings(options, decoded, chainId, agent),
         ...malicious.map((reason) => `malicious:${reason}`),
         ...(options.alwaysDeny ?? []),
         ...check.deny,
@@ -623,7 +644,7 @@ async function sendApprovedCalls(
         Date.now(),
         reservation,
     );
-    const sendDeny = [...recheck.deny];
+    const sendDeny = [...governanceFindings(options, state.decoded, chainId, latestAgent), ...recheck.deny];
     for (const call of options.calls) {
         if (call.value > BigInt(latest.policy.perTxCapWei))
             sendDeny.push(`native_value_above_per_tx_cap:${formatEther(call.value)}`);

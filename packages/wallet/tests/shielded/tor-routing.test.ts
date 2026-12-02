@@ -10,6 +10,8 @@ import { loadConfig } from "../../src/shielded/config.ts";
 import {
     bootProcessTor,
     assertTransport,
+    installedRpcRoute,
+    verifySigningRoute,
     installTorProcessRouting,
     isLoopbackHost,
     processTorPlan,
@@ -146,7 +148,64 @@ test("assertTransport break-glass returns direct status without installing Tor",
     installTorProcessRouting("127.0.0.1:1");
     await assertTransport(cfg);
     assert.equal(torRoutingEndpoint(), undefined, "status also matches an already-routed process");
-    await assert.rejects(assertTransport({ ...cfg, release: true }), /refused/);
+});
+
+test("release signer refuses developer bypass", async () => {
+    await assert.rejects(
+        assertTransport({ ...loadConfig({ WALLET_SIGNER_TOR_BREAKGLASS: "1" }), release: true }),
+        /refused/,
+    );
+});
+
+test("explicit startup route survives conflicting signer initialization and routes ordinary wallet requests", async () => {
+    const origin = await originServer();
+    const proxy = await fakeSocks(origin.port);
+    try {
+        const env = { WALLET_TOR: "1", WALLET_TOR_SOCKS: proxy.endpoint, WALLET_SIGNER_TOR_BREAKGLASS: "1" };
+        bootProcessTor(env, () => {});
+        await assert.rejects(assertTransport(loadConfig(env)), /conflicts/);
+        assert.equal(torRoutingEndpoint(), proxy.endpoint);
+        assert.equal(await (await fetch("http://ordinary-wallet.invalid/hello")).text(), "hello via socks");
+        assert.equal(proxy.targets.at(-1)?.host, "ordinary-wallet.invalid");
+    } finally {
+        uninstallTorProcessRouting();
+        origin.server.closeAllConnections();
+        await Promise.all([
+            new Promise<void>((r) => origin.server.close(() => r())),
+            new Promise<void>((r) => proxy.server.close(() => r())),
+        ]);
+    }
+});
+
+test("a connected SOCKS endpoint needs its own exit proof before signing", async () => {
+    const origin = await originServer();
+    const proxy = await fakeSocks(origin.port);
+    try {
+        const cfg = loadConfig({ WALLET_TOR_SOCKS: proxy.endpoint });
+        assert.equal(installedRpcRoute(), "direct");
+        assert.match((await assertTransport(cfg, { probeExit: false })).detail, /exit unverified/);
+        assert.equal(installedRpcRoute(), "socks");
+        await assert.rejects(verifySigningRoute({ ...cfg, torSocks: "127.0.0.1:1" }), /does not match/);
+        await verifySigningRoute(cfg, {
+            exitCheck: async (endpoint) => {
+                assert.equal(endpoint, proxy.endpoint);
+                return { tor: true, detail: "fixture exit confirmed" };
+            },
+        });
+        assert.equal(installedRpcRoute(), "tor");
+        await assert.rejects(
+            verifySigningRoute(cfg, { exitCheck: async () => ({ tor: false, detail: "fixture outage" }) }),
+            /fixture outage/,
+        );
+        assert.equal(installedRpcRoute(), "socks");
+    } finally {
+        uninstallTorProcessRouting();
+        origin.server.closeAllConnections();
+        await Promise.all([
+            new Promise<void>((r) => origin.server.close(() => r())),
+            new Promise<void>((r) => proxy.server.close(() => r())),
+        ]);
+    }
 });
 
 test("external redirects cannot reach local/private services; explicit loopback still works", async () => {

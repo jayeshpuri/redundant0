@@ -211,6 +211,53 @@ test("an agent-created payment needs a condition and a human popup", async () =>
     assert.match(fired, /Do NOT call automation_fulfill/);
 });
 
+test("monthly rent to a saved landlord binds the approved address and creates an active signed schedule", async () => {
+    const harness = await start();
+    const previous = process.env.CONTACTBOOK_FILE;
+    const address = "0x" + "11".repeat(20);
+    process.env.CONTACTBOOK_FILE = join(dir, "rent-contacts.json");
+    try {
+        writeFileSync(
+            process.env.CONTACTBOOK_FILE,
+            JSON.stringify([
+                {
+                    id: "landlord",
+                    name: "Landlord",
+                    address,
+                    chain: "eip155:31337",
+                    aliases: [],
+                    notes: "",
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
+                },
+            ]),
+        );
+        const created = await callTool(harness, "automation_create", {
+            name: "Monthly rent",
+            trigger: { type: "cron", cron: "0 9 1 * *", tz: "UTC" },
+            action: { type: "payment", to: "Landlord", amount: "500", token: "USDC", chainId: 31337 },
+            lifetime: "100 days",
+            maxUses: 3,
+        });
+        assert.equal(created.isError, undefined, created.content[0]!.text);
+        assert.match(harness.cards.at(-1)!, new RegExp(address));
+        assert.match(harness.cards.at(-1)!, /500 USDC/);
+        const [record] = JSON.parse(readFileSync(join(dir, "automations.json"), "utf8")).records;
+        assert.equal(record.action.to, address);
+        assert.equal(record.authorization.to, address);
+        assert.equal(record.authorization.maxUses, 3);
+        const { verifyAuthorization } = await import("../src/store.ts");
+        assert.ok(verifyAuthorization(record.authorization));
+        assert.equal(record.trigger.cron, "0 9 1 * *");
+        assert.equal(record.status, "active");
+        assert.ok(record.nextDueAt);
+        assert.equal(harness.sent.length, 0);
+    } finally {
+        if (previous === undefined) delete process.env.CONTACTBOOK_FILE;
+        else process.env.CONTACTBOOK_FILE = previous;
+    }
+});
+
 test("a denied popup leaves no automation behind", async () => {
     const harness = await start(false);
     const result = await callTool(harness, "automation_create", {

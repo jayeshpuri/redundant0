@@ -663,9 +663,26 @@ def zkapi_mcp_entry(zkapi_home: Path) -> dict | None:
     """
     binary = zkapi_home / "bin" / "zkapi-clientd"
     client = zkapi_home / "client"
-    if not binary.is_file() or not (client / "config.json").is_file():
+    if not binary.is_file() or not zkapi_client_ready(zkapi_home):
         return None
     return {"command": str(binary), "args": ["--config-dir", str(client), "mcp"], "timeout": 660}
+
+
+def zkapi_client_ready(zkapi_home: Path) -> bool:
+    """A finished client setup (mirrors clientReady in packages/zkapi/scripts/lib.mjs).
+
+    A setup that stopped half-way already wrote client/config.json, so that alone
+    is not enough: also the marker `make zkapi-client-config` writes on success,
+    or the Sepolia password clientd saves once the operator accepted it.
+    """
+    client = zkapi_home / "client"
+    if not (client / "config.json").is_file():
+        return False
+    if (zkapi_home / "client-setup-complete").is_file():
+        return True
+    if "OA_ZKAPI_TESTNET_PASSWORD" in os.environ or os.environ.get("OA_ZKAPI_TESTNET_PASSWORD_FILE"):
+        return True
+    return (client / "sepolia-password").is_file()
 
 
 def zkapi_summary(zkapi_home: Path) -> str:

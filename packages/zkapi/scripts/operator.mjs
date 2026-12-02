@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 
 import {
     BUMBLEBEE,
+    clientReady,
     CHAIN_ID,
     LEASE_TTL_SECONDS,
     PRICE_FEED,
@@ -378,8 +379,12 @@ const CLIENTD_MARKER = "clientd-supervise";
 
 function startClient(baseEnv) {
     const binary = join(P.bin, "zkapi-clientd");
-    if (!existsSync(binary) || !existsSync(join(P.client, "config.json"))) {
-        console.log("clientd:  no client profile yet (make zkapi-build, then make zkapi-client-config)");
+    if (!existsSync(binary) || !clientReady(P.root)) {
+        console.log(
+            existsSync(join(P.client, "config.json"))
+                ? "clientd:  the client setup did not finish (make zkapi-join resumes it)"
+                : "clientd:  no client profile yet (make zkapi-build, then make zkapi-client-config)",
+        );
         return;
     }
     if (livePid("clientd", CLIENTD_MARKER)) {

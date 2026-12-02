@@ -24,7 +24,9 @@ import { createConnection } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { REPO, ask, fail, parseArgs, paths, which, writePublic } from "./lib.mjs";
+import { REPO, ask, clientReady, fail, parseArgs, paths, which, writePublic } from "./lib.mjs";
+
+export { clientReady };
 
 const P = paths();
 const SELF = fileURLToPath(import.meta.url);
@@ -124,8 +126,11 @@ async function join_({ fromDemo = false } = {}) {
     if ((await sh(process.execPath, [join(REPO, "packages", "zkapi", "scripts", "deploy.mjs"), "repin"], env)) !== 0)
         fail("repin failed");
 
-    // 3. Your wallet (once; interactive).
-    if (!existsSync(join(P.client, "config.json"))) {
+    // 3. Your wallet (once; interactive). Also resumes a setup that stopped
+    // before the password was accepted (config.json written, no password).
+    if (!clientReady(P.root)) {
+        if (existsSync(join(P.client, "config.json")))
+            console.log("\nzkAPI: an earlier wallet setup did not finish; resuming it.");
         console.log("\nSetting up your own zkAPI wallet (zkapi-clientd config --setup). Answer its questions.");
         console.log("When it asks for the Sepolia password, enter the one the operator's owner gave you.");
         if (
@@ -135,7 +140,12 @@ async function join_({ fromDemo = false } = {}) {
                 env,
             )) !== 0
         )
-            fail("the wallet setup failed (see above); run make zkapi-join again");
+            fail(
+                "the wallet setup failed (see above); run make zkapi-join again.\n" +
+                    "  'could not verify Sepolia access' means the operator was not reached: clientd goes through\n" +
+                    "  Tor (127.0.0.1:9050), so check Tor is running (systemctl status tor). Networks that\n" +
+                    "  intercept TLS (a firewall re-signing certificates) work only through Tor.",
+            );
     }
 
     // 4. Serve.
@@ -160,7 +170,7 @@ Next:
 /** make demo: offer to set up zkAPI once, when it is not set up yet. Never fails the demo. */
 async function offer(args) {
     const decision = joinDecision({
-        hasClient: existsSync(join(P.client, "config.json")),
+        hasClient: clientReady(P.root),
         hasProfile: existsSync(SHARED_PROFILE),
         isOperatorHere: existsSync(P.trusted),
         declined: existsSync(DECLINED_MARKER),

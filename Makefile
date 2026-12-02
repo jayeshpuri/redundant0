@@ -80,7 +80,11 @@ DEMO_SETUP = $(WITH_NODE) $(PYTHON) packages/wallet/scripts/live/live.py setup -
 # would otherwise ask for approval on every tool call). OPTIMUS_ZKAPI=0 keeps
 # Optimus on your own OpenRouter key.
 OPTIMUS_ZKAPI ?= 1
-OPTIMUS_ZKAPI_ENV = $(if $(filter 1,$(ZKAPI)),$(if $(filter 1,$(OPTIMUS_ZKAPI)),if [ -f "$(ZKAPI_HOME)/client/config.json" ]; then export OPTIMUS_VIA_ZKAPI=1 ZKAPI_HOME="$(ZKAPI_HOME)"; fi;))
+# A finished client setup (packages/zkapi/scripts/join.mjs clientReady): config.json
+# plus the setup marker or a saved Sepolia password. A setup that stopped
+# half-way must not route Optimus to a clientd that cannot start.
+ZKAPI_CLIENT_READY = [ -f "$(ZKAPI_HOME)/client/config.json" ] && { [ -f "$(ZKAPI_HOME)/client-setup-complete" ] || [ -f "$(ZKAPI_HOME)/client/sepolia-password" ]; }
+OPTIMUS_ZKAPI_ENV = $(if $(filter 1,$(ZKAPI)),$(if $(filter 1,$(OPTIMUS_ZKAPI)),if $(ZKAPI_CLIENT_READY); then export OPTIMUS_VIA_ZKAPI=1 ZKAPI_HOME="$(ZKAPI_HOME)"; fi;))
 # Opens Pi on the env written by live.py.
 define START_PI
 	@set -a; . "$(DEMO_ENV)"; set +a; $(OPTIMUS_ZKAPI_ENV) \
@@ -179,11 +183,17 @@ zkapi-status:
 		"$(ZKAPI_BIN)/zkapi-clientd" --config-dir "$(ZKAPI_HOME)/client" withdraw --allow-expensive-gas=false 2>/dev/null | sed -n '1,5p' | sed 's/^/note      /'; \
 	else echo "note      no zkapi-clientd profile yet (make zkapi-client-config)"; fi
 
-# Once, interactive: wallet setup for our deployment, then Tor routing
-# (delegation refuses to run without tor://; Tor must not set NoIsolateSOCKSAuth).
+# Once, interactive: wallet setup for our deployment, with Tor routing from the
+# start (delegation refuses to run without tor://; Tor must not set
+# NoIsolateSOCKSAuth). The route must be set before setup: its first step
+# checks the Sepolia password with the operator, and on a network that
+# intercepts TLS (a firewall re-signing certificates) a direct HTTPS check
+# fails before the password is ever asked. Re-running it resumes a setup that
+# stopped half-way (the existing config is updated, then setup continues).
 zkapi-client-config:
 	@test -x "$(ZKAPI_BIN)/zkapi-clientd" || { echo "error: run make zkapi-build first"; exit 1; }
 	install -d -m 700 "$(ZKAPI_HOME)/client"
 	"$(ZKAPI_BIN)/zkapi-clientd" --config-dir "$(ZKAPI_HOME)/client" config --setup --network sepolia \
-		--zkapi-binary "$(ZKAPI_BIN)/zkapi-walletd" --proof-setup-dir "$(ZKAPI_BIN)/v2-concession-dev"
-	"$(ZKAPI_BIN)/zkapi-clientd" --config-dir "$(ZKAPI_HOME)/client" config --relay-url tor://127.0.0.1:9050 --web-search=false --key-reuse-window-seconds $(ZKAPI_KEY_REUSE)
+		--zkapi-binary "$(ZKAPI_BIN)/zkapi-walletd" --proof-setup-dir "$(ZKAPI_BIN)/v2-concession-dev" \
+		--relay-url tor://127.0.0.1:9050 --web-search=false --key-reuse-window-seconds $(ZKAPI_KEY_REUSE)
+	@touch "$(ZKAPI_HOME)/client-setup-complete"

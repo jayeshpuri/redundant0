@@ -271,9 +271,32 @@ test("join.mjs --ask without a terminal only prints the hint (no build, no promp
     assert.match(fresh.stdout, /^zkAPI: not set up on this machine .*ZKAPI_JOIN=1 sets it up/m);
     assert.doesNotMatch(fresh.stdout, /building|Set up zkAPI now/);
 
+    // A setup that stopped half-way (the operator was unreachable, so no
+    // password was asked) left config.json behind: that is not "set up".
     mkdirSync(join(home, "client"), { recursive: true });
     writeFileSync(join(home, "client", "config.json"), "{}");
+    const half = spawnSync(process.execPath, [JOIN, "--ask"], { env, encoding: "utf8" });
+    assert.equal(half.status, 0);
+    assert.match(half.stdout, /not set up on this machine/, "a half-finished setup is offered again");
+
+    writeFileSync(join(home, "client-setup-complete"), "");
     const configured = spawnSync(process.execPath, [JOIN, "--ask"], { env, encoding: "utf8" });
     assert.equal(configured.status, 0);
     assert.equal(configured.stdout, "", "nothing to say when zkAPI is set up");
+});
+
+test("clientReady: config.json alone is a half-finished setup; the marker or a saved password finishes it", async () => {
+    const { clientReady } = (await import(JOIN)) as { clientReady: (root: string, env?: NodeJS.ProcessEnv) => boolean };
+    const home = tempHome();
+    const clean: NodeJS.ProcessEnv = {};
+    assert.equal(clientReady(home, clean), false, "nothing yet");
+    mkdirSync(join(home, "client"), { recursive: true });
+    writeFileSync(join(home, "client", "config.json"), "{}");
+    assert.equal(clientReady(home, clean), false, "setup stopped before the password");
+    assert.equal(clientReady(home, { OA_ZKAPI_TESTNET_PASSWORD: "from-env-123456" }), true, "env override");
+    writeFileSync(join(home, "client", "sepolia-password"), "p".repeat(20));
+    assert.equal(clientReady(home, clean), true, "password accepted and saved (older setups)");
+    rmSync(join(home, "client", "sepolia-password"));
+    writeFileSync(join(home, "client-setup-complete"), "");
+    assert.equal(clientReady(home, clean), true, "make zkapi-client-config finished (password-less operators too)");
 });

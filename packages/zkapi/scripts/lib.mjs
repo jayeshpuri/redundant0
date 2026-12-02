@@ -33,6 +33,22 @@ export const VAULT_PARAMS = {
     MAX_PAUSE_DURATION_SECONDS: "604800",
 };
 
+/**
+ * Is this machine's zkAPI client really set up? A setup that stopped half-way
+ * (e.g. the operator was unreachable) already wrote client/config.json, so
+ * config.json alone is not enough. Ready = config.json plus either the marker
+ * `make zkapi-client-config` writes when setup succeeds, or the Sepolia
+ * password clientd saves once the operator accepted it (clients set up before
+ * the marker existed), or an OA_ZKAPI_TESTNET_PASSWORD[_FILE] override.
+ */
+export function clientReady(root, env = process.env) {
+    const client = join(root, "client");
+    if (!existsSync(join(client, "config.json"))) return false;
+    if (existsSync(join(root, "client-setup-complete"))) return true;
+    if (env.OA_ZKAPI_TESTNET_PASSWORD !== undefined || env.OA_ZKAPI_TESTNET_PASSWORD_FILE) return true;
+    return existsSync(join(client, "sepolia-password"));
+}
+
 export function paths(env = process.env) {
     const home = env.HOME || homedir();
     const root = env.ZKAPI_HOME || join(home, ".pi", "wallet", "zkapi");

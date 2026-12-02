@@ -43,6 +43,8 @@ function zkapiHome(configured: boolean): string {
         );
         chmodSync(join(home, "bin", "zkapi-clientd"), 0o700);
         writeFileSync(join(home, "client", "config.json"), "{}");
+        // Written by make zkapi-client-config when the setup finished.
+        writeFileSync(join(home, "client-setup-complete"), "");
     }
     return home;
 }
@@ -56,6 +58,14 @@ test("the zkapi MCP entry points at our client's stdio adapter with an 11-minute
         timeout: 660,
     });
     assert.equal(py(`print(json.dumps(live.zkapi_mcp_entry(Path(${JSON.stringify(zkapiHome(false))}))))`), null);
+
+    // A setup that stopped half-way (config.json, no marker, no password) gives Pi no zkapi tools.
+    const half = zkapiHome(true);
+    rmSync(join(half, "client-setup-complete"));
+    assert.equal(py(`print(json.dumps(live.zkapi_mcp_entry(Path(${JSON.stringify(half)}))))`), null);
+    // A client set up before the marker existed has its saved Sepolia password.
+    writeFileSync(join(half, "client", "sepolia-password"), "x".repeat(20));
+    assert.notEqual(py(`print(json.dumps(live.zkapi_mcp_entry(Path(${JSON.stringify(half)}))))`), null);
 });
 
 test("write_mcp adds zkapi with ZKAPI=1 and removes it on a plain run, keeping other servers", () => {
@@ -105,7 +115,9 @@ test("make demo has zkAPI on by default, reaches live.py and starts the operator
         /\{ test -f "\$\(ZKAPI_HOME\)\/operator\/trusted\.json" \|\| test -f "\$\(ZKAPI_HOME\)\/operator\/remote\.json"; \} && .*operator\.mjs up .*\|\| echo "zkAPI: operator not deployed/,
     );
     // Optimus switches to zkAPI only when a client profile exists.
-    assert.match(makefile, /if \[ -f "\$\(ZKAPI_HOME\)\/client\/config\.json" \]; then export OPTIMUS_VIA_ZKAPI=1/);
+    // Only a finished client setup routes Optimus through zkAPI (not a half-finished one).
+    assert.match(makefile, /if \$\(ZKAPI_CLIENT_READY\); then export OPTIMUS_VIA_ZKAPI=1/);
+    assert.match(makefile, /^ZKAPI_CLIENT_READY = .*client\/config\.json.*client-setup-complete.*sepolia-password/m);
 });
 
 test("make demo: ZKAPI=0 and OPTIMUS_ZKAPI=0 turn zkAPI and Optimus-through-zkAPI off", () => {

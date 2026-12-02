@@ -85,5 +85,5 @@ You cannot run slash commands. Point the user to:
 - `/zkapi models`, `/zkapi budget <usd>`.
 
 If `zkapi_delegate` is missing, zkAPI is not set up for this session. The user
-starts Pi with `make demo` (zkAPI is on by default) after the setup in `zkapi/README.md`. Do not
+starts Pi with `make demo` (zkAPI is on by default) after the setup in `docs/zkapi-operations.md`. Do not
 try to start, fund or configure zkapi-clientd yourself.

@@ -27,7 +27,7 @@
  * OpenRouter auth already set up in Pi). Only when neither exists does it
  * prompt the user once per session to connect one interactively.
  *
- * Environment: see packages/optimus/README.md for the full list of OPTIMUS_* settings.
+ * Environment: see docs/optimus.md for the full list of OPTIMUS_* settings.
  */
 
 import { isAbsolute, relative, resolve, sep } from "node:path";

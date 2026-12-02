@@ -5,7 +5,7 @@ nginx reverse proxy on `127.0.0.1:8080`. The proxy exists only while the fixture
 is running: the showcase runner starts the fixture for its case and removes the
 nginx route on teardown.
 
-`services.json` is the single source of truth:
+`tests/configure/services.json` is the single source of truth:
 
 | id | name | port | fixture |
 |---|---|---|---|

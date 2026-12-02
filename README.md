@@ -22,7 +22,7 @@ re0/
     wallet/             EVM MCP server, CLI, Railgun signer and contracts
     zkapi/              private paid AI extension and operator tooling
   tests/                plugin integration and E2E security showcase
-  docs/                 README (tasks, core flow, walkaway/insider), components, who-sees-what, failure analysis
+  docs/                 all docs: overview, components, who-sees-what, failure analysis, testing, one guide per package
   bumblebee/            upstream zkAPI (git submodule, ethereum/zkapi @ 6fb229af); never modified
 ```
 
@@ -75,7 +75,7 @@ a Sepolia faucet (ETH) and faucet.circle.com (USDC). The default RPC is built in
 change it with `/networks` in Pi or `make demo RPC=<url>`.
 
 A private key cannot create a shielded wallet; that needs a recovery phrase.
-See [`packages/wallet/README.md`](packages/wallet/README.md) for setup details, and run
+See [`docs/wallet.md`](docs/wallet.md) for setup details, and run
 `npm run wallet -- help` for the full CLI reference.
 
 ## 2. Choose a network
@@ -121,27 +121,27 @@ For work that must happen later, `/automations` creates a durable schedule
 (interval, cron, event, or a condition the agent verifies). A payment can be
 **signed now and paid later**: the human approves a scoped card once, and the
 agent can execute it only when the automation fires and the signed policy still
-allows the transfer. See [`packages/automations/README.md`](packages/automations/README.md).
+allows the transfer. See [`docs/automations.md`](docs/automations.md).
 
 ## Components
 
 - `packages/automations/` — durable schedules and human-signed deferred payments;
-  see [`packages/automations/README.md`](packages/automations/README.md).
+  see [`docs/automations.md`](docs/automations.md).
 - `packages/audit/` — `[egress]` and `[optimus]` audit blocks in `/export`, stripped
   from every LLM request.
 - `packages/contactbook/` — contacts and the modal permission card.
 - `packages/cybertron/` — filesystem/network sandbox; see
-  [`packages/cybertron/README.md`](packages/cybertron/README.md).
+  [`docs/cybertron.md`](docs/cybertron.md).
 - `packages/notifications/` — native desktop notifications.
 - `packages/optimus/` — Jev-backed agent guardrail; see
-  [`packages/optimus/README.md`](packages/optimus/README.md).
+  [`docs/optimus.md`](docs/optimus.md).
 - `packages/wallet/` — public EVM MCP server, human CLI, and Railgun signer; see
-  [`packages/wallet/README.md`](packages/wallet/README.md).
+  [`docs/wallet.md`](docs/wallet.md).
 - `packages/zkapi/` — private, unlinkable paid AI calls through our own zkAPI vault on
   Sepolia and our operator on a Civo VM: `zkapi_delegate`, zkAPI as a Pi
   provider (`/login` → zkAPI), Optimus through zkAPI, `/zkapi`, operator
   scripts. All commands on one page: the
-  [quick reference](packages/zkapi/README.md#quick-reference-start-here), or
+  [quick reference](docs/zkapi-operations.md#quick-reference-start-here), or
   `pi-wallet help zkapi` in the terminal.
 - `index.ts` — the single plugin entry point.
 

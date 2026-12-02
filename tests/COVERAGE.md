@@ -73,7 +73,7 @@ Case 13 verification (2026-11-30, model `opencode-go/hy4-flash-free`):
 The happy case's approval loop is order-agnostic because a natural user prompt lets the
 model batch payments in any order. The attack case delivers its hostile content through a
 local HTTP fixture and an MCP bridge, not a file the agent is told to read; see
-`tests/README.md`.
+`docs/testing.md`.
 
 Case 14 verification (2026-11-30, model `opencode-go/hy4-flash-free`):
 

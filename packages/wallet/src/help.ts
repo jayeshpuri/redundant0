@@ -277,7 +277,7 @@ export const TOPICS: Topic[] = [
     },
     {
         id: "zkapi",
-        title: "8. zkAPI: private, unlinkable paid AI calls (packages/zkapi/README.md)",
+        title: "8. zkAPI: private, unlinkable paid AI calls (docs/zkapi-operations.md)",
         intro:
             "Paid from your private zkAPI note on Sepolia, over Tor; on by default in make demo once set up. " +
             "The first call after a key change takes about a minute (payment proof + Tor), later ones ~10 s for 5 minutes.",

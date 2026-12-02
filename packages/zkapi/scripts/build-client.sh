@@ -14,7 +14,7 @@
 #   3. (none: clientd requires its companion to report
 #      require_oa_org_key_source=true and starts it that way, so that setting
 #      stays. Accepting our serverd's direct OpenRouter leases needs a change
-#      in zkapi-walletd itself; see packages/zkapi/README.md.)
+#      in zkapi-walletd itself; see docs/zkapi-operations.md.)
 #   4. the local funding requests (address status, deposit approve, resume)
 #      wait 10 minutes, like the quote and withdrawal requests already do,
 #      instead of 75 s. Over Tor every RPC call opens a fresh circuit (4-7 s),

@@ -15,7 +15,7 @@
 //                                     once its profile exists (make zkapi-client-config);
 //                                     it deposits what reaches its funding address
 // Put a public HTTPS name in front of the gateway (a tunnel or reverse
-// proxy; see packages/zkapi/README.md): zkapi-clientd reaches the operator only over
+// proxy; see docs/zkapi-operations.md): zkapi-clientd reaches the operator only over
 // HTTPS on port 443 to a public hostname, and through Tor.
 //
 // Secrets (the signing seeds and the OpenRouter management key) are read
@@ -300,7 +300,7 @@ async function up(args) {
     if (livePid("server", "serverd")) console.log("server:   already running");
     else if (!existsSync(P.managementKey)) {
         console.log(
-            `server:   not started: ${P.managementKey} is missing (the OpenRouter management key; see packages/zkapi/README.md)`,
+            `server:   not started: ${P.managementKey} is missing (the OpenRouter management key; see docs/zkapi-operations.md)`,
         );
     } else {
         const env = {

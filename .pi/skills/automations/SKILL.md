@@ -135,5 +135,5 @@ after the fire message; it already happened.
 - **The user cannot find a job**: tell them `/automations` lists all jobs and
   `/automations show <id>` displays one (the MAC is redacted).
 
-Reference: [`automations/README.md`](../../../automations/README.md) for the
+Reference: [`docs/automations.md`](../../../docs/automations.md) for the
 full record shape, state files and scheduler limits.

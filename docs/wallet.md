@@ -2,13 +2,13 @@
 
 One local MCP server for both wallets:
 
-- `src/mcp/` — the public EVM wallet, policy/ledger/audit, MCP tools, and the
+- `packages/wallet/src/mcp/` — the public EVM wallet, policy/ledger/audit, MCP tools, and the
   Pi's own modal Deny/Allow prompt. The model only proposes drafts.
-- `src/shielded/` — the Railgun signer: keystore, MAC-signed policy,
+- `packages/wallet/src/shielded/` — the Railgun signer: keystore, MAC-signed policy,
   approval-hash binding, prove/populate/broadcast, and the Tor transport check.
-- `scripts/` — Sepolia setup (`live/`), deploys, and Tor.
-- `tests/` — offline MCP, shielded, CLI and setup tests (fake Sepolia chain),
-  and the live Sepolia suite (`tests/sepolia/`).
+- `packages/wallet/scripts/` — Sepolia setup (`live/`), deploys, and Tor.
+- `packages/wallet/tests/` — offline MCP, shielded, CLI and setup tests (fake Sepolia chain),
+  and the live Sepolia suite (`packages/wallet/tests/sepolia/`).
 
 There is no wallet web UI and no separate signer HTTP process. The MCP server
 holds the shielded signer in-process; the model can propose and poll, and the
@@ -174,7 +174,7 @@ Real, on the default path (self-signed, real POI, live Sepolia):
   (shield wraps through RelayAdapt; unshield pays out native ETH). ETH and
   WETH share one shielded pool and one policy bucket.
 - The built transaction is **decoded from its calldata** before signing
-  (`src/shielded/wallet/effect.ts`): Railgun target, token, amount, unshield
+  (`packages/wallet/src/shielded/wallet/effect.ts`): Railgun target, token, amount, unshield
   recipient, chain id and `value` must match what you approved. Fields Railgun
   encrypts on-chain (private-transfer recipient/amount, shield npk) cannot be
   decoded and stay bound to the SDK input.
@@ -206,7 +206,7 @@ On in `make demo` (the library default stays `public_wallet`):
   (optional dependency). It imports `ethers` without declaring it and needs
   6.14+, while the repo pins 6.13.1 (6.14+ reuses nonces). `ethers-waku`
   (`npm:ethers@6.16.0`) is installed beside it, and
-  `src/shielded/wallet/waku-ethers-hook.mjs` points only the Waku package's
+  `packages/wallet/src/shielded/wallet/waku-ethers-hook.mjs` points only the Waku package's
   `ethers` import at it. `npm run test:sepolia` checks live discovery (at
   least one Sepolia broadcaster quoting WETH) and, with
   `SEPOLIA_TEST_KEY_FILE`, a private transfer whose sender is the broadcaster.
@@ -256,7 +256,7 @@ testnet only. The public wallet also supports other testnet and mainnet RPCs
 through `/networks`, subject to the signed wallet policy.
 
 **1. RPC.** A Sepolia RPC is built in (`DEFAULT_SEPOLIA_RPC_URL` in
-`src/chains.ts`). Use your own with `make demo RPC=<url>`, or in Pi with
+`packages/wallet/src/chains.ts`). Use your own with `make demo RPC=<url>`, or in Pi with
 `/networks` → "Add or edit" → Sepolia; the next `make demo` keeps it.
 
 **2. Start.**

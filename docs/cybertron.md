@@ -181,7 +181,7 @@ there.
 Global config: `~/.pi/agent/sandbox.json`
 Project config: `<project>/.pi/sandbox.json` (trusted projects only)
 
-See [`sandbox.json`](./sandbox.json) for a documented example. Project config
+See [`packages/cybertron/sandbox.json`](../packages/cybertron/sandbox.json) for a documented example. Project config
 may only add filesystem entries that stay inside the project; `enabled`,
 network policy, `environment`, `sandboxUserShell` and
 `enableAccessRequestTool` are global-only. Built-in deny paths and globs cannot

@@ -1,6 +1,6 @@
 /**
  * Pi extension: zkAPI — private, unlinkable paid AI calls through our own
- * zkAPI vault and operator on Sepolia (see packages/zkapi/README.md).
+ * zkAPI vault and operator on Sepolia (see docs/zkapi-operations.md).
  *
  * The paid tool itself (`zkapi_delegate`) and the free `zkapi_list_models`
  * come from zkapi-clientd's own MCP server (`zkapi-clientd mcp`), which

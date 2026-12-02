@@ -270,7 +270,7 @@ export function registerZkapiProvider(pi: ExtensionAPI, deps: ProviderDeps): voi
                 const current = readClientProfile(deps.config().clientDir);
                 if (!current.torRouting)
                     throw new Error(
-                        "zkapi-clientd is not on Tor routing; run make zkapi-client-config (see packages/zkapi/README.md)",
+                        "zkapi-clientd is not on Tor routing; run make zkapi-client-config (see docs/zkapi-operations.md)",
                     );
                 if (!(await deps.healthy(current).catch(() => false))) {
                     throw new Error(

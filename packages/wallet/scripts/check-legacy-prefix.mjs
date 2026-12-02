@@ -27,6 +27,7 @@ const targets = [
     join(ROOT, "policy-command.ts"),
     join(ROOT, "Makefile"),
     join(ROOT, "README.md"),
+    join(ROOT, "docs", "wallet.md"),
 ].filter((path) => {
     try {
         statSync(path);

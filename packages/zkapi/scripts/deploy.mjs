@@ -19,7 +19,7 @@
 // The public URL is the HTTPS origin in front of `operator.mjs`'s gateway
 // (127.0.0.1:8480): zkapi-clientd talks to the protocol server and indexer
 // only over HTTPS on port 443 to a public hostname (and through Tor, which
-// cannot reach this laptop's loopback). See packages/zkapi/README.md, "Public URL".
+// cannot reach this laptop's loopback). See docs/zkapi-operations.md, "Public URL".
 //
 // Secrets never reach argv: the deployer key and the seeds are read from
 // their 0600 files and handed to forge / zkapi through the environment.

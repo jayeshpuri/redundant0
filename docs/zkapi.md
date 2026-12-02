@@ -4,7 +4,7 @@ This document explains the whole zkAPI integration: what problem it solves,
 how the protocol works, what we deployed, what we built around it, how every
 flow runs end to end, what each party can see, and where its guarantees stop.
 Day-to-day commands and troubleshooting are in
-[`packages/zkapi/README.md`](../packages/zkapi/README.md); this page is the
+[`docs/zkapi-operations.md`](zkapi-operations.md); this page is the
 design and the reasoning.
 
 ## 1. Why zkAPI

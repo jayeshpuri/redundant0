@@ -86,7 +86,7 @@ OpenRouter (`OPTIMUS_BASE_URL`, default
 | reply | the assistant reply (up to 4,000 characters) and recent turns |
 
 Before every request, the whole payload goes through `scrubSecrets`
-([`src/scrub.ts`](src/scrub.ts)): API keys (`sk-…` including `sk-or-v1-`,
+([`packages/optimus/src/scrub.ts`](../packages/optimus/src/scrub.ts)): API keys (`sk-…` including `sk-or-v1-`,
 `sk-ant-`, `sk-proj-`), GitHub/Slack/AWS tokens, PEM private keys, 32-byte
 hex private keys (with or without `0x`) and runs of 12+ BIP39 words are
 replaced in place; credential-named fields are replaced whole. Addresses,
@@ -131,7 +131,7 @@ rather not be prompted:
 export OPENROUTER_API_KEY=sk-or-...
 ```
 
-Optimus is wired into [`../index.ts`](../index.ts) and runs whenever the
+Optimus is wired into the root [`index.ts`](../index.ts) and runs whenever the
 bundled Pi plugin loads. Set `OPTIMUS_ENABLED=0` to disable it for a session.
 
 ## Configuration (environment variables)

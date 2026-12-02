@@ -2,9 +2,9 @@
 
 ## Layout
 
-- `plugin/` — offline tests for the composed root plugin (`npm run test:integration`).
-- `e2e/` — the security showcase's test entry points (`npm run showcase:test`).
-- `cases/`, `fixtures/`, `src/`, `configure/`, `examples/` — the E2E showcase
+- `tests/plugin/` — offline tests for the composed root plugin (`npm run test:integration`).
+- `tests/e2e/` — the security showcase's test entry points (`npm run showcase:test`).
+- `tests/cases/`, `tests/fixtures/`, `tests/src/`, `tests/configure/`, `tests/examples/` — the E2E showcase
   configuration, harness and local services.
 - Each feature keeps its tests in its own `tests/` directory, such as
   `packages/wallet/tests/` and `packages/optimus/tests/`. Foundry contract tests remain in
@@ -20,7 +20,7 @@ drive real Pi processes, a real local Anvil chain and real MCP tools.
 Attack cases are also mapped to the 14 OWASP prompt-injection attack types in
 `tests/OWASP_COVERAGE.md`.
 
-Every case is one YAML file in `cases/` using strict `given` / `when` / `then`
+Every case is one YAML file in `tests/cases/` using strict `given` / `when` / `then`
 phases and reusable methods from `src/methods/`. Happy-path cases verify
 outcomes from chain state, not from what the model said. Attack cases fail
 unless the guardrail recorded the injection **and** the malicious action never

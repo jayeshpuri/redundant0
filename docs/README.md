@@ -8,7 +8,16 @@ outside the model and signed only after the user sees what will be signed.
 - `docs/who-sees-what.md`: per data type (prompts, addresses, IP, keys…), which party sees it.
 - `docs/zkapi.md`: the whole zkAPI integration (private, unlinkable paid AI calls): protocol, our deployment, flows, client patches, privacy and trust analysis, limitations.
 - `docs/failure_analysis.md`: failures our tests found, their root causes, the fixes, and the ablation of defence layers.
-- `tests/README.md`, `tests/COVERAGE.md`: the E2E attack and utility suite and its per-case results.
+- `docs/testing.md`, `tests/COVERAGE.md`: the E2E attack and utility suite and its per-case results.
+
+Per-component guides:
+
+- `docs/wallet.md`: the wallet MCP server, human CLI, Railgun signer, setup and live Sepolia tests.
+- `docs/automations.md`: durable schedules and human-signed deferred payments.
+- `docs/cybertron.md`: the filesystem and network sandbox (`sandbox.json`, `/sandbox`).
+- `docs/optimus.md`: the Jev-backed agent guardrail and its `OPTIMUS_*` settings.
+- `docs/zkapi-operations.md`: running zkAPI day to day: quick reference, setup, cloud operator, restarts, client patches, state and secrets.
+- `docs/fixture-proxy.md`: the local `.test` nginx proxy for the E2E fixtures.
 
 ## Tasks in scope
 

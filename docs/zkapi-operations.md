@@ -1,5 +1,7 @@
 # zkapi — private, unlinkable paid AI calls from Pi
 
+The design, protocol, privacy and trust analysis are in [`docs/zkapi.md`](zkapi.md); this page is the operations runbook.
+
 Pi gets one paid tool, `zkapi_delegate`: one hard, self-contained task sent to
 a frontier model on OpenRouter. Each call is paid from a private zkAPI note
 holding Sepolia test ETH, through a fresh unlinkable credential and a fresh Tor
@@ -114,18 +116,18 @@ Needs Node 22.18+, Go, Rust (cargo), Tor on 127.0.0.1:9050 and a little Sepolia 
 | piece | what | where |
 |---|---|---|
 | `zkapi_delegate`, `zkapi_list_models` | zkapi-clientd's own MCP adapter (`zkapi-clientd mcp`) | added to `.pi/mcp.json` by `make demo` (zkAPI on by default) |
-| spending guard | `src/guard.ts` on Pi's `tool_call` | this plugin |
+| spending guard | `packages/zkapi/src/guard.ts` on Pi's `tool_call` | this plugin |
 | `/zkapi` | status, fund, withdraw, models, budget | this plugin |
-| zkAPI provider | `/login` → zkAPI, `/model` → `· zkAPI` models; whole turns through clientd | `src/provider.ts` |
-| `[egress]` rows | one per delegation: destination, model, cap, status, tokens; never text | `src/audit-sink.ts` → `packages/audit/` |
-| contracts | vault + proof adapter, dev proving setup | Sepolia, `scripts/deploy.mjs` |
-| operator | indexer, serverd, gateway, and `zkapi-clientd serve` | this laptop, `scripts/operator.mjs` |
-| client build | clientd with our manifest | `scripts/build-client.sh` → `~/.pi/wallet/zkapi/bin` |
+| zkAPI provider | `/login` → zkAPI, `/model` → `· zkAPI` models; whole turns through clientd | `packages/zkapi/src/provider.ts` |
+| `[egress]` rows | one per delegation: destination, model, cap, status, tokens; never text | `packages/zkapi/src/audit-sink.ts` → `packages/audit/` |
+| contracts | vault + proof adapter, dev proving setup | Sepolia, `packages/zkapi/scripts/deploy.mjs` |
+| operator | indexer, serverd, gateway, and `zkapi-clientd serve` | this laptop, `packages/zkapi/scripts/operator.mjs` |
+| client build | clientd with our manifest | `packages/zkapi/scripts/build-client.sh` → `~/.pi/wallet/zkapi/bin` |
 
 ## The spending guard
 
 clientd's adapter has no budget, so every `zkapi_delegate` call first passes
-`decideDelegation` (`src/guard.ts`). It is blocked when:
+`decideDelegation` (`packages/zkapi/src/guard.ts`). It is blocked when:
 
 - the arguments are malformed: only `task` (≤ 32 KiB), `context` (≤ 192 KiB),
   `model`, `max_output_tokens` (1–32768) and `reasoning_effort` (`low`,
@@ -141,7 +143,7 @@ clientd's adapter has no budget, so every `zkapi_delegate` call first passes
 The daemon reports no price: its catalog has only a coarse per-call cap ($1.00
 even for a model that costs a few hundredths of a cent), and a delegation
 result has no cost. So each call is charged its **worst case** when it is
-allowed (`src/pricing.ts`): all input (~3 bytes per token, plus 1,000 tokens of
+allowed (`packages/zkapi/src/pricing.ts`): all input (~3 bytes per token, plus 1,000 tokens of
 overhead) at the model's input price and the whole `max_output_tokens`
 (default 4096) at its output price, plus 25%, never more than the cap. The
 prices come from `models.txt`. A model without a price there is charged its
@@ -196,7 +198,7 @@ budget covers hundreds of cheap calls.
 ## zkAPI as a Pi provider (/login, /model)
 
 zkAPI is also a model provider in Pi, next to Anthropic or Codex
-(`src/provider.ts`). Then the whole conversation runs through zkAPI, not only
+(`packages/zkapi/src/provider.ts`). Then the whole conversation runs through zkAPI, not only
 single delegated tasks:
 
 1. `/login` → **zkAPI (private, paid from your Sepolia note)**. It checks that
@@ -252,7 +254,7 @@ Optimus ──POST /v1/decisions──► zkapi-clientd (127.0.0.1:8787) ──z
   key are not used and never sent to clientd. The footer shows
   `Optimus ✓ (zkAPI)`, and `[egress]` rows read `zkapi/jev (Tor)`.
 - clientd has no Decisions route of its own: patch 9 of our client build adds
-  `POST /v1/decisions` (`scripts/clientd/`), priced like `typesafe/jev-router`
+  `POST /v1/decisions` (`packages/zkapi/scripts/clientd/`), priced like `typesafe/jev-router`
   ($1 cap).
 - Speed: the first check after a key rotation takes ~75 s (Optimus allows
   180 s, `OPTIMUS_ZKAPI_TIMEOUT_MS`), the following ones ~10 s while the key
@@ -564,7 +566,7 @@ builds it there. Each patch has to match exactly once, or the build stops.
 7. A payment quote stays valid 5 minutes instead of 30 s. The nonce, amount and
    fee-ceiling checks against current fees are unchanged.
 8. The deployment check's read-only RPC calls retry like 5.
-9. The local API gains `POST /v1/decisions` (`scripts/clientd/decisions*.go`,
+9. The local API gains `POST /v1/decisions` (`packages/zkapi/scripts/clientd/decisions*.go`,
    copied in, with their Go tests run on every build): one OpenRouter
    Decisions request sent with a zkAPI key, like `/v1/chat/completions`, for
    Optimus. Browser origins, bodies over 1 MiB and non-JSON are refused

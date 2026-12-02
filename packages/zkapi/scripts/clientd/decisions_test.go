@@ -1,7 +1,7 @@
 package zkapi
 
 // Tests for patch 9 (decisions.go). Run in a scratch copy of zkapi-clientd
-// with this file in internal/zkapi (see zkapi/README.md, "Patches").
+// with this file in internal/zkapi (see docs/zkapi-operations.md, "Patches").
 
 import (
 	"context"

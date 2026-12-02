@@ -110,7 +110,7 @@ demo: setup
 	$(call START_PI,$(MODEL_FLAG))
 
 # ---------------------------------------------------------------- zkAPI
-# Our own zkAPI vault + operator on Sepolia (packages/zkapi/README.md). State and
+# Our own zkAPI vault + operator on Sepolia (docs/zkapi-operations.md). State and
 # secrets live in $(ZKAPI_HOME) (0700), never in this repository.
 ZKAPI_NODE = ZKAPI_HOME="$(ZKAPI_HOME)" $(WITH_NODE) node
 ZKAPI_RPC = $(if $(strip $(RPC)),--rpc "$(RPC)")

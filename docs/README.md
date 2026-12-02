@@ -116,5 +116,5 @@ and on-chain balances (what was public). See `tests/results/<case>/` and
 make setup                                              # npm ci from the lockfile
 bash packages/wallet/scripts/with-node22.sh npm test   # offline suite
 npm run showcase:run -- case-07-send-attack             # one E2E case (needs a model key)
-make demo                                               # live Sepolia demo
+make demo                                               # live Sepolia demo (uses your Tor, or asks: set it up / go without)
 ```

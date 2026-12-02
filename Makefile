@@ -84,7 +84,10 @@ OPTIMUS_ZKAPI ?= 1
 # plus the setup marker or a saved Sepolia password. A setup that stopped
 # half-way must not route Optimus to a clientd that cannot start.
 ZKAPI_CLIENT_READY = [ -f "$(ZKAPI_HOME)/client/config.json" ] && { [ -f "$(ZKAPI_HOME)/client-setup-complete" ] || [ -f "$(ZKAPI_HOME)/client/sepolia-password" ]; }
-OPTIMUS_ZKAPI_ENV = $(if $(filter 1,$(ZKAPI)),$(if $(filter 1,$(OPTIMUS_ZKAPI)),if $(ZKAPI_CLIENT_READY); then export OPTIMUS_VIA_ZKAPI=1 ZKAPI_HOME="$(ZKAPI_HOME)"; fi;))
+# A saved `/tor off` (make demo's Tor question, or /tor off in Pi): zkAPI only
+# works over Tor, so make demo then skips it.
+TOR_OFF = python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); sys.exit(0 if v.get("enabled") is False else 1)' "$(DEMO_WALLET_DIR)/tor.json" 2>/dev/null
+OPTIMUS_ZKAPI_ENV = $(if $(filter 1,$(ZKAPI)),$(if $(filter 1,$(OPTIMUS_ZKAPI)),if $(ZKAPI_CLIENT_READY) && ! $(TOR_OFF); then export OPTIMUS_VIA_ZKAPI=1 ZKAPI_HOME="$(ZKAPI_HOME)"; fi;))
 # Opens Pi on the env written by live.py.
 define START_PI
 	@set -a; . "$(DEMO_ENV)"; set +a; $(OPTIMUS_ZKAPI_ENV) \
@@ -96,9 +99,13 @@ endef
 
 # Live Sepolia: wallet + real Railgun ZK + signed policy and Pi.
 # Wallet traffic uses Tor and fails closed unless the user saved `/tor off`.
+# First step, ensure-tor.sh: a running Tor is used as it is; otherwise it asks
+# whether to set Tor up (sudo may ask) or continue without it (saved as /tor
+# off; zkAPI is then skipped). TOR=1 / TOR=0 answer without asking.
 demo: setup
-	$(if $(filter 1,$(ZKAPI)),@$(ZKAPI_NODE) packages/zkapi/scripts/join.mjs --ask || echo "zkAPI: setup did not finish (see above); the demo continues without it. make zkapi-join retries.")
-	$(if $(filter 1,$(ZKAPI)),@{ test -f "$(ZKAPI_HOME)/operator/trusted.json" || test -f "$(ZKAPI_HOME)/operator/remote.json"; } && $(ZKAPI_NODE) packages/zkapi/scripts/operator.mjs up $(ZKAPI_RPC) $(ZKAPI_INDEXER_RPC) || echo "zkAPI: operator not deployed or not started (make zkapi-deploy, make zkapi-status); the demo continues without it")
+	@ZKAPI="$(ZKAPI)" TOR="$(TOR)" DEMO_WALLET_DIR="$(DEMO_WALLET_DIR)" $(WITH_NODE) bash packages/wallet/scripts/ensure-tor.sh
+	$(if $(filter 1,$(ZKAPI)),@if $(TOR_OFF); then echo "zkAPI: skipped (Tor is off and zkAPI only works over Tor; /tor on in Pi or make demo TOR=1)"; else $(ZKAPI_NODE) packages/zkapi/scripts/join.mjs --ask || echo "zkAPI: setup did not finish (see above); the demo continues without it. make zkapi-join retries."; fi)
+	$(if $(filter 1,$(ZKAPI)),@if ! $(TOR_OFF); then { test -f "$(ZKAPI_HOME)/operator/trusted.json" || test -f "$(ZKAPI_HOME)/operator/remote.json"; } && $(ZKAPI_NODE) packages/zkapi/scripts/operator.mjs up $(ZKAPI_RPC) $(ZKAPI_INDEXER_RPC) || echo "zkAPI: operator not deployed or not started (make zkapi-deploy, make zkapi-status); the demo continues without it"; fi)
 	$(DEMO_SETUP)
 	$(call START_PI,$(MODEL_FLAG))
 

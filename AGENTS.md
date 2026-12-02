@@ -71,7 +71,7 @@ npm run test:integration    # whole plugin (root index.ts) composed on one fake 
 npm run test:notifications  # run notification tests
 npm run test:zkapi         # zkAPI guard, /zkapi, gateway, live.py entry (offline, fake daemon)
 npm run test:sepolia        # live Sepolia checks (SEPOLIA_TEST_KEY_FILE=<funded key> adds spends)
-make demo                   # live Sepolia wallet + real Railgun ZK + Pi (Tor default; respects /tor)
+make demo                   # live Sepolia wallet + real Railgun ZK + Pi (uses your running Tor, else asks: set Tor up (sudo may ask) or continue without it = /tor off, zkAPI skipped; TOR=1/TOR=0 answer without asking)
 make demo BROADCAST=public_wallet  # self-sign private sends instead of the Waku broadcaster
 make zkapi-build            # zkAPI operator binaries; our patched zkapi-clientd once profiles exist
 make zkapi-deploy           # zkAPI vault on Sepolia (deployer.key), then profiles (ZKAPI_PUBLIC_URL=https://…)

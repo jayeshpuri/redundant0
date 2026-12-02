@@ -940,7 +940,9 @@ def cmd_setup(args: argparse.Namespace) -> None:
     policy_id = write_policy(p, live_policy(deployments), refresh=args.refresh_policy)
     write_env(p, values)
     zkapi_home = Path(args.zkapi_home).expanduser() if args.zkapi else None
-    zkapi_entry = zkapi_mcp_entry(zkapi_home) if zkapi_home else None
+    # zkAPI's client reaches the operator only through Tor: without Tor (a saved
+    # /tor off), Pi gets no zkapi tools rather than tools that cannot connect.
+    zkapi_entry = zkapi_mcp_entry(zkapi_home) if zkapi_home and tor else None
     write_mcp(values, zkapi_entry)
 
     address = wallet.get("signing") or wallet.get("address", "")
@@ -948,7 +950,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     log("")
     log(f"=== Sepolia wallet ({'Tor ON' if tor else 'no Tor'}) ===")
     log(f"RPC:      {redact(rpc)} (chain {CHAIN_ID}; from {source}; change it with /networks in Pi)")
-    log(f"Tor:      {'on, ' + args.tor_socks if tor else 'off (direct script invocation only)'}")
+    log(f"Tor:      {'on, ' + args.tor_socks if tor else 'off (your choice; /tor on in Pi or make demo TOR=1 turns it on)'}")
     if not tor:
         log("Broadcast: none (private Railgun sends are off without Tor)")
     elif args.broadcast == "waku":
@@ -970,7 +972,9 @@ def cmd_setup(args: argparse.Namespace) -> None:
     delegation = deployments.get("delegation")
     manager = delegation.get("delegationManager") if isinstance(delegation, dict) else None
     log(f"7702:     {'Delegation Framework ' + manager if isinstance(manager, str) else 'not deployed (optional deployment helper)'}")
-    if zkapi_home:
+    if zkapi_home and not tor:
+        log("zkAPI:    off: it only works over Tor (/tor on in Pi, or make demo TOR=1)")
+    elif zkapi_home:
         log(f"zkAPI:    {zkapi_summary(zkapi_home)}")
         if zkapi_entry is None:
             log("          (the zkapi MCP server is not added until the client is configured)")

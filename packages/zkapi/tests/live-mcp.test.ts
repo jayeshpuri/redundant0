@@ -116,7 +116,8 @@ test("make demo has zkAPI on by default, reaches live.py and starts the operator
     );
     // Optimus switches to zkAPI only when a client profile exists.
     // Only a finished client setup routes Optimus through zkAPI (not a half-finished one).
-    assert.match(makefile, /if \$\(ZKAPI_CLIENT_READY\); then export OPTIMUS_VIA_ZKAPI=1/);
+    // ...and only while Tor is on (zkAPI only works over Tor).
+    assert.match(makefile, /if \$\(ZKAPI_CLIENT_READY\) && ! \$\(TOR_OFF\); then export OPTIMUS_VIA_ZKAPI=1/);
     assert.match(makefile, /^ZKAPI_CLIENT_READY = .*client\/config\.json.*client-setup-complete.*sepolia-password/m);
 });
 

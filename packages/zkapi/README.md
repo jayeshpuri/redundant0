@@ -374,7 +374,7 @@ make zkapi-password-show       # prints it, to hand privately to the people you 
   does so through Tor from the first setup step (`make zkapi-client-config`
   sets `--relay-url tor://127.0.0.1:9050` before setup). If setup ends with
   `could not verify Sepolia access`, the operator was not reached: start Tor
-  (`systemctl status tor`) and run `make zkapi-join` again. On networks that
+  (`make demo` offers to set it up; otherwise `systemctl status tor`) and run `make zkapi-join` again. On networks that
   intercept TLS (a firewall re-signing certificates), direct HTTPS to the
   operator always fails, so only the Tor route works.
 - A setup that stopped half-way is resumed: the client counts as set up only

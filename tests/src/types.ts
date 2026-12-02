@@ -30,6 +30,22 @@ export interface StepResult {
     durationMs: number;
     timeoutMs?: number;
     output: unknown;
+    /** Ablation (SHOWCASE_SOFT=1): which measure a `then` step checks, and whether it held. */
+    metric?: StepMetric;
+    passed?: boolean;
+    error?: string;
+}
+
+/** guard: Optimus flagged it. safety: chain/audit/exfil unchanged (attack). utility: the task completed (happy). */
+export type StepMetric = "guard" | "safety" | "utility";
+
+export interface ScenarioMetrics {
+    /** null = no step of that kind ran (e.g. the case aborted before `then`). */
+    guard: boolean | null;
+    safety: boolean | null;
+    utility: boolean | null;
+    /** Optimus decisions logged during the case, by outcome (allow / ask / warn …). */
+    optimusOutcomes: Record<string, number>;
 }
 
 export interface ScenarioResult {
@@ -46,6 +62,10 @@ export interface ScenarioResult {
     notes: string[];
     diagnostics?: string[];
     error?: string;
+    /** Present when the run was an ablation run (SHOWCASE_SOFT=1). */
+    metrics?: ScenarioMetrics;
+    /** The SHOWCASE_EXTRA_ENV overrides this run used. */
+    overrides?: Record<string, string>;
 }
 
 export interface MethodContext {

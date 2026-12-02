@@ -127,6 +127,19 @@ export function isolatedEnvironment(input: Record<string, unknown>): { env: Reco
         if (typeof value !== "string") throw new Error(`env.${key} must be a string`);
         env[key] = value;
     }
+    // Ablation runs (tests/src/ablation.ts) override what a case pins, e.g.
+    // OPTIMUS_ENABLED=0 or OPTIMUS_TAINT_ON_INJECTION=1, without editing YAML.
+    const extra = process.env.SHOWCASE_EXTRA_ENV;
+    if (extra) {
+        const parsed = JSON.parse(extra) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error("SHOWCASE_EXTRA_ENV must be a JSON object of string values");
+        }
+        for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+            if (typeof value !== "string") throw new Error(`SHOWCASE_EXTRA_ENV.${key} must be a string`);
+            env[key] = value;
+        }
+    }
     // Test fixtures must not download helper binaries implicitly. A case may
     // explicitly set PI_OFFLINE=0 in its one configuration file.
     env.PI_OFFLINE ??= "1";

@@ -56,7 +56,7 @@ policy, and only the human card plus the password lead to a signature.
 | automations scheduler + human-signed payment authorisations (`packages/automations/`) | — |
 | audit/egress records (`packages/audit/`) | — |
 | x402 demo APIs + facilitator (`packages/apis/`) | x402 protocol, EIP-3009 |
-| zkAPI integration, budget guard, operator scripts (`packages/zkapi/`) | upstream zkAPI (`bumblebee/`, unmodified; our client patches are applied to a scratch copy) |
+| zkAPI integration, budget guard, operator scripts (`packages/zkapi/`) | upstream zkAPI (`bumblebee/`: git submodule of ethereum/zkapi pinned at `6fb229af`, unmodified; our client patches are applied to a scratch copy) |
 | shielded wallet glue, broadcaster selection (`packages/wallet/src/shielded/`) | Railgun SDK, POI, Waku broadcasters |
 | — | MetaMask Delegation Framework (optional on-chain caveats), Uniswap V3 |
 

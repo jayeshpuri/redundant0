@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build our zkapi-clientd for our own Sepolia vault (plan Z3).
 #
-# bumblebee/ is never modified: bumblebee/zkapi-clientd is copied to a scratch
+# bumblebee/ (git submodule, ethereum/zkapi pinned at 6fb229af) is never modified:
+# bumblebee/zkapi-clientd is copied to a scratch
 # directory, patched there, built, and the scratch copy is deleted. Output in
 # ~/.pi/wallet/zkapi/bin (0700): zkapi-clientd, zkapi-walletd and the dev
 # proving setup v2-concession-dev.
@@ -60,6 +61,13 @@ RUST_TARGET="$ZK/build/rust-target"   # our own target dir: bumblebee/target kee
 WALLETD="$RUST_TARGET/release/zkapi-walletd"
 
 die() { echo "error: $*" >&2; exit 1; }
+
+# bumblebee/ is a git submodule pinned to ethereum/zkapi@6fb229af (.gitmodules):
+# fetched on first use, so a plain clone of this repository needs nothing extra.
+if [ ! -f "$BB/Cargo.toml" ]; then
+  echo "fetching bumblebee/ (ethereum/zkapi at the pinned commit)…"
+  git -C "$ROOT" submodule update --init bumblebee || die "could not fetch bumblebee/: git submodule update --init bumblebee"
+fi
 
 [ -f "$PROFILE" ] || die "no clientd profile at $PROFILE; run: make zkapi-deploy ZKAPI_PUBLIC_URL=https://<your-name>"
 command -v go >/dev/null 2>&1 || die "go is not on PATH (Go 1.25+)"

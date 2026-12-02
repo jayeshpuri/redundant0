@@ -37,7 +37,9 @@ the budget come from `~/.pi/wallet/zkapi/models.txt`. Its scripts deploy the con
 (`scripts/deploy.mjs`), run the operator (`scripts/operator.mjs`: indexer,
 serverd, an nginx-like gateway, `zkapi-clientd serve`) and build our client
 from a patched scratch copy of `bumblebee/zkapi-clientd`
-(`scripts/build-client.sh`). `bumblebee/` itself is never modified. State and
+(`scripts/build-client.sh`). `bumblebee/` is a git submodule pinned to
+`github.com/ethereum/zkapi` at `6fb229af` (fetched on first build) and is never
+modified. State and
 secrets live in `~/.pi/wallet/zkapi/` (0700; key files 0600) and reach child
 processes through the environment, never argv. clientd reaches the operator
 only through a public HTTPS name in front of the gateway (`ZKAPI_PUBLIC_URL`).
@@ -116,7 +118,7 @@ Use four-space indentation (Prettier: `tabWidth: 4`, `useTabs: false`,
 `printWidth: 120`; `.editorconfig` mirrors it), ESM imports, `camelCase`
 variables/functions, `PascalCase` types/classes, and `const` by default. ESLint
 lives in `eslint.config.mjs` (flat config: `@eslint/js`, `typescript-eslint`,
-`eslint-config-prettier` last) and ignores the vendored `bumblebee/` checkout and
+`eslint-config-prettier` last) and ignores the `bumblebee/` submodule and
 Solidity contracts. Run `npm run format` and `npm run lint` before handing off;
 do not hand-wrap code that Prettier would reflow. Match adjacent code and keep
 security decisions explicit. Tests use Node's test runner and follow

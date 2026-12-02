@@ -113,6 +113,7 @@ ZKAPI_BIN = $(ZKAPI_HOME)/bin
 # Rust operator binaries (dev proving setup) and, once the profiles exist,
 # our patched zkapi-clientd (scratch copy; bumblebee/ stays unmodified).
 zkapi-build: setup
+	@test -f bumblebee/Cargo.toml || git submodule update --init bumblebee
 	cd bumblebee && cargo build --release --locked -p zkapi-cli -p zkapi-indexerd -p zkapi-companion --features zkapi-proof/dev-setup
 	@if [ -f "$(ZKAPI_HOME)/deployment-public.json" ]; then ZKAPI_HOME="$(ZKAPI_HOME)" bash packages/zkapi/scripts/build-client.sh; \
 	else echo "zkapi-clientd: not built yet: needs the profiles from make zkapi-deploy ZKAPI_PUBLIC_URL=https://<name>"; fi

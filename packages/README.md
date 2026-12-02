@@ -19,4 +19,5 @@ install, test, and demo commands.
 
 Cross-package integration tests and the E2E security showcase live in the root
 [`tests/`](../tests/README.md) directory. Upstream zkAPI source remains in the
-root [`bumblebee/`](../bumblebee/) directory and is never modified.
+root [`bumblebee/`](../bumblebee/) git submodule (ethereum/zkapi pinned at
+`6fb229af`) and is never modified.

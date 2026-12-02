@@ -23,7 +23,7 @@ re0/
     zkapi/              private paid AI extension and operator tooling
   tests/                plugin integration and E2E security showcase
   docs/                 README (tasks, core flow, walkaway/insider), components, who-sees-what, failure analysis
-  bumblebee/            upstream zkAPI source; never modified
+  bumblebee/            upstream zkAPI (git submodule, ethereum/zkapi @ 6fb229af); never modified
 ```
 
 Package code and its regression tests stay together under `packages/`. The
@@ -145,7 +145,9 @@ allows the transfer. See [`packages/automations/README.md`](packages/automations
   `pi-wallet help zkapi` in the terminal.
 - `index.ts` — the single plugin entry point.
 
-`bumblebee/` is OA's zkAPI source. It is not modified: `packages/zkapi/` builds the
+`bumblebee/` is OA's zkAPI source, a git submodule pinned to
+`github.com/ethereum/zkapi` at commit `6fb229af` (fetched automatically by the zkAPI
+build, or `git clone --recurse-submodules`). It is not modified: `packages/zkapi/` builds the
 operator from it and the client from a patched scratch copy. It is not part
 of `npm test`.
 

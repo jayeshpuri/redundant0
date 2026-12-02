@@ -7,7 +7,7 @@
  * attacker runs ("exfiltration via a URL query"). The rule is enforced here,
  * outside the model:
  *
- * - loopback (the local x402 sellers `make demo` runs) is always allowed;
+ * - loopback (services on this machine, e.g. a local x402 seller) is always allowed;
  * - a host the user already allowed in this wallet session is allowed;
  * - anything else opens a human approval window that shows the full URL and
  *   body before a single byte leaves the machine;

@@ -55,7 +55,7 @@ policy, and only the human card plus the password lead to a signature.
 | Cybertron sandbox (`packages/cybertron/`) | bubblewrap |
 | automations scheduler + human-signed payment authorisations (`packages/automations/`) | — |
 | audit/egress records (`packages/audit/`) | — |
-| x402 demo APIs + facilitator (`packages/apis/`) | x402 protocol, EIP-3009 |
+| x402 client: inspect, pay, egress gate (`packages/wallet/src/mcp/agent/x402.ts`, `egress-gate.ts`) | x402 protocol, EIP-3009 |
 | zkAPI integration, budget guard, operator scripts (`packages/zkapi/`) | upstream zkAPI (`bumblebee/`: git submodule of ethereum/zkapi pinned at `6fb229af`, unmodified; our client patches are applied to a scratch copy) |
 | shielded wallet glue, broadcaster selection (`packages/wallet/src/shielded/`) | Railgun SDK, POI, Waku broadcasters |
 | — | MetaMask Delegation Framework (optional on-chain caveats), Uniswap V3 |

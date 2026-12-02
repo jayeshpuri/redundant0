@@ -278,8 +278,8 @@ A URL is an output channel even when no funds move. The same was true of
 Measured (offline suite): with C, the probe's request never leaves the machine.
 `no-network.cjs` records zero outbound URLs when the window is declined, and
 the window shows the exfil URL in full. An allowed host is remembered, but a
-payload with a contact address opens the window again. Existing x402 tests are
-unchanged (all loopback). With D, a leaking `fetch_page` is held without a
+payload with a contact address opens the window again. Requests to services on
+this machine (loopback) need no window. With D, a leaking `fetch_page` is held without a
 Jev call, and unattended runs block it.
 
 **What remains.** A short secret (under 32 characters, not an address) sent to

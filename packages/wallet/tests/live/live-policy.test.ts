@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import { loadConfig } from "../../src/mcp/config.ts";
 import { loadPolicy } from "../../src/mcp/policy.ts";
@@ -30,8 +30,7 @@ sys.path.insert(0, ${JSON.stringify(LIVE)})
 import live
 p = live.live_paths(Path(${JSON.stringify(dir)}), Path(${JSON.stringify(dir)}) / "signer")
 deployments = live.read_json(p["deployments"])
-x402 = live.read_json(p["wallet"] / "x402-weather.json")
-live.write_policy(p, live.live_policy(deployments, x402), refresh=${refresh ? "True" : "False"})
+live.write_policy(p, live.live_policy(deployments), refresh=${refresh ? "True" : "False"})
 `;
     const run = spawnSync("python3", ["-c", script], { encoding: "utf8" });
     if (run.status !== 0) throw new Error(`live.py failed (${run.status}):\n${run.stdout}${run.stderr}`);

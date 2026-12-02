@@ -13,13 +13,7 @@ import { AccountStore, accountPaths } from "../../src/mcp/agent/accounts.ts";
 import { loadConfig } from "../../src/mcp/config.ts";
 import { loadConfig as loadSignerConfig } from "../../src/shielded/config.ts";
 import { approvalBridgeFile } from "../../src/bridge.ts";
-import {
-    confirmShieldedReplace,
-    hdMain,
-    lockHolder,
-    onboard,
-    type Prompter,
-} from "../../scripts/live/onboarding.ts";
+import { confirmShieldedReplace, hdMain, lockHolder, onboard, type Prompter } from "../../scripts/live/onboarding.ts";
 
 // Well-known public test phrases (Hardhat/Foundry, and the BIP-39 "abandon" vector).
 const PHRASE = "test test test test test test test test test test test junk";
@@ -161,18 +155,18 @@ test("existing wallet: create another account, optionally signing with it", asyn
 test("existing wallet: import a different wallet needs the typed word; backups are kept, nothing deleted", async () => {
     const { dir, signerDir, store } = setup();
     await store.importPhrase(PHRASE, { label: "main" });
-    await store.create(MERCHANT_LABEL);
+    await store.create("savings");
     mkdirSync(signerDir, { mode: 0o700 });
     writeFileSync(join(signerDir, "signer.db"), "old shielded data");
     writeFileSync(join(dir, "RECOVERY-PHRASE.txt"), "old phrase\n", { mode: 0o600 });
 
-    // 3 = import a different wallet (no switch option: the merchant is excluded); "yes" is not "replace".
-    let outcome = await onboard({ store, walletDir: dir, signerDir, io: scripted(["3", "yes"]) });
+    // 4 = import a different wallet (two accounts, so 2 = switch, 3 = create); "yes" is not "replace".
+    let outcome = await onboard({ store, walletDir: dir, signerDir, io: scripted(["4", "yes"]) });
     assert.equal(outcome.replaced, false);
     assert.equal(hdMain(store)!.address, PHRASE_ADDRESS, "kept without the typed word");
 
     // The same phrase again is a no-op.
-    outcome = await onboard({ store, walletDir: dir, signerDir, io: scripted(["3", "replace", PHRASE, ""]) });
+    outcome = await onboard({ store, walletDir: dir, signerDir, io: scripted(["4", "replace", PHRASE, ""]) });
     assert.equal(outcome.replaced, false);
     assert.ok(existsSync(join(signerDir, "signer.db")));
 
@@ -180,14 +174,14 @@ test("existing wallet: import a different wallet needs the typed word; backups a
         store,
         walletDir: dir,
         signerDir,
-        io: scripted(["3", "replace", OTHER, ""]),
+        io: scripted(["4", "replace", OTHER, ""]),
         now: () => 42,
     });
     assert.deepEqual(outcome, { created: false, imported: true, replaced: true });
     assert.equal(store.selected()?.address, OTHER_ADDRESS);
     assert.equal(hdMain(store)!.address, OTHER_ADDRESS);
     assert.ok(
-        !store.list().some((account) => account.label === MERCHANT_LABEL),
+        !store.list().some((account) => account.label === "savings"),
         "old-phrase accounts go with the old phrase",
     );
     assert.ok(!existsSync(signerDir), "the next step sets up a fresh shielded wallet");

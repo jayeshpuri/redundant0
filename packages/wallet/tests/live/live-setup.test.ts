@@ -290,7 +290,6 @@ test("Pi MCP entry: pi-wallet is replaced, other servers and an invalid file are
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(mcp, "utf8")).mcpServers), ["pi-wallet"]);
 });
 
-
 /** A fake ~/.pi with `files` (path -> content) under it; returns its path. */
 function piHome(files: Record<string, string>): string {
     const home = walletDir();

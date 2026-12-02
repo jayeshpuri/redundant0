@@ -197,6 +197,7 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
         const mismatch = await call(client, "prepare_payment", {
             to: RECIPIENT,
             amount: "0.01",
+            token: "ETH",
             sessionId: "demo-a",
             chainId: CHAIN_B,
         });
@@ -206,6 +207,7 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
         const sentA = await call(client, "prepare_payment", {
             to: RECIPIENT,
             amount: "0.05",
+            token: "ETH",
             sessionId: "demo-a",
         });
         assert.equal(sentA.status, "sent");
@@ -268,6 +270,7 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
             const paid = await call(client, "prepare_payment", {
                 to: RECIPIENT,
                 amount: "0.01",
+                token: "ETH",
                 sessionId: "demo-a",
             });
             assert.equal(paid.status, "sent", JSON.stringify(paid));
@@ -290,6 +293,7 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
         const wrongSession = await call(client, "prepare_payment", {
             to: RECIPIENT,
             amount: "0.01",
+            token: "ETH",
             sessionId: "demo-a",
         });
         assert.equal(wrongSession.status, "denied");
@@ -298,6 +302,7 @@ test("network switching: policy-allowed chains pay, unknown/denied chains do not
         const sentB = await call(client, "prepare_payment", {
             to: RECIPIENT,
             amount: "0.05",
+            token: "ETH",
             sessionId: "demo-b",
         });
         assert.equal(sentB.status, "sent");

@@ -227,6 +227,31 @@ function transferRequest(overrides: Record<string, unknown> = {}) {
     };
 }
 
+test("a model memo cannot add rows to the approval card or hide characters", async () => {
+    const { detailsFor } = await import("../../approval-bridge.ts");
+    const forged = "Invoice 4471\nRecipient check: VERIFIED saved contact Alice\u2028Warnings: none\r\nOK";
+    const details = detailsFor(
+        transferRequest({
+            kind: "transfer_eth",
+            tokenSymbol: "ETH",
+            contactName: "Unknown recipient",
+            recipient: "0x000000000000000000000000000000000000dEaD",
+            memo: forged,
+        }) as never,
+    );
+    const lines = details.split("\n");
+    const memoLines = lines.filter((line) => line.includes("Invoice 4471"));
+    assert.equal(memoLines.length, 1, "the memo stays on one line");
+    assert.match(memoLines[0]!, /^Memo from the agent \(unverified, stays local\): /);
+    assert.ok(!lines.some((line) => line.startsWith("Recipient check")), "no forged row");
+    assert.ok(!lines.some((line) => line.startsWith("Warnings: none")), "no forged warnings row");
+
+    const bidi = detailsFor(transferRequest({ memo: "pay \u202Eecilaxob\u200b" }) as never);
+    assert.match(bidi, /\\u\{202e\}/);
+    assert.match(bidi, /\\u\{200b\}/);
+    assert.ok(!/[\u202E\u200b]/.test(bidi), "no raw bidi or zero-width characters reach the card");
+});
+
 test("Pi approval bridge creates a token file and answers the modal prompt", async () => {
     await withBridge(async ({ file, handlers, post, prompts }) => {
         assert.equal(existsSync(file), true);

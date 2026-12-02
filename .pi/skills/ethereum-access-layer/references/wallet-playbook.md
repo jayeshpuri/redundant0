@@ -38,8 +38,10 @@ of every public transaction that you make so that we can audit.
    `resolve_recipient({ input: "Alice", kind: "public" })`
    - `needsClarification: true` → show `candidates` and ask.
    - Otherwise use the returned `address`.
-2. `prepare_payment({ to: "0xabc…", amount: "0.05" })`. Add `token: "USDC"`
-   for tokens; `token` defaults to ETH.
+2. `prepare_payment({ to: "0xabc…", amount: "0.05", token: "ETH" })` (or
+   `token: "USDC"`, or an amount like `"20 USDC"`). There is no default
+   token: with neither, the wallet returns `needs_clarification` /
+   `token_unspecified`. If the user did not name the token, ask them.
 3. The call opens the approval prompt and waits. Report the final `status`:
    `sent` with `txHash`, or `declined`, `denied` (read `message` / `reasons`),
    `expired`, or `failed`.

@@ -421,8 +421,9 @@ const prepareSchema = {
         .string()
         .optional()
         .describe(
-            "Token symbol (e.g., 'ETH', 'USDC', 'DAI') or ERC-20 contract address. Defaults to 'ETH' if omitted. " +
-                "Thought process: Optional if amount already includes the token suffix (e.g., '20 USDC').",
+            "Token symbol (e.g., 'ETH', 'USDC', 'DAI') or ERC-20 contract address. Required unless amount already " +
+                "includes the token suffix (e.g., '20 USDC'). There is no default: with neither, the wallet returns " +
+                "needs_clarification. If the user did not say which token, ask them; never assume ETH.",
         ),
     kind: z
         .enum(["transfer_eth", "transfer_erc20"])
@@ -444,6 +445,9 @@ const prepareSchema = {
     memo: z
         .string()
         .max(200)
+        // One line: the approval card turns each line into a row, so a newline
+        // would let model text pose as a wallet-verified field.
+        .regex(/^[^\x00-\x1f\x7f-\x9f\u2028\u2029]*$/, "memo must be a single line of text")
         .optional()
         .describe(
             "Audit memo (up to 200 chars). Displayed to the user during confirmation; never enters on-chain calldata.",

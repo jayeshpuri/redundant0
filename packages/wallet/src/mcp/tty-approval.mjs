@@ -1,9 +1,14 @@
 import { closeSync, openSync, readSync, writeSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+/** One line of untrusted text: no line breaks, bidi/zero-width shown as escapes (mirrors agent/display.ts). */
 function clean(value, max = 200) {
     return String(value ?? "")
-        .replace(/[\x00-\x1f\x7f]/g, " ")
+        .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ")
+        .replace(
+            /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g,
+            (char) => `\\u{${char.codePointAt(0).toString(16)}}`,
+        )
         .slice(0, max);
 }
 
@@ -114,7 +119,7 @@ if (request) {
         write(`Gas:     ${clean(request.feeEth, 24)} ${clean(request.feeSymbol ?? "ETH", 12)}\n`);
         if (request.tokenFee) write(`Token fee: ${clean(request.tokenFee, 24)}\n`);
         if (request.simulation) write(`Simulation: ${clean(request.simulation, 120)}\n`);
-        if (request.memo) write(`Memo (stays local): ${clean(request.memo, 120)}\n`);
+        if (request.memo) write(`Memo from the agent (unverified, stays local): ${clean(request.memo, 120)}\n`);
         if (request.policyReasons?.length)
             write(`Why you are asked: ${clean(request.policyReasons.join(", "), 600)}\n`);
         if (request.warnings?.length) {

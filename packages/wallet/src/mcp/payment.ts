@@ -142,6 +142,27 @@ export async function handlePreparePayment(args: {
             true,
         );
     }
+    // "send 20" names no asset. Guessing ETH would turn an ambiguous request
+    // into a native transfer the user never asked for, so ask instead.
+    if (args.token === undefined && args.kind === undefined && amountUnit(args.amount) === undefined) {
+        const nativeSymbol = wallet.activeNetwork.nativeSymbol;
+        const candidates = [
+            nativeSymbol,
+            ...policy.policy.tokens.filter((entry) => entry.chainId === chainId).map((entry) => entry.symbol),
+        ];
+        safeAudit({
+            ...auditBase(`clarify-${started}`),
+            event: "needs_clarification",
+            network: { chainId, name: networkName },
+            resolution: { input: args.amount, warnings: ["token_unspecified"] },
+        });
+        return reply({
+            status: "needs_clarification",
+            reasons: ["token_unspecified"],
+            message: `No token given for amount '${args.amount}'. Ask the user which token to send, then call again with token set (or an amount like '20 USDC').`,
+            candidates,
+        });
+    }
     const selected = tokenFor(
         args.token ?? amountUnit(args.amount),
         args.kind,

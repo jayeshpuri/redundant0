@@ -27,7 +27,7 @@ Taken from the live server (`wallet/src/mcp/server.ts`, `shielded-tools.ts`,
 
 | Tool | Arguments | Effect | Route |
 |---|---|---|---|
-| `prepare_payment` | `to`, `amount`, `token?` (default ETH), `kind?` (`transfer_eth`\|`transfer_erc20`), `chainId?`, `sessionId?`, `memo?`, `waitForFinal?` | prompt | Public 0x → 0x/ENS. `to` must be a 0x or ENS name, not a contact name. `memo` is audit-only. |
+| `prepare_payment` | `to`, `amount`, `token?` (required unless `amount` has a suffix like `20 USDC`; none → `needs_clarification`), `kind?` (`transfer_eth`\|`transfer_erc20`), `chainId?`, `sessionId?`, `memo?`, `waitForFinal?` | prompt | Public 0x → 0x/ENS. `to` must be a 0x or ENS name, not a contact name. `memo` is audit-only. |
 | `prepare_transfer` | `amount`, `recipient`, `chainId?` | prompt | Legacy ETH-only alias of `prepare_payment`. Prefer `prepare_payment`. |
 | `shield` | `token`, `amount`, `recipient?` (default own 0zk), `chainId?`, `waitForFinal?` | prompt | Public 0x → a 0zk (own or someone's). `token: "ETH"` wraps native ETH. |
 | `private_transfer` | `token`, `amount`, `recipient`, `chainId?`, `waitForFinal?` | prompt (new or over-limit recipients) | Shielded → 0zk address or 0zk contact. Refuses 0x/ENS. |

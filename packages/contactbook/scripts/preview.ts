@@ -20,7 +20,7 @@ async function main() {
             "Network: Sepolia (eip155:11155111)",
             "Gas, at most: 0.0001 ETH",
             "Approval code: 0xa1b2c3d4e5f67890123456789abcdef0",
-            "Memo (stays local): Standalone UI preview test",
+            "Memo from the agent (unverified, stays local): Standalone UI preview test",
         ].join("\n"),
     };
 

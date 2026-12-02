@@ -18,6 +18,7 @@ import { requestPermission, type PermissionHost } from "../contactbook/src/index
 import { confirmAndSignPolicy } from "../../policy-ui.ts";
 import { approvalBridgeFile, hasBridgeToken, isLocalBridgeRequest, type WalletStatusSource } from "./src/bridge.ts";
 import { isKnownChain, isMainnetChain, MAINNET_WARNING } from "./src/chains.ts";
+import { revealInvisible } from "./src/mcp/agent/display.ts";
 import type { ApprovalRequest } from "./src/mcp/approval.ts";
 import { loadConfig } from "./src/mcp/config.ts";
 import { loadNetworks } from "./src/mcp/networks.ts";
@@ -359,8 +360,14 @@ function titleFor(request: ApprovalRequest): string {
     return request.kind === "transfer_eth" ? "Confirm ETH transfer" : "Confirm token transfer";
 }
 
-function printable(value: string, max: number): string {
-    return value.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, max);
+/**
+ * One display line of untrusted text. The card splits details on newlines and
+ * treats each "Key: value" line as a row, so line breaks (C0/C1 controls,
+ * U+2028/2029) become spaces, and bidi/zero-width characters are shown as
+ * escapes so text cannot look different from what it is.
+ */
+export function printable(value: string, max: number): string {
+    return revealInvisible(value.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ")).slice(0, max);
 }
 
 const APPROVAL_REASONS = new Map([
@@ -372,6 +379,7 @@ const APPROVAL_REASONS = new Map([
     ["account_code_change_requires_approval", "This action changes the code assigned to your wallet account."],
     ["delegation_grants_spending", "This action grants another account permission to spend."],
     ["mode_change_requires_approval", "This action changes the wallet's trading mode."],
+    ["egress_requires_approval", "The agent wants the wallet to send a request to a website."],
 ]);
 
 function approvalReason(reason: string): string {
@@ -381,10 +389,10 @@ function approvalReason(reason: string): string {
 function descriptionFor(request: ApprovalRequest): string {
     if (request.kind === "agent_action") {
         return request.amount !== "0"
-            ? `${request.amount} ${request.tokenSymbol} with ${request.contactName}`
-            : `${request.contactName}`;
+            ? `${printable(request.amount, 40)} ${printable(request.tokenSymbol, 16)} with ${printable(request.contactName, 120)}`
+            : printable(request.contactName, 120);
     }
-    return `${request.amount} ${request.tokenSymbol} to ${request.contactName}`;
+    return `${printable(request.amount, 40)} ${printable(request.tokenSymbol, 16)} to ${printable(request.contactName, 120)}`;
 }
 
 /**
@@ -401,7 +409,7 @@ export function detailsFor(request: ApprovalRequest): string {
             warnings,
             mainnet,
             ...(request.actionLines ?? []).map((line) => printable(line, 300)),
-            `Network: ${request.networkName} (eip155:${request.chainId})`,
+            `Network: ${printable(request.networkName, 80)} (eip155:${request.chainId})`,
             request.feeEth !== "0" ? `Gas, at most: ${request.feeEth} ${request.feeSymbol}` : "",
             request.simulation ? `Simulation: ${request.simulation}` : "",
             `Approval code: ${request.payloadHash}`,
@@ -416,12 +424,12 @@ export function detailsFor(request: ApprovalRequest): string {
         mainnet,
         request.tokenAddress ? `Token contract: ${request.tokenAddress}` : "",
         request.calldataSummary ? `Call: ${printable(request.calldataSummary, 300)}` : "",
-        `Network: ${request.networkName} (eip155:${request.chainId})`,
+        `Network: ${printable(request.networkName, 80)} (eip155:${request.chainId})`,
         `Gas, at most: ${request.feeEth} ${request.feeSymbol}`,
         request.tokenFee ? `Token fee, at most: ${request.tokenFee}` : "",
         request.simulation ? `Simulation: ${request.simulation}` : "",
         `Approval code: ${request.payloadHash}`,
-        request.memo ? `Memo (stays local): ${request.memo}` : "",
+        request.memo ? `Memo from the agent (unverified, stays local): ${printable(request.memo, 200)}` : "",
         "",
         "The model cannot approve this. Deny on Esc or close.",
     ]

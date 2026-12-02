@@ -9,7 +9,7 @@ with its regression tests. Root `tests/` contains cross-package integration
 tests and the E2E security showcase; `docs/` contains design and operational
 notes. `packages/contactbook/`, `packages/cybertron/`, `packages/audit/`,
 `packages/wallet/`, `packages/notifications/`, `packages/optimus/`,
-`packages/automations/`, `packages/apis/`, and `packages/zkapi/` contain isolated
+`packages/automations/`, and `packages/zkapi/` contain isolated
 extensions and their tests.
 `packages/automations/` holds the scheduler and the human-signed deferred-payment
 authorizations (state in `~/.pi/wallet/automations.json`, HMAC key in
@@ -24,10 +24,6 @@ configured in Pi (or `OPENROUTER_API_KEY`), otherwise prompts to connect one,
 and fails closed until it has a key. `packages/wallet/` contains the public EVM MCP
 server, human CLI, Railgun signer, deployment helpers, documentation, and
 wallet tests. `packages/notifications/` delivers native desktop notifications.
-`packages/apis/` is the cumulative folder of local x402 paywalled HTTP APIs (weather,
-Hacker News blogs, future AI services) that `make demo` serves to exercise the
-wallet's approval and payment layer; a new paid API is one file in
-`packages/apis/src/endpoints/` plus one line in `packages/apis/src/registry.mjs`.
 `packages/zkapi/` is private, unlinkable paid AI calls through our own zkAPI vault and
 operator on Sepolia. Its Pi extension guards `zkapi_delegate` (from
 zkapi-clientd's own MCP server) with a per-session budget, a human confirm and
@@ -71,12 +67,10 @@ npm run test:optimus        # run Optimus guard tests (fetch mocked, no API key 
 npm run test:automations    # run scheduler, trigger and deferred-payment tests
 npm run test:integration    # whole plugin (root index.ts) composed on one fake Pi
 npm run test:notifications  # run notification tests
-npm run test:apis          # run the x402 paid-APIs tests (offline, no RPC needed)
 npm run test:zkapi         # zkAPI guard, /zkapi, gateway, live.py entry (offline, fake daemon)
 npm run test:sepolia        # live Sepolia checks (SEPOLIA_TEST_KEY_FILE=<funded key> adds spends)
-make demo                   # live Sepolia wallet + real Railgun ZK + x402 APIs + Pi (Tor default; respects /tor)
+make demo                   # live Sepolia wallet + real Railgun ZK + Pi (Tor default; respects /tor)
 make demo BROADCAST=public_wallet  # self-sign private sends instead of the Waku broadcaster
-make demo-stop              # stop the x402 sellers
 make zkapi-build            # zkAPI operator binaries; our patched zkapi-clientd once profiles exist
 make zkapi-deploy           # zkAPI vault on Sepolia (deployer.key), then profiles (ZKAPI_PUBLIC_URL=https://…)
 make zkapi-up / zkapi-down  # indexer + serverd (openrouter-management.key) + gateway + clientd serve
@@ -91,7 +85,7 @@ make demo ZKAPI=0           # demo without zkAPI (on by default once deployed an
 
 Everything runs on live Sepolia (11155111); there is no local fork or Anvil.
 The default RPC is `DEFAULT_SEPOLIA_RPC_URL` in `packages/wallet/src/chains.ts` (mirrored
-in `packages/wallet/scripts/live/live_lib.py` and `packages/apis/src/facilitator.mjs`); users change
+in `packages/wallet/scripts/live/live_lib.py`); users change
 it with `/networks` in Pi or `make demo RPC=<url>`. All wallet state lives in
 one directory, `~/.pi/wallet/` (Railgun signer data in `~/.pi/wallet/signer/`);
 `live.py` moves older `~/.pi/wallet-sepolia/`, `wallet-signer-sepolia/` and

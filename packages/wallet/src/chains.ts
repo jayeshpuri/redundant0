@@ -1,7 +1,7 @@
 /**
  * Chain registry for the public wallet.
  *
- * The shielded (Railgun) signer and the live x402 seller keep the strict
+ * The shielded (Railgun) signer keeps the strict
  * testnet-only lock in `testnet.ts`. The public wallet, by deliberate
  * decision (see /networks), also accepts well-known mainnet chains: real
  * funds, every payment still gated by the signed policy and one human

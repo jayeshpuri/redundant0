@@ -19,9 +19,6 @@ import { HDNodeWallet } from "ethers";
 
 import { AccountsError, normalizePhrase, type AccountEntry, type AccountStore } from "../../src/mcp/agent/accounts.ts";
 
-/** The account the x402 sellers are paid to (x402.ts creates it and re-exports this). */
-export const MERCHANT_LABEL = "x402 merchant";
-
 export interface Prompter {
     say(line: string): void;
     /** One line of visible input, trimmed; "" means Enter. */
@@ -189,11 +186,9 @@ async function existing(input: OnboardInput, main: AccountEntry): Promise<Onboar
                 : account.source === "phrase"
                   ? "imported recovery phrase"
                   : "imported key";
-        const note = account.label === MERCHANT_LABEL ? ", paid by the x402 demo APIs" : "";
-        io.say(`  ${account.selected ? "*" : " "} ${account.label.padEnd(16)} ${account.address}  (${kind}${note})`);
+        io.say(`  ${account.selected ? "*" : " "} ${account.label.padEnd(16)} ${account.address}  (${kind})`);
     }
-    // The merchant is the x402 payee; signing with it would pay itself.
-    const switchable = accounts.filter((account) => account.label !== MERCHANT_LABEL);
+    const switchable = accounts;
     const actions: Array<{ label: string; run: () => Promise<OnboardOutcome> }> = [
         { label: `Continue with ${signing.label} (${short(signing.address)})`, run: async () => NOTHING },
     ];

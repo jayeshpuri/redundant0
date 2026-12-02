@@ -14,7 +14,6 @@ import { loadConfig } from "../../src/mcp/config.ts";
 import { loadConfig as loadSignerConfig } from "../../src/shielded/config.ts";
 import { approvalBridgeFile } from "../../src/bridge.ts";
 import {
-    MERCHANT_LABEL,
     confirmShieldedReplace,
     hdMain,
     lockHolder,
@@ -135,21 +134,14 @@ test("existing wallet: Enter continues and changes nothing", async () => {
     assert.ok(!io.out.some((line) => line.includes("Switch the signing account")), "no switch with a single account");
 });
 
-test("existing wallet: switch the signing account; the x402 merchant is listed but not offered", async () => {
+test("existing wallet: switch the signing account", async () => {
     const { dir, signerDir, store } = setup();
     await store.importPhrase(PHRASE, { label: "main" });
-    const merchant = await store.create(MERCHANT_LABEL);
     const savings = await store.create("savings");
-    // 2 = switch; the list is [main, savings] (merchant excluded), so 2 = savings.
+    // 2 = switch; the list is [main, savings], so 2 = savings.
     const io = scripted(["2", "2"]);
     await onboard({ store, walletDir: dir, signerDir, io });
     assert.equal(store.selected()?.address, savings.address);
-    const menu = io.out.slice(io.out.findIndex((line) => line.startsWith("Which account")) - 2);
-    assert.ok(
-        io.out.some((line) => line.includes(merchant.address)),
-        "the merchant shows in the account list",
-    );
-    assert.ok(!menu.some((line) => line.includes(`${MERCHANT_LABEL} (`)), "but cannot be picked to sign");
 });
 
 test("existing wallet: create another account, optionally signing with it", async () => {

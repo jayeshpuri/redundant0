@@ -13,7 +13,6 @@ re0/
   package.json          dependencies and root npm scripts
   Makefile              setup, demo and operator commands
   packages/             first-party extensions, services and tooling
-    apis/               local x402 paid APIs
     audit/              egress and Optimus audit blocks
     automations/        schedules and deferred-payment authorizations
     contactbook/        contacts and permission UI
@@ -64,7 +63,7 @@ state lives in one directory, `~/.pi/wallet/` (shielded signer data in
 For a test wallet on live Sepolia with real Railgun ZK proofs:
 
 ```bash
-make demo  # asks about the wallet, starts x402, opens Pi (Tor on by default; respects /tor)
+make demo  # asks about the wallet, opens Pi (Tor on by default; respects /tor)
 ```
 
 The first run asks whether to create a new wallet or import your recovery
@@ -138,8 +137,6 @@ allows the transfer. See [`packages/automations/README.md`](packages/automations
   [`packages/optimus/README.md`](packages/optimus/README.md).
 - `packages/wallet/` — public EVM MCP server, human CLI, and Railgun signer; see
   [`packages/wallet/README.md`](packages/wallet/README.md).
-- `packages/apis/` — local x402 paywalled test APIs (weather, Hacker News); see
-  [`packages/apis/README.md`](packages/apis/README.md).
 - `packages/zkapi/` — private, unlinkable paid AI calls through our own zkAPI vault on
   Sepolia and our operator on a Civo VM: `zkapi_delegate`, zkAPI as a Pi
   provider (`/login` → zkAPI), Optimus through zkAPI, `/zkapi`, operator
@@ -184,7 +181,6 @@ npm test                   # all suites
 npm run typecheck          # root, wallet, cybertron, optimus
 npm run test:integration   # whole plugin composed on one fake Pi
 npm run test:audit
-npm run test:apis
 npm run test:zkapi         # zkAPI guard, /zkapi, operator gateway (offline)
 ```
 

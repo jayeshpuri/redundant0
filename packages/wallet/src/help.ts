@@ -47,7 +47,6 @@ export const TOPICS: Topic[] = [
                 "make demo WALLET_PHRASE=<file>",
                 "First run: import your own recovery phrase (0600 file) instead of a new one",
             ],
-            ["make demo-stop", "Stop the x402 paid-API sellers"],
             [
                 "make demo ZKAPI=0",
                 "Without zkAPI (on by default once set up: zkapi_delegate, the zkAPI provider, Optimus through zkAPI). All zkAPI steps: pi-wallet help zkapi",

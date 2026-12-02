@@ -1,11 +1,11 @@
 /**
  * `make demo` setup (wallet/scripts/live/live.py) on Sepolia: which RPC it
- * uses, that a /networks edit survives a re-run, what it writes to Pi's MCP
- * config and env file, and which running x402 sellers it trusts. No RPC, no
- * Tor: the Python helpers are driven directly.
+ * uses, that a /networks edit survives a re-run, and what it writes to Pi's
+ * MCP config and env file. No RPC, no Tor: the Python helpers are driven
+ * directly.
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
     existsSync,
     mkdirSync,
@@ -25,14 +25,9 @@ import { loadConfig } from "../../src/mcp/config.ts";
 import { loadNetworks } from "../../src/mcp/networks.ts";
 
 const LIVE = new URL("../../scripts/live", import.meta.url).pathname;
-const SELLER = new URL("../../../apis/src/server.mjs", import.meta.url).pathname;
-const MERCHANT = "0x00000000000000000000000000000000000000Bb";
-const SIGNING = "0x00000000000000000000000000000000000000Aa";
 const dirs: string[] = [];
-const children: ChildProcess[] = [];
 
 after(() => {
-    for (const child of children) child.kill("SIGKILL");
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -295,58 +290,6 @@ test("Pi MCP entry: pi-wallet is replaced, other servers and an invalid file are
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(mcp, "utf8")).mcpServers), ["pi-wallet"]);
 });
 
-async function seller(): Promise<{ pid: number; port: number }> {
-    const code = "const s=require('net').createServer().listen(0,'127.0.0.1',()=>console.log(s.address().port))";
-    const child = spawn(process.execPath, ["-e", code, SELLER], { stdio: ["ignore", "pipe", "inherit"] });
-    children.push(child);
-    const port = await new Promise<number>((resolve, reject) => {
-        child.stdout!.once("data", (chunk) => resolve(Number(String(chunk).trim())));
-        child.once("exit", (exitCode) => reject(new Error(`listener exited ${exitCode}`)));
-    });
-    return { pid: child.pid!, port };
-}
-
-function accounts(dir: string): void {
-    writeFileSync(
-        join(dir, "wallets.json"),
-        JSON.stringify({
-            selected: SIGNING,
-            accounts: [
-                { address: SIGNING, label: "main", source: "hd", index: 0, createdAt: 1 },
-                { address: MERCHANT, label: "x402 merchant", source: "hd", index: 1, createdAt: 2 },
-            ],
-        }),
-    );
-}
-
-test("x402: every running seller paying the merchant is trusted, by endpoint; mixed payees turn x402 off", async () => {
-    const dir = walletDir();
-    accounts(dir);
-    const weather = await seller();
-    const blogs = await seller();
-    const state = (name: string, s: { pid: number; port: number }, payTo = MERCHANT) =>
-        writeFileSync(
-            join(dir, `x402-${name}.json`),
-            JSON.stringify({
-                pid: s.pid,
-                port: s.port,
-                url: `http://127.0.0.1:${s.port}/${name}`,
-                endpoint: name,
-                payTo,
-                chainId: 11155111,
-            }),
-        );
-    state("weather", weather);
-    state("blogs", blogs);
-    writeFileSync(join(dir, "x402-Bad_Name.json"), "{}"); // never a registry name: ignored
-    let { value } = py(dir, "print(json.dumps(live.trusted_sellers(p)))");
-    assert.deepEqual(Object.keys(value).sort(), ["blogs", "weather"]);
-    assert.equal(value.blogs.url, `http://127.0.0.1:${blogs.port}/blogs`);
-
-    state("blogs", blogs, SIGNING); // a seller paying the signing account is refused on its own
-    ({ value } = py(dir, "print(json.dumps(live.trusted_sellers(p)))"));
-    assert.deepEqual(Object.keys(value), ["weather"]);
-});
 
 /** A fake ~/.pi with `files` (path -> content) under it; returns its path. */
 function piHome(files: Record<string, string>): string {

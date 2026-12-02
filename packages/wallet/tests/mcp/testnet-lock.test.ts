@@ -1,6 +1,6 @@
 /**
  * Two chain gates, deliberately different:
- * - the shielded signer, Railgun engine and the live x402 seller keep the
+ * - the shielded signer and the Railgun engine keep the
  *   strict testnet-only lock in ../src/testnet.ts;
  * - the public wallet accepts well-known mainnet chains too
  *   (../src/chains.ts), approval-gated, and refuses every unknown chain.

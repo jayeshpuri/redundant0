@@ -9,9 +9,9 @@ TEST_MODEL ?=
 MODEL_FLAG = $(if $(strip $(TEST_MODEL)),--model $(TEST_MODEL))
 PI_FLAGS ?=
 # The demo runs on live Sepolia (11155111): the wallet (created on the first
-# run, fund it from a faucet), the real Railgun engine and POI nodes, and the
-# x402 paid-API sellers on this machine. Wallet traffic uses Tor by default;
-# a saved `/tor off` preference selects public-only direct mode.
+# run, fund it from a faucet), and the real Railgun engine and POI nodes.
+# Wallet traffic uses Tor by default; a saved `/tor off` preference selects
+# public-only direct mode.
 # State: one directory, ~/.pi/wallet (Railgun signer data in ~/.pi/wallet/signer);
 # older ~/.pi/wallet-sepolia / wallet-signer(-sepolia) directories are moved in.
 # On a terminal, setup first asks: create or import a wallet (first run), or
@@ -55,7 +55,7 @@ DEMO_ENV = $(DEMO_WALLET_DIR)/env.sh
 # clone (or a dependency bump) never needs a manual `npm install`.
 STAMP := node_modules/.install-stamp
 
-.PHONY: setup demo demo-stop zkapi-build zkapi-deploy zkapi-up zkapi-down zkapi-status zkapi-client-config zkapi-tunnel zkapi-cloud zkapi-cloud-status zkapi-join zkapi-password zkapi-password-show
+.PHONY: setup demo zkapi-build zkapi-deploy zkapi-up zkapi-down zkapi-status zkapi-client-config zkapi-tunnel zkapi-cloud zkapi-cloud-status zkapi-join zkapi-password zkapi-password-show
 
 setup: $(STAMP)
 
@@ -68,7 +68,7 @@ $(STAMP): package.json $(wildcard package-lock.json)
 # with-node22.sh: Node 22.18+ (via nvm if needed) and Foundry on PATH, for the
 # setup and for Pi, so the wallet MCP server Pi spawns gets the right node too.
 WITH_NODE = bash "$(CURDIR)/packages/wallet/scripts/with-node22.sh"
-# live.py: env, networks, wallet (first run), x402 sellers, signed policy, Pi MCP entry.
+# live.py: env, networks, wallet (first run), signed policy, Pi MCP entry.
 DEMO_SETUP = $(WITH_NODE) $(PYTHON) packages/wallet/scripts/live/live.py setup --wallet-dir "$(DEMO_WALLET_DIR)" \
 	$(if $(strip $(RPC)),--rpc "$(RPC)") $(if $(strip $(WALLET_PHRASE)),--wallet-phrase "$(WALLET_PHRASE)") \
 	$(if $(strip $(BROADCAST)),--broadcast "$(BROADCAST)") \
@@ -90,18 +90,13 @@ define START_PI
 			exit 1; }; exec "$$0" "$$@"' $(PI) $(PI_FLAGS) $(1) -e "$(CURDIR)/index.ts"
 endef
 
-# Live Sepolia: wallet + real Railgun ZK + x402 sellers + signed policy and Pi.
+# Live Sepolia: wallet + real Railgun ZK + signed policy and Pi.
 # Wallet traffic uses Tor and fails closed unless the user saved `/tor off`.
 demo: setup
 	$(if $(filter 1,$(ZKAPI)),@$(ZKAPI_NODE) packages/zkapi/scripts/join.mjs --ask || echo "zkAPI: setup did not finish (see above); the demo continues without it. make zkapi-join retries.")
 	$(if $(filter 1,$(ZKAPI)),@{ test -f "$(ZKAPI_HOME)/operator/trusted.json" || test -f "$(ZKAPI_HOME)/operator/remote.json"; } && $(ZKAPI_NODE) packages/zkapi/scripts/operator.mjs up $(ZKAPI_RPC) $(ZKAPI_INDEXER_RPC) || echo "zkAPI: operator not deployed or not started (make zkapi-deploy, make zkapi-status); the demo continues without it")
 	$(DEMO_SETUP)
 	$(call START_PI,$(MODEL_FLAG))
-
-# Stop the x402 sellers started by `make demo`.
-demo-stop: setup
-	@test -f "$(DEMO_ENV)" || { echo "nothing to stop: no demo setup yet."; exit 0; }
-	@set -a; . "$(DEMO_ENV)"; set +a; $(WITH_NODE) npx tsx packages/wallet/scripts/live/x402.ts stop
 
 # ---------------------------------------------------------------- zkAPI
 # Our own zkAPI vault + operator on Sepolia (packages/zkapi/README.md). State and

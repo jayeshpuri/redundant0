@@ -93,7 +93,6 @@ user-level MCP config to change it for a session.
 | `EGRESS_ENABLED` | `0` disables the wallet MCP egress JSONL. |
 | `EGRESS_LOG_FILE` | JSONL file the wallet MCP writes and the host tails (`make demo`: `~/.pi/wallet/egress.jsonl`). |
 | `EGRESS_CHAT` | `hidden` (default), `collapsed`, or `full` audit blocks in the TUI; `/export` always keeps them. |
-| `WALLET_X402_DEMO_URL`, `WALLET_X402_BLOGS_URL`, `WALLET_X402_ENDPOINTS` | Per-API x402 seller URLs (one port each). |
 
 ## Checks to run after changing a surface
 

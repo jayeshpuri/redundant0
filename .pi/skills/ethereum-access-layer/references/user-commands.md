@@ -32,7 +32,6 @@ or `pi-wallet <command>` if it is installed).
 | `make demo` | Live Sepolia through Tor (fails closed without it): first asks to create or import a wallet (later: continue, switch account, add an account, import another), then real Railgun ZK, x402 paid APIs, signed policy, and Pi. Fund the 0x from a faucet. |
 | `make demo RPC=<url>` | The same with your own Sepolia RPC (also editable with `/networks`). |
 | `make demo WALLET_PHRASE=<file>` | First run only: import your recovery phrase from a 0600 file, without the prompt. |
-| `make demo-stop` | Stop the x402 sellers. |
 | `forge build --root wallet/contracts`, then `set -a; . ~/.pi/wallet/env.sh; set +a; bash wallet/scripts/with-node22.sh npx tsx wallet/scripts/live/deploy.ts [--seed-vault]` | Optional: deploy the vault and 7702 Delegation Framework to Sepolia through Tor (asks first); the next `make demo` signs them into the policy. |
 
 ## Terminal: wallet CLI (`npm run wallet -- <command>`)

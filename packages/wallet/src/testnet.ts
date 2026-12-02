@@ -1,6 +1,6 @@
 /**
- * Testnet-only lock for the SHIELDED signer, the Railgun engine and the live
- * x402 seller. The public wallet deliberately accepts well-known mainnet
+ * Testnet-only lock for the SHIELDED signer and the Railgun engine.
+ * The public wallet deliberately accepts well-known mainnet
  * chains too (see chains.ts, approval-gated); these components stay on
  * testnets: the same key and address are valid on every EVM chain, and
  * several contract addresses are identical on mainnet (MetaMask Delegation

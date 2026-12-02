@@ -19,11 +19,11 @@ see your IP address (Waku cannot go through Tor). BROADCAST=public_wallet on
 your 0x.
 On a terminal it first asks about the wallet (wallet.ts + onboarding.ts):
 create a new one or import your recovery phrase, or later continue, switch
-the signing account, add an account or import a different wallet. Then it starts the x402
-paid-API sellers (x402.ts) and signs a policy with Uniswap V2/V3, the
-Chainlink ETH/USD feed, the vault and 7702 Delegation Framework once `make
-deploy` put them on Sepolia (deployments.json), and the running sellers' payee.
-Fund the 0x address from a Sepolia faucet: nothing is minted.
+the signing account, add an account or import a different wallet. Then it signs
+a policy with Uniswap V2/V3, the Chainlink ETH/USD feed, the vault and 7702
+Delegation Framework once `make deploy` put them on Sepolia
+(deployments.json). Fund the 0x address from a Sepolia faucet: nothing is
+minted.
 The wallet password is yours: on the first run you choose it (10+ characters),
 afterwards you type it to unlock the wallet for setup. It is never generated
 and never written to disk: child scripts get it over a one-shot loopback
@@ -89,9 +89,6 @@ ETH_PRICE_USD = "2000"
 # Policies this script generated in earlier versions. A signed policy with one
 # of these hashes was never edited by hand, so setup may replace it.
 GENERATED_POLICY_HASHES_V1 = {"c160c85f0188366f93c023bfcc92110095768a2bb57e1f37fec8f0cfa1f87452"}
-# The seller x402.ts spawns, and the account it pays (MERCHANT_LABEL in x402.ts).
-SELLER_SCRIPT = ROOT / "packages" / "apis" / "src" / "server.mjs"
-MERCHANT_LABEL = "x402 merchant"
 ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 
 
@@ -205,53 +202,6 @@ def read_json(path: Path) -> dict:
     return value
 
 
-def seller_command(pid: int) -> str | None:
-    """The pid's command line: /proc on Linux, `ps` elsewhere (mirrors x402.ts).
-
-    None when the identity cannot be established: fail closed, never signal or
-    trust a pid whose command we cannot read.
-    """
-    try:
-        return Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
-    except OSError:
-        pass
-    try:
-        out = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, timeout=2, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if out.returncode != 0:
-        return None
-    text = out.stdout.decode(errors="replace").strip()
-    return text or None
-
-
-def is_our_seller(pid: int) -> bool:
-    """The pid is still x402.ts's seller, not a reused pid (mirrors isOurSeller in x402.ts)."""
-    command = seller_command(pid)
-    if not command:
-        return False
-    script = {str(SELLER_SCRIPT), os.path.realpath(SELLER_SCRIPT)}
-    return any(str(path) in command for path in script)
-
-
-def x402_running(state: dict) -> bool:
-    """The seller x402.ts started is still alive: pid alive, pid is the seller, port answers."""
-    pid, port = state.get("pid"), state.get("port")
-    if not isinstance(pid, int) or not isinstance(port, int):
-        return False
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    if not is_our_seller(pid):
-        return False
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=1):
-            return True
-    except OSError:
-        return False
-
-
 def wallet_accounts(p: dict[str, Path]) -> tuple[list[dict], str | None]:
     """The wallet's own public accounts (address, label, source) and the selected address."""
     data = read_json(p["accounts"])
@@ -261,64 +211,6 @@ def wallet_accounts(p: dict[str, Path]) -> tuple[list[dict], str | None]:
     valid = [a for a in accounts if isinstance(a, dict) and isinstance(a.get("address"), str) and ADDRESS_RE.match(a["address"])]
     selected = data.get("selected")
     return valid, selected if isinstance(selected, str) else None
-
-
-def trusted_x402(p: dict[str, Path], state: dict) -> dict:
-    """x402.json, only if it is provably this machine's live seller paying this wallet.
-
-    Its payTo is signed into the policy's token-recipient allowlist and its url
-    is exported to the agent, so a stale or planted file must not be trusted:
-    the pid must still be the seller (cmdline), the url must be that seller's
-    loopback port, and payTo must be this wallet's own "x402 merchant" account.
-    """
-    if not state:
-        return {}
-
-    def reject(reason: str) -> dict:
-        warn(f"x402 stays off for this session: {reason}")
-        return {}
-
-    if not x402_running(state):
-        return reject("the x402 seller is not running (make demo starts it)")
-    name = state.get("endpoint", "weather")
-    if state.get("chainId") != CHAIN_ID:
-        return reject(f"the {name} seller is for chain {state.get('chainId')}, not Sepolia ({CHAIN_ID})")
-    pay_to, url = state.get("payTo"), state.get("url")
-    if not isinstance(pay_to, str) or not ADDRESS_RE.match(pay_to):
-        return reject(f"the {name} seller has no valid payTo address")
-    if not isinstance(url, str) or not url.startswith(f"http://127.0.0.1:{state['port']}/"):
-        return reject(f"the {name} seller url is not the local seller on port {state['port']}")
-    accounts, selected = wallet_accounts(p)
-    merchant = next((a for a in accounts if a.get("label") == MERCHANT_LABEL and a.get("source") == "hd"), None)
-    if merchant is None:
-        return reject(f'no "{MERCHANT_LABEL}" account in {p["accounts"]} (make demo creates it)')
-    if merchant["address"].lower() != pay_to.lower():
-        return reject(f'payTo {pay_to} is not this wallet\'s "{MERCHANT_LABEL}" account {merchant["address"]}')
-    if selected and selected.lower() == pay_to.lower():
-        return reject("payTo is the signing account; payer and payee must differ")
-    return state
-
-
-def x402_states(p: dict[str, Path]) -> dict[str, dict]:
-    """Every x402 seller state file x402.ts wrote (x402-<endpoint>.json), by endpoint name."""
-    states: dict[str, dict] = {}
-    for path in sorted(p["wallet"].glob("x402-*.json")):
-        name = path.stem[len("x402-"):]
-        if re.fullmatch(r"[a-z0-9-]+", name):
-            state = read_json(path)
-            if state:
-                states[name] = {**state, "endpoint": name}
-    return states
-
-
-def trusted_sellers(p: dict[str, Path]) -> dict[str, dict]:
-    """The running sellers trusted_x402 accepts, by endpoint; all must pay one merchant."""
-    trusted = {name: state for name, state in x402_states(p).items() if trusted_x402(p, state)}
-    payees = {state["payTo"].lower() for state in trusted.values()}
-    if len(payees) > 1:
-        warn("the x402 sellers pay different addresses; x402 stays off for this session")
-        return {}
-    return trusted
 
 
 def trusted_deployments(p: dict[str, Path], deployments: dict) -> dict:
@@ -463,9 +355,9 @@ def tor_up(socks: str) -> bool:
         return False
 
 
-def agent_section(deployments: dict, x402: dict) -> dict:
+def agent_section(deployments: dict) -> dict:
     """Agent controls for Sepolia: official Uniswap V2/V3, Chainlink ETH/USD,
-    plus the vault, Delegation Framework and x402 payee once they exist."""
+    plus the vault and Delegation Framework once they exist."""
     venues = [
         {"chainId": CHAIN_ID, "kind": "uniswap_v2", "name": "Uniswap V2", "address": UNISWAP_V2_ROUTER},
         {
@@ -480,10 +372,9 @@ def agent_section(deployments: dict, x402: dict) -> dict:
     vault = deployments.get("vault")
     if isinstance(vault, str):
         venues.append({"chainId": CHAIN_ID, "kind": "erc4626", "name": "MockVault USDC", "address": vault})
-    pay_to = x402.get("payTo")
     section: dict = {
         "mode": "guard",
-        "allowlists": {"addresses": [], "tokenRecipients": [pay_to] if isinstance(pay_to, str) else []},
+        "allowlists": {"addresses": [], "tokenRecipients": []},
         # Covers the daily caps below (5 ETH + 5 WETH at $2000, 50k USDC).
         "outflow": {"windowHours": 24, "limitUsd": "70000"},
         "prices": {"ETH": ETH_PRICE_USD, "WETH": ETH_PRICE_USD, "USDC": "1"},
@@ -513,7 +404,7 @@ def agent_section(deployments: dict, x402: dict) -> dict:
     return section
 
 
-def live_policy(deployments: dict | None = None, x402: dict | None = None) -> dict:
+def live_policy(deployments: dict | None = None) -> dict:
     """Roomy caps for live Sepolia test funds (they bound a mistake, not normal use);
     every payment still asks for human approval (autoApproveBelowWei is 0)."""
     return {
@@ -548,7 +439,7 @@ def live_policy(deployments: dict | None = None, x402: dict | None = None) -> di
             "maskAddressesInToolOutput": False,
             "fetchAvatars": False,
         },
-        "agent": agent_section(deployments or {}, x402 or {}),
+        "agent": agent_section(deployments or {}),
     }
 
 
@@ -721,7 +612,7 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str, broadcast: s
         values.update({
             "WALLET_SIGNER_TOR_MODE": "system",
             "WALLET_SIGNER_TOR_SOCKS": socks,
-            # Public RPC, Uniswap, x402 and POI requests go through Tor too.
+            # Public RPC, Uniswap and POI requests go through Tor too.
             "WALLET_TOR": "1",
             "WALLET_TOR_SOCKS": socks,
             # The agent's sandboxed network access goes through Tor as well.
@@ -748,7 +639,6 @@ STALE_VARS = (
     "WALLET_PASSWORD_FILE WALLET_SIGNER_PASSPHRASE_FILE WALLET_SIGNER_DEMO"
 )
 OPTIONAL_VARS = (
-    "WALLET_X402_DEMO_URL", "WALLET_X402_BLOGS_URL", "WALLET_X402_ENDPOINTS",
     "WALLET_SIGNER_TOR_BREAKGLASS", "WALLET_SIGNER_TOR_MODE", "WALLET_SIGNER_TOR_SOCKS",
     "WALLET_TOR", "WALLET_TOR_SOCKS", "SANDBOX_TOR_SOCKS_ENDPOINT", "WALLET_SIGNER_WAKU_DIRECT",
 )
@@ -968,16 +858,6 @@ def ensure_wallet(values: dict[str, str], phrase_file: str | None, p: dict[str, 
         raise DemoError(f"wallet.ts printed no result: {result.stdout.strip()}") from error
 
 
-def start_sellers(values: dict[str, str], password: str) -> None:
-    """Start the x402 paid-API sellers; a failure only turns x402 off for the session.
-    The merchant account's key is decrypted with the user's password (loopback socket, not file)."""
-    result = run_node_script("x402.ts", ["start"], {**os.environ, **values}, timeout=120, password=password)
-    for line in (result.stdout + result.stderr).strip().splitlines():
-        log(f"  {line}")
-    if result.returncode != 0:
-        warn("the x402 sellers did not start; x402 stays off for this session")
-
-
 def hex_balance(rpc: str, method: str, params: list, socks: str | None = None) -> int | None:
     try:
         value = rpc_call(rpc, method, params, socks)
@@ -1025,8 +905,6 @@ def cmd_setup(args: argparse.Namespace) -> None:
     os.chmod(p["wallet"], 0o700)
     retired = retire_generated_password(p)
     if retired:
-        # The old sellers settle with the retired merchant key: stop them (no password needed).
-        run_node_script("x402.ts", ["stop"], {**os.environ, **env_values(p, rpc, tor, args.tor_socks, args.broadcast)}, timeout=60)
         log("Your wallet was protected by a password Pi generated, not one you chose. It was moved aside")
         log("(nothing deleted; the old test funds stay recoverable from there) and a fresh wallet is made:")
         for line in retired:
@@ -1037,24 +915,12 @@ def cmd_setup(args: argparse.Namespace) -> None:
         atomic_write(p["contacts"], "[]\n", 0o600)
 
     values = env_values(p, rpc, tor, args.tor_socks, args.broadcast)
-    # The wallet and seller scripts read the env file's values.
     write_env(p, values)
     wallet, password = ensure_wallet(values, args.wallet_phrase, p)
-    if not args.no_x402:
-        start_sellers(values, password)
     del password
 
     deployments = trusted_deployments(p, read_json(p["deployments"]))
-    sellers = trusted_sellers(p)
-    payee = next(iter(sellers.values()))["payTo"] if sellers else None
-    policy_id = write_policy(p, live_policy(deployments, {"payTo": payee} if payee else {}), refresh=args.refresh_policy)
-    if sellers:
-        urls = {name: state["url"] for name, state in sellers.items()}
-        values["WALLET_X402_ENDPOINTS"] = json.dumps(urls, separators=(",", ":"))
-        if "weather" in urls:
-            values["WALLET_X402_DEMO_URL"] = urls["weather"]
-        if "blogs" in urls:
-            values["WALLET_X402_BLOGS_URL"] = urls["blogs"]
+    policy_id = write_policy(p, live_policy(deployments), refresh=args.refresh_policy)
     write_env(p, values)
     zkapi_home = Path(args.zkapi_home).expanduser() if args.zkapi else None
     zkapi_entry = zkapi_mcp_entry(zkapi_home) if zkapi_home else None
@@ -1087,11 +953,6 @@ def cmd_setup(args: argparse.Namespace) -> None:
     delegation = deployments.get("delegation")
     manager = delegation.get("delegationManager") if isinstance(delegation, dict) else None
     log(f"7702:     {'Delegation Framework ' + manager if isinstance(manager, str) else 'not deployed (optional deployment helper)'}")
-    if sellers:
-        for name, state in sellers.items():
-            log(f"x402:     {name}: {state['url']} (0.01 USDC per request, paid to {state['payTo']})")
-    else:
-        log("x402:     off")
     if zkapi_home:
         log(f"zkAPI:    {zkapi_summary(zkapi_home)}")
         if zkapi_entry is None:
@@ -1120,7 +981,7 @@ def format_units(value: int | None, decimals: int) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    setup = sub.add_parser("setup", help="create the wallet, start x402, write the env, networks, signed policy and Pi MCP entry")
+    setup = sub.add_parser("setup", help="create the wallet, write the env, networks, signed policy and Pi MCP entry")
     setup.add_argument("--rpc", help="Sepolia RPC URL (default: the networks.json Sepolia entry, else the built-in default)")
     setup.add_argument("--wallet-dir", default="~/.pi/wallet")
     setup.add_argument("--signer-dir", help="shielded signer data (default: <wallet-dir>/signer)")
@@ -1135,7 +996,6 @@ def main() -> None:
         help="how private sends leave: waku (a Railgun broadcaster; Waku peers see your IP) or public_wallet (self-signed; links your 0x)",
     )
     setup.add_argument("--wallet-phrase", help="first run only: import this recovery phrase (0600 file) instead of generating one")
-    setup.add_argument("--no-x402", action="store_true", help="do not start the x402 paid-API sellers")
     setup.add_argument(
         "--refresh-policy", action="store_true",
         help="replace a hand-edited signed policy with the generated one (a backup is kept)",

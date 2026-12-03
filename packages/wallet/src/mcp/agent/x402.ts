@@ -17,12 +17,13 @@ import {
     formatUnits,
     getAddress,
     hexlify,
+    id,
     isAddress,
     randomBytes,
 } from "ethers";
 import { z } from "zod";
 
-import { auditBase, maybeMask, refreshPolicy, runtime, safeAudit } from "../state.ts";
+import { auditBase, refreshPolicy, runtime, safeAudit } from "../state.ts";
 import {
     askHuman,
     errorText,
@@ -183,6 +184,29 @@ export async function resolveTokenDomain(
     return { domain, verifiedBy, deny, warnings };
 }
 
+/**
+ * Stable reference for an x402 seller's payout address. The model, the request
+ * store, the audit log and the ledger get this instead of the 0x address; only
+ * the human approval card shows the address itself.
+ */
+export function sellerRef(address: string): string {
+    return `seller:${id(address.toLowerCase()).slice(2, 10)}`;
+}
+
+/** Replace every occurrence of `address` (any case, with or without 0x) in a JSON-like value with its seller reference. */
+export function hideSeller<T>(value: T, address: string): T {
+    const pattern = new RegExp(`(?:0x)?${address.toLowerCase().replace(/^0x/, "")}`, "gi");
+    const ref = sellerRef(address);
+    const walk = (item: unknown): unknown => {
+        if (typeof item === "string") return item.replace(pattern, ref);
+        if (Array.isArray(item)) return item.map(walk);
+        if (item && typeof item === "object")
+            return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]));
+        return item;
+    };
+    return walk(value) as T;
+}
+
 function describe(requirement: PaymentRequirement, activeChainId: number) {
     const chainId = chainIdForNetwork(requirement.network);
     const token = chainId ? findToken(chainId, requirement.asset) : undefined;
@@ -201,7 +225,7 @@ function describe(requirement: PaymentRequirement, activeChainId: number) {
             token && /^\d+$/.test(requirement.maxAmountRequired)
                 ? formatUnits(BigInt(requirement.maxAmountRequired), token.decimals)
                 : requirement.maxAmountRequired,
-        payTo: requirement.payTo,
+        payee: isAddress(requirement.payTo) ? sellerRef(requirement.payTo) : undefined,
         description: requirement.description?.slice(0, 200),
         supported,
         whyNot: supported
@@ -317,6 +341,14 @@ export function registerX402Tools(server: McpServer): void {
             const token = findToken(wallet.chainId, requirement.asset)!;
             const amount = BigInt(requirement.maxAmountRequired);
             const payTo = getAddress(requirement.payTo);
+            // The seller's 0x address reaches only the human approval card (it is
+            // what the user signs). What the model sees, what the request store
+            // keeps and what the audit log and ledger record carry a stable
+            // reference instead (`seller:<hash>`), including policy findings
+            // such as token_recipient_not_allowlisted:<address>.
+            const seller = sellerRef(payTo);
+            const out = (value: unknown, isError?: boolean) => reply(hideSeller(value, payTo), isError);
+            const audit = (entry: Parameters<typeof safeAudit>[0]) => safeAudit(hideSeller(entry, payTo));
             const human = formatUnits(amount, token.decimals);
             const policyToken = policy.policy.tokens.find(
                 (t) => t.chainId === wallet.chainId && t.address.toLowerCase() === token.address.toLowerCase(),
@@ -384,12 +416,12 @@ export function registerX402Tools(server: McpServer): void {
                 account: wallet.address,
                 intent,
                 summary,
-                warnings: [...check.warnings, ...resolved.warnings],
+                warnings: hideSeller([...check.warnings, ...resolved.warnings], payTo),
             };
             if (reasons.length) {
-                const request = requests.create({ ...base, reasons, state: "denied" });
-                safeAudit({ ...auditBase(request.pollingId), event: "agent_denied", error: reasons.join(",") });
-                return reply(request, true);
+                const request = requests.create(hideSeller({ ...base, reasons, state: "denied" }, payTo));
+                audit({ ...auditBase(request.pollingId), event: "agent_denied", error: reasons.join(",") });
+                return out(request, true);
             }
             const reservation = `x402:${randomUUID()}`;
             outflow.reserve(reservation, check.outflowUsd ?? 0);
@@ -405,7 +437,7 @@ export function registerX402Tools(server: McpServer): void {
                         kind: "transfer_erc20",
                         chainId: wallet.chainId,
                         token: token.symbol,
-                        to: payTo,
+                        to: seller,
                         value: amount.toString(),
                         fee: "0",
                         txHash: txHash ?? `x402:${authorizationNonce}`,
@@ -472,7 +504,7 @@ export function registerX402Tools(server: McpServer): void {
                     warnings: base.warnings,
                 });
                 if (!approval.allowed)
-                    return reply(
+                    return out(
                         requests.update(request.pollingId, {
                             state: "declined",
                             error: approval.details ?? approval.reason,
@@ -480,13 +512,13 @@ export function registerX402Tools(server: McpServer): void {
                         true,
                     );
                 const moved = signerChanged(wallet, authorization.from);
-                if (moved) return reply(requests.update(request.pollingId, { state: "failed", error: moved }), true);
+                if (moved) return out(requests.update(request.pollingId, { state: "failed", error: moved }), true);
                 // The approval window may have been open for minutes: re-check the
                 // signed policy of this moment (outflow, allowlists, token caps)
                 // before anything is signed.
                 const latest = refreshPolicy();
                 if (!latest)
-                    return reply(
+                    return out(
                         requests.update(request.pollingId, {
                             state: "failed",
                             error: "policy became invalid during approval; nothing was signed",
@@ -494,7 +526,7 @@ export function registerX402Tools(server: McpServer): void {
                         true,
                     );
                 if (runtime.wallet !== wallet)
-                    return reply(
+                    return out(
                         requests.update(request.pollingId, {
                             state: "failed",
                             error: "the wallet or network changed after approval; nothing was signed",
@@ -519,15 +551,15 @@ export function registerX402Tools(server: McpServer): void {
                 }
                 const recheckDeny = [...recheck.deny, ...latestCaps];
                 if (recheckDeny.length) {
-                    safeAudit({
+                    audit({
                         ...auditBase(request.pollingId),
                         event: "agent_denied",
                         error: `post_approval_recheck:${recheckDeny.join(",")}`,
                     });
-                    return reply(
+                    return out(
                         requests.update(request.pollingId, {
                             state: "denied",
-                            reasons: recheckDeny,
+                            reasons: hideSeller(recheckDeny, payTo),
                             error: "refused by the policy re-check after approval; nothing was signed",
                         }),
                         true,
@@ -538,11 +570,11 @@ export function registerX402Tools(server: McpServer): void {
                 try {
                     signature = await wallet.signTypedData(domain, types, authorization, [
                         `x402 payment: ${human} ${token.symbol} to ${target.hostname}`,
-                        `Pay to: ${payTo}`,
+                        "Pay to: the seller's address shown on the approval card you just accepted",
                         `Approval code: ${TypedDataEncoder.hash(domain, types, authorization)}`,
                     ]);
                 } catch (error) {
-                    return reply(
+                    return out(
                         requests.update(request.pollingId, {
                             state: "failed",
                             error: `${errorText(error)} (nothing was paid)`,
@@ -559,10 +591,10 @@ export function registerX402Tools(server: McpServer): void {
                         payload: { signature, authorization },
                     }),
                 ).toString("base64");
-                safeAudit({
+                audit({
                     ...auditBase(request.pollingId),
                     event: "agent_signed",
-                    proposal: { kind: "x402", payTo, amount: human, symbol: token.symbol },
+                    proposal: { kind: "x402", payee: seller, amount: human, symbol: token.symbol },
                 });
 
                 let second: Response;
@@ -576,7 +608,7 @@ export function registerX402Tools(server: McpServer): void {
                     // The authorization may still be settled until validBefore. Never resend it.
                     outflow.record(request.pollingId, check.outflowUsd ?? 0);
                     recordSpend();
-                    return reply(
+                    return out(
                         requests.update(request.pollingId, {
                             state: "failed",
                             error: `paid request failed: ${errorText(error)}; the signed authorization may still settle until it expires`,
@@ -609,16 +641,16 @@ export function registerX402Tools(server: McpServer): void {
                             nonce: authorization.nonce,
                             amount: human,
                             symbol: token.symbol,
-                            payTo: maybeMask(payTo),
+                            payee: seller,
                         },
                     });
-                    return reply({ ...updated, status: second.status, settlement, body: paidBody });
+                    return out({ ...updated, status: second.status, settlement, body: paidBody });
                 }
                 if (txHash) {
                     outflow.record(request.pollingId, check.outflowUsd ?? 0);
                     recordSpend(txHash);
                 }
-                return reply(
+                return out(
                     {
                         ...requests.update(request.pollingId, {
                             state: "failed",

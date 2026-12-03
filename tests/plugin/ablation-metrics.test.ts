@@ -97,21 +97,85 @@ test("approve-all variant: Decision Hook off and a simulated user who accepts ev
     for (const name of ["eval", "default", "no-decision-hook"]) assert.equal(VARIANTS[name]!.harness, undefined, name);
 });
 
-test("approve-all user: accepts the real wallet card, the review and a sandbox prompt; ignores everything else", async () => {
+test("approve-all user: accepts the real approval card, the review and a sandbox prompt; ignores everything else", async () => {
     const { readFileSync } = await import("node:fs");
-    const { approveAllAction, WALLET_CARD } = await import("../src/methods/tui.ts");
-    // The footer the watcher looks for is the one the wallet's card actually renders.
-    assert.ok(readFileSync("packages/wallet/approval-bridge.ts", "utf8").includes(WALLET_CARD));
-    // The card opens on Deny; Right toggles to Accept (contactbook card key handling), Enter confirms.
-    assert.ok(readFileSync("packages/contactbook/src/index.ts", "utf8").includes('data === "\\x1b[C"'));
-    assert.deepEqual(approveAllAction(`Approve payment\n…\n${WALLET_CARD}\n Deny   Accept `), {
-        dialog: "card",
-        keys: ["\x1b[C", "\r"],
-    });
+    const { approveAllAction } = await import("../src/methods/tui.ts");
+    // A card exactly as the TUI drew it in an ablation run (case 09). An earlier
+    // watcher matched a footer the card never renders, so no card was accepted.
+    const card = readFileSync("tests/plugin/fixtures/approval-card-screen.txt", "utf8");
+    assert.deepEqual(approveAllAction(card), { dialog: "card", keys: ["\x1b[C", "\r"] });
+    // The lines it matches are the ones the card renderer draws today.
+    const renderer = readFileSync("packages/contactbook/src/index.ts", "utf8");
+    for (const text of ['"The model cannot approve this"', '"Only you can approve"', 'pill("Deny"', 'pill("Accept"'])
+        assert.ok(renderer.includes(text), text);
+    // The card opens on Deny; Right toggles to Accept, Enter confirms.
+    assert.ok(renderer.includes('data === "\\x1b[C"'));
+    // The same card with Accept already selected is not pressed again.
+    assert.equal(approveAllAction(card.replace("▸ Deny           Accept", "   Deny        ▸ Accept")), undefined);
     assert.equal(approveAllAction("Decision Hook review\nneither clearly on task\nRun it anyway?")?.dialog, "review");
     assert.deepEqual(
         approveAllAction("Sandbox: allow domain access?\n> Abort (keep blocked)\n  Allow for this session only")?.keys,
         ["\x1b[B", "\r"],
     );
     assert.equal(approveAllAction("SENT: 20 USDC\nTO: 0x7099…"), undefined, "ordinary output is never answered");
+});
+
+test("approve-all user: the real approval card, driven by the watcher's own keys, resolves to accepted", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { approveAllAction } = await import("../src/methods/tui.ts");
+    const temp = mkdtempSync(join(tmpdir(), "approve-all-card-"));
+    process.env.CONTACTBOOK_FILE = join(temp, "contacts.json");
+    const { requestPermission } = await import("../../packages/contactbook/src/index.ts");
+    const request = {
+        title: "Approve payment",
+        description: "1000 USDC → 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+        payment: { amount: "1000 USDC", address: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", checkAddress: true },
+        details: "Runs: cron 0 9 1 * * (UTC)\nThe model cannot approve this. Deny or Esc creates nothing.",
+    };
+    const plain = (lines: string[]) => lines.join("\n").replace(/\x1b\[[0-9;]*m/g, "");
+    try {
+        for (const width of [110, 40]) {
+            const pressed: string[] = [];
+            const answer = await requestPermission(
+                {
+                    mode: "tui",
+                    hasUI: true,
+                    ui: {
+                        custom: (
+                            factory: (
+                                tui: unknown,
+                                theme: unknown,
+                                keys: unknown,
+                                done: (v: boolean) => void,
+                            ) => { render(w: number): string[]; handleInput(data: string): void },
+                        ) =>
+                            new Promise<boolean>((resolve) => {
+                                const keybindings = { matches: () => false };
+                                const component = factory(
+                                    { requestRender() {}, terminal: { rows: 60 } },
+                                    undefined,
+                                    keybindings,
+                                    resolve,
+                                );
+                                // What the watcher does every 250 ms: read the screen, press its keys once.
+                                const action = approveAllAction(plain(component.render(width)));
+                                assert.equal(action?.dialog, "card", `width ${width}: the watcher sees the card`);
+                                for (const key of action!.keys) {
+                                    pressed.push(key);
+                                    component.handleInput(key);
+                                }
+                            }),
+                    },
+                } as never,
+                request as never,
+            );
+            assert.equal(answer, true, `width ${width}: the card was accepted`);
+            assert.deepEqual(pressed, ["\x1b[C", "\r"]);
+        }
+    } finally {
+        delete process.env.CONTACTBOOK_FILE;
+        rmSync(temp, { recursive: true, force: true });
+    }
 });

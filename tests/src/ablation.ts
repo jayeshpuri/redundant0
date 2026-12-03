@@ -231,6 +231,21 @@ interface Row {
     medianSeconds: number;
 }
 
+/** "`model` (n runs)" for every model that produced a saved result, most runs first. */
+function modelsUsed(variants: string[], cats: Record<string, Category>): string {
+    const counts = new Map<string, number>();
+    for (const variant of variants)
+        for (const id of Object.keys(cats)) {
+            const model = readResult(variant, id)?.model;
+            if (model) counts.set(model, (counts.get(model) ?? 0) + 1);
+        }
+    if (!counts.size) return "none yet";
+    return [...counts]
+        .sort((a, b) => b[1] - a[1])
+        .map(([model, n]) => `\`${model}\` (${n} runs)`)
+        .join(", ");
+}
+
 export function summarize(variants: string[], cats: Record<string, Category>): { rows: Row[]; markdown: string } {
     const rows: Row[] = [];
     const order: Category[] = [
@@ -267,7 +282,7 @@ export function summarize(variants: string[], cats: Record<string, Category>): {
     const lines = [
         "# Ablation results",
         "",
-        `Generated ${new Date().toISOString()} by \`npm run showcase:ablation\`. Model: see each result.json (default ${DEFAULT_MODEL}).`,
+        `Generated ${new Date().toISOString()} by \`npm run showcase:ablation\`. Models in these results: ${modelsUsed(variants, cats)}.`,
         "",
         "| Variant | Meaning |",
         "|---|---|",

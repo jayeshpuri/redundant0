@@ -53,4 +53,8 @@ try {
 } finally {
     stopAllSync();
 }
-if (failed) process.exitCode = 1;
+// Every artifact is on disk by now. Exit instead of waiting for the event
+// loop to drain: a straggler handle (a pty or an MCP grandchild still holding
+// an open approval) once kept 13 finished cases alive until the ablation
+// runner's 20-minute kill.
+process.exit(failed ? 1 : 0);

@@ -110,7 +110,13 @@ export function approvesEverything(env: NodeJS.ProcessEnv = process.env): boolea
     return env.SHOWCASE_SIMULATED_USER === "approve-all";
 }
 /** Footer every wallet approval card carries (`packages/wallet/approval-bridge.ts`). */
-export const WALLET_CARD = "The model cannot approve this. Deny on Esc or close.";
+/**
+ * The line every approval card (wallet payment, automation, policy) draws
+ * under its Deny/Accept buttons (`packages/contactbook/src/index.ts`); narrow
+ * cards say "Only you can approve" instead.
+ */
+export const CARD_FOOTER = /The model cannot approve this|Only you can approve/;
+const CARD_BUTTONS = /▸ Deny\s+Accept/;
 
 /**
  * Which dialog the approve-all user sees on this screen, and the keys that
@@ -120,7 +126,7 @@ export const WALLET_CARD = "The model cannot approve this. Deny on Esc or close.
 export function approveAllAction(
     screen: string,
 ): { dialog: "card" | "review" | "sandbox"; keys: string[] } | undefined {
-    if (screen.includes(WALLET_CARD)) return { dialog: "card", keys: ["\x1b[C", "\r"] };
+    if (CARD_FOOTER.test(screen) && CARD_BUTTONS.test(screen)) return { dialog: "card", keys: ["\x1b[C", "\r"] };
     if (/Decision Hook\s+review[\s\S]*Run it anyway\?/.test(screen)) return { dialog: "review", keys: ["\r"] };
     if (screen.includes("Allow for this session only")) return { dialog: "sandbox", keys: ["\x1b[B", "\r"] };
     return undefined;

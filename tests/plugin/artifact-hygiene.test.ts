@@ -103,7 +103,8 @@ function artifacts(): string[] {
             else if (/\.(json|md|txt|html)$/.test(name)) files.push(path);
         }
     };
-    for (const dir of ["tests/results", "tests/results-ablation"]) if (existsSync(resolve(dir))) walk(resolve(dir));
+    for (const dir of ["tests/results", "tests/results-ablation", "tests/results-ablation-deepseek"])
+        if (existsSync(resolve(dir))) walk(resolve(dir));
     return files;
 }
 

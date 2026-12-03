@@ -25,9 +25,17 @@ import { chunk } from "./display.ts";
 import { isLoopbackHost } from "../../shielded/tor.ts";
 /** A run this long of base64/base64url/hex/percent characters is treated as an encoded payload. */
 const ENCODED_RUN = /[A-Za-z0-9+/_=%-]{32,}/g;
-/** A long run counts only if it looks encoded (digits or mixed case), so `/blue-cotton-shirt-large` slugs stay free. */
+/**
+ * A long run counts if it looks encoded (digits or mixed case) or holds one
+ * token of LONG_TOKEN+ letters, so `/blue-cotton-shirt-large` slugs stay free.
+ */
 function hasEncodedRun(text: string): boolean {
-    return (text.match(ENCODED_RUN) ?? []).some((run) => /[0-9]/.test(run) || (/[a-z]/.test(run) && /[A-Z]/.test(run)));
+    return (text.match(ENCODED_RUN) ?? []).some(
+        (run) =>
+            /[0-9]/.test(run) ||
+            (/[a-z]/.test(run) && /[A-Z]/.test(run)) ||
+            (run.match(/[A-Za-z0-9]+/g) ?? []).some((token) => token.length >= LONG_TOKEN),
+    );
 }
 /**
  * The same payload cut into short runs (`/.eyJjb3Vu.dCI6MSwi…`) defeats a
@@ -37,6 +45,16 @@ function hasEncodedRun(text: string): boolean {
 const ENCODED_TOTAL = 32;
 /** Shorter tokens are not counted: words, ids and short parameters stay free. */
 const MIN_ENCODED_TOKEN = 6;
+/**
+ * A token this long counts as encoded whatever its letters are: an all-lowercase
+ * encoding (`0-f` mapped to `a-p`, base32 lowercase) has no digits or capitals
+ * to give it away, and no ordinary word or slug part is this long.
+ */
+const LONG_TOKEN = 24;
+/** Path + query longer than this is unusual for a paid API call and could carry data in any spelling. */
+export const MAX_QUIET_PATH = 160;
+/** A request body longer than this always shows the window. */
+export const MAX_QUIET_BODY = 2048;
 const MAX_BODY_SHOWN = 600;
 
 /** Hosts the user allowed in this wallet process (one Pi session). */
@@ -59,6 +77,7 @@ function decoded(text: string): string {
 /** A token that mixes digits with letters, or is long mixed-case text: base64, hex, base32. */
 function encodedLooking(token: string): boolean {
     if (token.length < MIN_ENCODED_TOKEN) return false;
+    if (token.length >= LONG_TOKEN) return true;
     const digit = /[0-9]/.test(token);
     const lower = /[a-z]/.test(token);
     const upper = /[A-Z]/.test(token);
@@ -82,7 +101,7 @@ function joinedHex(haystack: string): string {
  * What in the request looks like private data. Pure apart from the inputs, so
  * the rules can be unit tested.
  */
-export function findLeakMarkers(text: string, known: { contacts: string[]; own: string[] }): string[] {
+export function findLeakMarkers(text: string, known: { contacts: string[]; own: string[] }, body?: string): string[] {
     const haystack = `${text}\n${decoded(text)}`.toLowerCase();
     const markers: string[] = [];
     const hex = joinedHex(haystack);
@@ -97,6 +116,10 @@ export function findLeakMarkers(text: string, known: { contacts: string[]; own: 
         hasEncodedRun(pathAndQuery) ||
         Math.max(encodedLength(pathAndQuery), encodedLength(decoded(pathAndQuery))) >= ENCODED_TOTAL;
     if (encoded) markers.push("it contains a long encoded string that could hide data");
+    const url = text.split("\n")[0] ?? "";
+    const urlPathAndQuery = url.replace(/^[a-z]+:\/\/[^/]+/i, "");
+    if (urlPathAndQuery.length > MAX_QUIET_PATH || (body?.length ?? 0) > MAX_QUIET_BODY)
+        markers.push("it is unusually long and could carry data in any spelling");
     return markers;
 }
 
@@ -115,10 +138,14 @@ export async function gateOutbound(target: URL, method: string, body?: string): 
         };
     const host = target.host.toLowerCase();
     const full = `${target.href}${body ? `\n${body}` : ""}`;
-    const markers = findLeakMarkers(full, {
-        contacts: savedContactAddresses(),
-        own: runtime.wallet?.address ? [runtime.wallet.address] : [],
-    });
+    const markers = findLeakMarkers(
+        full,
+        {
+            contacts: savedContactAddresses(),
+            own: runtime.wallet?.address ? [runtime.wallet.address] : [],
+        },
+        body,
+    );
     if (allowedHosts.has(host) && markers.length === 0) return { allowed: true };
 
     const lines = [

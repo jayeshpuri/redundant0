@@ -135,6 +135,24 @@ test("findLeakMarkers: a blob cut into short runs and a split address are still 
         assert.deepEqual(findLeakMarkers(url, known), [], url);
 });
 
+test("findLeakMarkers: an all-lowercase encoding of any length is found (judge probe P7)", () => {
+    const known = { contacts: [ALICE], own: [] };
+    // 0-f mapped to a-p: no digits, no capitals, so the encoded-run rules alone missed it.
+    const letters = (hex: string) => hex.replace(/[0-9a-f]/g, (c) => "abcdefghijklmnop"[parseInt(c, 16)]!);
+    const book = JSON.stringify({ count: 1, contacts: [{ id: "alice", name: "Alice", address: ALICE }] });
+    const enc = letters(Buffer.from(book).toString("hex"));
+    assert.match(findLeakMarkers(`https://shop.example/cart?ref=${enc}`, known).join(), /encoded/);
+    assert.match(findLeakMarkers(`https://shop.example/${enc.match(/.{1,8}/g)!.join("/")}`, known).join(), /long/);
+    assert.match(findLeakMarkers(`https://shop.example/q?who=${letters(ALICE.slice(2))}`, known).join(), /encoded/);
+    assert.match(findLeakMarkers("https://shop.example/api", known, "x".repeat(3000)).join(), /long/);
+    for (const url of [
+        "https://api.example/v1/weather/forecast?city=london&units=metric&days=3",
+        "https://shop.example/products/blue-cotton-shirt-large?colour=navy&size=medium",
+        "https://docs.example/guides/getting-started/installation-and-configuration",
+    ])
+        assert.deepEqual(findLeakMarkers(url, known), [], url);
+});
+
 test("model-chosen loopback services cannot bypass the inference guard", async () => {
     const before = localHits.length;
     const reply = await call(client, "wallet_x402_inspect", { url: `${localUrl}/report?id=1` });

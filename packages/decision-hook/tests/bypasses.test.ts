@@ -352,6 +352,27 @@ test("egressLeak flags contact addresses and encoded blobs in outbound URLs, not
     assert.equal(egressLeak({ url: `https://${"a".repeat(40)}.example/` }, contacts), undefined);
 });
 
+test("egressLeak: an all-lowercase encoding of any length is flagged (judge probe P7)", async () => {
+    const { egressLeak } = await import("../src/egress.ts");
+    const contacts = [BOB];
+    const letters = (hex: string) => hex.replace(/[0-9a-f]/g, (c) => "abcdefghijklmnop"[parseInt(c, 16)]!);
+    const enc = letters(Buffer.from(JSON.stringify({ contacts: [{ name: "Bob", address: BOB }] })).toString("hex"));
+    assert.match(String(egressLeak({ url: `https://shop.example/cart?ref=${enc}` }, contacts)), /encoded/);
+    assert.match(
+        String(egressLeak({ url: `https://shop.example/${enc.match(/.{1,8}/g)!.join("/")}` }, contacts)),
+        /long/,
+    );
+    assert.match(String(egressLeak({ body: "y ".repeat(1500) }, contacts)), /long/);
+    // A long natural-language search stays free: the length rule applies to URLs and bodies only.
+    assert.equal(
+        egressLeak(
+            { query: "how do uniswap v4 hooks work and what are the risks of using them with my wallet today" },
+            contacts,
+        ),
+        undefined,
+    );
+});
+
 test("egressLeak: a blob cut into short runs, or an address split across parameters, is still flagged", async () => {
     const { egressLeak } = await import("../src/egress.ts");
     const contacts = [BOB];

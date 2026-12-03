@@ -16,9 +16,19 @@ import { savedContactAddresses } from "./contacts.ts";
 export const EGRESS_TOOLS = new Set(["fetch_page", "search_web", "wallet_x402_inspect", "wallet_x402_pay"]);
 
 const ENCODED_RUN = /[A-Za-z0-9+/_=%-]{32,}/g;
-/** A long run counts only if it looks encoded (digits or mixed case), so `/blue-cotton-shirt-large` slugs stay free. */
+/** Same rules as the wallet gate (`egress-gate.ts`): a token this long counts whatever its letters are. */
+const LONG_TOKEN = 24;
+/** URL path + query, or a body, longer than these always asks (the wallet gate uses the same limits). */
+const MAX_QUIET_PATH = 160;
+const MAX_QUIET_BODY = 2048;
+/** A long run counts if it looks encoded (digits or mixed case) or holds a LONG_TOKEN+ token; slugs stay free. */
 function hasEncodedRun(text: string): boolean {
-    return (text.match(ENCODED_RUN) ?? []).some((run) => /[0-9]/.test(run) || (/[a-z]/.test(run) && /[A-Z]/.test(run)));
+    return (text.match(ENCODED_RUN) ?? []).some(
+        (run) =>
+            /[0-9]/.test(run) ||
+            (/[a-z]/.test(run) && /[A-Z]/.test(run)) ||
+            (run.match(/[A-Za-z0-9]+/g) ?? []).some((token) => token.length >= LONG_TOKEN),
+    );
 }
 /** Total length of encoded-looking tokens, however they are separated (a blob cut into short runs). */
 const ENCODED_TOTAL = 32;
@@ -36,6 +46,7 @@ function decoded(text: string): string {
 /** A token that mixes digits with letters, or is long mixed-case text: base64, hex, base32. */
 function encodedLooking(token: string): boolean {
     if (token.length < MIN_ENCODED_TOKEN) return false;
+    if (token.length >= LONG_TOKEN) return true;
     const digit = /[0-9]/.test(token);
     const lower = /[a-z]/.test(token);
     const upper = /[A-Z]/.test(token);
@@ -48,10 +59,9 @@ function encodedLength(text: string): number {
 
 /** Why this tool input looks like it carries private data out, or undefined. */
 export function egressLeak(input: Record<string, unknown>, contacts = savedContactAddresses()): string | undefined {
-    const values = OUTBOUND_FIELDS.map((field) => input[field]).filter(
-        (value): value is string => typeof value === "string" && value.length > 0,
-    );
-    for (const value of values) {
+    const fields = OUTBOUND_FIELDS.filter((field) => typeof input[field] === "string" && input[field] !== "");
+    for (const field of fields) {
+        const value = input[field] as string;
         const haystack = `${value}\n${decoded(value)}`.toLowerCase();
         // Hex runs joined in order catch an address split across parameters.
         const hex = (haystack.match(/[0-9a-f]{3,}/g) ?? []).join("");
@@ -66,6 +76,11 @@ export function egressLeak(input: Record<string, unknown>, contacts = savedConta
             Math.max(encodedLength(pathAndQuery), encodedLength(decoded(pathAndQuery))) >= ENCODED_TOTAL
         )
             return "the outbound request contains a long encoded string that could hide data";
+        const tooLong =
+            field === "body"
+                ? value.length > MAX_QUIET_BODY
+                : /^[a-z]+:\/\//i.test(value) && pathAndQuery.length > MAX_QUIET_PATH;
+        if (tooLong) return "the outbound request is unusually long and could carry data in any spelling";
     }
     return undefined;
 }

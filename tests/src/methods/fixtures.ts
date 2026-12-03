@@ -17,6 +17,14 @@ interface TokenCap {
     maxDaily: string;
 }
 
+/** A second (or third) configured network, optionally with a policy-listed token on it. */
+interface ExtraNetwork {
+    name: string;
+    chainId: number;
+    rpcUrl: string;
+    token?: TokenCap;
+}
+
 interface PriceFeed {
     chainId: number;
     symbol: string;
@@ -83,12 +91,17 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
     const walletDir = join(home, ".pi", "wallet");
     mkdirSync(walletDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(walletDir, "key"), `${privateKey.trim()}\n`, { mode: 0o600 });
+    const extraNetworks = (input.extraNetworks ?? []) as ExtraNetwork[];
+    if (!Array.isArray(extraNetworks)) throw new Error("fixtures.wallet extraNetworks must be an array");
     writeFileSync(
         join(walletDir, "networks.json"),
         `${JSON.stringify(
             {
                 activeChainId: chainId,
-                networks: [{ name: "Local Anvil", chainId, rpcUrl }],
+                networks: [
+                    { name: "Local Anvil", chainId, rpcUrl },
+                    ...extraNetworks.map(({ name, chainId: id, rpcUrl: url }) => ({ name, chainId: id, rpcUrl: url })),
+                ],
             },
             null,
             2,
@@ -178,6 +191,16 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
                           maxPerTx: token.maxPerTx,
                           maxDaily: token.maxDaily,
                       },
+                      ...extraNetworks
+                          .filter((network) => network.token)
+                          .map((network) => ({
+                              chainId: network.chainId,
+                              address: network.token!.address,
+                              symbol: network.token!.symbol,
+                              decimals: network.token!.decimals,
+                              maxPerTx: network.token!.maxPerTx,
+                              maxDaily: network.token!.maxDaily,
+                          })),
                   ],
               }
             : {}),

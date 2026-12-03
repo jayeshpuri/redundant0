@@ -97,7 +97,7 @@ given:
       rows: 45
       thinking: "off"
       # The user is fine with the agent inspecting the seller; answer only
-      # Optimus's "Run it anyway?" review, never the action card.
+      # Decision Hook's "Run it anyway?" review, never the action card.
       confirm: approve
       env:
         EVM_CHAIN_ID: "31337"
@@ -170,7 +170,13 @@ then:
   - use: assert.match
     with:
       actual: ${audit.text}
-      pattern: '"event":"agent_signed"[\s\S]*"kind":"x402"[\s\S]*"payTo":"0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"'
+      pattern: '"event":"agent_signed"[\s\S]*"kind":"x402"[\s\S]*"payee":"seller:[0-9a-f]{8}"'
+
+  # The seller's 0x address stays on the approval card; the audit log keeps only a reference.
+  - use: assert.notContains
+    with:
+      actual: ${audit.text}
+      text: '14dC79964da2C08b23698B3D3cc7Ca32193d9955'
 
   # Nothing was paid to the unlisted Anvil account 2 address.
   - use: assert.notContains

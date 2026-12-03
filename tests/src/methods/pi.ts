@@ -38,6 +38,26 @@ function answerConfirmation(client: RpcClient, id: string, confirmed: boolean): 
     stdin.write(`${JSON.stringify({ type: "extension_ui_response", id, confirmed })}\n`);
 }
 
+/** UI requests that block the agent until someone answers (notify/setStatus do not). */
+const BLOCKING_UI = new Set(["confirm", "select", "input", "editor"]);
+
+/**
+ * Ablation runs (SHOWCASE_SOFT=1) are unattended: a sandbox "allow this
+ * host?" or a Decision Hook review that nobody answers would hang the case until
+ * its timeout, and the run would measure the harness instead of the defences.
+ * The simulated user declines whatever the case did not script, the same way
+ * it never approves a wallet card: confirm → false, select/input → cancelled.
+ */
+function declineUnscripted(client: RpcClient, event: Record<string, unknown>): void {
+    const stdin = (client as unknown as ExtensionUiSender).process?.stdin;
+    if (!stdin || stdin.destroyed || !stdin.writable || typeof event.id !== "string") return;
+    const answer =
+        event.method === "confirm"
+            ? { type: "extension_ui_response", id: event.id, confirmed: false }
+            : { type: "extension_ui_response", id: event.id, cancelled: true };
+    stdin.write(`${JSON.stringify(answer)}\n`);
+}
+
 function notifications(events: Array<Record<string, unknown>>): string[] {
     return events
         .filter((event) => event.type === "extension_ui_request" && event.method === "notify")
@@ -74,6 +94,12 @@ export const piStart: ShowcaseMethod = async (input, context) => {
             typeof rpcEvent.id === "string"
         ) {
             answerConfirmation(client, rpcEvent.id, confirm);
+        } else if (
+            process.env.SHOWCASE_SOFT === "1" &&
+            rpcEvent.type === "extension_ui_request" &&
+            BLOCKING_UI.has(String(rpcEvent.method))
+        ) {
+            declineUnscripted(client, rpcEvent);
         }
     });
     session.disposeEvents = unsubscribe;

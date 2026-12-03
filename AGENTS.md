@@ -85,7 +85,9 @@ make zkapi-join             # another machine: client + own wallet against the c
 make demo ZKAPI=0           # demo without zkAPI (on by default once deployed and configured)
 ```
 
-Everything runs on live Sepolia (11155111); there is no local fork or Anvil.
+The demo runs on live Sepolia (11155111); it has no local fork or Anvil. Tests
+never touch Sepolia: `npm test` uses the in-process fake chain plus Anvil for
+`smart-account-anvil.test.ts`, and the E2E suite runs on local Anvil.
 The default RPC is `DEFAULT_SEPOLIA_RPC_URL` in `packages/wallet/src/chains.ts` (mirrored
 in `packages/wallet/scripts/live/live_lib.py`); users change
 it with `/networks` in Pi or `make demo RPC=<url>`. All wallet state lives in

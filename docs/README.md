@@ -115,7 +115,7 @@ not route through the operator unless `DECISION_HOOK_VIA_ZKAPI` is set.
 | Hardware | AMD Ryzen 5 6600H (6 cores / 12 threads), 14 GB RAM, integrated GPU (not used) |
 | Runtime | Node 22.18+ (`.nvmrc`), Foundry `forge` for contract tests |
 | Models | hosted only (no local weights). The E2E suite uses `opencode-go/deepseek-v4.1-flash` and `opencode-go/hy4-flash-free`; Jev runs on OpenRouter |
-| Offline test suite | `bash packages/wallet/scripts/with-node22.sh npm test`: about 4 min, about 1.4 GB peak RSS including `make setup`, no network, no keys |
+| Offline test suite | `bash packages/wallet/scripts/with-node22.sh npm test`: about 5 min (about 800 tests + 11 Foundry), about 1.4 GB peak RSS including `make setup`, no network, no keys |
 | E2E showcase | 64 cases, median 31 s per case (10–188 s), with real Pi, a real model and Anvil (`tests/results.json`) |
 | Live demo | `make demo`: live Sepolia, Railgun proofs generated locally on the CPU |
 

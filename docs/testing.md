@@ -110,14 +110,32 @@ subfolder under `tests/results/`:
 
 ```
 tests/results/<case-id>/
-  result.json    # full runner result: steps, notes, diagnostics, error
-  chat.json      # user/assistant chat messages from the Pi session
+  result.json    # full runner result: steps, notes, diagnostics, error, metrics
+  chat.json      # the Pi session once (`entries`) plus a compact event log
   session.html   # written by pi.export / /export
   summary.md     # readable BDD summary of steps and evidence
   screen.txt     # final terminal screen (always written for TUI cases)
 ```
 
-Both files are generated and ignored by Git.
+Results are committed, failures included, so a reader can check every number in
+`docs/failure_analysis.md` without rerunning. Each case runs once per
+configuration; the runner never retries a failed case.
+
+`chat.json` holds the transcript once. `entries` is Pi's session (every user,
+assistant and tool-result message). The event log keeps only what the entries do
+not: which tools started and ended (arguments, error flag) and every dialog an
+extension opened. Pi's streaming events (one per token, partial tool outputs, and
+the copies of each finished message in `message_end`, `turn_end` and `agent_end`)
+are dropped; they used to save each tool output six or seven times.
+
+Before a case ends, every artifact (including Pi's `session.html`) goes through
+`tests/src/redact.ts`: host paths become `<repo>`, `<home>` and `<test-home>`, the
+machine's user and host names are replaced, and provider keys, OAuth tokens and
+long `key`/`token` fields become `[REDACTED]`. Test homes receive only the API keys
+of the test providers (`testAuth`, `tests/src/methods/sessions.ts`).
+`npx tsx tests/src/redact.ts <dir>` applies the same rules to saved results, and
+`tests/plugin/artifact-hygiene.test.ts` (in `npm test`) fails if a committed
+artifact carries a key, a personal `ls -l` owner or the streaming event log.
 
 ## Methods
 

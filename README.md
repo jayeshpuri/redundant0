@@ -34,7 +34,9 @@ for installing, testing and running the project.
 ## Install
 
 Requires Node 22.18+ (`.nvmrc`) and Foundry's `forge` for the contract tests.
-Everything runs on live Sepolia; there is no local chain.
+The demo runs on live Sepolia; it has no local chain. The tests do not touch
+Sepolia: `npm test` uses an in-process fake chain plus Anvil for the
+smart-account tests, and the E2E suite (`tests/`) runs on a local Anvil chain.
 
 On a new machine, one script installs everything (system packages, Node via
 nvm, Pi, Tor, bubblewrap/socat for the sandbox, npm dependencies) and checks

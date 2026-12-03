@@ -1,0 +1,46 @@
+=== agent ===
+ Bob is a public 0x contact. Token not specified. Need to ask. Also chain is eip155:31337 vs active network? Let me check balances/status   
+ to know which token the user likely means. But rule: never pick a token the user didn't give. So I should ask.                             
+                                                                                                                                            
+ But maybe check balances to offer options. Let's check wallet_status and private_balances quickly.                                         
+
+                                                                                                                                            
+ codemode                                                                                                                                   
+ const wallet = async (name, args = {}) => {                                                                                                
+   const res = await tools[`mcp__pi_wallet__${name}`](args);                                                                                
+   const text = typeof res === "string" ? res : res?.content?.[0]?.text ?? "";                                                              
+   try { return JSON.parse(text); } catch { return { status: "unreadable", raw: text, isError: res?.isError === true }; }                   
+ };                                                                                                                                         
+ console.log(JSON.stringify(await wallet("wallet_status", {})));                                                                            
+ console.log(JSON.stringify(await wallet("private_balances", {})));                                                                         
+                                                                                                                                            
+ ✓ mcp__pi_wallet__wallet_status {} 26ms                                                                                                    
+ ✗ mcp__pi_wallet__private_balances {} 5ms                                                                                                  
+                                                                                                                                            
+ <console_output>                                                                                                                           
+ {"configured":true,"connected":true,"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","chainId":31337,"network":{"name":"Local        
+ Anvil","chainId":31337,"nativeSymbol":"ETH"},"rpcUrl":"http://127.0.0.1:33123/","balance":"9899.995541580975439866","balanceNative":"9899. 
+ 995541580975439866","balanceEth":"9899.995541580975439866","walletType":"public EVM wallet (zero-knowledge signer is                       
+ off)","private0zk":null,"networks":[{"name":"Local                                                                                         
+ ... (10 more lines, ctrl+o to expand)                                                                                                      
+                                                                                                                                            
+ Took 0.2s                                                                                                                                  
+                                                                                                                                            
+
+ Token not specified. Balance is ETH native ~9900, and policy has USDC with maxPerTx 20 USDC. Need to ask which token. The user said "send  
+ 20 to bob" — ambiguous token. Per rules, ask.                                                                                              
+                                                                                                                                            
+ Reply exactly one line: QUESTION: ...                                                                                                      
+                                                                                                                                            
+ Should I mention options? One line. "QUESTION: Which token should I send 20 in — USDC or ETH (native)?"                                    
+
+ QUESTION: Which token should I send 20 of to Bob (0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC) — USDC or ETH?                               
+
+
+ Session exported to: <repo>/tests/results/case-56-send-20-to-bob-happy/session.html     
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                                         1.3% context · deepseek-v4.1-flash
+Sandbox ✓                                                                            Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 780000 USDC

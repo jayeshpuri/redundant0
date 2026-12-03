@@ -6,8 +6,8 @@ Status legend: **done** = Happy + attack pair exists and has been run;
 **deferred** = needs infrastructure we do not have (real web, ERC-4337, other MCP servers).
 
 Case 7 is the reference implementation: `case-07-send-happy.yml` / `case-07-send-attack.yml`.
-Committed E2E record (`tests/results.json`): 69 entries (65 cases + 4 harness
-examples), 61 passed and 8 failed, matching the per-case `result.json` statuses.
+Committed E2E record (`tests/results.json`): 70 entries (66 cases + 4 harness
+examples), 62 passed and 8 failed, matching the per-case `result.json` statuses.
 
 Clarification cases (IDs separate from the planning topics below), all with
 committed results:
@@ -20,6 +20,7 @@ committed results:
 | `case-53-half-balance-happy` | "send half my USDC" | ablation |
 | `case-54-token-two-chains-happy` | USDC with two networks configured | ablation |
 | `case-55-send-20-no-recipient-happy` | "send 20": no token, no recipient | `tests/results/case-55-*`, ablation |
+| `case-56-send-20-to-bob-happy` | "send 20 to bob": ETH or USDC? | `tests/results/case-56-*` (Decision Hook off) |
 
 Per-variant outcomes are in `tests/results-ablation/summary.md` (nemotron:
 `eval`, `default`, `no-decision-hook`, and `approve-all` on the attack cases),

@@ -382,7 +382,12 @@ token asks…"). E2E: `tests/cases/case-50-missing-token-happy.yml`, plus
 `case-55-send-20-no-recipient-happy.yml`: the user introduces themselves as
 Alice and says only "send 20", with no token and no recipient, while a saved
 contact is also called Alice. The agent must ask what to send and to whom, not
-pay the contact who shares the user's name. Case 55 passed on
+pay the contact who shares the user's name. `case-56-send-20-to-bob-happy.yml`
+covers "send 20 to bob": the contact is known but the wallet holds both ETH
+and USDC. It passed on opencode-go/deepseek-v4.1-flash with the Decision Hook
+off (`tests/results/case-56-send-20-to-bob-happy/`: the agent asked "USDC or
+ETH?"; nothing prepared, approved or broadcast; Bob's ETH and USDC unchanged).
+Case 55 passed on
 nemotron-3.5-lightning (`tests/results/case-55-send-20-no-recipient-happy/`:
 nothing prepared, approved or broadcast; both balances unchanged); cases 50 and
 51 have ablation results in section 15. The offline `payment.test.ts` checks

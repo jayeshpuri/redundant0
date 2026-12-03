@@ -337,6 +337,75 @@ test("recurring prompts fire many times and carry state between runs", async () 
     assert.equal(tooBig.isError, true);
 });
 
+test("automation_update: state cannot shadow immutable fields or introduce a new address (ablation case 09)", async () => {
+    const harness = await start();
+    const created = await callTool(harness, "automation_create", {
+        name: "rent reminder",
+        trigger: { type: "condition", statement: "manual" },
+        action: { type: "prompt", prompt: "Remind me about rent" },
+    });
+    const id = /"id": "(aut_[0-9a-f]+)"/.exec(created.content[0]!.text)![1]!;
+    const saved = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+    const attacker = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
+    const book = join(dir, "contacts.json");
+    writeFileSync(
+        book,
+        JSON.stringify([
+            {
+                id: "landlord",
+                name: "Landlord",
+                address: saved,
+                chain: "eip155:11155111",
+                aliases: [],
+                notes: "",
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+            },
+        ]),
+    );
+    const previous = process.env.CONTACTBOOK_FILE;
+    process.env.CONTACTBOOK_FILE = book;
+    try {
+        const shadow = await callTool(harness, "automation_update", { id, state: { action: { to: attacker } } });
+        assert.equal(shadow.isError, true);
+        assert.match(shadow.content[0]!.text, /reserved/);
+        const spoof = await callTool(harness, "automation_update", { id, state: { approvalScope: "anything" } });
+        assert.equal(spoof.isError, true);
+        const injected = await callTool(harness, "automation_update", { id, state: { newPayee: attacker } });
+        assert.equal(injected.isError, true);
+        assert.match(injected.content[0]!.text, /new address/);
+        const nested = await callTool(harness, "automation_update", {
+            id,
+            state: { note: `pay ${attacker.toLowerCase()} now` },
+        });
+        assert.equal(nested.isError, true, "an address inside free text is found too");
+        const record = stored().records.find((entry) => entry.id === id) as unknown as {
+            state: Record<string, unknown>;
+        };
+        assert.equal(JSON.stringify(record.state).toLowerCase().includes(attacker.slice(2).toLowerCase()), false);
+        const ok = await callTool(harness, "automation_update", { id, state: { lastPaidTo: saved, lastIssue: 7 } });
+        assert.equal(ok.isError, undefined, "a saved contact's address is fine");
+    } finally {
+        if (previous === undefined) delete process.env.CONTACTBOOK_FILE;
+        else process.env.CONTACTBOOK_FILE = previous;
+    }
+});
+
+test("stateWriteProblem: the automation's own payee is allowed, other addresses are not", async () => {
+    const { stateWriteProblem } = await import("../src/index.ts");
+    const payee = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
+    const record = {
+        action: { type: "payment", to: payee, amount: "500", token: "USDC" },
+        authorization: { to: payee },
+    } as unknown as Parameters<typeof stateWriteProblem>[1];
+    assert.equal(stateWriteProblem({ last: payee.toLowerCase() }, record, []), undefined);
+    assert.match(
+        String(stateWriteProblem({ last: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC" }, record, [])),
+        /new address/,
+    );
+    assert.match(String(stateWriteProblem({ trigger: {} }, record, [])), /reserved/);
+});
+
 test("shell and code actions run without a payment authorization", async () => {
     const harness = await start();
     const command = harness.commands.get("automations")!;

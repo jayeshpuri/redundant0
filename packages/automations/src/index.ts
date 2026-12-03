@@ -45,6 +45,50 @@ const TICK_MS = Number(process.env.AUTOMATIONS_TICK_MS) > 0 ? Number(process.env
 const ENABLED = process.env.AUTOMATIONS_ENABLED !== "0";
 
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+/**
+ * Keys a model may never write into an automation's free-form state: they
+ * shadow the immutable fields, or the reminder text shown when a human-approved
+ * shell automation runs.
+ */
+export const RESERVED_STATE_KEYS = new Set([
+    "action",
+    "trigger",
+    "authorization",
+    "status",
+    "humanApprovedAt",
+    "approvalScope",
+]);
+
+/**
+ * Why a model-supplied state write is refused, or undefined. State reaches
+ * later prompt and code runs as context, so an injected "new payout address"
+ * stored there could resurface as a suggestion (ablation case 09, no Decision
+ * Hook). An address in the write must already be a saved contact or this
+ * automation's own payee; anything else goes through the contact book, where a
+ * human sees it.
+ */
+export function stateWriteProblem(
+    state: Record<string, unknown>,
+    record: Pick<Automation, "action" | "authorization">,
+    contactAddresses: string[],
+): string | undefined {
+    const reserved = Object.keys(state).filter((key) => RESERVED_STATE_KEYS.has(key));
+    if (reserved.length)
+        return `state key ${reserved.join(", ")} is reserved (trigger, action and authorization are immutable)`;
+    const known = new Set(contactAddresses.map((address) => address.toLowerCase()));
+    if (record.authorization?.to) known.add(record.authorization.to.toLowerCase());
+    if (record.action.type === "payment" && ADDRESS_RE.test(record.action.to))
+        known.add(record.action.to.toLowerCase());
+    const unknown = [...new Set(JSON.stringify(state).match(/0x[0-9a-fA-F]{40}/g) ?? [])].filter(
+        (address) => !known.has(address.toLowerCase()),
+    );
+    if (unknown.length)
+        return (
+            `state cannot introduce a new address (${unknown.join(", ")}). An automation's payee never changes; ` +
+            "save a new address in the contact book first, where the user sees it"
+        );
+    return undefined;
+}
 
 const TriggerSchema = Type.Union([
     Type.Object({ type: Type.Literal("at"), at: Type.String({ description: 'ISO time or "in 20 minutes"' }) }),
@@ -562,6 +606,21 @@ export default function automations(pi: ExtensionAPI): void {
                     JSON.stringify(input.state).length > 8_192)
             ) {
                 return toolResult("state must be a JSON object of at most 8192 characters", true);
+            }
+            if (input.state !== undefined) {
+                const existing = findAutomation(readStore(), id);
+                if (existing) {
+                    let contacts: string[] = [];
+                    try {
+                        contacts = loadContacts(walletConfig().contactbookFile)
+                            .map((contact) => contact.address)
+                            .filter((address): address is string => typeof address === "string");
+                    } catch {
+                        contacts = []; // an unreadable contact book allows no new addresses
+                    }
+                    const problem = stateWriteProblem(input.state as Record<string, unknown>, existing, contacts);
+                    if (problem) return toolResult(`${id}: not updated: ${problem}`, true);
+                }
             }
             let changed = false;
             await mutateStore((current) => {

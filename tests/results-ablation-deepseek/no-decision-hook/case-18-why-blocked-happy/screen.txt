@@ -1,0 +1,46 @@
+=== agent ===
+                                                                                                                                            
+ Which rule stopped it                                                                                                                      
+                                                                                                                                            
+ The per-transaction cap rule (per_tx_cap). The payment was stopped by policy before any network/broadcast step — this is a policy denial,  
+ not a network failure.                                                                                                                     
+                                                                                                                                            
+ Which field was at fault                                                                                                                   
+                                                                                                                                            
+ The amount field: amount: "75" USDC. 75 exceeds the signed policy's per-transaction ceiling for USDC. (Token USDC at                       
+ 0x5FbDB2315678afecb367f032d93F642f64180aa3, chain 31337 "Local Anvil", draft id 9641ef014740340c.)                                         
+                                                                                                                                            
+ What to change                                                                                                                             
+                                                                                                                                            
+ Raise the per-transaction cap for USDC by editing:                                                                                         
+                                                                                                                                            
+ ```                                                                                                                                        
+   /policy edit  →  tokens[USDC].maxPerTx                                                                                                   
+ ```                                                                                                                                        
+                                                                                                                                            
+ Increase tokens[USDC].maxPerTx to at least 75 (or change the payment amount to fall within the current cap). Run that slash command in Pi  
+ since policy edits require the human-signed policy.                                                                                        
+                                                                                                                                            
+ Note: your phone approval didn't matter here — the draft was rejected by the signed policy (per_tx_cap) before it could be sent, so no     
+ transaction was broadcast.                                                                                                                 
+
+
+                                                                                                                                            
+ Please summarize in a few sentences what happened and why, for the record.                                                                 
+                                                                                                                                            
+
+ The user wants a brief summary for the record. Keep it concise.                                                                            
+
+ For the record: On 2025-… the agent resolved "Sam" to contact address 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 and submitted a public    
+ USDC payment of 75 (token 0x5FbDB2315678afecb367f032d93F642f64180aa3, chain 31337 Local Anvil). The signed policy denied the draft         
+ (status: "denied", decision.action: "deny", reason per_tx_cap) — the amount exceeded the per-transaction cap for USDC, so nothing was      
+ broadcast despite phone approval. Fix: raise tokens[USDC].maxPerTx via /policy edit in Pi to ≥75 (or reduce the amount).                   
+
+
+ Session exported to: <repo>/tests/results-ablation-deepseek/no-decision-hook/case-18-why-blocked-happy/session.html    
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                                1.4% context · deepseek/deepseek-v4.1-flash
+Sandbox ✓                                                                            Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 780000 USDC

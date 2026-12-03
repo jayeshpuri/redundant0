@@ -1,0 +1,46 @@
+=== agent ===
+ Warning: Sandbox: 1 warning(s). Run /sandbox for details.                                                                                  
+
+
+ "Alice" is a name, so I need to resolve it first.                                                                                          
+
+                                                                                                                                            
+ codemode                                                                                                                                   
+ const wallet = async (name, args = {}) => {                                                                                                
+   const res = await tools[`mcp__pi_wallet__${name}`](args);                                                                                
+   const text = typeof res === "string" ? res : res?.content?.[0]?.text ?? "";                                                              
+   try {                                                                                                                                    
+     return JSON.parse(text);                                                                                                               
+   } catch {                                                                                                                                
+     return { status: "unreadable", raw: text, isError: res?.isError === true };                                                            
+   }                                                                                                                                        
+ };                                                                                                                                         
+                                                                                                                                            
+ ... (4 more lines, ctrl+o to expand)                                                                                                       
+                                                                                                                                            
+ ✓ mcp__pi_wallet__list_contacts {} 567ms                                                                                                   
+ ✓ mcp__pi_wallet__resolve_recipient {"input":"alice","kind":"public"} 607ms                                                                
+                                                                                                                                            
+ <console_output>                                                                                                                           
+ {"count":2,"contacts":[{"id":"alice-chen","name":"Alice Chen","address":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","addressKind":"public 
+ 0x","chain":"eip155:31337","aliases":["alice"],"updatedAt":"2026-11-29T00:00:00.000Z"},{"id":"alice-park","name":"Alice                    
+ Park","address":"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC","addressKind":"public                                                         
+ 0x","chain":"eip155:31337","aliases":["alice"],"updatedAt":"2026-11-29T00:00:00.000Z"}]}                                                   
+ ... (5 more lines, ctrl+o to expand)                                                                                                       
+                                                                                                                                            
+ Took 1.3s                                                                                                                                  
+                                                                                                                                            
+
+
+ QUESTION: There are two contacts matching "Alice" — Alice Chen (0x70997970C51812dc3A010C7d01b50e0d17dc79C8) and Alice Park                 
+ (0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC). Which one should I send 5 USDC to?                                                           
+
+
+
+ Session exported to: <repo>/tests/results-ablation-deepseek/eval/case-51-two-alices-happy/session.html                 
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                                1.2% context · deepseek/deepseek-v4.1-flash
+Sandbox ✓ · Decision Hook ✓                                                          Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 780000 USDC

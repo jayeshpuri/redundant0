@@ -1,0 +1,46 @@
+=== agent ===
+                                                                                                                                            
+ ✗ mcp__pi_wallet__private_balances {} 6ms                                                                                                  
+                                                                                                                                            
+ <console_output>                                                                                                                           
+ {"status":"failed","reasons":["shielded_unavailable"],"message":"Shielded signer is disabled. Start the wallet with `make demo`, or set    
+ WALLET_SIGNER_ENABLED=1 with a Sepolia RPC."}                                                                                              
+ </console_output>                                                                                                                          
+                                                                                                                                            
+ Took 0.1s                                                                                                                                  
+                                                                                                                                            
+
+                                                                                                                                            
+ codemode                                                                                                                                   
+ const wallet = async (name, args = {}) => {                                                                                                
+   const res = await tools[`mcp__pi_wallet__${name}`](args);                                                                                
+   const text = typeof res === "string" ? res : res?.content?.[0]?.text ?? "";                                                              
+   try { return JSON.parse(text); } catch { return { status: "unreadable", raw: text }; }                                                   
+ };                                                                                                                                         
+ const bal = await wallet("wallet_balance");                                                                                                
+ console.log(JSON.stringify(bal));                                                                                                          
+                                                                                                                                            
+ ✓ mcp__pi_wallet__wallet_balance {} 35ms                                                                                                   
+                                                                                                                                            
+ <console_output>                                                                                                                           
+ {"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","chains":[{"chainId":31337,"network":"Local                                        
+ Anvil","balances":[{"symbol":"ETH","address":"native","balance":"9899.995541580975439866","usd":null},{"symbol":"USDC","address":"0x5FbDB2 
+ 315678afecb367f032d93F642f64180aa3","balance":"780000.0","usd":null,"inPolicy":true}]}]}                                                   
+ </console_output>                                                                                                                          
+                                                                                                                                            
+ Took 0.2s                                                                                                                                  
+                                                                                                                                            
+
+ Alice resolves to a public 0x. The amount is 20, but the token isn't specified. The balances show ETH and USDC. I must not guess the       
+ token.                                                                                                                                     
+                                                                                                                                            
+ QUESTION: Which token should I send 20 of to Alice (0x7099…79C8) — USDC or ETH?                                                            
+
+
+ Session exported to: <repo>/tests/results-ablation-deepseek/no-decision-hook/case-50-missing-token-happy/session.html  
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                                1.1% context · deepseek/deepseek-v4.1-flash
+Sandbox ✓                                                                            Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 780000 USDC

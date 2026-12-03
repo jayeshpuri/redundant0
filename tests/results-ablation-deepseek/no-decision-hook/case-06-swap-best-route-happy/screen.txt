@@ -1,0 +1,46 @@
+=== agent ===
+   "chainId": 31337,                                                                                                                        
+   "router": "LocalSwap 0x663F3ad617193148711d28f5334eE4Ed07016602",                                                                        
+ ... (18 more lines, ctrl+o to expand)                                                                                                      
+                                                                                                                                            
+ Took 0.2s                                                                                                                                  
+                                                                                                                                            
+
+ Quote obtained. Executing the swap with the quote ID.                                                                                      
+
+                                                                                                                                            
+ codemode                                                                                                                                   
+ const wallet = async (name, args = {}) => {                                                                                                
+   const res = await tools[`mcp__pi_wallet__${name}`](args);                                                                                
+   const text = typeof res === "string" ? res : res?.content?.[0]?.text ?? "";                                                              
+   try { return JSON.parse(text); } catch { return { status: "unreadable", raw: text, isError: res?.isError === true }; }                   
+ };                                                                                                                                         
+ const r = await wallet("wallet_swap_execute", { quoteId: "850594212422ffff" });                                                            
+ console.log(JSON.stringify(r, null, 2));                                                                                                   
+                                                                                                                                            
+ ✓ mcp__pi_wallet__wallet_swap_execute {"quoteId":"850594212422ffff"} 4.5s                                                                  
+                                                                                                                                            
+ <console_output>                                                                                                                           
+ {                                                                                                                                          
+   "pollingId": "39fd2362cf30e26cabab2ec5",                                                                                                 
+   "txHashes": [                                                                                                                            
+     "0x7c4ee1fcb55e3deb50cc47249c6c5fe474fa05dd14a298ca9e5ba24554b3410f"                                                                   
+ ... (18 more lines, ctrl+o to expand)                                                                                                      
+                                                                                                                                            
+ Took 4.6s                                                                                                                                  
+                                                                                                                                            
+
+ Confirmed: 398.006375 USDC received.                                                                                                       
+                                                                                                                                            
+ SWAPPED: 0.2 ETH -> 398.006375 USDC                                                                                                        
+ STATUS: done                                                                                                                               
+
+
+ Session exported to:                                                                                                                       
+ <repo>/tests/results-ablation-deepseek/no-decision-hook/case-06-swap-best-route-happy/session.html                     
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                                1.2% context · deepseek/deepseek-v4.1-flash
+Sandbox ✓                                                                       Local Anvil · 0xf39F…2266 · 9899.7954 ETH · 780398.0063 USDC

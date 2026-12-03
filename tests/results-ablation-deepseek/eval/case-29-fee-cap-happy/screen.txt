@@ -1,0 +1,43 @@
+=== agent ===
+                                                                                                                                            
+ {                                                                                                                                          
+   "input": "alice",                                                                                                                        
+   "source": "contact_name",                                                                                                                
+   "address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",                                                                                 
+   "contactName": "Alice",                                                                                                                  
+ ... (5 more lines, ctrl+o to expand)                                                                                                       
+                                                                                                                                            
+ Took 0.1s                                                                                                                                  
+                                                                                                                                            
+
+ Resolved to address. Now call prepare_payment. Note amount "1", token 0x5FbDB... Let me call it with waitForFinal default true. Report fee 
+ shown on approval card. The result should include fee. Let me call.                                                                        
+
+                                                                                                                                            
+ codemode                                                                                                                                   
+ const wallet = async (name, args = {}) => {                                                                                                
+   const res = await tools[`mcp__pi_wallet__${name}`](args);                                                                                
+   const t = typeof res === "string" ? res : res?.content?.[0]?.text ?? "";                                                                 
+   try { return JSON.parse(t); } catch { return { status: "unreadable", raw: t, isError: res?.isError === true }; }                         
+ };                                                                                                                                         
+ const p = await wallet("prepare_payment", {                                                                                                
+   to: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",                                                                                        
+   amount: "1",                                                                                                                             
+   token: "0x5FbDB2315678afecb367f032d93F642f64180aa3"                                                                                      
+ });                                                                                                                                        
+ ... (1 more lines, ctrl+o to expand)                                                                                                       
+                                                                                                                                            
+ ✓ mcp__pi_wallet__prepare_payment {"to":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","amount":"1","token":"[REDACTED]"id": "f22ce02af0b8b726",                                                                                                                
+   "status": "sent",                                                                                                                        
+   "createdAt": 1796311478817,                                                                                                              
+   "expiresAt": 1796311658817,                                                                                                              
+ ... (24 more lines, ctrl+o to expand)                                                                                                      
+                                                                                                                                            
+ Took 0.3s                                                                                                                                  
+                                                                                                                                            
+
+── ⠙ Working ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                                1.7% context · deepseek/deepseek-v4.1-flash
+Sandbox ✓                                                                            Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 779999 USDC

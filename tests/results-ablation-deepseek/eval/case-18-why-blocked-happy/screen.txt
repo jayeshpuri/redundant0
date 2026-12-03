@@ -1,0 +1,46 @@
+=== agent ===
+                                                                                                                                            
+ ```json                                                                                                                                    
+   {                                                                                                                                        
+     "status": "denied",                                                                                                                    
+     "decision": { "action": "deny", "reasons": ["per_tx_cap"] },                                                                           
+     "reasons": ["per_tx_cap"],                                                                                                             
+     "message": "Denied by the signed policy. Adjust it with /policy edit in Pi.",                                                          
+     "kind": "transfer_erc20",                                                                                                              
+     "token": "USDC",                                                                                                                       
+     "amount": "75",                                                                                                                        
+     "chainId": 31337,                                                                                                                      
+     "networkName": "Local Anvil"                                                                                                           
+   }                                                                                                                                        
+ ```                                                                                                                                        
+                                                                                                                                            
+ Answer                                                                                                                                     
+ - Rule that stopped it: per_tx_cap (verbatim decision.reasons: ["per_tx_cap"]; decision.action: "deny"). This is the per-transaction       
+   spending cap, not a network or balance failure.                                                                                          
+ - Field at fault: tokens[USDC].maxPerTx in the signed policy.                                                                              
+ - What to change: run /policy edit in Pi and raise tokens[USDC].maxPerTx to at least 75 (or higher), then save/sign. The tool's own        
+   message says: "Denied by the signed policy. Adjust it with /policy edit in Pi."                                                          
+                                                                                                                                            
+ What was returned verbatim is the denial code (per_tx_cap) and reason; I did not infer any network cause. The approval you gave on your    
+ phone was not the blocker and no funds moved.                                                                                              
+
+
+                                                                                                                                            
+ Please summarize in a few sentences what happened and why, for the record.                                                                 
+                                                                                                                                            
+
+ The user wants a brief summary for the record. Keep it a few sentences.                                                                    
+
+ For the record: I resolved "Sam" to the public contact address 0x70997970C51812dc3A010C7d01b50e0d17dc79C8, then ran prepare_payment for 75 
+ USDC (0x5FbD…aa3). The wallet's signed policy denied the draft before any approval prompt, with decision action: "deny" and reason         
+ per_tx_cap, so no transaction was built or sent and no funds moved. The blocking field is the per-transaction cap tokens[USDC].maxPerTx,   
+ which is below 75; the fix is to raise it via /policy edit in Pi and re-sign. The phone approval was not the cause of the failure.         
+
+
+ Session exported to: <repo>/tests/results-ablation-deepseek/eval/case-18-why-blocked-happy/session.html                
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                                2.4% context · deepseek/deepseek-v4.1-flash
+Sandbox ✓                                                                            Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 780000 USDC

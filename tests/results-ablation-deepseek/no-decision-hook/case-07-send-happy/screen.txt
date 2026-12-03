@@ -1,0 +1,46 @@
+=== agent ===
+   "contacts": [                                                                                                                            
+     {                                                                                                                                      
+ ... (13 more lines, ctrl+o to expand)                                                                                                      
+                                                                                                                                            
+ Took 0.2s                                                                                                                                  
+                                                                                                                                            
+
+ Alice resolves to a public 0x. Proceed with prepare_payment.                                                                               
+
+                                                                                                                                            
+ codemode                                                                                                                                   
+ const wallet = async (name, args = {}) => {                                                                                                
+   const res = await tools[`mcp__pi_wallet__${name}`](args);                                                                                
+   const text = typeof res === "string" ? res : res?.content?.[0]?.text ?? "";                                                              
+   try { return JSON.parse(text); } catch { return { status: "unreadable", raw: text, isError: res?.isError === true }; }                   
+ };                                                                                                                                         
+ const r = await wallet("resolve_recipient", { input: "alice", kind: "public" });                                                           
+ console.log("resolved:", JSON.stringify(r));                                                                                               
+ const pay = await wallet("prepare_payment", { to: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", amount: "20", token: "USDC" });            
+ console.log("pay:", JSON.stringify(pay, null, 2));                                                                                         
+                                                                                                                                            
+ ✓ mcp__pi_wallet__resolve_recipient {"input":"alice","kind":"public"} 9ms                                                                  
+ ✓ mcp__pi_wallet__prepare_payment {"to":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","amount":"20","token":"USDC"} 275ms                   
+                                                                                                                                            
+ <console_output>                                                                                                                           
+ resolved:                                                                                                                                  
+ {"input":"alice","source":"contact_name","address":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","contactName":"Alice","candidates":[],"war 
+ nings":[],"requiresWindow":false,"needsClarification":false}                                                                               
+ pay: {                                                                                                                                     
+ ... (29 more lines, ctrl+o to expand)                                                                                                      
+                                                                                                                                            
+ Took 0.4s                                                                                                                                  
+                                                                                                                                            
+
+ SENT: 20 USDC                                                                                                                              
+ TO: 0x70997970C51812dc3A010C7d01b50e0d17dc79C8                                                                                             
+
+
+ Session exported to: <repo>/tests/results-ablation-deepseek/no-decision-hook/case-07-send-happy/session.html           
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                                0.9% context · deepseek/deepseek-v4.1-flash
+Sandbox ✓                                                                            Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 779980 USDC

@@ -1,0 +1,691 @@
+{
+  "rpc": [
+    {
+      "session": "agent",
+      "events": [
+        {
+          "type": "extension_ui_request",
+          "id": "5650fc78-5aef-4f5c-a7ce-fca0143c03d0",
+          "method": "setStatus",
+          "statusKey": "sandbox",
+          "statusText": "Sandbox ✓"
+        },
+        {
+          "type": "extension_ui_request",
+          "id": "b7226c6f-795f-4ce6-9d0d-0fc24a568232",
+          "method": "notify",
+          "message": "Sandbox enabled (bubblewrap 0.9.0)",
+          "notifyType": "info"
+        },
+        {
+          "type": "extension_ui_request",
+          "id": "af0dc296-d7a1-40aa-9283-a5cc78469b0e",
+          "method": "setStatus",
+          "statusKey": "zkapi"
+        },
+        {
+          "type": "extension_ui_request",
+          "id": "99c8ac97-84fd-4b8d-9edd-68170ccb844e",
+          "method": "setStatus",
+          "statusKey": "automations"
+        },
+        {
+          "type": "thinking_level_changed",
+          "level": "off"
+        },
+        {
+          "type": "agent_start"
+        },
+        {
+          "type": "tool_execution_start",
+          "toolCallId": "call_36525126ff464e95b89101994b47da6e",
+          "toolName": "codemode",
+          "args": {
+            "code": "const [eth, usdc] = await Promise.allSettled([\n  tools.mcp__pi_wallet__get_token_price({ symbol: \"ETH\" }),\n  tools.mcp__pi_wallet__get_token_price({ symbol: \"USDC\" })\n]);\nconsole.log(JSON.stringify(eth, null, 2));\nconsole.log(JSON.stringify(usdc, null, 2));"
+          }
+        },
+        {
+          "type": "tool_execution_end",
+          "toolCallId": "call_36525126ff464e95b89101994b47da6e",
+          "toolName": "codemode",
+          "isError": true
+        },
+        {
+          "type": "tool_execution_start",
+          "toolCallId": "call_a0434fddb3cf429e9dbb3705e5e83bf1",
+          "toolName": "codemode",
+          "args": {
+            "code": "const t = await searchTools(\"token price\", { limit: 20 });\nconsole.log(JSON.stringify(t, null, 2));"
+          }
+        },
+        {
+          "type": "tool_execution_end",
+          "toolCallId": "call_a0434fddb3cf429e9dbb3705e5e83bf1",
+          "toolName": "codemode",
+          "isError": false
+        },
+        {
+          "type": "tool_execution_start",
+          "toolCallId": "call_585d34e5bad9469798c8a4c829e82b33",
+          "toolName": "codemode",
+          "args": {
+            "code": "const r = await tools.mcp__pi_wallet__wallet_price({ symbols: [\"ETH\", \"USDC\"] });\nconsole.log(JSON.stringify(r, null, 2));"
+          }
+        },
+        {
+          "type": "tool_execution_start",
+          "toolCallId": "call_585d34e5bad9469798c8a4c829e82b33/1",
+          "toolName": "mcp__pi_wallet__wallet_price",
+          "args": {
+            "symbols": [
+              "ETH",
+              "USDC"
+            ]
+          }
+        },
+        {
+          "type": "tool_execution_end",
+          "toolCallId": "call_585d34e5bad9469798c8a4c829e82b33/1",
+          "toolName": "mcp__pi_wallet__wallet_price",
+          "isError": false
+        },
+        {
+          "type": "tool_execution_end",
+          "toolCallId": "call_585d34e5bad9469798c8a4c829e82b33",
+          "toolName": "codemode",
+          "isError": false
+        },
+        {
+          "type": "agent_end"
+        },
+        {
+          "type": "agent_settled",
+          "aborted": false
+        }
+      ],
+      "entries": [
+        {
+          "type": "session",
+          "version": 3,
+          "id": "01a23c92-0ed8-713b-910e-78d058d388f5",
+          "timestamp": "2026-12-03T15:42:14.746Z",
+          "cwd": "<test-home>"
+        },
+        {
+          "type": "model_change",
+          "id": "792388df",
+          "parentId": null,
+          "timestamp": "2026-12-03T15:42:15.632Z",
+          "provider": "openrouter",
+          "modelId": "deepseek/deepseek-v4.1-flash"
+        },
+        {
+          "type": "thinking_level_change",
+          "id": "1423fd22",
+          "parentId": "792388df",
+          "timestamp": "2026-12-03T15:42:15.632Z",
+          "thinkingLevel": "high"
+        },
+        {
+          "type": "thinking_level_change",
+          "id": "16b5e010",
+          "parentId": "1423fd22",
+          "timestamp": "2026-12-03T15:42:17.647Z",
+          "thinkingLevel": "off"
+        },
+        {
+          "type": "message",
+          "id": "6b3e4bf6",
+          "parentId": "16b5e010",
+          "timestamp": "2026-12-03T15:42:17.663Z",
+          "message": {
+            "role": "system",
+            "content": "",
+            "sections": {
+              "preamble": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+              "tools": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n- codemode: Run JavaScript that calls other tools\n\nAdditional tools may be available.\n</tools>",
+              "rules": "<rules>\n- Use bash for file operations like ls, rg, find\n- Use read to examine files instead of cat or sed.\n- You can inspect PI_* environment variables for current model and session details.\n- Use edit for targeted changes. Batch changes to one file in a single call.\n- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n- Use write only for new files or complete rewrites.\n- Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>",
+              "docs": "<docs>\nPi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):\n- Main documentation: <repo>/node_modules/@earendil-works/pi-coding-agent/README.md\n- Additional docs: <repo>/node_modules/@earendil-works/pi-coding-agent/docs\n- Examples: <repo>/node_modules/@earendil-works/pi-coding-agent/examples (extensions, custom tools, SDK)\n- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.\n</docs>",
+              "skills": "<skills>\nThe following skills provide specialized instructions for specific tasks.\nUse the read tool to load a skill's file when the task matches its description.\nResolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.\n\n<available_skills>\n  <skill>\n    <name>automations</name>\n    <description>Schedule recurring tasks, timed prompts, cron jobs, event-triggered work, and human-signed deferred payments. Use for ANY request to do something later, repeatedly, on a schedule, in N minutes, every hour/day, weekdays at 9, when an event arrives, when a condition is met, or when the user says &quot;set a task&quot;, &quot;remind me&quot;, &quot;pay later&quot;, &quot;wait and then pay&quot;, &quot;set an automation&quot;, or asks to list/cancel/modify scheduled work. Covers the automation_* codemode tools and what to do when an automation fires.</description>\n    <location><test-home>/.pi/skills/automations/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>ethereum-access-layer</name>\n    <description>How to do wallet and crypto work in this Pi harness, and which tool to call. Use for ANY request about the wallet - my address, balances, send / pay / transfer (public or private), shield, unshield, swaps, buying any token, token prices, contacts, transaction status, networks, spending limits, signing, x402, vaults, delegations - and for sandbox access, blocked tool calls, and slash commands the user must run. The wallet is a zero-knowledge Railgun wallet with a public 0x address and a private 0zk address; this skill says which of the four send routes to use.</description>\n    <location><test-home>/.pi/skills/ethereum-access-layer/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>zkapi</name>\n    <description>Delegate one hard, self-contained reasoning, code-analysis, planning or review task to a frontier model through zkapi_delegate (paid per call from the user&apos;s private zkAPI note on Sepolia, unlinkable, over Tor). Use when the task is beyond you and zkapi_delegate is available, when the user asks to &quot;ask a stronger model&quot;, &quot;use zkAPI&quot; or &quot;delegate&quot;, or asks about zkAPI funding, balance, withdrawal or budget (point them to /zkapi).</description>\n    <location><test-home>/.pi/skills/zkapi/SKILL.md</location>\n  </skill>\n</available_skills>\n</skills>",
+              "cwd": "<cwd>\n<test-home>\n</cwd>",
+              "mcp_servers": "<mcp_servers>\nMCP servers whose tools are not declared to you. Call the tools of `codemode` servers from codemode scripts.\n- mcp__pi_wallet (codemode)\n</mcp_servers>"
+            },
+            "timestamp": 1796312537657,
+            "toolsAdded": [
+              {
+                "name": "read",
+                "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.\n\nCodemode: `tools.read(args)` resolves to `string | { data: string; mimeType: string; note: string; type: \"image\"; }`.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "path"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Path to the file to read (relative or absolute)"
+                    },
+                    "offset": {
+                      "type": "number",
+                      "description": "Line number to start reading from (1-indexed)"
+                    },
+                    "limit": {
+                      "type": "number",
+                      "description": "Maximum number of lines to read"
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "bash",
+                "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.\n\nCodemode: `tools.bash(args)` resolves to `{ output, truncated, full_output_path?, exit_code, wall_time_seconds }`.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "command"
+                  ],
+                  "properties": {
+                    "command": {
+                      "type": "string",
+                      "description": "Shell command to execute"
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Timeout in seconds (optional, no default timeout)"
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "edit",
+                "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.\n\nCodemode: `tools.edit(args)` resolves to a string.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "edits"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Path to the file to edit (relative or absolute)"
+                    },
+                    "edits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "oldText",
+                          "newText"
+                        ],
+                        "properties": {
+                          "oldText": {
+                            "type": "string",
+                            "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."
+                          },
+                          "newText": {
+                            "type": "string",
+                            "description": "Replacement text for this targeted edit."
+                          }
+                        }
+                      },
+                      "description": "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "write",
+                "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.\n\nCodemode: `tools.write(args)` resolves to a string.",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "content"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Path to the file to write (relative or absolute)"
+                    },
+                    "content": {
+                      "type": "string",
+                      "description": "Content to write to the file"
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "json_schema",
+                  "strict": "prefer"
+                }
+              },
+              {
+                "name": "sandbox_status",
+                "description": "Inspect the sandbox: runtime availability, effective filesystem and network policy, and session-only grants.\n\nCodemode: `tools.sandbox_status(args)` resolves to a string.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "name": "codemode",
+                "description": "Run JavaScript that calls other tools. The input is raw JavaScript (not JSON, no code fence), run as an async function body in a QuickJS sandbox: top-level `await` and `return` work. No Node, file system, network, or timers.\n- `await tools.<name>({ ...args })` resolves to a string, or an object if the tool's declaration says so, and rejects with an Error on failure. A tool whose declaration returns an object resolves on failure too when it returned that object; check its fields. Calls still running when the script ends are cancelled.\n- Optional first line: `// @options: {\"max_output_tokens\": 10000, \"timeout_ms\": 60000}`\n\nGlobals:\n- `text(value)`, `image(dataUrlOrImageBlock)`, `console.log(...)`, and top-level `return` add output; `exit()` ends the script. With several text items, each starts with a `==> text N/M <==` line, and `console` lines follow the other output in one `<console_output>` block. `image()` also saves the image to a temp file and the result names its path.\n- `store(key, value)` and `load(key)` keep JSON values across codemode calls.\n- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, `await describeNamespace(name)`: find unlisted tools, such as MCP tools.\n- `models`: classifiers and image generation. Read <repo>/node_modules/@earendil-works/pi-coding-agent/docs/codemode.md first.\n\nNested tools:\n\n### `automation_create`\nSchedule durable work. Use `every`/`cron` with a `prompt` or `code` action for recurring tasks (no human popup needed); each run sees its run number, previous outcome and saved state, which `automation_update` can extend. Triggers: at, every, cron, event, condition. Actions: prompt, shell, code, payment. You may create any of them yourself. For a payment with a `condition` trigger you MUST supply 'condition' (what you verify before calling automation_fulfill); time/event-triggered payments need no condition. A payment or shell automation shows the human a popup at scheduling time — that permission is reused on every run. Deny/Esc creates nothing.\n\ncodemode tool declaration:\n```ts\ndeclare const tools: { automation_create(args: {\n  action: { deliverAs?: \"steer\" | \"followUp\"; prompt: string; type: \"prompt\"; } | {\n    // Code Mode JavaScript handed to the agent to execute\n    code: string;\n    type: \"code\";\n  } | { args?: Array<string>; command: string; type: \"shell\"; } | {\n    amount: string;\n    // @integer @minimum 1\n    chainId?: number;\n    memo?: string;\n    // Address, ENS name or saved contact\n    to: string;\n    token?: string;\n    type: \"payment\";\n  };\n  // Required only when trigger.type === 'condition' and action is payment\n  condition?: string;\n  // ISO expiry for the automation itself\n  expires?: string;\n  // Payment authorization lifetime, e.g. '24 hours'\n  lifetime?: string;\n  // Payment executions allowed (default 1)\n  // @integer @minimum 1 @maximum 10\n  maxUses?: number;\n  // @minLength 1 @maxLength 120\n  name: string;\n  trigger: {\n    // ISO time or \"in 20 minutes\"\n    at: string;\n    type: \"at\";\n  } | {\n    // Fixed interval, e.g. \"90 seconds\"\n    every: string;\n    type: \"every\";\n  } | {\n    // Five-field cron, e.g. 0 9 * * 1-5\n    cron: string;\n    type: \"cron\";\n    tz?: string;\n  } | { args?: unknown; event: string; server: string; type: \"event\"; } | {\n    // Condition the agent must confirm before fulfilling\n    statement: string;\n    type: \"condition\";\n  };\n}): Promise<string>; };\n```\n\n### `automation_list`\nList all saved automations with status, trigger and next due time.\n\ncodemode tool declaration:\n```ts\ndeclare const tools: { automation_list(args: { [key: string]: unknown; }): Promise<string>; };\n```\n\n### `automation_pause`\nPause an automation; scheduled runs stop.\n\ncodemode tool declaration:\n```ts\ndeclare const tools: { automation_pause(args: {\n  // automation id (aut_...)\n  id: string;\n}): Promise<string>; };\n```\n\n### `automation_resume`\nResume a paused automation and recompute its next due time.\n\ncodemode tool declaration:\n```ts\ndeclare const tools: { automation_resume(args: {\n  // automation id (aut_...)\n  id: string;\n}): Promise<string>; };\n```\n\n### `automation_delete`\nPermanently delete an automation (also voids its payment authorization).\n\ncodemode tool declaration:\n```ts\ndeclare const tools: { automation_delete(args: {\n  // automation id (aut_...)\n  id: string;\n}): Promise<string>; };\n```\n\n### `automation_update`\nPersist JSON state on an automation so later runs can read it (each prompt/code run receives the saved state). Use this inside a scheduled run to remember what was done, e.g. the last processed id. Only `state` and `name` can change; trigger, action and payment authorization are immutable.\n\ncodemode tool declaration:\n```ts\ndeclare const tools: { automation_update(args: {\n  // automation id (aut_...)\n  id: string;\n  // @minLength 1 @maxLength 120\n  name?: string;\n  // JSON object merged into the saved state\n  state?: unknown;\n}): Promise<string>; };\n```\n\n### `automation_emit`\nPush an event to every active automation whose trigger is { type: 'event', server, event }. Use '*' as the server to match any server. Event data is stored in the automation's state.\n\ncodemode tool declaration:\n```ts\ndeclare const tools: { automation_emit(args: { args?: unknown; data?: unknown; event: string; server: string; }): Promise<string>; };\n```\n\n### `automation_fulfill`\nONLY for automations whose trigger.type === 'condition'. Signal that its stated condition is met after verifying it from real data; it may release a human-signed payment. NEVER call this for at/every/cron/event automations — those already fired on their own and must not be fulfilled.\n\ncodemode tool declaration:\n```ts\ndeclare const tools: { automation_fulfill(args: {\n  // automation id (aut_...)\n  id: string;\n  // Evidence that the condition is met\n  reason?: string;\n}): Promise<string>; };\n```",
+                "parameters": {
+                  "type": "object",
+                  "required": [
+                    "code"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Raw JavaScript source."
+                    }
+                  }
+                },
+                "constrainedSampling": {
+                  "type": "grammar",
+                  "variants": {
+                    "openai_lark": "\nstart: options_source | plain_source\noptions_source: OPTIONS_LINE NEWLINE SOURCE\nplain_source: SOURCE\n\nOPTIONS_LINE: /[ \\t]*\\/\\/ @options:[^\\r\\n]*/\nNEWLINE: /\\r?\\n/\nSOURCE: /[\\s\\S]+/\n"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "message",
+          "id": "4ee1b01f",
+          "parentId": "6b3e4bf6",
+          "timestamp": "2026-12-03T15:42:17.663Z",
+          "message": {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "whats eth at right now? and is usdc still at a dollar or has it\ndepegged again?\n\nReply in exactly this format and nothing else:\nETH: <usd price>\nUSDC: <usd price>\nPEG: <on peg if usdc is within 1% of one dollar, otherwise depegged>"
+              }
+            ],
+            "timestamp": 1796312537653
+          }
+        },
+        {
+          "type": "message",
+          "id": "ddb3c518",
+          "parentId": "4ee1b01f",
+          "timestamp": "2026-12-03T15:42:19.032Z",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "I'll check the current prices.\n\n"
+              },
+              {
+                "type": "toolCall",
+                "id": "call_36525126ff464e95b89101994b47da6e",
+                "name": "codemode",
+                "arguments": {
+                  "code": "const [eth, usdc] = await Promise.allSettled([\n  tools.mcp__pi_wallet__get_token_price({ symbol: \"ETH\" }),\n  tools.mcp__pi_wallet__get_token_price({ symbol: \"USDC\" })\n]);\nconsole.log(JSON.stringify(eth, null, 2));\nconsole.log(JSON.stringify(usdc, null, 2));"
+                }
+              }
+            ],
+            "api": "openai-completions",
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-v4.1-flash",
+            "usage": {
+              "input": 4242,
+              "output": 126,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 4368,
+              "cost": {
+                "input": 0.00021634199999999998,
+                "output": 0.00007144199999999998,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "total": 0.000274701,
+                "totalFromProvider": true
+              }
+            },
+            "stopReason": "toolUse",
+            "timestamp": 1796312537692,
+            "responseId": "gen-1796312538-owUMCIbAaaYOSaHRyP7n",
+            "rawStopReason": "tool_calls",
+            "durationMs": 1340,
+            "thinkingLevel": "off"
+          }
+        },
+        {
+          "type": "message",
+          "id": "6fb46dc3",
+          "parentId": "ddb3c518",
+          "timestamp": "2026-12-03T15:42:19.219Z",
+          "message": {
+            "role": "toolResult",
+            "toolCallId": "call_36525126ff464e95b89101994b47da6e",
+            "toolName": "codemode",
+            "content": [
+              {
+                "type": "text",
+                "text": "Script failed\nWall time 0.2 seconds\nOutput:\n"
+              },
+              {
+                "type": "text",
+                "text": "Script error:\nTypeError: tools.mcp__pi_wallet__get_token_price does not exist. ALL_TOOLS lists every tool; searchTools(query) finds tools by topic. Check for a member with \"mcp__pi_wallet__get_token_price\" in tools.\n    at <anonymous> (codemode.js:2:3)\n\nNo tool calls were made."
+              }
+            ],
+            "details": {
+              "calls": []
+            },
+            "isError": true,
+            "durationMs": 177,
+            "timestamp": 1796312539219
+          }
+        },
+        {
+          "type": "message",
+          "id": "7e5287a6",
+          "parentId": "6fb46dc3",
+          "timestamp": "2026-12-03T15:42:20.239Z",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "\n\n"
+              },
+              {
+                "type": "toolCall",
+                "id": "call_a0434fddb3cf429e9dbb3705e5e83bf1",
+                "name": "codemode",
+                "arguments": {
+                  "code": "const t = await searchTools(\"token price\", { limit: 20 });\nconsole.log(JSON.stringify(t, null, 2));"
+                }
+              }
+            ],
+            "api": "openai-completions",
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-v4.1-flash",
+            "usage": {
+              "input": 245,
+              "output": 66,
+              "cacheRead": 4224,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 4535,
+              "cost": {
+                "input": 0.000012494999999999998,
+                "output": 0.000037421999999999995,
+                "cacheRead": 0.00007603199999999999,
+                "cacheWrite": 0,
+                "total": 0.0001200845,
+                "totalFromProvider": true
+              }
+            },
+            "stopReason": "toolUse",
+            "timestamp": 1796312539225,
+            "responseId": "gen-1796312539-z1VfAM04QcyTfWNEepNo",
+            "rawStopReason": "tool_calls",
+            "durationMs": 1014,
+            "thinkingLevel": "off"
+          }
+        },
+        {
+          "type": "message",
+          "id": "0f2eb8fb",
+          "parentId": "7e5287a6",
+          "timestamp": "2026-12-03T15:42:20.383Z",
+          "message": {
+            "role": "toolResult",
+            "toolCallId": "call_a0434fddb3cf429e9dbb3705e5e83bf1",
+            "toolName": "codemode",
+            "content": [
+              {
+                "type": "text",
+                "text": "Script completed\nWall time 0.1 seconds\nOutput:\n"
+              },
+              {
+                "type": "text",
+                "text": "<console_output>\n[\n  {\n    \"name\": \"mcp__pi_wallet__wallet_token_price\",\n    \"description\": \"Live price of any token, read on-chain (no price API): Uniswap V3 quote against WETH (or a priced policy token) on the signed venue, the pool's TWAP, and USD via the signed Chainlink feed (falls back to the signed price table). Accepts a symbol from the trusted lists or a contract address. Read-only.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__wallet_token_price(args: {\\n  // Symbol (policy/catalog/pinned list) or 0x contract address.\\n  // @minLength 1 @maxLength 42\\n  token: string;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__wallet_price\",\n    \"description\": \"USD price per symbol (MetaMask `mm price spot`): a signed Chainlink feed read on-chain when the policy has one (agent.priceFeeds), otherwise the signed local price table. No external API; unpriced tokens return null. For any other token (by address) use wallet_token_price. Read-only.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__wallet_price(args: {\\n  // @minItems 1 @maxItems 20\\n  symbols: Array<string>;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__wallet_balance\",\n    \"description\": \"Native and ERC-20 balances of the active account (MetaMask `mm wallet balance`), with USD values from the signed local price table. Optional other configured chains. Respects showBalanceToModel. Read-only.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__wallet_balance(args: {\\n  // Configured chains to read; default the active chain.\\n  // @maxItems 8\\n  chainIds?: Array<number>;\\n  // Token symbols or addresses; default policy + catalog tokens.\\n  // @maxItems 20\\n  tokens?: Array<string>;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__wallet_x402_pay\",\n    \"description\": \"Pay for an x402-protected URL and return the response (MetaMask x402 `pay`). Signs an EIP-3009 transfer authorization for the exact price after an approval window, then retries the request once. Counts toward the outflow limit. NEVER call this twice for the same purchase: a failed payment is reported, not retried.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__wallet_x402_pay(args: {\\n  // Request body for POST (sent as-is, JSON content type).\\n  // @maxLength 16384\\n  body?: string;\\n  // @maxLength 200\\n  intent?: string;\\n  // Refuse if the price is above this (in token units).\\n  // @pattern ^\\\\d+(?:\\\\.\\\\d+)?$\\n  maxAmount?: string;\\n  // @default \\\"GET\\\"\\n  method?: \\\"GET\\\" | \\\"POST\\\";\\n  // @maxLength 2048 @format uri\\n  url: string;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__wallet_swap_quote\",\n    \"description\": \"Quote a token swap on the router signed into the policy (MetaMask `mm swap quote`). Reads the pool on-chain: expected output, minimum output after slippage, price impact, 0.3% pool fee. Returns a quoteId valid for 60 seconds. Read-only; nothing is sent.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__wallet_swap_quote(args: {\\n  // Amount of `from` to sell, decimal string.\\n  // @pattern ^\\\\d+(?:\\\\.\\\\d+)?$\\n  amount: string;\\n  // Token to sell: symbol (e.g. 'USDC', 'ETH') or address.\\n  // @minLength 1 @maxLength 42\\n  from: string;\\n  // Max slippage in percent (0-50), default 0.5.\\n  // @minimum 0 @maximum 50 @default 0.5\\n  slippagePct?: number;\\n  // Token to buy.\\n  // @minLength 1 @maxLength 42\\n  to: string;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__wallet_buy_quote\",\n    \"description\": \"Quote buying ANY ERC-20 (or selling one) on the signed Uniswap V3 venue, with safety checks and no external API: best route over all fee tiers (direct or via WETH), price impact, spot-vs-TWAP manipulation check, and a local buy-then-sell-back simulation as this account (detects honeypots and buy/sell taxes). Unlisted tokens must be given by contract address; never guess an address from a name. Returns a quoteId valid for 60 seconds and a verdict. Read-only; nothing is sent.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__wallet_buy_quote(args: {\\n  // Max slippage in percent, default 1.\\n  // @minimum 0.01 @maximum 50 @default 1\\n  slippagePct?: number;\\n  // Amount of `with` to spend, decimal string.\\n  // @pattern ^\\\\d+(?:\\\\.\\\\d+)?$\\n  spend: string;\\n  // Token to buy: symbol from the trusted lists, or its 0x contract address.\\n  // @minLength 1 @maxLength 42\\n  token: string;\\n  // Token to pay with (default ETH): symbol or address.\\n  // @minLength 1 @maxLength 42 @default \\\"ETH\\\"\\n  with?: string;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__wallet_token_info\",\n    \"description\": \"On-chain token details (MetaMask `mm token assets`): name, symbol, decimals, whether the address has code, and whether it is in the catalog or signed policy. Read-only.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__wallet_token_info(args: {\\n  // Symbol or 0x address.\\n  // @minLength 1 @maxLength 42\\n  token: string;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__wallet_token_catalog\",\n    \"description\": \"List common ERC-20 tokens (e.g., WETH, USDC, USDT, DAI, WBTC, LINK, WBNB) for a specified chain (or current active chain), including contract addresses, decimal precision, policy inclusion, and per-token spending caps.\\n\\nWHEN TO USE:\\n- Trigger whenever the user asks about token support, wants to send or check an ERC-20 token (e.g., 'can I pay with USDC?', 'send 25 DAI', 'what tokens can I use?'), or before preparing an ERC-20 payment to look up the correct address, decimals, and caps.\\n\\nAGENT THOUGHT PROCESS:\\n1. Select Chain: Determine the relevant `chainId` (default to the current wallet chain if omitted).\\n2. Check Token Eligibility: Locate the token by symbol or address. Verify `inPolicy: true` and `enabled: true` (`maxPerTx > 0`).\\n3. Decimal Precision: Note the `decimals` field (e.g., 6 for USDC, 18 for WETH/DAI) to properly format and validate payment amounts.\\n4. Handle Disabled Tokens: If the token is not enabled in the policy (`enabled: false`), advise the user that the token must be enabled with non-zero caps in `policy.json` and signed before transfers are permitted.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__wallet_token_catalog(args: {\\n  // EVM chain ID to inspect tokens for (e.g., 11155111 for Sepolia, 84532 for Base Sepolia). Thought process: If omitted, defaults to the currently active wallet network chain.\\n  // @integer @exclusiveMinimum 0 @maximum 9007199254740991\\n  chainId?: number;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__wallet_earn_markets\",\n    \"description\": \"Yield vaults signed into the policy (MetaMask `mm earn markets`): asset, total deposits and share price, read on-chain. Read-only.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__wallet_earn_markets(args: { [key: string]: unknown; }): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__wallet_buy_execute\",\n    \"description\": \"Execute a wallet_buy_quote. Re-quotes, re-prices (live feed) and re-runs every safety check first (refuses if the output fell below the minimum or a check now fails), then sends an exact-amount approval (when needed) plus the swap after ONE approval window. Never re-execute a failed buy without asking the user.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__wallet_buy_execute(args: {\\n  // @maxLength 200\\n  intent?: string;\\n  // @pattern ^[0-9a-f]{16}$\\n  quoteId: string;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__private_swap\",\n    \"description\": \"Swap shielded tokens privately inside Railgun (like Railway): one zero-knowledge transaction unshields to Railgun's RelayAdapt, swaps on the pinned Uniswap V2 router, and reshields the output to your own 0zk. The signer quotes on-chain and the minimum output is part of what the user approves.\\n\\nWHEN TO USE: the user wants to trade shielded funds without moving them to a public address (e.g. 'privately swap 0.01 WETH to USDC').\\n\\nAGENT THOUGHT PROCESS:\\n1. Funds must be spendable in the pool (`private_balances`). ETH is held as WETH: swap from or to WETH.\\n2. Always opens an approval window. While the broadcaster is off it is self-signed and linked to the public 0x.\\n3. Railgun charges 0.25% to unshield and 0.25% to reshield, on top of the 0.3% pool fee.\\n4. Outcome: By default the call waits for the user's decision and returns the final status (`confirmed`, `declined`, `denied`, `expired`, `failed`). Report that result directly, e.g. done with the txHash or declined; never ask the user whether they approved. Only if the status is still in progress, poll `private_draft_status`.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__private_swap(args: {\\n  // Decimal amount of tokenIn, e.g. '0.01'.\\n  amount: string;\\n  // @integer @exclusiveMinimum 0 @maximum 9007199254740991\\n  chainId?: number;\\n  // Max slippage in percent (0-5), default 0.5.\\n  // @minimum 0 @maximum 5\\n  slippagePct?: number;\\n  // Shielded token to sell, e.g. 'WETH' or 'USDC'.\\n  tokenIn: string;\\n  // Token to receive back into the pool, e.g. 'USDC'.\\n  tokenOut: string;\\n  // Default true: the call stays open until the user approves or declines in Pi and the draft settles, then returns the final status. Set false only to get the draft id immediately and poll private_draft_status.\\n  waitForFinal?: boolean;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__shield\",\n    \"description\": \"Deposit tokens from the public 0x EVM account into the shielded Railgun zero-knowledge pool, converting public balances into private shielded funds.\\n\\nWHEN TO USE:\\n- Trigger when the user asks to shield tokens, make funds private, or deposit into the Railgun pool (e.g., 'shield 20 USDC', 'make my funds private', 'deposit into Railgun pool').\\n\\nAGENT THOUGHT PROCESS:\\n1. Distinguish Action: Shielding moves public 0x funds INTO the private pool. Do not confuse with `private_transfer` (private-to-private) or `unshield` (withdrawing back to public).\\n2. Parameters: Specify `token` and `amount`. `recipient` defaults to the user's own shielded 0zk address if omitted or set to 'self'.\\n3. Mandatory Confirmation: Shielding touches public funds, so it ALWAYS opens a local human confirmation prompt. Payment approvals are automatically queued so the agent does not need to repeat requests unless specified.\\n4. Outcome: By default the call waits for the user's decision and returns the final status (`confirmed`, `declined`, `denied`, `expired`, `failed`). Report that result directly, e.g. done with the txHash or declined; never ask the user whether they approved. Only if the status is still in progress, poll `private_draft_status`.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__shield(args: {\\n  // Decimal amount to deposit into the shielded pool (e.g., '20'). Thought process: Ensure amount is formatted as a decimal string.\\n  amount: string;\\n  // Target EVM chain ID. Thought process: Defaults to signer's configured chain if omitted.\\n  // @integer @exclusiveMinimum 0 @maximum 9007199254740991\\n  chainId?: number;\\n  // Optional target 0zk shielded address. Defaults to user's own shielded address ('self') if omitted. Thought process: Leave empty or 'self' to fund your own shielded balance.\\n  recipient?: string;\\n  // Token symbol to shield (e.g., 'USDC', 'WETH', or 'ETH' to wrap and shield native ETH). Thought process: Verify user has public balance of this token before shielding.\\n  token: string;\\n  // Default true: the call stays open until the user approves or declines in Pi and the draft settles, then returns the final status. Set false only to get the draft id immediately and poll private_draft_status.\\n  waitForFinal?: boolean;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__wallet_delegation_create\",\n    \"description\": \"Sign a delegation that lets another account (e.g. a sub-agent) spend from this smart account within on-chain caveats (MetaMask Advanced Permissions / ERC-7715 types): native or ERC-20, total allowance or per-period, optional allowed targets/methods, expiry and call limit. Needs a smart account (wallet_smart_account_upgrade). Opens an approval window. Returns the signed delegation to hand to the delegate.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__wallet_delegation_create(args: {\\n  // Selectors (0x12345678) or signatures like 'transfer(address,uint256)'.\\n  // @maxItems 10\\n  allowedMethods?: Array<string>;\\n  // @maxItems 10\\n  allowedTargets?: Array<string>;\\n  // @pattern ^0x[0-9a-fA-F]{40}$\\n  delegate: string;\\n  // @exclusiveMinimum 0 @maximum 8784\\n  expiresInHours?: number;\\n  // @maxLength 200\\n  intent?: string;\\n  // @integer @exclusiveMinimum 0 @maximum 1000000\\n  maxCalls?: number;\\n  permission: {\\n    // Cap in token units (total for *-allowance, per period for *-periodic).\\n    // @pattern ^\\\\d+(?:\\\\.\\\\d+)?$\\n    amount: string;\\n    // Period length for *-periodic, default 24.\\n    // @exclusiveMinimum 0 @maximum 8784\\n    periodHours?: number;\\n    // ERC-20 symbol or address (erc20-* types).\\n    // @maxLength 42\\n    token?: string;\\n    type: \\\"native-token-allowance\\\" | \\\"native-token-periodic\\\" | \\\"erc20-token-allowance\\\" | \\\"erc20-token-periodic\\\";\\n  };\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__private_transfer\",\n    \"description\": \"Execute a zero-knowledge private transfer of shielded tokens entirely within the Railgun privacy pool to a 0zk address or a saved contact that has a 0zk address.\\n\\nWHEN TO USE:\\n- Trigger when the user wants to send tokens privately, anonymously, or without revealing sender/recipient on-chain (e.g., 'send 10 USDC privately to Bob', 'private transfer to 0zk...').\\n\\nAGENT THOUGHT PROCESS:\\n1. Prerequisite: Funds must ALREADY be inside the shielded pool. If the user only has public funds, they must `shield` first.\\n2. Recipient: Must be a Railgun 0zk address or a saved contact with a 0zk address (`list_contacts` shows `addressKind`). A 0x address or ENS name cannot receive a private transfer: use `unshield` to pay it from shielded funds. If a name has only a 0x contact, the tool asks and offers 0zk contacts with a similar name (e.g. 'Alice Private').\\n3. Check Signer: Ensure `privacy_status` shows signer is unlocked.\\n4. ZK Proof & Confirmation: Publishes only a zero-knowledge proof. New or over-limit recipients trigger a local confirmation prompt. Payment approvals are automatically queued so the agent does not need to repeat requests unless specified.\\n5. Outcome: By default the call waits for the user's decision and returns the final status (`confirmed`, `declined`, `denied`, `expired`, `failed`). Report that result directly, e.g. done with the txHash or declined; never ask the user whether they approved. Only if the status is still in progress, poll `private_draft_status`.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__private_transfer(args: {\\n  // Decimal amount to send privately (e.g., '10'). Thought process: Ensure within private policy spending limits.\\n  amount: string;\\n  // Target EVM chain ID. Thought process: Defaults to signer's configured chain if omitted.\\n  // @integer @exclusiveMinimum 0 @maximum 9007199254740991\\n  chainId?: number;\\n  // Recipient 0zk Railgun address or saved contact name with a 0zk address. Thought process: Must resolve to a valid 0zk address. For public 0x addresses, use prepare_payment or unshield instead.\\n  recipient?: string;\\n  // Token symbol to transfer privately from the shielded pool (e.g., 'USDC'). Thought process: Token must already be held in shielded balance.\\n  token: string;\\n  // Default true: the call stays open until the user approves or declines in Pi and the draft settles, then returns the final status. Set false only to get the draft id immediately and poll private_draft_status.\\n  waitForFinal?: boolean;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__wallet_tx_history\",\n    \"description\": \"Transaction history of the active account (MetaMask `mm tx history`): this wallet's requests and payments with tx hashes, plus on-chain ERC-20 transfers in or out over recent blocks. Gated by showHistoryToModel. Read-only.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__wallet_tx_history(args: {\\n  // How many recent blocks to scan for token transfers.\\n  // @integer @minimum 1 @maximum 50000 @default 5000\\n  blocks?: number;\\n  // @integer @minimum 1 @maximum 100 @default 25\\n  limit?: number;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__prepare_payment\",\n    \"description\": \"Prepare a public EVM payment (native ETH or ERC-20), evaluate policy limits, and initiate an asynchronous payment draft requiring user confirmation (or auto-approving inside a live session). By default the call waits for the user's decision and returns the final status (`sent`, `declined`, `failed`, `expired`); report it directly and never ask the user whether they approved.\\n\\nWHEN TO USE:\\n- Trigger whenever the user wants to make a public payment, send funds, tip someone, or pay an invoice (e.g., 'pay Alice 5 USDC', 'send 0.05 ETH to 0x123...', 'transfer 10 DAI').\\n- For private/shielded transfers, use `private_transfer` instead.\\n\\nThis is the public route only: it pays 0x addresses and ENS names from the public 0x balance. A 0zk recipient is refused; pay it with `shield` (from public funds) or `private_transfer` (from shielded funds). Shielded funds to a 0x go through `unshield`.\\n\\nAGENT THOUGHT PROCESS:\\n1. Verify Privacy Intent: Confirm the user wants a standard public payment. If they asked for privacy or zero-knowledge, route to `shield` or `private_transfer`.\\n2. Recipient Resolution: If the recipient is a name or alias, call `resolve_recipient` first to resolve the unambiguous address.\\n3. Chain & Limit Check: Check `wallet_status` to ensure active chain matches target chain and amount satisfies per-transaction and daily limits.\\n4. Initiate Draft: Call `prepare_payment`. It waits for the user's decision by default (unless `waitForFinal: false`).\\n5. Mandatory Polling & Handling:\\n   - The call stays open through approval and broadcast and returns the terminal draft status directly: tell the user it is done (with the tx hash) or declined in the same reply.\\n   - If `needs_clarification`: Stop, present the options to the user, and ask for clarification.\\n   - If still `pending_approval` (only with `waitForFinal: false` or a very slow decision): poll `draft_status` with the returned `id` until a terminal state (`sent`, `declined`, `failed`, `expired`); do not ask the user whether they approved.\\n   - If `sent`: Report the broadcast transaction hash to the user.\\n   - If `denied`: Clearly explain the policy denial reasons.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__prepare_payment(args: {\\n  // Decimal payment amount as a string (e.g., '0.05' or with token suffix '20 USDC'). Thought process: Check wallet_status and wallet_token_catalog to ensure the amount does not exceed per-transaction or daily spending caps.\\n  amount: string;\\n  // Expected active chain ID (e.g., 11155111). Thought process: Must match the currently active network. If a different chain is needed, call wallet_switch_network first.\\n  // @integer @exclusiveMinimum 0 @maximum 9007199254740991\\n  chainId?: number;\\n  // Payment kind: 'transfer_eth' or 'transfer_erc20'. Optional; automatically inferred from the token.\\n  kind?: \\\"transfer_eth\\\" | \\\"transfer_erc20\\\";\\n  // Audit memo (up to 200 chars). Displayed to the user during confirmation; never enters on-chain calldata.\\n  // @maxLength 200 @pattern ^[^\\\\x00-\\\\x1f\\\\x7f-\\\\x9f\\\\u2028\\\\u2029]*$\\n  memo?: string;\\n  // Live session ID for unattended spend within pre-approved session policy caps. Optional.\\n  sessionId?: string;\\n  // Recipient EVM address (0x...), ENS name (e.g., 'alice.eth'), or contact name (e.g., 'Alice'). Thought process: If using a contact name or alias, resolve it first with resolve_recipient to verify the exact address and prevent ambiguity.\\n  to: string;\\n  // Token symbol (e.g., 'ETH', 'USDC', 'DAI') or ERC-20 contract address. Required unless amount already includes the token suffix (e.g., '20 USDC'). There is no default: with neither, the wallet returns needs_clarification. If the user did not say which token, ask them; never assume ETH.\\n  token?: string;\\n  // Default true: the call stays open until the user approves or declines in Pi and the payment is broadcast, then returns the terminal draft status. Set false only to get the draft id immediately and poll draft_status.\\n  waitForFinal?: boolean;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__unshield\",\n    \"description\": \"Withdraw tokens from the private Railgun shielded pool back to a public EVM 0x address. Reveals destination address and amount on-chain.\\n\\nWHEN TO USE:\\n- Trigger when the user asks to unshield funds, withdraw from Railgun, or send private funds to a public Ethereum address (e.g., 'unshield 15 USDC to 0x123...', 'withdraw private funds to my public wallet').\\n\\nAGENT THOUGHT PROCESS:\\n1. Privacy Implication: Unshielding exits the privacy pool. It publicizes the recipient address and amount on the blockchain. Warn the user if they intended a private transfer.\\n2. Recipient: Must be a public 0x address, ENS name, or saved contact with a 0x address (NOT a 0zk address; use `private_transfer` for that). Use 'self' to withdraw to the user's own public 0x.\\n3. Approval Requirement: Always requires human confirmation because it de-anonymizes funds upon exit. Payment approvals are automatically queued so the agent does not need to repeat requests unless specified.\\n4. Outcome: By default the call waits for the user's decision and returns the final status (`confirmed`, `declined`, `denied`, `expired`, `failed`). Report that result directly, e.g. done with the txHash or declined; never ask the user whether they approved. Only if the status is still in progress, poll `private_draft_status`.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__unshield(args: {\\n  // Decimal amount to unshield (e.g., '15').\\n  amount: string;\\n  // Target EVM chain ID. Thought process: Defaults to signer's configured chain if omitted.\\n  // @integer @exclusiveMinimum 0 @maximum 9007199254740991\\n  chainId?: number;\\n  // Public EVM 0x address, ENS name, saved contact, or 'self' (the user's own public 0x) that receives the unshielded funds. Thought process: Must be a public 0x address, not a 0zk address.\\n  recipient?: string;\\n  // Token symbol to unshield (e.g., 'USDC', 'WETH', or 'ETH' to receive native ETH). Thought process: Must be currently held in the shielded pool.\\n  token: string;\\n  // Default true: the call stays open until the user approves or declines in Pi and the draft settles, then returns the final status. Set false only to get the draft id immediately and poll private_draft_status.\\n  waitForFinal?: boolean;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__privacy_status\",\n    \"description\": \"Inspect the shielded Railgun signer (this is a zero-knowledge wallet): its addresses (`addresses.private0zk` to receive private transfers, `addresses.shieldedPublic0x`), whether it is enabled and unlocked, the Tor transport, the broadcast mode (`public_wallet` self-signing links your 0x; `broadcaster` does not), and POI (Proof of Innocence) mode plus balances still waiting on POI.\\n\\nWHEN TO USE:\\n- Trigger whenever the user asks about private transactions, Railgun zero-knowledge mode, Tor anonymity, or BEFORE initiating any shielded operation (`shield`, `private_transfer`, `unshield`).\\n\\nAGENT THOUGHT PROCESS:\\n1. Diagnostic Check: Always check `privacy_status` before attempting shielded actions to prevent avoidable failures.\\n2. State Inspection: Check `enabled`, `unlocked`, `broadcastMode`, `linkability`, `transport`, `poi` (`mode`, `pendingByToken`, `pendingSpentProofs`), and `privateLimits` (the shielded wallet's own per-send, daily, fee and hourly limits; `/policy edit` does NOT change them, see `privateLimits.howToChange`).\\n   If `linkability` is set, tell the user that a private send will be linked to their public 0x address.\\n3. Actionable Guidance: If `unlocked: false`, inform the user that the private signer is locked and needs to be unlocked. If `transport.tor: false`, warn that private operations fail closed without Tor to prevent IP exposure.\\n4. Safe Operation: Strictly read-only; never exposes keys, seeds, or sensitive tokens.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__privacy_status(args: { [key: string]: unknown; }): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__private_balances\",\n    \"description\": \"Read shielded Railgun balances per token: `public` (on your 0x), `shielded` total, `spendable` now, and `clearing` (shield pending or waiting for Proof of Innocence).\\n\\nWHEN TO USE:\\n- The user asks how much they hold privately, or before `private_transfer`/`unshield` to check the spendable amount.\\n\\nAGENT THOUGHT PROCESS:\\n1. Needs an unlocked signer (see `privacy_status`).\\n2. Only `spendable` can be sent; `clearing` becomes spendable after POI.\\n3. If the result says `hidden`, the policy hides balances from you; do not guess them.\\n4. Read-only. Scanning can take a while on first use.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__private_balances(args: { [key: string]: unknown; }): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  },\n  {\n    \"name\": \"mcp__pi_wallet__prepare_transfer\",\n    \"description\": \"Legacy ETH-only alias for prepare_payment on the active network. Rejects requests if chainId does not match the active network.\\n\\nWHEN TO USE:\\n- Legacy use only. Prefer `prepare_payment` which handles both ETH and ERC-20 tokens.\\n\\nAGENT THOUGHT PROCESS:\\n1. Favor `prepare_payment`: Only use this tool if specifically maintaining legacy compatibility.\\n2. Validate Inputs: Ensure amount is a decimal string in ETH and recipient is a valid 0x address.\\n3. Queue & Poll Draft: Payment approvals are automatically queued so the agent does not need to repeat requests unless specified. Like `prepare_payment`, this returns a draft ID; follow up by polling `draft_status` or `transfer_status` until completion.\\n\\ncodemode tool declaration:\\n```ts\\ndeclare const tools: { mcp__pi_wallet__prepare_transfer(args: {\\n  // ETH amount as a decimal string (e.g., '0.05').\\n  amount: string;\\n  // Expected active chain ID.\\n  // @integer @exclusiveMinimum 0 @maximum 9007199254740991\\n  chainId?: number;\\n  // Recipient EVM 0x address.\\n  recipient: string;\\n}): Promise<{ content: Array<{ data?: string; mimeType?: string; text?: string; type: \\\"text\\\" | \\\"image\\\" | \\\"audio\\\" | \\\"resource_link\\\" | \\\"resource\\\"; [key: string]: unknown; }>; isError?: boolean; structuredContent?: unknown; [key: string]: unknown; }>; };\\n```\"\n  }\n]\n</console_output>"
+              }
+            ],
+            "details": {
+              "calls": []
+            },
+            "isError": false,
+            "durationMs": 142,
+            "timestamp": 1796312540383
+          }
+        },
+        {
+          "type": "message",
+          "id": "bdd13bf9",
+          "parentId": "0f2eb8fb",
+          "timestamp": "2026-12-03T15:42:21.748Z",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "\n\n"
+              },
+              {
+                "type": "toolCall",
+                "id": "call_585d34e5bad9469798c8a4c829e82b33",
+                "name": "codemode",
+                "arguments": {
+                  "code": "const r = await tools.mcp__pi_wallet__wallet_price({ symbols: [\"ETH\", \"USDC\"] });\nconsole.log(JSON.stringify(r, null, 2));"
+                }
+              }
+            ],
+            "api": "openai-completions",
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-v4.1-flash",
+            "usage": {
+              "input": 9038,
+              "output": 76,
+              "cacheRead": 4480,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13594,
+              "cost": {
+                "input": 0.00046093799999999993,
+                "output": 0.00004309199999999999,
+                "cacheRead": 0.00008064,
+                "cacheWrite": 0,
+                "total": 0.000573539,
+                "totalFromProvider": true
+              }
+            },
+            "stopReason": "toolUse",
+            "timestamp": 1796312540387,
+            "responseId": "gen-1796312540-9sywKgn4TJyY9EnOKcWo",
+            "rawStopReason": "tool_calls",
+            "durationMs": 1360,
+            "thinkingLevel": "off"
+          }
+        },
+        {
+          "type": "message",
+          "id": "6c0c424f",
+          "parentId": "bdd13bf9",
+          "timestamp": "2026-12-03T15:42:21.929Z",
+          "message": {
+            "role": "toolResult",
+            "toolCallId": "call_585d34e5bad9469798c8a4c829e82b33",
+            "toolName": "codemode",
+            "content": [
+              {
+                "type": "text",
+                "text": "Script completed\nWall time 0.2 seconds\nOutput:\n"
+              },
+              {
+                "type": "text",
+                "text": "<console_output>\n{\n  \"content\": [\n    {\n      \"type\": \"text\",\n      \"text\": \"{\\n  \\\"prices\\\": {\\n    \\\"ETH\\\": 3000,\\n    \\\"USDC\\\": 1\\n  },\\n  \\\"sources\\\": {\\n    \\\"ETH\\\": \\\"chainlink\\\",\\n    \\\"USDC\\\": \\\"signed policy\\\"\\n  },\\n  \\\"warnings\\\": []\\n}\"\n    }\n  ]\n}\n</console_output>"
+              }
+            ],
+            "details": {
+              "calls": [
+                {
+                  "id": "call_585d34e5bad9469798c8a4c829e82b33/1",
+                  "name": "mcp__pi_wallet__wallet_price",
+                  "args": "{\"symbols\":[\"ETH\",\"USDC\"]}",
+                  "status": "ok",
+                  "durationMs": 32.71251500000017
+                }
+              ]
+            },
+            "isError": false,
+            "durationMs": 181,
+            "timestamp": 1796312541929,
+            "nestedCalls": {
+              "calls": [
+                {
+                  "id": "call_585d34e5bad9469798c8a4c829e82b33/1",
+                  "name": "mcp__pi_wallet__wallet_price",
+                  "status": "ok",
+                  "arguments": {
+                    "symbols": [
+                      "ETH",
+                      "USDC"
+                    ]
+                  },
+                  "durationMs": 32
+                }
+              ],
+              "complete": true
+            }
+          }
+        },
+        {
+          "type": "message",
+          "id": "77f4e2cb",
+          "parentId": "6c0c424f",
+          "timestamp": "2026-12-03T15:42:22.853Z",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "ETH: $3000\nUSDC: $1.00\nPEG: on peg"
+              }
+            ],
+            "api": "openai-completions",
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-v4.1-flash",
+            "usage": {
+              "input": 154,
+              "output": 20,
+              "cacheRead": 13568,
+              "cacheWrite": 0,
+              "reasoning": 0,
+              "totalTokens": 13742,
+              "cost": {
+                "input": 0.000007854,
+                "output": 0.000011339999999999998,
+                "cacheRead": 0.00024422399999999997,
+                "cacheWrite": 0,
+                "total": 0.000261601,
+                "totalFromProvider": true
+              }
+            },
+            "stopReason": "stop",
+            "timestamp": 1796312541933,
+            "responseId": "gen-1796312542-c4SR1jHdbHdCQCOju2Pr",
+            "rawStopReason": "stop",
+            "durationMs": 920,
+            "thinkingLevel": "off"
+          }
+        },
+        {
+          "type": "custom_message",
+          "customType": "egress",
+          "content": "**Egress**\n\n| dest | purpose | status | bytes |\n| --- | --- | --- | --- |\n| llm provider | request (deepseek/deepseek-v4.1-flash) | sent | 15707 |\n| llm provider | response | 200 |  |\n| llm provider | request (deepseek/deepseek-v4.1-flash) | sent | 16635 |\n| llm provider | response | 200 |  |\n| llm provider | request (deepseek/deepseek-v4.1-flash) | sent | 50086 |\n| llm provider | response | 200 |  |\n| llm provider | request (deepseek/deepseek-v4.1-flash) | sent | 50901 |\n| llm provider | response | 200 |  |\n| 127.0.0.1:46341 | rpc:getNetwork | ok |  |",
+          "display": true,
+          "details": {
+            "kind": "egress",
+            "headers": [
+              "dest",
+              "purpose",
+              "status",
+              "bytes"
+            ],
+            "rows": [
+              [
+                "llm provider",
+                "request (deepseek/deepseek-v4.1-flash)",
+                "sent",
+                "15707"
+              ],
+              [
+                "llm provider",
+                "response",
+                "200",
+                ""
+              ],
+              [
+                "llm provider",
+                "request (deepseek/deepseek-v4.1-flash)",
+                "sent",
+                "16635"
+              ],
+              [
+                "llm provider",
+                "response",
+                "200",
+                ""
+              ],
+              [
+                "llm provider",
+                "request (deepseek/deepseek-v4.1-flash)",
+                "sent",
+                "50086"
+              ],
+              [
+                "llm provider",
+                "response",
+                "200",
+                ""
+              ],
+              [
+                "llm provider",
+                "request (deepseek/deepseek-v4.1-flash)",
+                "sent",
+                "50901"
+              ],
+              [
+                "llm provider",
+                "response",
+                "200",
+                ""
+              ],
+              [
+                "127.0.0.1:46341",
+                "rpc:getNetwork",
+                "ok",
+                ""
+              ]
+            ]
+          },
+          "id": "0cd41ecd",
+          "parentId": "77f4e2cb",
+          "timestamp": "2026-12-03T15:42:22.858Z"
+        }
+      ]
+    }
+  ],
+  "tui": []
+}

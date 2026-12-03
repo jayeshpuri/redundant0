@@ -1,4 +1,4 @@
-# Optimus
+# Decision Hook
 
 An agent guardrail for Pi, backed by [Jev](https://openrouter.ai/typesafe/jev-1.13)
 (`typesafe/jev-1.13`), a structured-decision model served through
@@ -11,7 +11,7 @@ Code / Codex hook.
 
 Jev does not generate text. It reads a `state` object plus typed `questions`
 and returns a probability per question (Noul = yes/no, Choice = pick one,
-Score = a position on an ordered scale). Optimus turns those probabilities
+Score = a position on an ordered scale). Decision Hook turns those probabilities
 into one of three outcomes with fixed thresholds in code, never in the model.
 Every question carries a shared harness context: this is an Ethereum access
 layer, wallet tools are legitimate when they serve the request, reading the
@@ -65,7 +65,7 @@ Bob"), and the call's amount, token and chain also appear in the request.
   (warning banner and notification) instead of passing it as clean. It is
   not withheld, so a Decisions API blip does not make the agent unusable.
 - Tool calls that target the agent's own settings (`~/.pi/agent`, `.claude/`,
-  `.codex/`) or Optimus's own source always require a confirmation,
+  `.codex/`) or Decision Hook's own source always require a confirmation,
   regardless of what Jev says.
 - Trusted paths (outputs never screened) are resolved inside the project
   root: `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` at the root and files
@@ -74,7 +74,7 @@ Bob"), and the call's amount, token and chain also appear in the request.
 
 ## Privacy: what goes to OpenRouter, and how to turn it off
 
-Optimus is the only part of the plugin that sends conversation text to a
+Decision Hook is the only part of the plugin that sends conversation text to a
 third party besides your model provider. Each Decisions call sends, to
 OpenRouter (`OPTIMUS_BASE_URL`, default
 `https://openrouter.ai/api/alpha/decisions`), which forwards to the Jev model:
@@ -93,33 +93,33 @@ replaced in place; credential-named fields are replaced whole. Addresses,
 amounts and contact names are **not** removed: Jev needs them to judge a
 payment. OpenRouter sees your IP unless Pi itself runs behind Tor.
 
-To opt out: `OPTIMUS_ENABLED=0` disables Optimus entirely (no request is
+To opt out: `OPTIMUS_ENABLED=0` disables Decision Hook entirely (no request is
 ever made), `OPTIMUS_SCREEN_TOOL_OUTPUTS=0` / `OPTIMUS_SCREEN_REPLIES=0`
 turn off individual checks, and `OPTIMUS_BASE_URL` can point at any
 endpoint that speaks the same Decisions API. There is no bundled local
-classifier: with Optimus off, the wallet's signed policy and human approval
-still gate every payment, and Cybertron still sandboxes tools.
+classifier: with Decision Hook off, the wallet's signed policy and human approval
+still gate every payment, and Sandbox still sandboxes tools.
 
-This is the same limitation jev-sentinel documents: Optimus judges text, it
+This is the same limitation jev-sentinel documents: Decision Hook judges text, it
 cannot fact-check the outside world, and prompt injection is not solved by a
 single classifier. Keep untrusted code in a container regardless.
 
 ## Setup
 
 No setup step is required ahead of time. On the first tool call each session,
-Optimus resolves an OpenRouter API key in this order:
+Decision Hook resolves an OpenRouter API key in this order:
 
 1. **Already configured in Pi** — if you've already set `OPENROUTER_API_KEY`
    in your environment, or OpenRouter is already set up as a provider in Pi
-   (`ctx.modelRegistry.getApiKeyForProvider("openrouter")`), Optimus uses it
+   (`ctx.modelRegistry.getApiKeyForProvider("openrouter")`), Decision Hook uses it
    automatically. Nothing to do.
-2. **Not configured** — Optimus asks, with a confirm dialog, whether to
+2. **Not configured** — Decision Hook asks, with a confirm dialog, whether to
    connect OpenRouter now. If you agree, it prompts for the key with
    `ctx.ui.input` (get one at https://openrouter.ai/settings/keys) and holds
    it in memory for the rest of the session — it is never written to a config
    file or the repo. If you decline, or there's no key entered, every tool
    call falls back to asking for approval instead of auto-checking with Jev,
-   and Optimus won't ask again until you choose **Connect or retry OpenRouter** in `/optimus`.
+   and Decision Hook won't ask again until you choose **Connect or retry OpenRouter** in `/optimus`.
 
 No TypeSafe account or separate key either way — the Decisions API is billed
 to the same OpenRouter account as any chat model you already use.
@@ -131,7 +131,7 @@ rather not be prompted:
 export OPENROUTER_API_KEY=sk-or-...
 ```
 
-Optimus is wired into the root [`index.ts`](../index.ts) and runs whenever the
+Decision Hook is wired into the root [`index.ts`](../index.ts) and runs whenever the
 bundled Pi plugin loads. Set `OPTIMUS_ENABLED=0` to disable it for a session.
 
 ## Configuration (environment variables)

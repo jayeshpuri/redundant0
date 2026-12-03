@@ -130,7 +130,7 @@ after the fire message; it already happened.
 
 - **`rg: command not found`** in sandboxed `bash`: use `grep -rn`, or better,
   do not read source at all — this skill and `describeTool(...)` cover the API.
-- **Optimus asks for review** on an automation tool: answer honestly. Tool
+- **Decision Hook asks for review** on an automation tool: answer honestly. Tool
   calls with side effects are judged; that is expected.
 - **"no active condition automation"**: you called `automation_fulfill` on a
   time/event job. Ignore it — the job already fired; just do what its message

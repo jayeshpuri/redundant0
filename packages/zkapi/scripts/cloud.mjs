@@ -30,7 +30,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-    BUMBLEBEE,
+    ZKAPI_SRC,
     CHAIN_ID,
     LEASE_TTL_SECONDS,
     PRICE_FEED,
@@ -51,8 +51,8 @@ import { INDEXER_LOG_RANGE, deploymentFacts, resolveIndexerRpc } from "./operato
 
 const P = paths();
 const SELF = fileURLToPath(import.meta.url);
-const RELEASE = join(BUMBLEBEE, "target", "release");
-const SETUP_DIR = join(BUMBLEBEE, "protocol", "setup", "v2-concession-dev");
+const RELEASE = join(ZKAPI_SRC, "target", "release");
+const SETUP_DIR = join(ZKAPI_SRC, "protocol", "setup", "v2-concession-dev");
 /** Public profile for everyone else's client (make zkapi-join); committed. */
 export const SHARED_PROFILE = join(REPO, "packages", "zkapi", "deployments", "sepolia-pi.json");
 

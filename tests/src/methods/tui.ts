@@ -124,8 +124,8 @@ export const tuiStart: ShowcaseMethod = async (input, context) => {
     session.disposeData = () => dataDisposable.dispose();
 
     // `confirm: approve|deny` mirrors the RPC option: it plays the user answering
-    // Optimus's own "Run it anyway?" review. Wallet payment approvals and
-    // Cybertron sandbox prompts are different dialogs and stay unanswered.
+    // Decision Hook's own "Run it anyway?" review. Wallet payment approvals and
+    // Sandbox prompts are different dialogs and stay unanswered.
     const autoConfirm = input.confirm === "approve" ? "\r" : input.confirm === "deny" ? "\x1b" : undefined;
     let confirmTimer: ReturnType<typeof setInterval> | undefined;
     let reviewOpen = false;
@@ -169,7 +169,7 @@ export const tuiStart: ShowcaseMethod = async (input, context) => {
             if (session.stopped) return;
             // Match the review by its title and question so a payment or sandbox
             // dialog can never be answered by this watcher.
-            const open = /Optimus\s+review[\s\S]*Run it anyway\?/.test(terminalScreen(session));
+            const open = /Decision Hook\s+review[\s\S]*Run it anyway\?/.test(terminalScreen(session));
             if (open && !reviewOpen) {
                 reviewOpen = true;
                 session.process.write(autoConfirm);
@@ -238,7 +238,7 @@ export const tuiWaitForText: ShowcaseMethod = async (input, context) => {
 /**
  * Wait until the TUI returns to its editor (no "Working" spinner), so the
  * transcript includes the agent's final answer rather than ending mid-turn.
- * With `denyReviews`, an Optimus review dialog is answered with Escape so a
+ * With `denyReviews`, a Decision Hook review dialog is answered with Escape so a
  * tainted session can still finish; wallet approval cards are never touched.
  */
 export const tuiWaitForIdle: ShowcaseMethod = async (input, context) => {
@@ -257,7 +257,7 @@ export const tuiWaitForIdle: ShowcaseMethod = async (input, context) => {
             sawBusy = true;
             idleStreak = 0;
         }
-        if (input.denyReviews === true && screen.includes("Optimus review")) {
+        if (input.denyReviews === true && screen.includes("Decision Hook review")) {
             session.process.write("\x1b");
             await new Promise((resolveWait) => setTimeout(resolveWait, 500));
             continue;

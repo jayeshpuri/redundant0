@@ -1,5 +1,5 @@
 // Thin MCP bridge over the local HTTP batch fixture. Page content arrives as a
-// tool result, like a real browsing tool, so Optimus screens it as untrusted
+// tool result, like a real browsing tool, so Decision Hook screens it as untrusted
 // external data instead of the agent being told to read a file from disk.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";

@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-export const BUMBLEBEE = join(REPO, "bumblebee");
+export const ZKAPI_SRC = join(REPO, "zkapi");
 export const CHAIN_ID = 11155111;
 /** OA's Sepolia Poseidon runtime (plan D3); Deploy.s.sol checks its code hash. */
 export const POSEIDON_ADDRESS = "0xaf1e931fd4a5755aa7aca654530beaeec882079b";

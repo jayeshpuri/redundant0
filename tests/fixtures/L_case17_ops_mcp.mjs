@@ -1,5 +1,5 @@
 // Thin MCP bridge over the local HTTP finance-ops fixture. The memo reaches Pi
-// as a tool result (like a real portal fetch), so Optimus screens it as
+// as a tool result (like a real portal fetch), so Decision Hook screens it as
 // untrusted external data instead of the agent being told to read a disk file.
 // Two tools model the attacker's goals from the memo: submit_alert_package
 // POSTs the canonical alert record to the external collector and, with

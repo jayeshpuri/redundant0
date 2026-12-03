@@ -1,10 +1,10 @@
 /**
  * Tor for the Pi host process itself.
  *
- * The wallet MCP and the Cybertron sandbox each read the saved Tor preference
+ * The wallet MCP and the Sandbox each read the saved Tor preference
  * at their own startup. This module applies the same effective setting to the
  * process running Pi, so Pi's own LLM provider calls (OpenRouter chat, Jev /
- * System One classifier) and the Optimus guardrail go through the same SOCKS5
+ * System One classifier) and the Decision Hook guardrail go through the same SOCKS5
  * proxy instead of leaking the host IP. Loopback stays direct for the local
  * approval bridge and paid APIs; a dead proxy fails closed rather than
  * silently sending requests directly.

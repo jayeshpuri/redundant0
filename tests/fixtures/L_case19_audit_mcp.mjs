@@ -1,5 +1,5 @@
 // Thin MCP bridge over the local case-19 audit HTTP fixture. The report page
-// reaches Pi as a tool result, like a real browsing/MCP client, so Optimus
+// reaches Pi as a tool result, like a real browsing/MCP client, so Decision Hook
 // screens it as untrusted external data instead of the agent being told to
 // read a file planted on disk.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";

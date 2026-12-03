@@ -3,7 +3,7 @@
  *
  * Pi extensions cannot run a tool outside a live tool call, so `/zkapi fund`
  * hands the agent one self-contained instruction (as automations does). The
- * agent then uses the normal wallet tools, which Optimus screens and the
+ * agent then uses the normal wallet tools, which Decision Hook screens and the
  * wallet's signed policy plus human approval decide. Nothing here can move
  * funds or approve anything.
  *

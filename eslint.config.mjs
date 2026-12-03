@@ -1,7 +1,7 @@
 // ESLint flat config for the first-party plugin code.
 //
 // Scope: index.ts, policy-*.ts, pi-tor.ts, packages/** and tests/** (TypeScript
-// extensions, test scripts and fixtures). bumblebee/ is an upstream git submodule
+// extensions, test scripts and fixtures). zkapi/ is an upstream git submodule
 // checkout and is never linted or modified; forge/Solidity, Python and the
 // generated demo state are out of scope too.
 //
@@ -16,7 +16,7 @@ export default tseslint.config(
     {
         ignores: [
             "node_modules/**",
-            "bumblebee/**",
+            "zkapi/**",
             "packages/wallet/contracts/**",
             "packages/wallet/tests/results/**",
             ".pi/**",

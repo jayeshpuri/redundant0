@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build our zkapi-clientd for our own Sepolia vault (plan Z3).
 #
-# bumblebee/ (git submodule, ethereum/zkapi pinned at 6fb229af) is never modified:
-# bumblebee/zkapi-clientd is copied to a scratch
+# zkapi/ (git submodule, ethereum/zkapi pinned at 6fb229af) is never modified:
+# zkapi/zkapi-clientd is copied to a scratch
 # directory, patched there, built, and the scratch copy is deleted. Output in
 # ~/.pi/wallet/zkapi/bin (0700): zkapi-clientd, zkapi-walletd and the dev
 # proving setup v2-concession-dev.
@@ -36,8 +36,8 @@
 #   8. the deployment check's read-only RPC calls (eth_chainId, eth_getCode,
 #      eth_call) retry up to 3 times when the RPC does not answer, like 5.
 #   9. the local API gains POST /v1/decisions (packages/zkapi/scripts/clientd/): one
-#      OpenRouter Decisions API request (Jev, for Pi's Optimus guard) sent
-#      with a zkAPI key, the way /v1/chat/completions is, so Optimus checks
+#      OpenRouter Decisions API request (Jev, for Pi's Decision Hook guard) sent
+#      with a zkAPI key, the way /v1/chat/completions is, so Decision Hook checks
 #      are paid from the note instead of the user's own OpenRouter account.
 #  10. with PI_ZKAPI_DEFER_FUNDING=1 (make zkapi-client-config sets it), the
 #      setup wizard saves the configuration and the Sepolia password but does
@@ -59,20 +59,20 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-BB="$ROOT/bumblebee"
+BB="$ROOT/zkapi"
 ZK="${ZKAPI_HOME:-$HOME/.pi/wallet/zkapi}"
 BIN="$ZK/bin"
 PROFILE="$ZK/deployment-public.json"
-RUST_TARGET="$ZK/build/rust-target"   # our own target dir: bumblebee/target keeps the stock binaries
+RUST_TARGET="$ZK/build/rust-target"   # our own target dir: zkapi/target keeps the stock binaries
 WALLETD="$RUST_TARGET/release/zkapi-walletd"
 
 die() { echo "error: $*" >&2; exit 1; }
 
-# bumblebee/ is a git submodule pinned to ethereum/zkapi@6fb229af (.gitmodules):
+# zkapi/ is a git submodule pinned to ethereum/zkapi@6fb229af (.gitmodules):
 # fetched on first use, so a plain clone of this repository needs nothing extra.
 if [ ! -f "$BB/Cargo.toml" ]; then
-  echo "fetching bumblebee/ (ethereum/zkapi at the pinned commit)…"
-  git -C "$ROOT" submodule update --init bumblebee || die "could not fetch bumblebee/: git submodule update --init bumblebee"
+  echo "fetching zkapi/ (ethereum/zkapi at the pinned commit)…"
+  git -C "$ROOT" submodule update --init zkapi || die "could not fetch zkapi/: git submodule update --init zkapi"
 fi
 
 [ -f "$PROFILE" ] || die "no clientd profile at $PROFILE; run: make zkapi-deploy ZKAPI_PUBLIC_URL=https://<your-name>"
@@ -159,7 +159,7 @@ patch("internal/zkapi/deployment_checks.go",
 patch("cmd/zkapi-clientd/main.go",
   "Handler: server.LogRequests(api, logger),",
   "Handler: server.LogRequests(withDecisions(api, wallet, c.APIKey, c.RequireAPIKey), logger),",
-  "POST /v1/decisions for Pi's Optimus guard");
+  "POST /v1/decisions for Pi's Decision Hook guard");
 patch("cmd/zkapi-clientd/guided_funding.go",
   '\t"net/http"\n\t"strconv"\n',
   '\t"net/http"\n\t"os"\n\t"strconv"\n',

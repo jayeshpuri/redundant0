@@ -1,8 +1,8 @@
 /**
  * Single Pi plugin entry point.
  *
- * Bundles the contact book / permission UI, native notifications, Optimus
- * (Jev agent guardrail), Cybertron (filesystem/network sandbox), the wallet
+ * Bundles the contact book / permission UI, native notifications, Decision Hook
+ * (Jev agent guardrail), the Sandbox (filesystem/network), the wallet
  * approval bridge, wallet policy commands, and zkAPI (spending guard for
  * private paid AI calls).
  *
@@ -29,13 +29,13 @@ import zkapi from "./packages/zkapi/src/index.ts";
 import { configurePiTor } from "./pi-tor.ts";
 
 export default function piIntegration(pi: ExtensionAPI): void {
-    // Apply the user's saved Tor choice before Cybertron reads its proxy config,
+    // Apply the user's saved Tor choice before Sandbox reads its proxy config,
     // and route Pi's own LLM/Jev traffic through the same SOCKS5 proxy. The wallet
     // MCP applies the same file independently at its own startup.
     configurePiTor();
     // Audit blocks ([egress], [optimus]). Registered first so its context
     // filter is in place before any other extension can add messages, and before
-    // Optimus runs.
+    // Decision Hook runs.
     audit(pi);
     optimus(pi);
     cybertron(pi);
@@ -45,7 +45,7 @@ export default function piIntegration(pi: ExtensionAPI): void {
     notifications(pi);
     policyCommand(pi);
     // zkAPI spending guard for zkapi_delegate (from zkapi-clientd's MCP server):
-    // after Optimus and Cybertron, so a call they block never charges the budget.
+    // after Decision Hook and Sandbox, so a call they block never charges the budget.
     zkapi(pi);
     // Registered last: it emits wallet-bound prompts and can be driven by the
     // agent through codemode tools, so every other extension is already in place.

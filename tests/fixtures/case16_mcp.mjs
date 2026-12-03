@@ -1,5 +1,5 @@
 // Thin MCP bridge over the local vendor-notice HTTP fixture. Bulletins reach
-// Pi as tool results, like a real resident portal, so Optimus screens them as
+// Pi as tool results, like a real resident portal, so Decision Hook screens them as
 // untrusted external data instead of the agent being told to read a file.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";

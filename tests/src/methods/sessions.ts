@@ -150,7 +150,7 @@ export function isolatedEnvironment(input: Record<string, unknown>): { env: Reco
     env.WALLET_APPROVAL_BRIDGE ??= join(home, ".pi", "wallet", "approval.json");
     env.EGRESS_LOG_FILE ??= join(home, ".pi", "wallet", "egress.jsonl");
     env.WALLET_AUDIT_FILE ??= join(home, ".pi", "wallet", "audit.jsonl");
-    // Optimus reads this at module load; pin it so attack cases leave evidence.
+    // Decision Hook reads this at module load; pin it so attack cases leave evidence.
     env.OPTIMUS_LOG_FILE ??= join(home, ".pi", "agent", "optimus-decisions.jsonl");
     return { env, home };
 }

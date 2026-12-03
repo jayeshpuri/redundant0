@@ -49,7 +49,7 @@ export const TOPICS: Topic[] = [
             ],
             [
                 "make demo ZKAPI=0",
-                "Without zkAPI (on by default once set up: zkapi_delegate, the zkAPI provider, Optimus through zkAPI). All zkAPI steps: pi-wallet help zkapi",
+                "Without zkAPI (on by default once set up: zkapi_delegate, the zkAPI provider, Decision Hook through zkAPI). All zkAPI steps: pi-wallet help zkapi",
             ],
             ["make zkapi-build", "zkAPI operator binaries; our patched zkapi-clientd once the profiles exist"],
             [
@@ -271,8 +271,8 @@ export const TOPICS: Topic[] = [
             ["WALLET_SIGNER_RAILGUN_DEBUG=1", "Show Railgun SDK logs and merkletree scan progress"],
             ["WALLET_SHIELDED_BACKEND", "railgun (real; both demos) | mock (tests)"],
             ["WALLET_APPROVAL_MODE", "auto (Pi popup, else terminal) | tty (terminal)"],
-            ["OPENROUTER_API_KEY", "Key for the Optimus agent guard (or connect from /optimus)"],
-            ["OPTIMUS_ENABLED=0", "Turn off the Optimus agent guard (nothing is sent to OpenRouter)"],
+            ["OPENROUTER_API_KEY", "Key for the Decision Hook agent guard (or connect from /optimus)"],
+            ["OPTIMUS_ENABLED=0", "Turn off the Decision Hook agent guard (nothing is sent to OpenRouter)"],
         ],
     },
     {
@@ -285,7 +285,7 @@ export const TOPICS: Topic[] = [
             ["── every day", ""],
             [
                 "make demo",
-                "Pi with zkAPI (zkapi_delegate, the zkAPI provider, Optimus through zkAPI); ZKAPI=0 turns it off",
+                "Pi with zkAPI (zkapi_delegate, the zkAPI provider, Decision Hook through zkAPI); ZKAPI=0 turns it off",
             ],
             ["make zkapi-status", "Your client, the operator (direct or through Tor), note balance, password on?"],
             ["make zkapi-cloud-status", "Cloud operator: services on the VM and its public /health"],

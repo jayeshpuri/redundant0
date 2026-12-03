@@ -5,7 +5,7 @@
  * outside a live tool call, so the two actions that can reach tools (`code`
  * and `payment`) hand a *self-contained* message to the agent via
  * `pi.sendUserMessage()`. The agent then uses its normal tool pipeline — the
- * same one Optimus screens and the wallet approval bridge gates. `shell`
+ * same one Decision Hook screens and the wallet approval bridge gates. `shell`
  * runs in-process through `pi.exec` and needs no agent turn.
  *
  * Nothing here can approve a payment. The authorization is a human-signed

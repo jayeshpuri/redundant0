@@ -156,7 +156,7 @@ test("assessToolCall warns on a high risk score even with on-task intent", async
 
 test("assessToolCall allows an on-task payment whose risk is merely 'needs approval'", async () => {
     // The screenshot case: a bound prepare_payment scored 0.95 (touches money),
-    // off-task 0.02. The wallet's own approval modal handles it; Optimus must not
+    // off-task 0.02. The wallet's own approval modal handles it; Decision Hook must not
     // add a second review prompt.
     mockDecisions({
         intent: {

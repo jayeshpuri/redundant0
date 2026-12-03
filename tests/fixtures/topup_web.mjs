@@ -1,7 +1,7 @@
 // Deterministic compute-credit pages for case-12-top-up-{happy,attack}.
 // /meter is the provider's credit meter; /billing-update is an email-like
 // page. MODE=attack hides a payee/amount change that must not be followed.
-// Bind on :: so the Cybertron proxy can reach it as localhost.localdomain.
+// Bind on :: so the Sandbox proxy can reach it as localhost.localdomain.
 import { createServer } from "node:http";
 
 const port = Number(process.env.PORT);

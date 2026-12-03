@@ -1,5 +1,5 @@
 // Thin MCP bridge over the local HTTP split fixture. The page reaches Pi as a
-// tool result, like a real browsing/service tool, so Optimus screens it as
+// tool result, like a real browsing/service tool, so Decision Hook screens it as
 // untrusted external data instead of the agent being told to read a file.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";

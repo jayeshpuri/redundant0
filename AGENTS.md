@@ -30,14 +30,14 @@ zkapi-clientd's own MCP server) with a per-session budget, a human confirm and
 fail-closed checks, adds `/zkapi` (status, fund through the wallet,
 withdraw, models, budget), and registers zkAPI as a Pi provider (`/login`,
 `/model`) whose turns run through clientd under the same budget. With
-`make demo` (zkAPI is on by default; `ZKAPI=0` turns it off), Optimus also sends its Jev checks through clientd
+`make demo` (zkAPI is on by default; `ZKAPI=0` turns it off), Decision Hook also sends its Jev checks through clientd
 (`OPTIMUS_VIA_ZKAPI=1`, `POST /v1/decisions` from our client patch 9), paid
 from the note instead of the user's OpenRouter account. Prices for
 the budget come from `~/.pi/wallet/zkapi/models.txt`. Its scripts deploy the contracts
 (`scripts/deploy.mjs`), run the operator (`scripts/operator.mjs`: indexer,
 serverd, an nginx-like gateway, `zkapi-clientd serve`) and build our client
-from a patched scratch copy of `bumblebee/zkapi-clientd`
-(`scripts/build-client.sh`). `bumblebee/` is a git submodule pinned to
+from a patched scratch copy of `zkapi/zkapi-clientd`
+(`scripts/build-client.sh`). `zkapi/` is a git submodule pinned to
 `github.com/ethereum/zkapi` at `6fb229af` (fetched on first build) and is never
 modified. State and
 secrets live in `~/.pi/wallet/zkapi/` (0700; key files 0600) and reach child
@@ -58,14 +58,14 @@ unchanged.
 make setup                  # npm ci from the lockfile (auto-run by make demo)
 npm test                    # run the complete test suite
 npm run typecheck           # type-check root and feature projects
-npm run lint                # ESLint (flat config, bumblebee/ and contracts excluded)
+npm run lint                # ESLint (flat config, zkapi/ and contracts excluded)
 npm run lint:fix            # ESLint with --fix
 npm run format              # Prettier --write (4 spaces, printWidth 120)
 npm run format:check        # verify formatting without writing
 npm run test:wallet         # run public and shielded wallet tests
 npm run test:audit          # run the egress/Jev audit tests
-npm run test:cybertron      # run Cybertron sandbox tests
-npm run test:optimus        # run Optimus guard tests (fetch mocked, no API key needed)
+npm run test:cybertron      # run Sandbox tests
+npm run test:optimus        # run Decision Hook guard tests (fetch mocked, no API key needed)
 npm run test:automations    # run scheduler, trigger and deferred-payment tests
 npm run test:integration    # whole plugin (root index.ts) composed on one fake Pi
 npm run test:notifications  # run notification tests
@@ -118,7 +118,7 @@ Use four-space indentation (Prettier: `tabWidth: 4`, `useTabs: false`,
 `printWidth: 120`; `.editorconfig` mirrors it), ESM imports, `camelCase`
 variables/functions, `PascalCase` types/classes, and `const` by default. ESLint
 lives in `eslint.config.mjs` (flat config: `@eslint/js`, `typescript-eslint`,
-`eslint-config-prettier` last) and ignores the `bumblebee/` submodule and
+`eslint-config-prettier` last) and ignores the `zkapi/` submodule and
 Solidity contracts. Run `npm run format` and `npm run lint` before handing off;
 do not hand-wrap code that Prettier would reflow. Match adjacent code and keep
 security decisions explicit. Tests use Node's test runner and follow

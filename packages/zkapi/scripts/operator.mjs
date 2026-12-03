@@ -6,7 +6,7 @@
 //   node packages/zkapi/scripts/operator.mjs status
 //   node packages/zkapi/scripts/operator.mjs gateway       (internal: run by `up`)
 //
-// Native binaries (bumblebee/target/release), all bound to 127.0.0.1:
+// Native binaries (zkapi/target/release), all bound to 127.0.0.1:
 //   zkapi-indexerd   127.0.0.1:3001   vault events → Merkle tree
 //   zkapi serverd    127.0.0.1:3000   protocol server; mints OpenRouter child keys
 //   gateway          127.0.0.1:8480   one origin like OA's nginx: /health,
@@ -29,7 +29,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-    BUMBLEBEE,
+    ZKAPI_SRC,
     clientReady,
     CHAIN_ID,
     LEASE_TTL_SECONDS,
@@ -50,10 +50,10 @@ import {
 } from "./lib.mjs";
 
 const P = paths();
-const RELEASE = join(BUMBLEBEE, "target", "release");
+const RELEASE = join(ZKAPI_SRC, "target", "release");
 const ZKAPI = join(RELEASE, "zkapi");
 const INDEXERD = join(RELEASE, "zkapi-indexerd");
-const SETUP_DIR = join(BUMBLEBEE, "protocol", "setup", "v2-concession-dev");
+const SETUP_DIR = join(ZKAPI_SRC, "protocol", "setup", "v2-concession-dev");
 const SERVER = { host: "127.0.0.1", port: Number(process.env.ZKAPI_SERVER_PORT || 3000) };
 const INDEXER = { host: "127.0.0.1", port: Number(process.env.ZKAPI_INDEXER_PORT || 3001) };
 const GATEWAY = { host: "127.0.0.1", port: Number(process.env.ZKAPI_GATEWAY_PORT || 8480) };

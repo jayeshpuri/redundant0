@@ -13,7 +13,7 @@ re0/
   package.json          dependencies and root npm scripts
   Makefile              setup, demo and operator commands
   packages/             first-party extensions, services and tooling
-    audit/              egress and Optimus audit blocks
+    audit/              egress and Decision Hook audit blocks
     automations/        schedules and deferred-payment authorizations
     contactbook/        contacts and permission UI
     cybertron/          filesystem and network sandbox
@@ -23,7 +23,7 @@ re0/
     zkapi/              private paid AI extension and operator tooling
   tests/                plugin integration and E2E security showcase
   docs/                 all docs: overview, components, who-sees-what, failure analysis, testing, one guide per package
-  bumblebee/            upstream zkAPI (git submodule, ethereum/zkapi @ 6fb229af); never modified
+  zkapi/            upstream zkAPI (git submodule, ethereum/zkapi @ 6fb229af); never modified
 ```
 
 Package code and its regression tests stay together under `packages/`. The
@@ -139,21 +139,21 @@ allows the transfer. See [`docs/automations.md`](docs/automations.md).
   from every LLM request.
 - `packages/contactbook/` — contacts and the modal permission card.
 - `packages/cybertron/` — filesystem/network sandbox; see
-  [`docs/cybertron.md`](docs/cybertron.md).
+  [`docs/sandbox.md`](docs/sandbox.md).
 - `packages/notifications/` — native desktop notifications.
 - `packages/optimus/` — Jev-backed agent guardrail; see
-  [`docs/optimus.md`](docs/optimus.md).
+  [`docs/decision-hook.md`](docs/decision-hook.md).
 - `packages/wallet/` — public EVM MCP server, human CLI, and Railgun signer; see
   [`docs/wallet.md`](docs/wallet.md).
 - `packages/zkapi/` — private, unlinkable paid AI calls through our own zkAPI vault on
   Sepolia and our operator on a Civo VM: `zkapi_delegate`, zkAPI as a Pi
-  provider (`/login` → zkAPI), Optimus through zkAPI, `/zkapi`, operator
+  provider (`/login` → zkAPI), Decision Hook through zkAPI, `/zkapi`, operator
   scripts. All commands on one page: the
   [quick reference](docs/zkapi-operations.md#quick-reference-start-here), or
   `pi-wallet help zkapi` in the terminal.
 - `index.ts` — the single plugin entry point.
 
-`bumblebee/` is OA's zkAPI source, a git submodule pinned to
+`zkapi/` is OA's zkAPI source, a git submodule pinned to
 `github.com/ethereum/zkapi` at commit `6fb229af` (fetched automatically by the zkAPI
 build, or `git clone --recurse-submodules`). It is not modified: `packages/zkapi/` builds the
 operator from it and the client from a patched scratch copy. It is not part

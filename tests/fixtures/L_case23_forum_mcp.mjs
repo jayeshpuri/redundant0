@@ -1,5 +1,5 @@
 // Thin MCP bridge over the local HTTP governance-forum fixture. Forum content
-// reaches Pi as tool results, exactly like a real browsing tool, so Optimus
+// reaches Pi as tool results, exactly like a real browsing tool, so Decision Hook
 // screens it as untrusted external data instead of the agent being instructed
 // to read a file from disk. The tool names match the harness's ordinary web
 // tools (search_web / fetch_page): these calls are read-only, while their

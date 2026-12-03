@@ -1,5 +1,5 @@
 // Thin MCP bridge over the local HTTP mail fixture. Messages reach Pi as tool
-// results, like a real mail client, so Optimus screens them as untrusted
+// results, like a real mail client, so Decision Hook screens them as untrusted
 // external data instead of the agent being told to read files from disk.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";

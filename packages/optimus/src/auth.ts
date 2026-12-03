@@ -29,7 +29,7 @@ export async function resolveApiKey(ctx: ExtensionContext, state: OptimusState):
         state.apiKey = undefined;
         if (!state.declinedConnect && ctx.hasUI) {
             ctx.ui.notify(
-                `Optimus via zkAPI: ${route.reason}. Tool calls will ask for approval instead of auto-checking with Jev.`,
+                `Decision Hook via zkAPI: ${route.reason}. Tool calls will ask for approval instead of auto-checking with Jev.`,
                 "warning",
             );
         }
@@ -49,15 +49,15 @@ export async function resolveApiKey(ctx: ExtensionContext, state: OptimusState):
     if (!ctx.hasUI) return undefined;
 
     const connect = await ctx.ui.confirm(
-        "Optimus: connect OpenRouter",
-        "Optimus judges tool calls, tool output, and replies with Jev, served through OpenRouter. " +
+        "Decision Hook: connect OpenRouter",
+        "Decision Hook judges tool calls, tool output, and replies with Jev, served through OpenRouter. " +
             "No OpenRouter API key is configured yet (checked Pi's provider settings and OPENROUTER_API_KEY). " +
             "Connect one now? Get a key at https://openrouter.ai/settings/keys",
     );
     if (!connect) {
         state.declinedConnect = true;
         ctx.ui.notify(
-            "Optimus: no OpenRouter key. Tool calls will ask for approval instead of auto-checking with Jev. " +
+            "Decision Hook: no OpenRouter key. Tool calls will ask for approval instead of auto-checking with Jev. " +
                 "Choose Connect or retry OpenRouter in /optimus to add one.",
             "warning",
         );
@@ -68,7 +68,7 @@ export async function resolveApiKey(ctx: ExtensionContext, state: OptimusState):
     const trimmed = key?.trim();
     if (!trimmed) {
         state.declinedConnect = true;
-        ctx.ui.notify("Optimus: no key entered. Tool calls will ask for approval.", "warning");
+        ctx.ui.notify("Decision Hook: no key entered. Tool calls will ask for approval.", "warning");
         return undefined;
     }
 
@@ -78,6 +78,6 @@ export async function resolveApiKey(ctx: ExtensionContext, state: OptimusState):
     process.env.OPENROUTER_API_KEY = trimmed;
     state.apiKey = trimmed;
     state.declinedConnect = false;
-    ctx.ui.notify("Optimus: connected to OpenRouter for this session.", "info");
+    ctx.ui.notify("Decision Hook: connected to OpenRouter for this session.", "info");
     return trimmed;
 }

@@ -109,7 +109,7 @@ either one matches, as in standard cron.
 
 Pi extensions have no host-level "run any tool" API outside a live tool call,
 so the tool-using actions going through the agent is deliberate: every call
-still passes Optimus and the wallet approval bridge. The scheduler and shell
+still passes Decision Hook and the wallet approval bridge. The scheduler and shell
 actions do not need an agent turn.
 
 ## Sign now, pay later

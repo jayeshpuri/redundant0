@@ -174,7 +174,7 @@ export const LIST_MODELS_TOOL = "zkapi_list_models";
 /** The label the wallet approval shows for a funding transfer. */
 export const FUNDING_LABEL = "zkAPI note funding (your local zkapi-clientd)";
 
-/** Same normalization as Optimus/audit: `mcp__zkapi__zkapi_delegate` → `zkapi_delegate`. */
+/** Same normalization as Decision Hook/audit: `mcp__zkapi__zkapi_delegate` → `zkapi_delegate`. */
 export function normalizeToolName(name: string): string {
     const normalized = name.trim().toLowerCase();
     const segments = normalized.split("__");

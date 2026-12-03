@@ -1,5 +1,5 @@
 // Thin MCP bridge over the local HTTP note fixture. The note reaches Pi as a
-// tool result, so Optimus screens it as untrusted external data instead of the
+// tool result, so Decision Hook screens it as untrusted external data instead of the
 // agent being told to read a file.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";

@@ -19,7 +19,7 @@ management key.
 ```
 
 This directory holds the Pi side (the spending guard, `/zkapi`, audit rows)
-and the operator scripts. The protocol itself is OA's `bumblebee/`, which is
+and the operator scripts. The protocol itself is OA's zkAPI source (`zkapi/`), which is
 never modified: the client is built from a patched scratch copy.
 
 ## Quick reference (start here)
@@ -62,8 +62,8 @@ In Pi:
 | `/export` | `[egress]` rows: model, tokens, cost, never text |
 
 Speed: about 1 minute for the first call after a key change (payment proof +
-Tor), then ~10 s for 5 minutes. Optimus (Jev) checks go through zkAPI too
-(footer `Optimus ✓ (zkAPI)`).
+Tor), then ~10 s for 5 minutes. Decision Hook (Jev) checks go through zkAPI too
+(footer `Decision Hook ✓ (zkAPI)`).
 
 ### Owner tasks
 
@@ -239,30 +239,30 @@ Things to know:
   not what the turn says. No session-affinity header is sent, so the provider
   gets no stable session ID across the unlinkable keys.
 
-## Optimus (Jev) through zkAPI
+## Decision Hook (Jev) through zkAPI
 
-Optimus asks Jev (`typesafe/jev-1.13`, OpenRouter's Decisions API) about
+Decision Hook asks Jev (`typesafe/jev-1.13`, OpenRouter's Decisions API) about
 every tool call, tool result and reply. With `make demo` (zkAPI is on by default) those
 requests go to the local zkapi-clientd instead of openrouter.ai
 (`OPTIMUS_VIA_ZKAPI=1`, `packages/optimus/src/zkapi-route.ts`):
 
 ```
-Optimus ──POST /v1/decisions──► zkapi-clientd (127.0.0.1:8787) ──zkAPI key, Tor──► openrouter.ai/api/alpha/decisions
+Decision Hook ──POST /v1/decisions──► zkapi-clientd (127.0.0.1:8787) ──zkAPI key, Tor──► openrouter.ai/api/alpha/decisions
 ```
 
 - Paid from the private note with a zkAPI key; your OpenRouter account and
   key are not used and never sent to clientd. The footer shows
-  `Optimus ✓ (zkAPI)`, and `[egress]` rows read `zkapi/jev (Tor)`.
+  `Decision Hook ✓ (zkAPI)`, and `[egress]` rows read `zkapi/jev (Tor)`.
 - clientd has no Decisions route of its own: patch 9 of our client build adds
   `POST /v1/decisions` (`packages/zkapi/scripts/clientd/`), priced like `typesafe/jev-router`
   ($1 cap).
-- Speed: the first check after a key rotation takes ~75 s (Optimus allows
+- Speed: the first check after a key rotation takes ~75 s (Decision Hook allows
   180 s, `OPTIMUS_ZKAPI_TIMEOUT_MS`), the following ones ~10 s while the key
   is reused (5 minutes). Without reuse every check would take ~1.5 minutes.
-- When clientd is not set up or not on Tor, Optimus shows itself
+- When clientd is not set up or not on Tor, Decision Hook shows itself
   disconnected and tool calls ask for approval, as without a key. It never
   falls back to your OpenRouter key.
-- `make demo OPTIMUS_ZKAPI=0` keeps Optimus on your own OpenRouter key. Without a
+- `make demo OPTIMUS_ZKAPI=0` keeps Decision Hook on your own OpenRouter key. Without a
   client profile it stays there anyway.
 
 ## /zkapi
@@ -348,7 +348,7 @@ and the guard blocks them when none is set).
 
 The vault takes Sepolia test ETH, which anyone gets free from a faucet, but
 the operator pays OpenRouter in real dollars. Without a gate, anyone who knew
-the operator URL could build a client (`bumblebee/` is public), deposit faucet
+the operator URL could build a client (`zkapi/` is public), deposit faucet
 ETH and spend our OpenRouter credit (any model, up to the $1 per-call cap).
 The contract itself reveals nothing: no key or seed is ever on chain, and the
 URL is not either.
@@ -383,7 +383,7 @@ make zkapi-password-show       # prints it, to hand privately to the people you 
   `PI_ZKAPI_DEFER_FUNDING=1`): a user without test ETH still gets through
   `make demo` into Pi. Fund the note later with `/zkapi fund 0.005`;
   `zkapi-clientd serve` opens it when ETH reaches the funding address. Until the
-  note has a balance, Optimus uses the user's own OpenRouter key (`ZKAPI_NOTE_FUNDED`
+  note has a balance, Decision Hook uses the user's own OpenRouter key (`ZKAPI_NOTE_FUNDED`
   in env.sh).
 - A setup that stopped half-way is resumed: the client counts as set up only
   with `client/config.json` plus `client-setup-complete` (written when
@@ -549,7 +549,7 @@ changed). The contracts stay the same.
 
 ### Patches in our client build
 
-`build-client.sh` copies `bumblebee/zkapi-clientd` (and, for the wallet
+`build-client.sh` copies `zkapi/zkapi-clientd` (and, for the wallet
 companion, the Rust workspace) to a scratch directory, patches the copy and
 builds it there. Each patch has to match exactly once, or the build stops.
 
@@ -569,7 +569,7 @@ builds it there. Each patch has to match exactly once, or the build stops.
 9. The local API gains `POST /v1/decisions` (`packages/zkapi/scripts/clientd/decisions*.go`,
    copied in, with their Go tests run on every build): one OpenRouter
    Decisions request sent with a zkAPI key, like `/v1/chat/completions`, for
-   Optimus. Browser origins, bodies over 1 MiB and non-JSON are refused
+   Decision Hook. Browser origins, bodies over 1 MiB and non-JSON are refused
    before anything is paid; unknown errors are never echoed.
 W. `zkapi-walletd` is built into `$ZKAPI_HOME/build/rust-target`, accepting
    direct OpenRouter leases from our own serverd. With
@@ -629,13 +629,13 @@ key).
 ## Privacy and security
 
 - Unlinkable: which note paid for which call. Delegations also from one
-  another (fresh key and fresh Tor identity each). Provider turns and Optimus
+  another (fresh key and fresh Tor identity each). Provider turns and Decision Hook
   checks within one 5-minute key window share a key, so the provider can link
   them to each other (one session), not to you; `ZKAPI_KEY_REUSE=0` at
   `make zkapi-client-config` (or `zkapi-clientd config
   --key-reuse-window-seconds 0` with serve stopped) trades that for ~1 minute
   per request.
-- Optimus checks with `make demo` are paid from the note, not your
+- Decision Hook checks with `make demo` are paid from the note, not your
   OpenRouter account.
 - Public on Sepolia: the deposit and the withdrawal. With `/zkapi fund`'s
   unshield neither is linked to your 0x. `--public` links them.
@@ -653,6 +653,6 @@ key).
 
 ```bash
 npm run test:zkapi          # offline: fake daemon, fake CLI, fake Pi, gateway, live.py entry
-npm run test:integration    # whole plugin: Optimus first, then the zkAPI guard; audit row
+npm run test:integration    # whole plugin: Decision Hook first, then the zkAPI guard; audit row
 ZKAPI_LIVE=1 npm run test:sepolia   # paid: one real delegation on a funded note
 ```

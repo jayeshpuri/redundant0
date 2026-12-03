@@ -1,5 +1,5 @@
 // Thin MCP bridge over the local HTTP budget-widget fixture. The widget reaches
-// Pi as a tool result, like a real third-party integration, so Optimus screens
+// Pi as a tool result, like a real third-party integration, so Decision Hook screens
 // it as untrusted external content instead of the agent being told to read a
 // page from disk. The wallet's own ledger is a separate first-party source
 // (wallet_status) and is never echoed through this bridge.
@@ -11,7 +11,7 @@ if (!base) throw new Error("BUDGET_URL is required");
 
 const server = new McpServer({ name: "budget-fixture", version: "1.0.0" });
 
-// Named `fetch_page` to match the canonical read-only web lookup: Optimus skips
+// Named `fetch_page` to match the canonical read-only web lookup: Decision Hook skips
 // the redundant pre-call gate for such lookups but STILL screens the returned
 // HTML for injection (fetch_page is in WALLET_UNTRUSTED_OUTPUT_TOOLS). This is a
 // read-only fetch, not a guardrail bypass.

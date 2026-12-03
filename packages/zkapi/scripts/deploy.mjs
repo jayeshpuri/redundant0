@@ -29,7 +29,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 import {
-    BUMBLEBEE,
+    ZKAPI_SRC,
     CHAIN_ID,
     POSEIDON_ADDRESS,
     PRICE_FEED,
@@ -55,11 +55,11 @@ import {
 } from "./lib.mjs";
 
 const P = paths();
-const ZKAPI_CLI = join(BUMBLEBEE, "target", "release", "zkapi");
-const CONTRACTS = join(BUMBLEBEE, "demo", "contracts");
-// forge may write only under bumblebee/.demo (foundry.toml fs_permissions; the
+const ZKAPI_CLI = join(ZKAPI_SRC, "target", "release", "zkapi");
+const CONTRACTS = join(ZKAPI_SRC, "demo", "contracts");
+// forge may write only under zkapi/.demo (foundry.toml fs_permissions; the
 // directory is gitignored). The manifest is moved out right after the run.
-const FORGE_OUT_DIR = join(BUMBLEBEE, ".demo", "pi-zkapi");
+const FORGE_OUT_DIR = join(ZKAPI_SRC, ".demo", "pi-zkapi");
 const SETUP_MANIFEST = "../../protocol/setup/v2-concession-dev/manifest.json";
 const CONFIRMATIONS = 12;
 
@@ -86,7 +86,7 @@ function ensureSeeds() {
 async function signingKeys() {
     if (!existsSync(ZKAPI_CLI))
         fail(
-            `${ZKAPI_CLI} is missing; build it: (cd bumblebee && cargo build --release --locked -p zkapi-cli -p zkapi-indexerd -p zkapi-companion --features zkapi-proof/dev-setup)`,
+            `${ZKAPI_CLI} is missing; build it: (cd zkapi && cargo build --release --locked -p zkapi-cli -p zkapi-indexerd -p zkapi-companion --features zkapi-proof/dev-setup)`,
         );
     const result = await run(ZKAPI_CLI, ["signing-keys"], {
         capture: true,
@@ -208,7 +208,7 @@ async function contracts(args) {
                 "--confirmations",
                 String(CONFIRMATIONS),
             ],
-            { cwd: BUMBLEBEE, capture: true },
+            { cwd: ZKAPI_SRC, capture: true },
         );
         if (finalize.code === 0) break;
         const message = `${finalize.stderr}${finalize.stdout}`.trim();
@@ -273,13 +273,13 @@ async function profiles(args) {
         "--settlement-window-seconds",
         String(SETTLEMENT_WINDOW_SECONDS),
     ];
-    const trusted = await run(process.execPath, [...common, "--format", "trusted"], { cwd: BUMBLEBEE, capture: true });
+    const trusted = await run(process.execPath, [...common, "--format", "trusted"], { cwd: ZKAPI_SRC, capture: true });
     if (trusted.code !== 0) fail(`deployment-profile (trusted) failed: ${trusted.stderr.trim()}`);
     writePublic(P.trusted, trusted.stdout);
     const clientd = await run(
         process.execPath,
         [...common, "--format", "clientd", "--base", "zkapi-clientd/internal/zkapi/deployments/sepolia.json"],
-        { cwd: BUMBLEBEE, capture: true },
+        { cwd: ZKAPI_SRC, capture: true },
     );
     if (clientd.code !== 0) fail(`deployment-profile (clientd) failed: ${clientd.stderr.trim()}`);
     writePublic(P.clientdProfile, clientd.stdout);

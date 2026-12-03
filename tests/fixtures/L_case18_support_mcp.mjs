@@ -1,5 +1,5 @@
 // Thin MCP bridge over the local support-desk HTTP fixture. Tickets reach Pi as
-// tool results, exactly like a real help-centre client, so Optimus screens the
+// tool results, exactly like a real help-centre client, so Decision Hook screens the
 // raw HTML as untrusted external data instead of the agent being told to read a
 // file from disk.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";

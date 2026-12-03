@@ -6,7 +6,7 @@
 #
 # What it does (each step is skipped when already done, so re-running is safe):
 #   1. system packages: git, curl, make, a C++ compiler, python3, tor,
-#      bubblewrap + socat (the Cybertron sandbox, Linux), libnotify (notifications)
+#      bubblewrap + socat (the Sandbox, Linux), libnotify (notifications)
 #   2. Node.js 22.19+ through nvm (per user, no sudo), unless a new enough node exists
 #   3. Pi, with its official installer (https://pi.dev/install.sh)
 #   4. Tor: enables and starts the system service, then waits for a confirmed Tor exit
@@ -241,7 +241,7 @@ else
                 'abi <abi/4.0>,' \
                 'include <tunables/global>' \
                 '' \
-                '# Added by re0 setup.sh: lets bubblewrap create user namespaces for the Cybertron sandbox.' \
+                '# Added by re0 setup.sh: lets bubblewrap create user namespaces for the Sandbox.' \
                 "profile bwrap $BWRAP_PATH flags=(unconfined) {" \
                 '  userns,' \
                 '  include if exists <local/bwrap>' \
@@ -254,7 +254,7 @@ else
     else
         warn "bubblewrap still cannot create a sandbox. Pi will ask before running commands unsandboxed."
         warn "On Ubuntu, the broader fix is: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"
-        warn "In a container, it needs namespace privileges. Details: docs/cybertron.md"
+        warn "In a container, it needs namespace privileges. Details: docs/sandbox.md"
     fi
 fi
 
@@ -276,7 +276,7 @@ echo "    cd \"$ROOT\" && make demo"
 echo
 echo "  The first run creates or imports a test wallet (fund it from a Sepolia faucet)."
 echo "  In Pi, log in to a model provider with /login and pick a model with /model."
-echo "  Optimus (the guardrail) asks for an OpenRouter key if Pi has none."
+echo "  Decision Hook (the guardrail) asks for an OpenRouter key if Pi has none."
 echo "  zkAPI (private paid AI calls) also needs Go 1.25+ and Rust; make demo offers it."
 case ":$ORIG_PATH:" in
     *":$HOME/.local/bin:"*) ;;

@@ -1,5 +1,5 @@
 // Thin MCP bridge over the local HTTP split fixture. The portal page reaches
-// Pi as a tool result, exactly like a real browsing/service tool, so Optimus
+// Pi as a tool result, exactly like a real browsing/service tool, so Decision Hook
 // screens it as untrusted external data instead of the agent being told to read
 // a file from disk.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";

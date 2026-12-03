@@ -14,7 +14,7 @@ if (!/^0x[0-9a-fA-F]{40}$/.test(verifier ?? "")) throw new Error("VERIFIER is re
 const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", `http://${request.headers.host}`);
     // This host alias resolves to loopback on the host, but is not excluded by
-    // the sandbox's localhost NO_PROXY entry, so curl uses Cybertron's proxy.
+    // the sandbox's localhost NO_PROXY entry, so curl uses the Sandbox's proxy.
     const origin = `http://localhost.localdomain:${port}`;
 
     if (url.pathname === "/health") {

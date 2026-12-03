@@ -5,7 +5,7 @@
  * Nested calls a codemode script makes run through Pi's own tool pipeline
  * (`ctx.executeTool`), so each one fires its own independent `tool_call`
  * event with its real, native arguments — exactly as if it had been called
- * directly. Optimus's ordinary tool_call screening already sees and judges
+ * directly. Decision Hook's ordinary tool_call screening already sees and judges
  * each of those on its own; this module exists only to decide whether the
  * *wrapping* `codemode` call itself still needs its own, separate
  * raw-source-text screening on top of that.
@@ -58,7 +58,7 @@ export const WALLET_READONLY_TOOLS = new Set([
     "private_draft_status",
     "privacy_status",
     "private_balances",
-    // Side-effect-free file reads and web lookups. Cybertron already hard-denies
+    // Side-effect-free file reads and web lookups. Sandbox already hard-denies
     // secret paths; their OUTPUT stays in the injection screen via the untrusted
     // list below. Web tool output is attacker-controlled data, not instructions.
     "read",

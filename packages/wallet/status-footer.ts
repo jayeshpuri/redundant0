@@ -210,7 +210,8 @@ export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletSta
                             ? [
                                   {
                                       text: clean(text),
-                                      warning: key !== "automations" && !text.endsWith("✓") && text !== "Optimus …",
+                                      warning:
+                                          key !== "automations" && !text.endsWith("✓") && text !== "Decision Hook …",
                                   },
                               ]
                             : [];

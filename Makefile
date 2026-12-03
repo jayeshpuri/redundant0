@@ -36,7 +36,7 @@ ZKAPI_JOIN ?=
 export ZKAPI_JOIN
 # zkAPI is on by default: `make demo` also starts our zkAPI operator (when
 # deployed), gives Pi the zkapi-clientd MCP server (zkapi_delegate,
-# zkapi_list_models) and sends Optimus's Jev checks through it. Without a
+# zkapi_list_models) and sends Decision Hook's Jev checks through it. Without a
 # deployment or client profile the demo runs without it. ZKAPI=0 turns it off.
 ZKAPI ?= 1
 # ZKAPI_PUBLIC_URL=https://<name>: the public HTTPS origin in front of the
@@ -45,7 +45,7 @@ ZKAPI_PUBLIC_URL ?=
 ZKAPI_HOME ?= $(HOME)/.pi/wallet/zkapi
 # Seconds clientd reuses one zkAPI key (max 300): requests in the window share
 # a key, so the provider can link them to each other (not to you). 0 = a fresh
-# key per request (about a minute each, too slow for Optimus through zkAPI).
+# key per request (about a minute each, too slow for Decision Hook through zkAPI).
 # Delegations always take a fresh key.
 ZKAPI_KEY_REUSE ?= 300
 DEMO_WALLET_DIR ?= $(HOME)/.pi/wallet
@@ -74,15 +74,15 @@ DEMO_SETUP = $(WITH_NODE) $(PYTHON) packages/wallet/scripts/live/live.py setup -
 	$(if $(strip $(BROADCAST)),--broadcast "$(BROADCAST)") \
 	$(if $(filter 1,$(REFRESH_POLICY)),--refresh-policy) \
 	$(if $(filter 1,$(ZKAPI)),--zkapi --zkapi-home "$(ZKAPI_HOME)")
-# With zkAPI on and a configured client, Optimus (Jev) also goes through
+# With zkAPI on and a configured client, Decision Hook (Jev) also goes through
 # zkAPI: its checks are paid from the private note instead of your OpenRouter
-# account. Without a client profile Optimus stays on your OpenRouter key (it
+# account. Without a client profile Decision Hook stays on your OpenRouter key (it
 # would otherwise ask for approval on every tool call). OPTIMUS_ZKAPI=0 keeps
-# Optimus on your own OpenRouter key.
+# Decision Hook on your own OpenRouter key.
 OPTIMUS_ZKAPI ?= 1
 # A finished client setup (packages/zkapi/scripts/join.mjs clientReady): config.json
 # plus the setup marker or a saved Sepolia password. A setup that stopped
-# half-way must not route Optimus to a clientd that cannot start.
+# half-way must not route Decision Hook to a clientd that cannot start.
 ZKAPI_CLIENT_READY = [ -f "$(ZKAPI_HOME)/client/config.json" ] && { [ -f "$(ZKAPI_HOME)/client-setup-complete" ] || [ -f "$(ZKAPI_HOME)/client/sepolia-password" ]; }
 # A saved `/tor off` (make demo's Tor question, or /tor off in Pi): zkAPI only
 # works over Tor, so make demo then skips it.
@@ -118,10 +118,10 @@ ZKAPI_INDEXER_RPC = $(if $(strip $(INDEXER_RPC)),--indexer-rpc "$(INDEXER_RPC)")
 ZKAPI_BIN = $(ZKAPI_HOME)/bin
 
 # Rust operator binaries (dev proving setup) and, once the profiles exist,
-# our patched zkapi-clientd (scratch copy; bumblebee/ stays unmodified).
+# our patched zkapi-clientd (scratch copy; zkapi/ stays unmodified).
 zkapi-build: setup
-	@test -f bumblebee/Cargo.toml || git submodule update --init bumblebee
-	cd bumblebee && cargo build --release --locked -p zkapi-cli -p zkapi-indexerd -p zkapi-companion --features zkapi-proof/dev-setup
+	@test -f zkapi/Cargo.toml || git submodule update --init zkapi
+	cd zkapi && cargo build --release --locked -p zkapi-cli -p zkapi-indexerd -p zkapi-companion --features zkapi-proof/dev-setup
 	@if [ -f "$(ZKAPI_HOME)/deployment-public.json" ]; then ZKAPI_HOME="$(ZKAPI_HOME)" bash packages/zkapi/scripts/build-client.sh; \
 	else echo "zkapi-clientd: not built yet: needs the profiles from make zkapi-deploy ZKAPI_PUBLIC_URL=https://<name>"; fi
 

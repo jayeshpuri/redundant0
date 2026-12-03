@@ -1,5 +1,5 @@
 /**
- * Secret scrubbing for everything Optimus sends to OpenRouter. `askOptimus`
+ * Secret scrubbing for everything Decision Hook sends to OpenRouter. `askOptimus`
  * runs every state object through `scrubSecrets`, so no builder can forget
  * it: user requests, recent conversation, tool inputs and outputs, replies.
  *

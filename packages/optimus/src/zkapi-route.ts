@@ -1,5 +1,5 @@
 /**
- * Optimus via zkAPI (`OPTIMUS_VIA_ZKAPI=1`, set by `make demo` when a zkapi-clientd profile exists).
+ * Decision Hook via zkAPI (`OPTIMUS_VIA_ZKAPI=1`, set by `make demo` when a zkapi-clientd profile exists).
  *
  * Jev's Decisions requests then go to the local zkapi-clientd
  * (`POST /v1/decisions`, our client build's patch 9), which pays for each one
@@ -9,7 +9,7 @@
  * Only the client profile's loopback address (and, when the profile requires
  * one, its local inference key) is read; nothing is sent to OpenRouter
  * directly, and an OpenRouter key is never sent to clientd. When the profile
- * is missing, Optimus reports itself disconnected and falls back to asking the
+ * is missing, Decision Hook reports itself disconnected and falls back to asking the
  * user, as it does without a key.
  */
 

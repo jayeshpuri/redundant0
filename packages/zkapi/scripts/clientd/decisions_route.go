@@ -2,7 +2,7 @@ package main
 
 // Pi operator, patch 9 (zkapi/scripts/build-client.sh copies this file into
 // a scratch copy of zkapi-clientd): POST /v1/decisions on the local API,
-// for Pi's Optimus guard. It is sent with a zkAPI key by
+// for Pi's Decision Hook guard. It is sent with a zkAPI key by
 // zkapi.Client.Decide; every other path goes to the stock server unchanged.
 
 import (

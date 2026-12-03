@@ -219,7 +219,7 @@ test("wallet row gives security warnings priority on narrow terminals", () => {
     const theme = { fg: (_color: string, text: string) => text };
     const security = [
         { text: "Sandbox ✓", warning: false },
-        { text: "Optimus disconnected", warning: true },
+        { text: "Decision Hook disconnected", warning: true },
     ];
     const snapshot = {
         account: { address: TEST_ADDR_0, chainId: SEPOLIA, network: "Sepolia" },
@@ -231,9 +231,12 @@ test("wallet row gives security warnings priority on narrow terminals", () => {
         torConnected: true,
     };
     const wide = formatStatusRow(100, security, snapshot, "ready", theme);
-    assert.match(wide, /^Sandbox ✓ · Optimus disconnected · Tor ✓.*Sepolia · 0xf39F…2266 · <0.0001 ETH · 25 USDC$/);
-    const narrow = formatStatusRow(25, security, snapshot, "stale", theme);
-    assert.equal(narrow, "Optimus disconnected");
+    assert.match(
+        wide,
+        /^Sandbox ✓ · Decision Hook disconnected · Tor ✓.*Sepolia · 0xf39F…2266 · <0.0001 ETH · 25 USDC$/,
+    );
+    const narrow = formatStatusRow(30, security, snapshot, "stale", theme);
+    assert.equal(narrow, "Decision Hook disconnected");
 });
 
 function transferRequest(overrides: Record<string, unknown> = {}) {

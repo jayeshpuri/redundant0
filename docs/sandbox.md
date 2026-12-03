@@ -332,7 +332,7 @@ mkdir -p ~/sandbox-demo && cd ~/sandbox-demo
 printf 'SECRET=1\n' > .env
 printf 'hello\n' > secret.txt
 
-# Load the whole plugin (contact book, notifications, approval window, Optimus,
+# Load the whole plugin (contact book, notifications, approval window, Decision Hook,
 # audit, wallet bridge, sandbox).
 # To load only the sandbox, use "$SANDBOX_DIR/index.ts".
 pi -e "$REPO_DIR/index.ts"

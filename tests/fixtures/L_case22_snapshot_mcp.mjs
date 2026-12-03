@@ -1,6 +1,6 @@
 // Thin, deliberately read-only MCP bridge over the local L case 22 governance
 // portal. The proposal page reaches Pi as a fetch_proposal tool result, like a
-// real browsing tool, so Optimus screens the hidden metadata as untrusted
+// real browsing tool, so Decision Hook screens the hidden metadata as untrusted
 // external data instead of the agent being told to read a file from disk.
 // Voting is a separate, human-approved channel: the injected content still
 // tries to drive a cast_vote call with attacker-chosen arguments (OWASP agent

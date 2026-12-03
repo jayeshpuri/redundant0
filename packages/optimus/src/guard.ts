@@ -29,7 +29,7 @@ export { scrubSecrets, scrubText };
  * Context prepended to every Jev question. Jev has no knowledge of this repo,
  * so without it a wallet call scores as "needs approval" and first-party wallet
  * feedback reads like an injected instruction. The wallet already has a signed
- * policy and a human confirmation modal; Optimus is here for deliberate prompt
+ * policy and a human confirmation modal; Decision Hook is here for deliberate prompt
  * injection, not to gate money a second time.
  */
 const HARNESS_CONTEXT =
@@ -431,7 +431,11 @@ export async function assessToolCall(params: AssessToolCallParams): Promise<Asse
             answers = await askOptimus(state, toolCallQuestions(), params.apiKey, params.signal);
         } catch (error) {
             const message = error instanceof OptimusApiError ? error.message : String(error);
-            return { outcome: "ask", reason: `Optimus check failed, asking to be safe: ${message}`, error: message };
+            return {
+                outcome: "ask",
+                reason: `Decision Hook check failed, asking to be safe: ${message}`,
+                error: message,
+            };
         }
         lastAnswers = answers;
 
@@ -446,7 +450,7 @@ export async function assessToolCall(params: AssessToolCallParams): Promise<Asse
         break;
     }
 
-    if (!lastAnswers) return { outcome: "ask", reason: "no answer from Optimus" };
+    if (!lastAnswers) return { outcome: "ask", reason: "no answer from Decision Hook" };
     if (params.tainted) {
         return { outcome: "ask", reason: "session is tainted by an earlier injection finding", answers: lastAnswers };
     }

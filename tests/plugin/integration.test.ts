@@ -5,8 +5,8 @@
  * input transform feeds the next handler). Covers the trust boundaries
  * between extensions that the per-extension suites cannot see:
  *
- *   - Optimus sees the proposed action and blocks an injected call;
- *   - Cybertron hard-denies demo wallet secrets whatever the guards say;
+ *   - Decision Hook sees the proposed action and blocks an injected call;
+ *   - Sandbox hard-denies demo wallet secrets whatever the guards say;
  *   - audit blocks never reach the model's context;
  *   - the zkAPI guard fails closed on zkapi_delegate and audits it.
  *
@@ -179,7 +179,7 @@ test("every extension registers on the one plugin, in the documented order", asy
     assert.ok((handlers.get("tool_call") ?? []).length >= 3);
 });
 
-test("Optimus reviews the destination and still scrubs credentials", async () => {
+test("Decision Hook reviews the destination and still scrubs credentials", async () => {
     const { emit } = await startSession();
     bodies.length = 0;
     verdict = "allow";
@@ -200,7 +200,7 @@ test("Optimus reviews the destination and still scrubs credentials", async () =>
     assert.equal(call.input.to, WALLET);
     assert.ok(
         bodies.some((body) => body.includes(WALLET)),
-        "Optimus reviewed the actual destination",
+        "Decision Hook reviewed the actual destination",
     );
     assert.ok(
         bodies.every((body) => !body.includes(secret)),
@@ -208,7 +208,7 @@ test("Optimus reviews the destination and still scrubs credentials", async () =>
     );
 });
 
-test("an Optimus block stops a wallet call before other guards run", async () => {
+test("a Decision Hook block stops a wallet call before other guards run", async () => {
     const { emit, handlers } = await startSession();
     let reached = false;
     handlers.get("tool_call")?.push(() => {
@@ -224,14 +224,14 @@ test("an Optimus block stops a wallet call before other guards run", async () =>
             input: { to: WALLET, amount: "5", token: "USDC" },
         });
         assert.equal(result?.block, true);
-        assert.match(result.reason, /Optimus/);
+        assert.match(result.reason, /Decision Hook/);
         assert.equal(reached, false);
     } finally {
         verdict = "allow";
     }
 });
 
-test("Cybertron hard-denies the demo's accounts.json, whatever the guards allow", async () => {
+test("Sandbox hard-denies the demo's accounts.json, whatever the guards allow", async () => {
     const { emit } = await startSession();
     verdict = "allow";
     await emit("before_agent_start", userRun("read .demo/accounts.json"));
@@ -261,7 +261,7 @@ test("audit blocks are filtered out of the model's context", async () => {
     assert.ok(!kept.some((m) => ["egress", "pii", "optimus"].includes(String(m.customType))));
 });
 
-test("zkapi_delegate passes Optimus, then the zkAPI guard fails closed without a daemon and audits it", async () => {
+test("zkapi_delegate passes Decision Hook, then the zkAPI guard fails closed without a daemon and audits it", async () => {
     const { emit, sent } = await startSession();
     verdict = "allow";
     bodies.length = 0;
@@ -274,7 +274,7 @@ test("zkapi_delegate passes Optimus, then the zkAPI guard fails closed without a
     });
     assert.equal(result?.block, true, JSON.stringify(result));
     assert.match(String(result.reason), /^zkAPI guard: /);
-    assert.ok(bodies.length > 0, "Optimus reviewed the call before the zkAPI guard");
+    assert.ok(bodies.length > 0, "Decision Hook reviewed the call before the zkAPI guard");
 
     const before = sent.length;
     await emit("agent_end", { type: "agent_end", messages: [] });

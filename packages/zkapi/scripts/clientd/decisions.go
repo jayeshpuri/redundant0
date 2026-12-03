@@ -1,13 +1,13 @@
 package zkapi
 
 // Pi operator, patch 9 (zkapi/scripts/build-client.sh copies this file into
-// a scratch copy of zkapi-clientd; bumblebee/ stays unmodified).
+// a scratch copy of zkapi-clientd; zkapi/ stays unmodified).
 //
-// Decide sends one OpenRouter Decisions API request (Jev, which Pi's Optimus
+// Decide sends one OpenRouter Decisions API request (Jev, which Pi's Decision Hook
 // guard asks about every tool call) with a zkAPI key, the way Complete does
 // for chat completions: the request slot, a lease from the private note, the
 // Tor-routed inference client, and the same key release and settlement. So
-// Optimus checks are paid from the note and are not tied to the user's own
+// Decision Hook checks are paid from the note and are not tied to the user's own
 // OpenRouter account.
 
 import (

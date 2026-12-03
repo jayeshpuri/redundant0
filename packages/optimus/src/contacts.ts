@@ -6,7 +6,7 @@
  * This exists purely to enrich what Jev sees on a wallet call's `to`/`from`/
  * `recipient` field — recognizing a bare address as "Bob" so a call inside a
  * "pay all of my contacts" loop scores clearly on-task instead of Jev having
- * to guess from a hex string alone. Optimus has no import dependency on
+ * to guess from a hex string alone. Decision Hook has no import dependency on
  * packages/wallet/ (the two extensions stay isolated); it just reads the same JSON
  * file by convention.
  *

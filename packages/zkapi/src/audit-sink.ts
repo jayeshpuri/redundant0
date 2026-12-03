@@ -1,6 +1,6 @@
 /**
  * Egress rows for zkAPI delegations. The audit extension installs the sink
- * (as it does for Optimus) and shows the rows in its `[egress]` block, which
+ * (as it does for Decision Hook) and shows the rows in its `[egress]` block, which
  * its context filter keeps out of every LLM request. Rows never carry prompt
  * or answer text: destination, model, cap/status and token counts only.
  */

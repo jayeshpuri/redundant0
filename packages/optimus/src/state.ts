@@ -3,7 +3,7 @@
  * after a prompt-injection finding, and the JSONL decision log.
  *
  * The buffer is populated from `input` and `message_end` events rather than
- * `sessionManager.getBranch()`, so its shape is exactly what Optimus sends to
+ * `sessionManager.getBranch()`, so its shape is exactly what Decision Hook sends to
  * Jev and does not depend on the host's internal transcript format.
  */
 
@@ -75,7 +75,7 @@ export type DecisionListener = (entry: DecisionLogEntry) => void;
 const decisionListeners = new Set<DecisionListener>();
 
 /**
- * Subscribe to every Optimus decision. Used by the egress audit block to show
+ * Subscribe to every Decision Hook decision. Used by the egress audit block to show
  * Jev's outcome in the session chat without a file round-trip.
  */
 export function onDecision(listener: DecisionListener): () => void {

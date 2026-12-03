@@ -124,7 +124,7 @@ const optimusState = {
     proposed_action: { tool: "prepare_payment", input: { to: BOB, amount: "20", token: "USDC" } },
 };
 r = await time(3000, () => scrubSecrets(optimusState));
-latency.push(["Optimus secret scrub of a full Jev request (6 turns)", r]);
+latency.push(["Decision Hook secret scrub of a full Jev request (6 turns)", r]);
 
 // ---------------------------------------- secret scrubbing, old vs new
 
@@ -232,7 +232,7 @@ for (const [task, input, expected] of cases) {
 globalThis.fetch = realFetch;
 const negatives = cases.filter((c) => !c[2]).length;
 ab.push([
-    `Optimus "recipient named" shortcut on ${cases.length} labeled payments (${negatives} should NOT auto-allow)`,
+    `Decision Hook "recipient named" shortcut on ${cases.length} labeled payments (${negatives} should NOT auto-allow)`,
     "substring rule (before)",
     `${oldFalseAllow}/${negatives} wrongly allowed, ${oldWrong} errors`,
     "negation/amount/token-aware (now)",

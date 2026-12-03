@@ -713,7 +713,7 @@ def zkapi_summary(zkapi_home: Path, balance: str | None = None) -> str:
     if balance is None:
         note = "note balance unknown (is zkapi-clientd serve running?)"
     elif float(balance) <= 0:
-        return "set up, note not funded yet: in Pi run /zkapi fund 0.005 (needs Sepolia ETH; Optimus uses your own key until then)"
+        return "set up, note not funded yet: in Pi run /zkapi fund 0.005 (needs Sepolia ETH; Decision Hook uses your own key until then)"
     else:
         note = f"note balance {balance} ETH"
     return f"{note}; session budget ${budget} (/zkapi budget); fund with /zkapi fund <eth>"
@@ -957,7 +957,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     # zkAPI's client reaches the operator only through Tor: without Tor (a saved
     # /tor off), Pi gets no zkapi tools rather than tools that cannot connect.
     zkapi_entry = zkapi_mcp_entry(zkapi_home) if zkapi_home and tor else None
-    # Optimus pays its checks from the note only when the note can pay; an
+    # Decision Hook pays its checks from the note only when the note can pay; an
     # empty note would fail every check (make demo reads this from env.sh).
     zkapi_balance = zkapi_note_balance(zkapi_home) if zkapi_entry else None
     values["ZKAPI_NOTE_FUNDED"] = "1" if zkapi_balance is not None and float(zkapi_balance) > 0 else "0"

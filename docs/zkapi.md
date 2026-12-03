@@ -28,7 +28,7 @@ re0 uses zkAPI in three places:
 |---|---|---|
 | `zkapi_delegate` tool | one hard, self-contained task sent to a stronger model | Pi tool, guarded by `packages/zkapi/src/guard.ts` |
 | zkAPI as a Pi model provider | every turn of the conversation (`/login` → zkAPI) | `packages/zkapi/src/provider.ts` |
-| Optimus guard checks | the Jev classifier calls that screen every tool call, tool output and reply | `packages/optimus/src/zkapi-route.ts` |
+| Decision Hook guard checks | the Jev classifier calls that screen every tool call, tool output and reply | `packages/optimus/src/zkapi-route.ts` |
 
 zkAPI is optional: the wallet, its policy and approvals work without it
 (`make demo ZKAPI=0`, or simply answering "no" when `make demo` offers it).
@@ -36,8 +36,8 @@ zkAPI is optional: the wallet, its policy and approvals work without it
 ## 2. How the protocol works (upstream zkAPI, unchanged)
 
 The protocol is upstream `ethereum/zkapi`, used unmodified as the
-`bumblebee/` git submodule pinned at commit `6fb229af` (2 Nov 2026). Its
-[architecture document](../bumblebee/docs/architecture.md) has the full
+`zkapi/` git submodule pinned at commit `6fb229af` (2 Nov 2026). Its
+[architecture document](../zkapi/docs/architecture.md) has the full
 detail; this is the part needed to follow our integration.
 
 **Deposit → note.** The user deposits native ETH into the `ZkApiVault`
@@ -114,7 +114,7 @@ unlinkable (the proofs do), and everyone still pays from their own note.
   │  zkapi_list_models              + zkapi-walletd  │                      └─ /v1/tree/*     ─► indexerd :3001
   │                                 (proofs, local)  │                                              │
   ├─ zkAPI provider turns ──────────► same daemon    └──Tor──► openrouter.ai  (one-off child key)    │ reads vault events
-  ├─ Optimus (Jev) ── POST /v1/decisions ─► same daemon ──Tor──► openrouter.ai/api/alpha/decisions   │
+  ├─ Decision Hook (Jev) ── POST /v1/decisions ─► same daemon ──Tor──► openrouter.ai/api/alpha/decisions   │
   └─ /zkapi fund ─► pi-wallet unshield (Railgun, Waku broadcaster) ─► clientd funding address ─► vault deposit
                                                                               Sepolia: ZkApiVault + Groth16ProofAdapter + Poseidon
 ```
@@ -127,7 +127,7 @@ unlinkable (the proofs do), and everyone still pays from their own note.
 | `zkapi-walletd` | existing, **built with our patches** | user's machine | note secrets, Groth16 proving, signing |
 | Spending guard, budget, pricing | **built** (`packages/zkapi/src/`) | Pi | decides whether a paid call may go out |
 | `/zkapi` command, provider, audit rows | **built** | Pi | status, fund, withdraw, models, budget, provider turns |
-| Optimus → zkAPI route + clientd `/v1/decisions` | **built** (`packages/optimus/src/zkapi-route.ts`, `packages/zkapi/scripts/clientd/`) | Pi + clientd | pays guard checks from the note |
+| Decision Hook → zkAPI route + clientd `/v1/decisions` | **built** (`packages/optimus/src/zkapi-route.ts`, `packages/zkapi/scripts/clientd/`) | Pi + clientd | pays guard checks from the note |
 | Operator scripts | **built** (`packages/zkapi/scripts/`) | owner's machine → VM | deploy, run, move to cloud, join, password |
 | `make demo` integration | **built** (`Makefile`, `join.mjs`, `live.py`, `ensure-tor.sh`) | user's machine | one-command setup |
 
@@ -142,7 +142,7 @@ unlinkable (the proofs do), and everyone still pays from their own note.
    zkAPI is then skipped, because zkAPI only works over Tor (§9).
 2. **Offer.** `packages/zkapi/scripts/join.mjs --ask` offers zkAPI once
    ("Set up zkAPI now? [y/N]"); "no" is remembered.
-3. **Build.** `build-client.sh` fetches `bumblebee/` at the pinned commit if
+3. **Build.** `build-client.sh` fetches `zkapi/` at the pinned commit if
    needed, copies `zkapi-clientd` and the Rust workspace to a scratch
    directory, applies our patches (§7), runs the patch's Go tests and builds
    `zkapi-clientd` and `zkapi-walletd` into `~/.pi/wallet/zkapi/bin`.
@@ -156,7 +156,7 @@ unlinkable (the proofs do), and everyone still pays from their own note.
    automatically when ETH arrives.
 6. **Pi.** `live.py` adds the zkAPI MCP server to Pi, reports the note
    balance, and records whether the note is funded (`ZKAPI_NOTE_FUNDED` in
-   `env.sh`). Optimus pays its checks through zkAPI only when the note can
+   `env.sh`). Decision Hook pays its checks through zkAPI only when the note can
    pay; until then it uses the user's own OpenRouter key.
 
 A setup that stops half-way (network down, Ctrl+C) is resumed on the next
@@ -183,7 +183,7 @@ links the 0x to the deposit); the agent is told never to choose it on its own.
 ### 5.3 A delegated task (`zkapi_delegate`)
 
 1. The model calls `zkapi_delegate` (from clientd's own MCP adapter).
-2. **Optimus** screens the call like any tool call.
+2. **Decision Hook** screens the call like any tool call.
 3. **The zkAPI guard** (`decideDelegation`, §6) checks the arguments, the
    client, the model and the budget, and asks the user above the confirm
    threshold.
@@ -204,14 +204,14 @@ turn keeps its reservation, because it may have been charged. No
 session-affinity header is sent, so the provider gets no stable session ID
 across keys. Only models listed in `models.txt` are offered, priced from it.
 
-### 5.5 Optimus checks through zkAPI
+### 5.5 Decision Hook checks through zkAPI
 
-When the note is funded, `make demo` sets `OPTIMUS_VIA_ZKAPI=1`. Optimus then
+When the note is funded, `make demo` sets `OPTIMUS_VIA_ZKAPI=1`. Decision Hook then
 sends each Jev Decisions request to the local clientd (`POST /v1/decisions`,
 our patch 9), which pays for it with a zkAPI key and forwards it over Tor to
 `openrouter.ai/api/alpha/decisions`. The user's OpenRouter account is not
-used, and no OpenRouter key is ever sent to clientd. In this mode Optimus
-never silently falls back to the user's key: if clientd is down, Optimus
+used, and no OpenRouter key is ever sent to clientd. In this mode Decision Hook
+never silently falls back to the user's key: if clientd is down, Decision Hook
 shows itself disconnected and asks before tool calls.
 
 ### 5.6 Withdrawal (`/zkapi withdraw 0x…`)
@@ -262,7 +262,7 @@ really costs about $0.00001.
 
 ## 7. Our client build: patches and why
 
-`build-client.sh` never modifies `bumblebee/`. It copies the client sources to
+`build-client.sh` never modifies `zkapi/`. It copies the client sources to
 a scratch directory, patches the copy, builds it and deletes the copy. Every
 patch must match exactly once, or the build stops.
 
@@ -275,7 +275,7 @@ patch must match exactly once, or the build stops.
 | 6 | serve's deposit loop prints why a quote or approval failed | otherwise it retried silently forever |
 | 7 | payment quotes stay valid 5 min, not 30 s | approval over Tor took longer than 30 s, so every deposit failed |
 | 8 | deployment-check RPC reads retry like 5 | same Tor latency |
-| 9 | new `POST /v1/decisions` route (our own Go files, with tests run on every build) | Optimus's Jev checks paid from the note |
+| 9 | new `POST /v1/decisions` route (our own Go files, with tests run on every build) | Decision Hook's Jev checks paid from the note |
 | 10 | with `PI_ZKAPI_DEFER_FUNDING=1`, setup saves config and password and does not wait for a deposit | a user without test ETH must still get into Pi |
 | W | `zkapi-walletd` accepts direct OpenRouter leases from our own `serverd` | upstream accepts only Open Anonymity's org-key leases |
 | W2 | such a lease reaches clientd's bridge without Open Anonymity's key evidence | that evidence can only be signed by Open Anonymity's own keys |
@@ -287,7 +287,7 @@ the path for leases from our own operator).
 
 | Task | Command | Script |
 |---|---|---|
-| build operator binaries | `make zkapi-build` | `cargo build` in `bumblebee/` |
+| build operator binaries | `make zkapi-build` | `cargo build` in `zkapi/` |
 | deploy the vault, then the profiles | `make zkapi-deploy [ZKAPI_PUBLIC_URL=https://…]` | `scripts/deploy.mjs` |
 | shared password | `make zkapi-password`, `make zkapi-password-show`, `ROTATE=1` | `scripts/deploy.mjs password` |
 | run locally (indexer, server, gateway, clientd) | `make zkapi-up` / `make zkapi-down` | `scripts/operator.mjs` |
@@ -314,12 +314,12 @@ Operator details that matter for safety:
 |---|---|
 | Tor already running | used as it is |
 | Tor missing or stopped | `make demo` asks: set it up (sudo when needed) or continue without Tor |
-| user chooses no Tor | saved as `/tor off`; zkAPI offer, clientd start, zkAPI tools and Optimus-via-zkAPI are all skipped |
+| user chooses no Tor | saved as `/tor off`; zkAPI offer, clientd start, zkAPI tools and Decision Hook-via-zkAPI are all skipped |
 | network intercepts TLS (a firewall re-signing certificates) | direct HTTPS to the operator fails, so the client reaches it only through Tor, from the first setup step |
 | setup stopped half-way | detected (config without marker or password) and offered again; it resumes |
 | no test ETH | setup completes without a deposit; Pi opens; the banner says how to fund; payments explain how to get test ETH |
-| note not funded | Optimus uses the user's own key instead of failing every check |
-| operator unreachable | guard fails closed; Optimus (in zkAPI mode) shows disconnected and asks |
+| note not funded | Decision Hook uses the user's own key instead of failing every check |
+| operator unreachable | guard fails closed; Decision Hook (in zkAPI mode) shows disconnected and asks |
 
 ## 10. Privacy analysis
 
@@ -342,7 +342,7 @@ Requests are unlinkable to each other and to the deposit only if:
    Tor, the operator and OpenRouter could link requests by IP, which is why
    zkAPI is turned off when Tor is off.
 2. **Keys are not reused across what should be separate.** With
-   `ZKAPI_KEY_REUSE=300` (our default, for speed), provider turns and Optimus
+   `ZKAPI_KEY_REUSE=300` (our default, for speed), provider turns and Decision Hook
    checks within one 5-minute window share a key, so OpenRouter can link
    them **to each other** (one session), still not to the user.
    `ZKAPI_KEY_REUSE=0` gives a fresh key per request at about one minute per
@@ -377,7 +377,7 @@ Requests are unlinkable to each other and to the deposit only if:
 
 | If… | Effect on the user | Mitigation |
 |---|---|---|
-| our operator disappears | zkAPI calls stop; Optimus (zkAPI mode) asks before tool calls; the wallet is unaffected | `make demo ZKAPI=0` or `OPTIMUS_ZKAPI=0`; the note can be exited **without the operator** (escape); run your own operator (`make zkapi-deploy`, `make zkapi-up`) |
+| our operator disappears | zkAPI calls stop; Decision Hook (zkAPI mode) asks before tool calls; the wallet is unaffected | `make demo ZKAPI=0` or `OPTIMUS_ZKAPI=0`; the note can be exited **without the operator** (escape); run your own operator (`make zkapi-deploy`, `make zkapi-up`) |
 | our operator turns malicious | it can refuse service, log timing, and (dev setup, §12) forge withdrawals of deposited test ETH | it cannot read which note paid or sign wallet actions; deposits are test ETH only; the OpenRouter credit caps real spend at $5–10 |
 | OpenRouter turns malicious | it reads task text and can return bad answers | the guard keeps secrets out; answers are advice, never signatures; the wallet's policy and approval card still gate every action |
 | the user's machine is compromised | note secrets and the funding key are on disk | out of scope (assumed clean), as for the wallet itself |
@@ -395,7 +395,7 @@ is a payment channel for AI calls, isolated from the signing path.
   test deployment the deposits are ours and our testers'.
 - **Speed.** The first request after a key change takes about a minute
   (payment proof plus Tor), then about 10 s while the key is reused; an
-  Optimus check after a key rotation takes about 75 s (Optimus allows 180 s).
+  Decision Hook check after a key rotation takes about 75 s (Decision Hook allows 180 s).
 - **Content is plain text to the provider.** zkAPI hides who pays, not what
   is asked.
 - **The operator is the team** (see §10).
@@ -405,7 +405,7 @@ is a payment channel for AI calls, isolated from the signing path.
 
 ```bash
 npm run test:zkapi          # offline: fake daemon, fake CLI, fake Pi, gateway, live.py entry (113 tests)
-npm run test:integration    # whole plugin: Optimus first, then the zkAPI guard; audit row
+npm run test:integration    # whole plugin: Decision Hook first, then the zkAPI guard; audit row
 npm run test:optimus        # includes the zkAPI route for Jev
 ZKAPI_LIVE=1 npm run test:sepolia   # paid: one real delegation on a funded note
 ```
@@ -425,7 +425,7 @@ does not apply exactly once.
 | `packages/zkapi/src/funding.ts` | `/zkapi fund` instruction (Railgun unshield or public) |
 | `packages/zkapi/src/audit-sink.ts` | `[egress]` rows (no text) |
 | `packages/zkapi/src/index.ts` | the extension: `/zkapi`, guard hook, provider registration |
-| `packages/optimus/src/zkapi-route.ts` | Optimus's Jev requests through clientd |
+| `packages/optimus/src/zkapi-route.ts` | Decision Hook's Jev requests through clientd |
 | `packages/zkapi/scripts/build-client.sh` | patched client build (§7) |
 | `packages/zkapi/scripts/clientd/` | the `/v1/decisions` route and its tests |
 | `packages/zkapi/scripts/deploy.mjs`, `operator.mjs`, `cloud.mjs`, `join.mjs`, `lib.mjs` | operator and joining |

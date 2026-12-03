@@ -12,7 +12,7 @@ This file records notable changes to the standalone repository.
   every turn is paid from the private note over Tor. A spending guard counts
   each call's worst case from the model prices in `models.txt` (cheap models
   only) against a per-session budget, rejects malformed or secret-bearing
-  tasks, and fails closed when the daemon is down. Optimus sends its Jev
+  tasks, and fails closed when the daemon is down. Decision Hook sends its Jev
   checks through zkAPI too (`OPTIMUS_ZKAPI=0` keeps your OpenRouter key).
   `/zkapi` shows status, funds the note with a Railgun unshield through the
   wallet's policy and approval, withdraws after you approve the quote, lists
@@ -23,7 +23,7 @@ This file records notable changes to the standalone repository.
   tunnel (`make zkapi-cloud`), let others run their own client against it
   (`make zkapi-join`), and require a shared testnet password so faucet ETH
   alone cannot buy keys (`make zkapi-password`). The client and wallet helper
-  are built from patched scratch copies (`make zkapi-build`); `bumblebee/` is
+  are built from patched scratch copies (`make zkapi-build`); `zkapi/` is
   not modified. New dependency: `@earendil-works/pi-ai` 1.6.0 (already
   installed under Pi). Tests: `npm run test:zkapi` (offline) and an opt-in
   paid live test (`ZKAPI_LIVE=1 npm run test:sepolia`).
@@ -103,7 +103,7 @@ This file records notable changes to the standalone repository.
   offline on an in-process fake Sepolia chain, and `npm run test:sepolia` checks
   the live deployments.
 
-- Removed the PII guard, its commands, and redaction previews. Optimus still
+- Removed the PII guard, its commands, and redaction previews. Decision Hook still
   scrubs credentials before sending requests, and old audit entries remain
   excluded from model context.
 
@@ -120,17 +120,17 @@ This file records notable changes to the standalone repository.
   daily cap and re-checks the policy after approval; the terminal approval
   shows full 0zk addresses; the private demo checks Anvil really uses Tor
   and gives the sandbox the Tor endpoint.
-- Optimus: real truncation, `structuredContent`/`details` screened,
+- Decision Hook: real truncation, `structuredContent`/`details` screened,
   project-rooted trusted paths, `wallet_switch_network` and attacker-reachable
   lookups screened, codemode aliasing caught, negation/amount/token-aware
   recipient shortcut, flagged replies withheld, scan failures never pass as
   clean, every OpenRouter payload secret-scrubbed, and the request taken after
   the PII transform.
-- PII guard re-enabled (after Optimus, before Cybertron) with a Bech32m 0zk
+- PII guard re-enabled (after Decision Hook, before Sandbox) with a Bech32m 0zk
   rule; audit blocks never store raw prompts and log public-chain rows only
   for calls that ran; the approval card keeps warnings, caveats, "Why asked"
   and the full address.
-- Cybertron: demo accounts, recovery phrases, keystores, signer DBs and the
+- Sandbox: demo accounts, recovery phrases, keystores, signer DBs and the
   live wallet folders are hard-denied; project-relative deny globs now mask
   files below the project root for bash too.
 - Added a composed plugin test, CI on Ubuntu and macOS, an architecture

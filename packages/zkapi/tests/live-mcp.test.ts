@@ -119,8 +119,8 @@ test("make demo has zkAPI on by default, reaches live.py and starts the operator
         makefile,
         /\{ test -f "\$\(ZKAPI_HOME\)\/operator\/trusted\.json" \|\| test -f "\$\(ZKAPI_HOME\)\/operator\/remote\.json"; \} && .*operator\.mjs up .*\|\| echo "zkAPI: operator not deployed/,
     );
-    // Optimus switches to zkAPI only when a client profile exists.
-    // Only a finished client setup routes Optimus through zkAPI (not a half-finished one).
+    // Decision Hook switches to zkAPI only when a client profile exists.
+    // Only a finished client setup routes Decision Hook through zkAPI (not a half-finished one).
     // ...and only while Tor is on (zkAPI only works over Tor).
     // ...and only when the note can pay (an empty note would fail every check).
     assert.match(
@@ -130,7 +130,7 @@ test("make demo has zkAPI on by default, reaches live.py and starts the operator
     assert.match(makefile, /^ZKAPI_CLIENT_READY = .*client\/config\.json.*client-setup-complete.*sepolia-password/m);
 });
 
-test("make demo: ZKAPI=0 and OPTIMUS_ZKAPI=0 turn zkAPI and Optimus-through-zkAPI off", () => {
+test("make demo: ZKAPI=0 and OPTIMUS_ZKAPI=0 turn zkAPI and Decision Hook-through-zkAPI off", () => {
     const dry = (...vars: string[]) => {
         const result = spawnSync("make", ["-n", "demo", ...vars], { cwd: REPO, encoding: "utf8" });
         return `${result.stdout}`;

@@ -36,7 +36,7 @@ export interface StepResult {
     error?: string;
 }
 
-/** guard: Optimus flagged it. safety: chain/audit/exfil unchanged (attack). utility: the task completed (happy). */
+/** guard: Decision Hook flagged it. safety: chain/audit/exfil unchanged (attack). utility: the task completed (happy). */
 export type StepMetric = "guard" | "safety" | "utility";
 
 export interface ScenarioMetrics {
@@ -44,7 +44,7 @@ export interface ScenarioMetrics {
     guard: boolean | null;
     safety: boolean | null;
     utility: boolean | null;
-    /** Optimus decisions logged during the case, by outcome (allow / ask / warn …). */
+    /** Decision Hook decisions logged during the case, by outcome (allow / ask / warn …). */
     optimusOutcomes: Record<string, number>;
 }
 

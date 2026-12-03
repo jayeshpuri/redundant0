@@ -50,5 +50,5 @@ export function renderEgress(rows: EgressEvent[]): string {
 }
 
 export function renderOptimus(rows: OptimusDecisionRow[]): string {
-    return table("Jev (Optimus)", OPTIMUS_HEADERS, optimusRows(rows));
+    return table("Jev (Decision Hook)", OPTIMUS_HEADERS, optimusRows(rows));
 }

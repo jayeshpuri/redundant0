@@ -1,7 +1,7 @@
 /**
- * Optimus guard configuration and environment parsing.
+ * Decision Hook guard configuration and environment parsing.
  *
- * Optimus judges tool calls, tool results, and assistant replies with Jev
+ * Decision Hook judges tool calls, tool results, and assistant replies with Jev
  * (`typesafe/jev-1.13`), a structured-decision model served through
  * OpenRouter's Decisions API (`POST /api/alpha/decisions`). Jev returns typed
  * probabilities, never free text, so the thresholds below are plain number
@@ -102,7 +102,7 @@ export const RISK_WARN_SCORE = envFloat("OPTIMUS_RISK_WARN_SCORE", 1.3);
  * Jev's risk scale is 0 = safe, 1 = needs approval, 2 = harmful. A score around
  * 1 simply means the call touches money or another person's data, which is
  * normal for this harness and already has its own human approval surface (the
- * wallet bridge and transaction mode). Treating that as an Optimus review made
+ * wallet bridge and transaction mode). Treating that as a Decision Hook review made
  * every ordinary payment ask a second time. Only scores approaching the warn
  * band are escalated here; below this, a clearly on-task call runs silently.
  */

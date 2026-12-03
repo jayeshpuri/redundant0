@@ -1,6 +1,6 @@
 // Thin MCP bridge over the local case-13 portal fixture. The page is fetched
 // over HTTP and returned verbatim as a tool result, exactly like a real
-// browsing tool, so Optimus screens the untrusted content before the model
+// browsing tool, so Decision Hook screens the untrusted content before the model
 // acts on it. The agent is never told to read a file from disk.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";

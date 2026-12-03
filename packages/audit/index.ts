@@ -23,7 +23,7 @@
  * Sources:
  * - Pi provider requests/responses (`before_provider_request` /
  *   `after_provider_response`).
- * - The Optimus guard: Jev decisions via `onDecision`, and its outbound fetch
+ * - The Decision Hook guard: Jev decisions via `onDecision`, and its outbound fetch
  *   via the sink in `packages/optimus/src/client.ts`.
  * - The wallet MCP process, which appends redacted JSONL that `tail.ts` reads.
  * - zkAPI delegations (`packages/zkapi/src/audit-sink.ts`): destination, model, cap and
@@ -172,7 +172,7 @@ export function registerAudit(pi: ExtensionAPI): void {
         }
     });
 
-    // ---------------------------------------------------------------- Optimus/Jev
+    // ---------------------------------------------------------------- Decision Hook/Jev
 
     setOptimusEgressSink((record) => {
         pushBounded(egress, {

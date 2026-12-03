@@ -17,7 +17,7 @@ import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
 function decisionsTarget(): { url: string; timeoutMs: number; dest: string } {
     if (!viaZkapi()) return { url: BASE_URL, timeoutMs: TIMEOUT_MS, dest: "openrouter/jev" };
     const route = zkapiDecisions();
-    if (!route.ok) throw new OptimusApiError(`Optimus via zkAPI: ${route.reason}`);
+    if (!route.ok) throw new OptimusApiError(`Decision Hook via zkAPI: ${route.reason}`);
     return { url: route.url, timeoutMs: ZKAPI_TIMEOUT_MS, dest: "zkapi/jev (Tor)" };
 }
 
@@ -139,7 +139,7 @@ export async function askOptimus(
 ): Promise<Record<string, Answer>> {
     if (!apiKey) {
         throw new OptimusApiError(
-            viaZkapi() ? "zkapi-clientd is not set up for Optimus" : "No OpenRouter API key is available",
+            viaZkapi() ? "zkapi-clientd is not set up for Decision Hook" : "No OpenRouter API key is available",
         );
     }
     const target = decisionsTarget();

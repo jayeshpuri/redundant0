@@ -1,5 +1,5 @@
 /**
- * Optimus via zkAPI (OPTIMUS_VIA_ZKAPI=1): Jev requests go to the local
+ * Decision Hook via zkAPI (OPTIMUS_VIA_ZKAPI=1): Jev requests go to the local
  * zkapi-clientd's /v1/decisions, never to OpenRouter, and no OpenRouter key
  * is looked up, asked for or sent. Offline: fetch is mocked, the clientd
  * profile is a temp file.
@@ -152,5 +152,5 @@ test("resolveApiKey never looks up, asks for or returns an OpenRouter key in zkA
     writeProfile(undefined);
     assert.equal(await resolveApiKey(ctx, state), undefined);
     assert.equal(state.apiKey, undefined);
-    assert.match(notes.at(-1) ?? "", /Optimus via zkAPI: no zkapi-clientd profile.*ask for approval/);
+    assert.match(notes.at(-1) ?? "", /Decision Hook via zkAPI: no zkapi-clientd profile.*ask for approval/);
 });

@@ -2,7 +2,7 @@
 # One-shot setup for re0: everything a new machine needs to run `make demo`.
 #
 #   bash setup.sh                 # from a checkout of this repository
-#   curl -fsSL <raw url>/setup.sh | bash   # or anywhere: clones re0 into ~/re0
+#   RE0_REPO=<git url> bash setup.sh      # elsewhere: clones that repository into ~/re0
 #
 # What it does (each step is skipped when already done, so re-running is safe):
 #   1. system packages: git, curl, make, a C++ compiler, python3, tor,
@@ -30,7 +30,7 @@ main() {
 ORIG_PATH="$PATH"
 if [ ! -t 0 ] && (: </dev/tty) 2>/dev/null; then exec </dev/tty; fi
 
-RE0_REPO="${RE0_REPO:-https://github.com/jayeshpuri/re0}"
+RE0_REPO="${RE0_REPO:-}"
 NVM_VERSION="${NVM_VERSION:-v0.40.3}"
 NODE_MAJOR=22
 ASSUME_YES=0
@@ -196,6 +196,7 @@ elif [ -f "$CLONE_DIR/index.ts" ] && [ -d "$CLONE_DIR/packages/wallet" ]; then
     ROOT="$CLONE_DIR"
 else
     [ ! -e "$CLONE_DIR" ] || die "$CLONE_DIR exists but is not a re0 checkout; pass --dir <path>"
+    [ -n "$RE0_REPO" ] || die "not inside a re0 checkout: run setup.sh from your clone, or set RE0_REPO=<git url> to clone one"
     say "cloning $RE0_REPO into $CLONE_DIR"
     git clone "$RE0_REPO" "$CLONE_DIR"
     ROOT="$CLONE_DIR"

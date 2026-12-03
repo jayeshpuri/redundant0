@@ -36,6 +36,14 @@ for installing, testing and running the project.
 Requires Node 22.18+ (`.nvmrc`) and Foundry's `forge` for the contract tests.
 Everything runs on live Sepolia; there is no local chain.
 
+On a new machine, one script installs everything (system packages, Node via
+nvm, Pi, Tor, bubblewrap/socat for the sandbox, npm dependencies) and checks
+that Tor and the sandbox work. Then run `make demo`:
+
+```bash
+bash setup.sh            # --yes, --no-tor, --with-foundry, --dir <path>; see --help
+```
+
 ```bash
 make setup
 pi -e "$PWD/index.ts"   # load the plugin for this session

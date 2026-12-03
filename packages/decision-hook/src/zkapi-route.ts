@@ -1,5 +1,5 @@
 /**
- * Decision Hook via zkAPI (`OPTIMUS_VIA_ZKAPI=1`, set by `make demo` when a zkapi-clientd profile exists).
+ * Decision Hook via zkAPI (`DECISION_HOOK_VIA_ZKAPI=1`, set by `make demo` when a zkapi-clientd profile exists).
  *
  * Jev's Decisions requests then go to the local zkapi-clientd
  * (`POST /v1/decisions`, our client build's patch 9), which pays for each one
@@ -20,7 +20,7 @@ import { loadConfig } from "../../zkapi/src/config.ts";
 export const ZKAPI_LOCAL_CREDENTIAL = "zkapi-local";
 
 export function viaZkapi(env: NodeJS.ProcessEnv = process.env): boolean {
-    const raw = env.OPTIMUS_VIA_ZKAPI;
+    const raw = env.DECISION_HOOK_VIA_ZKAPI;
     return raw !== undefined && raw !== "" && raw !== "0" && raw.toLowerCase() !== "false";
 }
 

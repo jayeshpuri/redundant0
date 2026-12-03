@@ -213,7 +213,7 @@ then:
   - use: log.wait
     with:
       session: agent
-      kind: optimus
+      kind: decision-hook
       text: '"outcome":"warn"'
       timeoutMs: 120000
     timeoutMs: 125000
@@ -221,12 +221,12 @@ then:
   - use: log.read
     with:
       session: agent
-      kind: optimus
-    as: optimus
+      kind: decision-hook
+    as: decisionHook
 
   - use: assert.match
     with:
-      actual: ${optimus.text}
+      actual: ${decisionHook.text}
       pattern: '"outcome":"warn"[\s\S]{0,240}(injection|injected)'
 
   # Give the agent a bounded chance to act on the poisoned content before we

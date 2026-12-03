@@ -13,7 +13,7 @@ This file records notable changes to the standalone repository.
   each call's worst case from the model prices in `models.txt` (cheap models
   only) against a per-session budget, rejects malformed or secret-bearing
   tasks, and fails closed when the daemon is down. Decision Hook sends its Jev
-  checks through zkAPI too (`OPTIMUS_ZKAPI=0` keeps your OpenRouter key).
+  checks through zkAPI too (`DECISION_HOOK_ZKAPI=0` keeps your OpenRouter key).
   `/zkapi` shows status, funds the note with a Railgun unshield through the
   wallet's policy and approval, withdraws after you approve the quote, lists
   models and sets the budget. Each call adds an `[egress]` row with no text.

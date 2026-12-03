@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { createSandboxedBashOperations, initializeRuntime, probeRuntime, resetRuntime } from "../src/runtime.ts";
 
 const endpoint = process.env.SANDBOX_TOR_SOCKS_ENDPOINT;
-if (!endpoint) throw new Error("Run this through packages/cybertron/scripts/with-tor.sh");
+if (!endpoint) throw new Error("Run this through packages/sandbox/scripts/with-tor.sh");
 
 const config = {
     ...DEFAULT_CONFIG,

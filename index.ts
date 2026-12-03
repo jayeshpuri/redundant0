@@ -15,12 +15,14 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+// First: map pre-rename OPTIMUS_* settings to DECISION_HOOK_* before any package reads them.
+import "./packages/decision-hook/src/legacy-env.ts";
 import contactbook from "./packages/contactbook/src/index.ts";
 import audit from "./packages/audit/index.ts";
 import notifications from "./packages/notifications/src/index.ts";
-import optimus from "./packages/optimus/src/index.ts";
+import decisionHook from "./packages/decision-hook/src/index.ts";
 import policyCommand from "./policy-command.ts";
-import cybertron from "./packages/cybertron/index.ts";
+import sandbox from "./packages/sandbox/index.ts";
 import walletApprovalBridge from "./packages/wallet/approval-bridge.ts";
 import walletStatusFooter from "./packages/wallet/status-footer.ts";
 import networksWalletsCommands from "./packages/wallet/networks-wallets-commands.ts";
@@ -33,12 +35,12 @@ export default function piIntegration(pi: ExtensionAPI): void {
     // and route Pi's own LLM/Jev traffic through the same SOCKS5 proxy. The wallet
     // MCP applies the same file independently at its own startup.
     configurePiTor();
-    // Audit blocks ([egress], [optimus]). Registered first so its context
+    // Audit blocks ([egress], [decision-hook]). Registered first so its context
     // filter is in place before any other extension can add messages, and before
     // Decision Hook runs.
     audit(pi);
-    optimus(pi);
-    cybertron(pi);
+    decisionHook(pi);
+    sandbox(pi);
     contactbook(pi);
     walletApprovalBridge(pi, walletStatusFooter(pi));
     networksWalletsCommands(pi);

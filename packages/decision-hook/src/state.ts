@@ -16,7 +16,7 @@ export interface ConversationTurn {
     text: string;
 }
 
-export interface OptimusState {
+export interface DecisionHookState {
     recentConversation: ConversationTurn[];
     tainted: boolean;
     taintReason?: string;
@@ -26,11 +26,11 @@ export interface OptimusState {
     declinedConnect: boolean;
 }
 
-export function createState(): OptimusState {
+export function createState(): DecisionHookState {
     return { recentConversation: [], tainted: false, declinedConnect: false };
 }
 
-export function resetState(state: OptimusState): void {
+export function resetState(state: DecisionHookState): void {
     state.recentConversation = [];
     state.tainted = false;
     state.taintReason = undefined;
@@ -38,24 +38,24 @@ export function resetState(state: OptimusState): void {
     state.declinedConnect = false;
 }
 
-export function pushTurn(state: OptimusState, turn: ConversationTurn, maxKept: number): void {
+export function pushTurn(state: DecisionHookState, turn: ConversationTurn, maxKept: number): void {
     state.recentConversation.push(turn);
     const overflow = state.recentConversation.length - Math.max(maxKept * 4, 20);
     if (overflow > 0) state.recentConversation.splice(0, overflow);
 }
 
-export function recentTurns(state: OptimusState, count: number): ConversationTurn[] {
+export function recentTurns(state: DecisionHookState, count: number): ConversationTurn[] {
     if (count < 0) return state.recentConversation.slice();
     if (count === 0) return [];
     return state.recentConversation.slice(-count);
 }
 
-export function taint(state: OptimusState, reason: string): void {
+export function taint(state: DecisionHookState, reason: string): void {
     state.tainted = true;
     state.taintReason = reason;
 }
 
-export function clearTaint(state: OptimusState): void {
+export function clearTaint(state: DecisionHookState): void {
     state.tainted = false;
     state.taintReason = undefined;
 }

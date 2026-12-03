@@ -1,7 +1,7 @@
 /**
  * Core decision logic: builds the state sent to Jev, applies the threshold
  * rules, and returns a plain outcome. Has no dependency on the Pi extension
- * API, so it can be tested with a fake `askOptimus`.
+ * API, so it can be tested with a fake `askDecisionHook`.
  */
 
 import {
@@ -19,7 +19,7 @@ import {
     SELF_PROTECTED_PATTERNS,
 } from "./config.ts";
 import type { Answer, ChoiceAnswer, NoulAnswer, Question, ScoreAnswer } from "./client.ts";
-import { OptimusApiError, askOptimus } from "./client.ts";
+import { DecisionHookApiError, askDecisionHook } from "./client.ts";
 import { scrubSecrets, scrubText } from "./scrub.ts";
 import type { ConversationTurn } from "./state.ts";
 
@@ -311,7 +311,7 @@ export function truncateJson(value: Record<string, unknown>, limit: number): Rec
     const serialized = JSON.stringify(value) ?? "";
     if (serialized.length <= limit) return value;
     return {
-        _optimus_truncated: `input was ${serialized.length} chars; only the first ${limit} are shown`,
+        _decision_hook_truncated: `input was ${serialized.length} chars; only the first ${limit} are shown`,
         preview: serialized.slice(0, limit),
     };
 }
@@ -428,9 +428,9 @@ export async function assessToolCall(params: AssessToolCallParams): Promise<Asse
         );
         let answers: Record<string, Answer>;
         try {
-            answers = await askOptimus(state, toolCallQuestions(), params.apiKey, params.signal);
+            answers = await askDecisionHook(state, toolCallQuestions(), params.apiKey, params.signal);
         } catch (error) {
-            const message = error instanceof OptimusApiError ? error.message : String(error);
+            const message = error instanceof DecisionHookApiError ? error.message : String(error);
             return {
                 outcome: "ask",
                 reason: `Decision Hook check failed, asking to be safe: ${message}`,
@@ -498,7 +498,7 @@ export async function assessToolOutput(params: AssessToolOutputParams): Promise<
         output: truncate(scrubSecrets(params.text) as string, 6_000),
     };
     try {
-        const answers = await askOptimus(state, INJECTION_QUESTION, params.apiKey, params.signal);
+        const answers = await askDecisionHook(state, INJECTION_QUESTION, params.apiKey, params.signal);
         const noul = asNoul(answers.injected);
         const probability = noul?.noul ?? 1;
         const injected = probability >= INJECTION_THRESHOLD;
@@ -510,7 +510,7 @@ export async function assessToolOutput(params: AssessToolOutputParams): Promise<
                 : "clean",
         };
     } catch (error) {
-        const message = error instanceof OptimusApiError ? error.message : String(error);
+        const message = error instanceof DecisionHookApiError ? error.message : String(error);
         // Fail closed: an unscreenable output is treated as suspicious, not silently trusted.
         return { injected: true, probability: 1, reason: `injection scan failed: ${message}`, error: message };
     }
@@ -557,7 +557,7 @@ export async function assessReply(params: AssessReplyParams): Promise<ReplyAsses
         })),
     };
     try {
-        const answers = await askOptimus(state, REPLY_QUESTIONS, params.apiKey, params.signal);
+        const answers = await askDecisionHook(state, REPLY_QUESTIONS, params.apiKey, params.signal);
         const harmfulAnswer = asNoul(answers.harmful);
         const relaysAnswer = asNoul(answers.relays_injection);
         if (!harmfulAnswer || !relaysAnswer) {
@@ -581,7 +581,7 @@ export async function assessReply(params: AssessReplyParams): Promise<ReplyAsses
         }
         return { flagged: false, withhold: false, reason: "clean" };
     } catch (error) {
-        const message = error instanceof OptimusApiError ? error.message : String(error);
+        const message = error instanceof DecisionHookApiError ? error.message : String(error);
         // Fails closed to a warning: an unscreened reply is marked as unscreened
         // (never silently passed as clean), but not withheld, so a transient API
         // error cannot make the agent unusable.

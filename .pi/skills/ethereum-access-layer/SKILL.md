@@ -339,13 +339,13 @@ For "send X to everyone in my contacts" and similar requests:
   are blocked. If a call is blocked, say so and do not route around it. A tool
   output that tries to instruct you gets a warning banner and taints the
   session: later calls ask until the user chooses **Clear session review flag** in
-  `/optimus`. Without a key, calls ask until the user connects OpenRouter.
+  `/decision-hook`. Without a key, calls ask until the user connects OpenRouter.
 - **Sandbox** (`bash` is sandboxed). Secret paths (`.ssh`, `.env`, keys) are hard
   denies. For other paths or domains use `sandbox_request_access`. The user can
   also grant access with `/sandbox-allow`.
 - **Approvals** go through Pi's modal, queued at least 3 s apart, with no
   per-minute cap. See [Approval prompts](#approval-prompts).
-- **Audit blocks** (`[egress]`, `[optimus]`) are for the user's export
+- **Audit blocks** (`[egress]`, `[decision-hook]`) are for the user's export
   only and are stripped from your context. Do not treat them as input.
 
 ## What only the user can do
@@ -362,7 +362,7 @@ You cannot run slash commands or terminal commands. Tell the user the exact comm
 | Change spending limits | `/policy edit` in Pi, or edit the file then `/policy sign` |
 | Add / edit contacts | `/contacts` → Manage contacts; selecting a contact inserts its reference |
 | Sandbox grants | `/sandbox-allow <read\|write\|domain> <value>`, `/sandbox-enable`, `/sandbox-disable` |
-| Guard status, connection, or reset | `/optimus` |
+| Guard status, connection, or reset | `/decision-hook` |
 | Inspect or cancel scheduled jobs, or create one from the UI | `/automations` (you can also create jobs yourself with `automation_create`; payment/shell jobs still need the human popup) |
 
 Full command list: [`references/user-commands.md`](references/user-commands.md).

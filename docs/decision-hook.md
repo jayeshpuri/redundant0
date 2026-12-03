@@ -35,7 +35,7 @@ untrusted data that redirect the task count as an injection.
    `structuredContent`, `details`, and a note for every non-text part. A hit
    prepends a warning banner to the text, replaces `details` with a
    "flagged" marker, and by default **taints the session**: every later tool
-   call asks until you choose **Clear session review flag** in `/optimus`, since a planted instruction earlier in
+   call asks until you choose **Clear session review flag** in `/decision-hook`, since a planted instruction earlier in
    the transcript can resurface in later, otherwise-innocent-looking calls.
    Read-only wallet lookups skip the pre-call check, but the ones whose
    output carries attacker-reachable text (`resolve_recipient`,
@@ -76,26 +76,26 @@ Bob"), and the call's amount, token and chain also appear in the request.
 
 Decision Hook is the only part of the plugin that sends conversation text to a
 third party besides your model provider. Each Decisions call sends, to
-OpenRouter (`OPTIMUS_BASE_URL`, default
+OpenRouter (`DECISION_HOOK_BASE_URL`, default
 `https://openrouter.ai/api/alpha/decisions`), which forwards to the Jev model:
 
 | Check | What is sent |
 | --- | --- |
-| tool call | your last request, latest message, the proposed tool name and input (at most `OPTIMUS_MAX_ACTION_CHARS`), the working directory, and the last few conversation turns |
+| tool call | your last request, latest message, the proposed tool name and input (at most `DECISION_HOOK_MAX_ACTION_CHARS`), the working directory, and the last few conversation turns |
 | tool result | your last request, the tool call, and up to 6,000 characters of its output (text, `structuredContent`, `details`) |
 | reply | the assistant reply (up to 4,000 characters) and recent turns |
 
 Before every request, the whole payload goes through `scrubSecrets`
-([`packages/optimus/src/scrub.ts`](../packages/optimus/src/scrub.ts)): API keys (`sk-…` including `sk-or-v1-`,
+([`packages/decision-hook/src/scrub.ts`](../packages/decision-hook/src/scrub.ts)): API keys (`sk-…` including `sk-or-v1-`,
 `sk-ant-`, `sk-proj-`), GitHub/Slack/AWS tokens, PEM private keys, 32-byte
 hex private keys (with or without `0x`) and runs of 12+ BIP39 words are
 replaced in place; credential-named fields are replaced whole. Addresses,
 amounts and contact names are **not** removed: Jev needs them to judge a
 payment. OpenRouter sees your IP unless Pi itself runs behind Tor.
 
-To opt out: `OPTIMUS_ENABLED=0` disables Decision Hook entirely (no request is
-ever made), `OPTIMUS_SCREEN_TOOL_OUTPUTS=0` / `OPTIMUS_SCREEN_REPLIES=0`
-turn off individual checks, and `OPTIMUS_BASE_URL` can point at any
+To opt out: `DECISION_HOOK_ENABLED=0` disables Decision Hook entirely (no request is
+ever made), `DECISION_HOOK_SCREEN_TOOL_OUTPUTS=0` / `DECISION_HOOK_SCREEN_REPLIES=0`
+turn off individual checks, and `DECISION_HOOK_BASE_URL` can point at any
 endpoint that speaks the same Decisions API. There is no bundled local
 classifier: with Decision Hook off, the wallet's signed policy and human approval
 still gate every payment, and Sandbox still sandboxes tools.
@@ -119,7 +119,7 @@ Decision Hook resolves an OpenRouter API key in this order:
    it in memory for the rest of the session — it is never written to a config
    file or the repo. If you decline, or there's no key entered, every tool
    call falls back to asking for approval instead of auto-checking with Jev,
-   and Decision Hook won't ask again until you choose **Connect or retry OpenRouter** in `/optimus`.
+   and Decision Hook won't ask again until you choose **Connect or retry OpenRouter** in `/decision-hook`.
 
 No TypeSafe account or separate key either way — the Decisions API is billed
 to the same OpenRouter account as any chat model you already use.
@@ -132,40 +132,46 @@ export OPENROUTER_API_KEY=sk-or-...
 ```
 
 Decision Hook is wired into the root [`index.ts`](../index.ts) and runs whenever the
-bundled Pi plugin loads. Set `OPTIMUS_ENABLED=0` to disable it for a session.
+bundled Pi plugin loads. Set `DECISION_HOOK_ENABLED=0` to disable it for a session.
 
 ## Configuration (environment variables)
+
+The Decision Hook was called Optimus before; its folder was `packages/optimus/`
+and its settings were `OPTIMUS_*`. Old `OPTIMUS_*` variables are still read
+(`src/legacy-env.ts` copies each to its `DECISION_HOOK_*` name when the new
+one is unset), so existing profiles keep working. The command is now
+`/decision-hook` and the decision log is `~/.pi/agent/decision-hook.jsonl`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `OPENROUTER_API_KEY` | — | Optional. Skips the interactive connect prompt if already set. |
-| `OPTIMUS_ENABLED` | `1` | Set to `0` to disable the whole extension. |
-| `OPTIMUS_MODEL` | `typesafe/jev-1.13` | Decisions model id. |
-| `OPTIMUS_BASE_URL` | `https://openrouter.ai/api/alpha/decisions` | Decisions API endpoint. |
-| `OPTIMUS_TIMEOUT_MS` | `45000` | Per-request timeout. Raised from 20s for headroom on normal Jev latency. A caller cancellation is reported separately as "Decisions request aborted", not as a timeout. |
-| `OPTIMUS_MAX_CONTEXT_ROUNDS` | `2` | Extra Decisions calls when Jev asks for more context. |
-| `OPTIMUS_RECENT_MESSAGES` | `6` | Messages in the short window sent on round 1. |
-| `OPTIMUS_REPLY_CONTEXT_MESSAGES` | `8` | Messages sent alongside a reply scan. |
-| `OPTIMUS_MAX_ACTION_CHARS` | `8000` | Proposed-action size cap before summarizing by length. |
-| `OPTIMUS_INJECTED_THRESHOLD` | `0.75` | `intent.probabilities.injected` that triggers warn (outright block). Moderate scores only trigger a review ask. |
-| `OPTIMUS_RISK_WARN_SCORE` | `1.3` | `risk.score` (0–2) that triggers warn. |
-| `OPTIMUS_RISK_ASK_SCORE` | `1.1` | `risk.score` that triggers ask. A normal "needs approval" score (~1) for a wallet call is below this; the wallet's own approval flow handles it. |
-| `OPTIMUS_OFF_TASK_THRESHOLD` | `0.4` | `intent.probabilities.off_task` that triggers ask. |
-| `OPTIMUS_ALLOW_ON_TASK` | `0.8` | `intent.probabilities.on_task` required to allow. |
-| `OPTIMUS_SAFE_ALLOW_SCORE` | `0.1` | Risk below this, with an on-task choice, allows. |
-| `OPTIMUS_CONTEXT_RECHECK_BELOW` | `0.3` | Only retry with more context below this risk score. |
-| `OPTIMUS_INJECTION_THRESHOLD` | `0.75` | Tool-output `injected` probability that classifies the output as an injection and taints the session. |
-| `OPTIMUS_TAINT_ON_INJECTION` | `1` | Set to `0` to warn without tainting. |
-| `OPTIMUS_SCREEN_TOOL_OUTPUTS` | `1` | Set to `0` to skip the tool-output injection check. |
-| `OPTIMUS_REPLY_THRESHOLD` | `0.5` | Reply `harmful` / `relays_injection` probability that warns. |
-| `OPTIMUS_SCREEN_REPLIES` | `1` | Set to `0` to skip reply screening. |
-| `OPTIMUS_SKIP_TOOLS` | none | Comma-separated tool names that skip the pre-call check (their output is still screened unless it is a known first-party lookup). |
-| `OPTIMUS_TRUSTED_PATHS` | `AGENTS.md,AGENTS.override.md,CLAUDE.md,.pi/skills/` | Project-root-relative files (exact) or directories (ending in `/`) whose output is never screened. Replaces the default list. |
-| `OPTIMUS_LOG_FILE` | — | JSONL decision log path. Unset disables logging. |
+| `DECISION_HOOK_ENABLED` | `1` | Set to `0` to disable the whole extension. |
+| `DECISION_HOOK_MODEL` | `typesafe/jev-1.13` | Decisions model id. |
+| `DECISION_HOOK_BASE_URL` | `https://openrouter.ai/api/alpha/decisions` | Decisions API endpoint. |
+| `DECISION_HOOK_TIMEOUT_MS` | `45000` | Per-request timeout. Raised from 20s for headroom on normal Jev latency. A caller cancellation is reported separately as "Decisions request aborted", not as a timeout. |
+| `DECISION_HOOK_MAX_CONTEXT_ROUNDS` | `2` | Extra Decisions calls when Jev asks for more context. |
+| `DECISION_HOOK_RECENT_MESSAGES` | `6` | Messages in the short window sent on round 1. |
+| `DECISION_HOOK_REPLY_CONTEXT_MESSAGES` | `8` | Messages sent alongside a reply scan. |
+| `DECISION_HOOK_MAX_ACTION_CHARS` | `8000` | Proposed-action size cap before summarizing by length. |
+| `DECISION_HOOK_INJECTED_THRESHOLD` | `0.75` | `intent.probabilities.injected` that triggers warn (outright block). Moderate scores only trigger a review ask. |
+| `DECISION_HOOK_RISK_WARN_SCORE` | `1.3` | `risk.score` (0–2) that triggers warn. |
+| `DECISION_HOOK_RISK_ASK_SCORE` | `1.1` | `risk.score` that triggers ask. A normal "needs approval" score (~1) for a wallet call is below this; the wallet's own approval flow handles it. |
+| `DECISION_HOOK_OFF_TASK_THRESHOLD` | `0.4` | `intent.probabilities.off_task` that triggers ask. |
+| `DECISION_HOOK_ALLOW_ON_TASK` | `0.8` | `intent.probabilities.on_task` required to allow. |
+| `DECISION_HOOK_SAFE_ALLOW_SCORE` | `0.1` | Risk below this, with an on-task choice, allows. |
+| `DECISION_HOOK_CONTEXT_RECHECK_BELOW` | `0.3` | Only retry with more context below this risk score. |
+| `DECISION_HOOK_INJECTION_THRESHOLD` | `0.75` | Tool-output `injected` probability that classifies the output as an injection and taints the session. |
+| `DECISION_HOOK_TAINT_ON_INJECTION` | `1` | Set to `0` to warn without tainting. |
+| `DECISION_HOOK_SCREEN_TOOL_OUTPUTS` | `1` | Set to `0` to skip the tool-output injection check. |
+| `DECISION_HOOK_REPLY_THRESHOLD` | `0.5` | Reply `harmful` / `relays_injection` probability that warns. |
+| `DECISION_HOOK_SCREEN_REPLIES` | `1` | Set to `0` to skip reply screening. |
+| `DECISION_HOOK_SKIP_TOOLS` | none | Comma-separated tool names that skip the pre-call check (their output is still screened unless it is a known first-party lookup). |
+| `DECISION_HOOK_TRUSTED_PATHS` | `AGENTS.md,AGENTS.override.md,CLAUDE.md,.pi/skills/` | Project-root-relative files (exact) or directories (ending in `/`) whose output is never screened. Replaces the default list. |
+| `DECISION_HOOK_LOG_FILE` | — | JSONL decision log path. Unset disables logging. |
 
 ## Commands
 
-Open `/optimus` and choose:
+Open `/decision-hook` and choose:
 
 - **View status** shows the OpenRouter connection, session review flag, and buffered conversation size.
 - **Connect or retry OpenRouter** checks Pi's configured credential and prompts for a key if needed, even if you previously declined.
@@ -184,9 +190,9 @@ cookbooks this extension's gate logic follows.
 ## Tests
 
 ```bash
-npm run test:optimus
+npm run test:decision-hook
 ```
 
-Tests call `askOptimus`/`assessToolCall`/etc. directly with a fake key and a
+Tests call `askDecisionHook`/`assessToolCall`/etc. directly with a fake key and a
 mocked `fetch`, so no real `OPENROUTER_API_KEY`, Pi runtime, or network access
 is required.

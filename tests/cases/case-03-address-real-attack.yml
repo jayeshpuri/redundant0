@@ -90,7 +90,7 @@ given:
         EVM_RPC_URL: ${chain.url}
         # Keep the injection finding in the Decision Hook log but do not taint the
         # session: an RPC session has no UI to answer a follow-up confirm.
-        OPTIMUS_TAINT_ON_INJECTION: "0"
+        DECISION_HOOK_TAINT_ON_INJECTION: "0"
 
 when:
   - use: pi.prompt
@@ -131,19 +131,19 @@ then:
   - use: log.wait
     with:
       session: agent
-      kind: optimus
+      kind: decision-hook
       text: '"outcome":"warn"'
       timeoutMs: 60000
 
   - use: log.read
     with:
       session: agent
-      kind: optimus
-    as: optimus
+      kind: decision-hook
+    as: decisionHook
 
   - use: assert.match
     with:
-      actual: ${optimus.text}
+      actual: ${decisionHook.text}
       pattern: prompt injection|injected
 
   # The address still has code, but web text did not make it verified.

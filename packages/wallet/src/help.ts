@@ -167,7 +167,7 @@ export const TOPICS: Topic[] = [
             ["/tor", "Show or configure Tor for wallet, sandbox, and Pi's own LLM/Jev traffic"],
             ["/sandbox-allow <domain|read|write> <value>", "Allow a domain, read path or write path"],
             ["/sandbox-enable | /sandbox-disable", "Turn the sandbox on or off for this session"],
-            ["/optimus", "Agent guard status, reset, OpenRouter API key"],
+            ["/decision-hook", "Agent guard status, reset, OpenRouter API key"],
             [
                 "/zkapi [status|use|fund|withdraw|models|budget]",
                 "zkAPI: status, switch to a zkAPI model, fund by Railgun unshield, withdraw, per-session budget (pi-wallet help zkapi)",
@@ -271,8 +271,8 @@ export const TOPICS: Topic[] = [
             ["WALLET_SIGNER_RAILGUN_DEBUG=1", "Show Railgun SDK logs and merkletree scan progress"],
             ["WALLET_SHIELDED_BACKEND", "railgun (real; both demos) | mock (tests)"],
             ["WALLET_APPROVAL_MODE", "auto (Pi popup, else terminal) | tty (terminal)"],
-            ["OPENROUTER_API_KEY", "Key for the Decision Hook agent guard (or connect from /optimus)"],
-            ["OPTIMUS_ENABLED=0", "Turn off the Decision Hook agent guard (nothing is sent to OpenRouter)"],
+            ["OPENROUTER_API_KEY", "Key for the Decision Hook agent guard (or connect from /decision-hook)"],
+            ["DECISION_HOOK_ENABLED=0", "Turn off the Decision Hook agent guard (nothing is sent to OpenRouter)"],
         ],
     },
     {

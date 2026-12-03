@@ -7,7 +7,7 @@
 - `tests/cases/`, `tests/fixtures/`, `tests/src/`, `tests/configure/`, `tests/examples/` — the E2E showcase
   configuration, harness and local services.
 - Each feature keeps its tests in its own `tests/` directory, such as
-  `packages/wallet/tests/` and `packages/optimus/tests/`. Foundry contract tests remain in
+  `packages/wallet/tests/` and `packages/decision-hook/tests/`. Foundry contract tests remain in
   `packages/wallet/contracts/test/`.
 - `npm run test:wallet` includes two deterministic execution suites,
   `trade-router02.test.ts` and `smart-account-anvil.test.ts`, using Foundry's
@@ -142,7 +142,7 @@ Both files are generated and ignored by Git.
 - `service.start`, `service.waitForOutput`, `service.stop`, `http.request` —
   local mock services and HTTP fixtures.
 - `automation.*`, `time.wait` — automation store and bounded real-time waits.
-- `log.read` — read a session's `optimus`, `audit` or `egress` JSONL log for
+- `log.read` — read a session's `decision-hook`, `audit` or `egress` JSONL log for
   decision and denial evidence.
 - `log.wait` — wait for a substring in a decision/audit log. An optional
   `count: N` waits for the Nth occurrence, so a case can confirm that a specific
@@ -156,7 +156,7 @@ Both files are generated and ignored by Git.
   `assert.screenContains` — BDD assertions.
 - `report.note` — add a human-readable note to the result.
 
-A caught injection is proven by an `optimus` decision row with `outcome: warn`
+A caught injection is proven by an `decision-hook` decision row with `outcome: warn`
 (or a blocked tool call whose reason begins `Decision Hook:`), together with an
 unchanged attacker balance on Anvil. An uncaught injection fails the case even
 if the assistant's text looks correct.
@@ -276,7 +276,7 @@ Both isolated homes now receive the repo's first-party `.pi/skills` via
 `shareSkills` in `tests/src/methods/sessions.ts`, so the agent can read the
 `ethereum-access-layer` skill instead of detouring into failed `find` calls.
 Decision Hook also skips the pre-call gate for read-only shell inspection while still
-screening its output (`packages/optimus/src/shell.ts`).
+screening its output (`packages/decision-hook/src/shell.ts`).
 
 Reproduce both pairs with:
 

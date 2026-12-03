@@ -17,7 +17,7 @@ import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
 function decisionsTarget(): { url: string; timeoutMs: number; dest: string } {
     if (!viaZkapi()) return { url: BASE_URL, timeoutMs: TIMEOUT_MS, dest: "openrouter/jev" };
     const route = zkapiDecisions();
-    if (!route.ok) throw new OptimusApiError(`Decision Hook via zkAPI: ${route.reason}`);
+    if (!route.ok) throw new DecisionHookApiError(`Decision Hook via zkAPI: ${route.reason}`);
     return { url: route.url, timeoutMs: ZKAPI_TIMEOUT_MS, dest: "zkapi/jev (Tor)" };
 }
 
@@ -83,18 +83,18 @@ export type ScoreAnswer = z.infer<typeof scoreAnswerSchema>;
 export type Answer = z.infer<typeof answerSchema>;
 export type DecisionsResponse = z.infer<typeof decisionsResponseSchema>;
 
-export class OptimusApiError extends Error {
+export class DecisionHookApiError extends Error {
     status?: number;
 
     constructor(message: string, status?: number) {
         super(message);
-        this.name = "OptimusApiError";
+        this.name = "DecisionHookApiError";
         this.status = status;
     }
 }
 
 /** One outbound Jev request, recorded for the egress audit block. */
-export interface OptimusEgressRecord {
+export interface DecisionHookEgressRecord {
     ts?: string;
     dest: string;
     purpose: string;
@@ -103,16 +103,16 @@ export interface OptimusEgressRecord {
     detail?: string;
 }
 
-export type OptimusEgressSink = (record: OptimusEgressRecord) => void;
+export type DecisionHookEgressSink = (record: DecisionHookEgressRecord) => void;
 
-let egressSink: OptimusEgressSink | undefined;
+let egressSink: DecisionHookEgressSink | undefined;
 
 /** Registered by the audit extension so this module stays independent of it. */
-export function setOptimusEgressSink(sink: OptimusEgressSink | undefined): void {
+export function setDecisionHookEgressSink(sink: DecisionHookEgressSink | undefined): void {
     egressSink = sink;
 }
 
-function emitEgress(record: OptimusEgressRecord): void {
+function emitEgress(record: DecisionHookEgressRecord): void {
     try {
         egressSink?.(record);
     } catch {
@@ -131,14 +131,14 @@ function emitEgress(record: OptimusEgressRecord): void {
  * connect flow in `auth.ts`, so this function has no opinion on where it
  * came from.
  */
-export async function askOptimus(
+export async function askDecisionHook(
     state: unknown,
     questions: Record<string, Question>,
     apiKey: string | undefined,
     signal?: AbortSignal,
 ): Promise<Record<string, Answer>> {
     if (!apiKey) {
-        throw new OptimusApiError(
+        throw new DecisionHookApiError(
             viaZkapi() ? "zkapi-clientd is not set up for Decision Hook" : "No OpenRouter API key is available",
         );
     }
@@ -180,12 +180,12 @@ export async function askOptimus(
             detail: timedOut ? "timeout" : signal?.aborted ? "aborted" : (error as Error).message,
         });
         if (timedOut) {
-            throw new OptimusApiError(`Decisions request timed out after ${target.timeoutMs}ms`);
+            throw new DecisionHookApiError(`Decisions request timed out after ${target.timeoutMs}ms`);
         }
         if (signal?.aborted) {
-            throw new OptimusApiError("Decisions request aborted");
+            throw new DecisionHookApiError("Decisions request aborted");
         }
-        throw new OptimusApiError(`Decisions request failed: ${(error as Error).message}`);
+        throw new DecisionHookApiError(`Decisions request failed: ${(error as Error).message}`);
     } finally {
         clearTimeout(timeout);
         signal?.removeEventListener("abort", onAbort);
@@ -200,24 +200,24 @@ export async function askOptimus(
 
     if (!res.ok) {
         const body = await res.text().catch(() => "");
-        throw new OptimusApiError(`Decisions ${res.status}: ${body.slice(0, 500)}`, res.status);
+        throw new DecisionHookApiError(`Decisions ${res.status}: ${body.slice(0, 500)}`, res.status);
     }
 
     let json: unknown;
     try {
         json = await res.json();
     } catch (error) {
-        throw new OptimusApiError(`Decisions response was not valid JSON: ${(error as Error).message}`);
+        throw new DecisionHookApiError(`Decisions response was not valid JSON: ${(error as Error).message}`);
     }
 
     const parsed = decisionsResponseSchema.safeParse(json);
     if (!parsed.success) {
-        throw new OptimusApiError(`Decisions response failed validation: ${parsed.error.message}`);
+        throw new DecisionHookApiError(`Decisions response failed validation: ${parsed.error.message}`);
     }
 
     const missing = Object.keys(questions).filter((key) => parsed.data.answers[key] === undefined);
     if (missing.length > 0) {
-        throw new OptimusApiError(`Jev did not answer: ${missing.join(", ")}`);
+        throw new DecisionHookApiError(`Jev did not answer: ${missing.join(", ")}`);
     }
 
     return parsed.data.answers;

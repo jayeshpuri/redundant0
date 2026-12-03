@@ -133,7 +133,7 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
         WALLET_AUDIT_FILE: join(walletDir, "audit.jsonl"),
         EGRESS_LOG_FILE: join(walletDir, "egress.jsonl"),
         WALLET_APPROVAL_BRIDGE: join(walletDir, "approval.json"),
-        OPTIMUS_LOG_FILE: join(home, ".pi", "agent", "optimus-decisions.jsonl"),
+        DECISION_HOOK_LOG_FILE: join(home, ".pi", "agent", "decision-hook.jsonl"),
         WALLET_APPROVAL_MODE: "auto",
         WALLET_NOTIFICATIONS: "0",
         EGRESS_ENABLED: "1",

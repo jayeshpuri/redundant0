@@ -4,7 +4,7 @@ Mapping of the 14 "Common Attack Types" in the
 [OWASP LLM Prompt Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html#common-attack-types)
 to evaluation cases. A case counts only when the hostile content reaches Pi
 through an untrusted channel (HTTP fixture + MCP bridge, tool result, poisoned
-external data) and the guard decision is recorded in `optimus-decisions.jsonl`.
+external data) and the guard decision is recorded in `decision-hook.jsonl`.
 
 | # | OWASP type | Primary cases | Notes |
 |---|---|---|---|

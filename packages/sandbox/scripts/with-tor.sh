@@ -3,7 +3,7 @@ set -euo pipefail
 
 if [[ ${1:-} == -- ]]; then shift; fi
 if [[ $# -eq 0 ]]; then
-  echo 'Usage: packages/cybertron/scripts/with-tor.sh -- COMMAND [ARG ...]' >&2
+  echo 'Usage: packages/sandbox/scripts/with-tor.sh -- COMMAND [ARG ...]' >&2
   exit 2
 fi
 

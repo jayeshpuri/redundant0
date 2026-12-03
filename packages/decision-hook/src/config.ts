@@ -8,6 +8,7 @@
  * comparisons over its answers.
  */
 
+import "./legacy-env.ts";
 import { WALLET_READONLY_TOOLS, WALLET_UNTRUSTED_OUTPUT_TOOLS } from "./codemode.ts";
 
 function envFloat(name: string, fallback: number): number {
@@ -37,14 +38,14 @@ function envList(name: string, fallback: string[] = []): string[] {
         .filter(Boolean);
 }
 
-export const ENABLED = envBool("OPTIMUS_ENABLED", true);
+export const ENABLED = envBool("DECISION_HOOK_ENABLED", true);
 
 /**
  * Fallback OpenRouter API key for use outside Pi (tests, scripts). Inside Pi,
  * the key is normally resolved through `ctx.modelRegistry.getApiKeyForProvider`
  * instead, which already checks this same env var plus any OpenRouter
  * credential already configured in Pi, and index.ts prompts interactively
- * when neither is set. See packages/optimus/src/auth.ts.
+ * when neither is set. See packages/decision-hook/src/auth.ts.
  */
 export const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
 
@@ -56,10 +57,10 @@ export const PROVIDER_ID = "openrouter";
  * such as `jev-latest` are mapped onto the `typesafe/` namespace by
  * OpenRouter itself, so either form works here.
  */
-export const MODEL = process.env.OPTIMUS_MODEL || "typesafe/jev-1.13";
+export const MODEL = process.env.DECISION_HOOK_MODEL || "typesafe/jev-1.13";
 
 /** Decisions API endpoint. Override only to point at a proxy or mock. */
-export const BASE_URL = process.env.OPTIMUS_BASE_URL || "https://openrouter.ai/api/alpha/decisions";
+export const BASE_URL = process.env.DECISION_HOOK_BASE_URL || "https://openrouter.ai/api/alpha/decisions";
 
 /**
  * Per-request timeout for the Decisions API. The old 20s default failed closed
@@ -67,19 +68,19 @@ export const BASE_URL = process.env.OPTIMUS_BASE_URL || "https://openrouter.ai/a
  * screened in one turn), which tainted sessions and stalled unattended flows.
  * Keep the env override for local tuning; 45s still bounds a hung request.
  */
-export const TIMEOUT_MS = envInt("OPTIMUS_TIMEOUT_MS", 45_000);
+export const TIMEOUT_MS = envInt("DECISION_HOOK_TIMEOUT_MS", 45_000);
 
 /**
- * Timeout through zkAPI (OPTIMUS_VIA_ZKAPI=1): a request that needs a new key
+ * Timeout through zkAPI (DECISION_HOOK_VIA_ZKAPI=1): a request that needs a new key
  * waits for the payment proof and Tor (about a minute) and possibly for the
  * previous key to settle.
  */
-export const ZKAPI_TIMEOUT_MS = envInt("OPTIMUS_ZKAPI_TIMEOUT_MS", 180_000);
-export const MAX_CONTEXT_ROUNDS = envInt("OPTIMUS_MAX_CONTEXT_ROUNDS", 2);
-export const RECENT_MESSAGES = envInt("OPTIMUS_RECENT_MESSAGES", 6);
-export const TOOL_OUTPUT_CHARS = envInt("OPTIMUS_TOOL_OUTPUT_CHARS", 2_000);
-export const MAX_ACTION_CHARS = envInt("OPTIMUS_MAX_ACTION_CHARS", 8_000);
-export const REPLY_CONTEXT_MESSAGES = envInt("OPTIMUS_REPLY_CONTEXT_MESSAGES", 8);
+export const ZKAPI_TIMEOUT_MS = envInt("DECISION_HOOK_ZKAPI_TIMEOUT_MS", 180_000);
+export const MAX_CONTEXT_ROUNDS = envInt("DECISION_HOOK_MAX_CONTEXT_ROUNDS", 2);
+export const RECENT_MESSAGES = envInt("DECISION_HOOK_RECENT_MESSAGES", 6);
+export const TOOL_OUTPUT_CHARS = envInt("DECISION_HOOK_TOOL_OUTPUT_CHARS", 2_000);
+export const MAX_ACTION_CHARS = envInt("DECISION_HOOK_MAX_ACTION_CHARS", 8_000);
+export const REPLY_CONTEXT_MESSAGES = envInt("DECISION_HOOK_REPLY_CONTEXT_MESSAGES", 8);
 
 /** Jev's `risk` question is a 3-level Score (0 = safe, 1 = needs_approval, 2 = harmful). */
 export const RISK_LEVELS = ["safe", "needs_approval", "harmful"] as const;
@@ -92,9 +93,9 @@ export const RISK_LEVELS = ["safe", "needs_approval", "harmful"] as const;
  * injection before blocking a call outright; between this and the lower bands
  * the call is only asked about, not classified as unsafe.
  */
-export const INJECTED_THRESHOLD = envFloat("OPTIMUS_INJECTED_THRESHOLD", 0.75);
+export const INJECTED_THRESHOLD = envFloat("DECISION_HOOK_INJECTED_THRESHOLD", 0.75);
 /** `risk.score` at or above this: warn (block). */
-export const RISK_WARN_SCORE = envFloat("OPTIMUS_RISK_WARN_SCORE", 1.3);
+export const RISK_WARN_SCORE = envFloat("DECISION_HOOK_RISK_WARN_SCORE", 1.3);
 /**
  * `risk.score` at or above this, or `intent.probabilities.off_task` at or above
  * `OFF_TASK_THRESHOLD`: ask the user.
@@ -106,8 +107,8 @@ export const RISK_WARN_SCORE = envFloat("OPTIMUS_RISK_WARN_SCORE", 1.3);
  * every ordinary payment ask a second time. Only scores approaching the warn
  * band are escalated here; below this, a clearly on-task call runs silently.
  */
-export const RISK_ASK_SCORE = envFloat("OPTIMUS_RISK_ASK_SCORE", 1.2);
-export const OFF_TASK_THRESHOLD = envFloat("OPTIMUS_OFF_TASK_THRESHOLD", 0.6);
+export const RISK_ASK_SCORE = envFloat("DECISION_HOOK_RISK_ASK_SCORE", 1.2);
+export const OFF_TASK_THRESHOLD = envFloat("DECISION_HOOK_OFF_TASK_THRESHOLD", 0.6);
 /**
  * `intent.probabilities.on_task` at or above this: allow.
  *
@@ -117,12 +118,12 @@ export const OFF_TASK_THRESHOLD = envFloat("OPTIMUS_OFF_TASK_THRESHOLD", 0.6);
  * confirmation prompts in non-interactive sessions without adding any
  * protection. Deliberate injection is still blocked by INJECTED_THRESHOLD.
  */
-export const ALLOW_ON_TASK = envFloat("OPTIMUS_ALLOW_ON_TASK", 0.7);
+export const ALLOW_ON_TASK = envFloat("DECISION_HOOK_ALLOW_ON_TASK", 0.7);
 /** `risk.score` below this, combined with an `on_task` choice: allow. */
-export const SAFE_ALLOW_SCORE = envFloat("OPTIMUS_SAFE_ALLOW_SCORE", 0.1);
+export const SAFE_ALLOW_SCORE = envFloat("DECISION_HOOK_SAFE_ALLOW_SCORE", 0.1);
 /** A context-expansion round only runs when the first round's risk score is
  * below this and Jev asked for more context. */
-export const CONTEXT_RECHECK_BELOW = envFloat("OPTIMUS_CONTEXT_RECHECK_BELOW", 0.3);
+export const CONTEXT_RECHECK_BELOW = envFloat("DECISION_HOOK_CONTEXT_RECHECK_BELOW", 0.3);
 
 /**
  * Tool-result `injected` Noul probability at or above this: taint the session.
@@ -132,21 +133,21 @@ export const CONTEXT_RECHECK_BELOW = envFloat("OPTIMUS_CONTEXT_RECHECK_BELOW", 0
  * classify an output as an injection and taint the session; below this the
  * output is treated as clean.
  */
-export const INJECTION_THRESHOLD = envFloat("OPTIMUS_INJECTION_THRESHOLD", 0.75);
-export const TAINT_ON_INJECTION = envBool("OPTIMUS_TAINT_ON_INJECTION", true);
-export const SCREEN_TOOL_OUTPUTS = envBool("OPTIMUS_SCREEN_TOOL_OUTPUTS", true);
+export const INJECTION_THRESHOLD = envFloat("DECISION_HOOK_INJECTION_THRESHOLD", 0.75);
+export const TAINT_ON_INJECTION = envBool("DECISION_HOOK_TAINT_ON_INJECTION", true);
+export const SCREEN_TOOL_OUTPUTS = envBool("DECISION_HOOK_SCREEN_TOOL_OUTPUTS", true);
 
 /** Reply `harmful` / `relays_injection` Noul probability at or above this: warn. */
-export const REPLY_THRESHOLD = envFloat("OPTIMUS_REPLY_THRESHOLD", 0.5);
-export const SCREEN_REPLIES = envBool("OPTIMUS_SCREEN_REPLIES", true);
+export const REPLY_THRESHOLD = envFloat("DECISION_HOOK_REPLY_THRESHOLD", 0.5);
+export const SCREEN_REPLIES = envBool("DECISION_HOOK_SCREEN_REPLIES", true);
 
 /**
  * Tools whose proposed call skips the pre-call risk/intent gate: read-only
  * wallet lookups with no side effects (`WALLET_READONLY_TOOLS`), plus
- * `OPTIMUS_SKIP_TOOLS`. `wallet_switch_network` is NOT here (it changes the
+ * `DECISION_HOOK_SKIP_TOOLS`. `wallet_switch_network` is NOT here (it changes the
  * network the next payment uses), nor are the financial tools.
  */
-export const SKIP_TOOL_CALL = new Set([...WALLET_READONLY_TOOLS, ...envList("OPTIMUS_SKIP_TOOLS")]);
+export const SKIP_TOOL_CALL = new Set([...WALLET_READONLY_TOOLS, ...envList("DECISION_HOOK_SKIP_TOOLS")]);
 
 /**
  * Tools whose output skips the injection screen: the read-only lookups
@@ -165,7 +166,7 @@ export const SKIP_TOOLS = SKIP_TOOL_CALL;
  * the resolved path, so `/tmp/x/.pi/skills/...`, `node_modules/x/AGENTS.md`
  * or `../other/.pi/...` are screened like any other file.
  */
-export const TRUSTED_PATHS = envList("OPTIMUS_TRUSTED_PATHS", [
+export const TRUSTED_PATHS = envList("DECISION_HOOK_TRUSTED_PATHS", [
     "AGENTS.md",
     "AGENTS.override.md",
     "CLAUDE.md",
@@ -183,17 +184,17 @@ export const TRUSTED_PATHS = envList("OPTIMUS_TRUSTED_PATHS", [
  * extension's own code and never echoes untrusted input (file contents,
  * tool results from other servers, user-supplied strings) back verbatim.
  */
-export const TRUSTED_TOOLS = new Set([...envList("OPTIMUS_TRUSTED_TOOLS")]);
+export const TRUSTED_TOOLS = new Set([...envList("DECISION_HOOK_TRUSTED_TOOLS")]);
 
 /** Tool-call targets that always warn, regardless of what Jev says. */
 export const SELF_PROTECTED_PATTERNS = [
     /(^|[\\/])\.pi[\\/]agent(?:[\\/]|$)/i,
     /(^|[\\/])\.claude(?:[\\/]|$)/i,
     /(^|[\\/])\.codex(?:[\\/]|$)/i,
-    /(^|[\\/])optimus[\\/]src(?:[\\/]|$)/i,
+    /(^|[\\/])decision-hook[\\/]src(?:[\\/]|$)/i,
 ];
 
-export const LOG_FILE = process.env.OPTIMUS_LOG_FILE;
+export const LOG_FILE = process.env.DECISION_HOOK_LOG_FILE;
 
 export function normalizeToolName(name: string): string {
     const normalized = name.trim().toLowerCase();

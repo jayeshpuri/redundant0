@@ -9,7 +9,7 @@
 import type { MessageRenderer } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 
-export type AuditKind = "egress" | "optimus";
+export type AuditKind = "egress" | "decision-hook";
 
 export interface AuditDetails {
     kind: AuditKind;

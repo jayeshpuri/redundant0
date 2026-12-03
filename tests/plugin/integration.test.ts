@@ -161,7 +161,7 @@ const userRun = (prompt: string) => ({
 
 test("every extension registers on the one plugin, in the documented order", async () => {
     const { commands, handlers } = await startSession();
-    for (const command of ["contacts", "networks", "wallets", "policy", "optimus", "automations", "zkapi"]) {
+    for (const command of ["contacts", "networks", "wallets", "policy", "decision-hook", "automations", "zkapi"]) {
         assert.ok(commands.has(command), `missing /${command}`);
     }
     for (const command of [
@@ -170,8 +170,9 @@ test("every extension registers on the one plugin, in the documented order", asy
         "contactbook",
         "pii-status",
         "pii-clear",
-        "optimus-reset",
-        "optimus-connect",
+        "optimus",
+        "decision-hook-reset",
+        "decision-hook-connect",
     ]) {
         assert.ok(!commands.has(command), `unexpected /${command}`);
     }
@@ -253,12 +254,12 @@ test("audit blocks are filtered out of the model's context", async () => {
             { role: "user", content: "hi" },
             { role: "custom", customType: "egress", content: "x" },
             { role: "custom", customType: "pii", content: "x" },
-            { role: "custom", customType: "optimus", content: "x" },
+            { role: "custom", customType: "decision-hook", content: "x" },
         ],
     });
     const kept = (out?.messages ?? []) as Array<{ customType?: string }>;
     assert.ok(kept.length > 0);
-    assert.ok(!kept.some((m) => ["egress", "pii", "optimus"].includes(String(m.customType))));
+    assert.ok(!kept.some((m) => ["egress", "pii", "decision-hook"].includes(String(m.customType))));
 });
 
 test("zkapi_delegate passes Decision Hook, then the zkAPI guard fails closed without a daemon and audits it", async () => {

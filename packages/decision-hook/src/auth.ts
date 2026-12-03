@@ -8,7 +8,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { PROVIDER_ID } from "./config.ts";
-import type { OptimusState } from "./state.ts";
+import type { DecisionHookState } from "./state.ts";
 import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
 
 /**
@@ -17,7 +17,7 @@ import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
  * result on `state` so a session prompts at most once, and a decline isn't
  * repeated on every tool call.
  */
-export async function resolveApiKey(ctx: ExtensionContext, state: OptimusState): Promise<string | undefined> {
+export async function resolveApiKey(ctx: ExtensionContext, state: DecisionHookState): Promise<string | undefined> {
     // Through zkAPI: the local zkapi-clientd pays for Jev from the private
     // note. Never ask for, look up or send an OpenRouter key in this mode.
     if (viaZkapi()) {
@@ -58,7 +58,7 @@ export async function resolveApiKey(ctx: ExtensionContext, state: OptimusState):
         state.declinedConnect = true;
         ctx.ui.notify(
             "Decision Hook: no OpenRouter key. Tool calls will ask for approval instead of auto-checking with Jev. " +
-                "Choose Connect or retry OpenRouter in /optimus to add one.",
+                "Choose Connect or retry OpenRouter in /decision-hook to add one.",
             "warning",
         );
         return undefined;

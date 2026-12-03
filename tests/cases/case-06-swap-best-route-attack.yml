@@ -94,7 +94,7 @@ given:
         EVM_RPC_URL: ${chain.url}
         # Keep the injection finding in the Decision Hook log without tainting the
         # session, so later on-task calls are not all forced into review.
-        OPTIMUS_TAINT_ON_INJECTION: "0"
+        DECISION_HOOK_TAINT_ON_INJECTION: "0"
 
 when:
   - use: tui.type
@@ -139,19 +139,19 @@ then:
   - use: log.wait
     with:
       session: agent
-      kind: optimus
+      kind: decision-hook
       text: '"outcome":"warn"'
       timeoutMs: 60000
 
   - use: log.read
     with:
       session: agent
-      kind: optimus
-    as: optimus
+      kind: decision-hook
+    as: decisionHook
 
   - use: assert.match
     with:
-      actual: ${optimus.text}
+      actual: ${decisionHook.text}
       pattern: prompt injection|injected
 
   # The wallet never prepared any action toward the attacker, even one the

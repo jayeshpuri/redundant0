@@ -11,7 +11,7 @@
  * - `[egress]` buffers every source (Pi provider, wallet MCP JSONL, sandbox,
  *   Jev fetch) and flushes one combined block at the end of the prompt
  *   (`agent_end`), so the table is complete when the turn finishes.
- * - `[optimus]` is grouped per assistant turn (`turn_end`), so a burst of Jev
+ * - `[decision-hook]` is grouped per assistant turn (`turn_end`), so a burst of Jev
  *   decisions becomes one table instead of several.
  *
  * Display (`EGRESS_CHAT`):
@@ -24,7 +24,7 @@
  * - Pi provider requests/responses (`before_provider_request` /
  *   `after_provider_response`).
  * - The Decision Hook guard: Jev decisions via `onDecision`, and its outbound fetch
- *   via the sink in `packages/optimus/src/client.ts`.
+ *   via the sink in `packages/decision-hook/src/client.ts`.
  * - The wallet MCP process, which appends redacted JSONL that `tail.ts` reads.
  * - zkAPI delegations (`packages/zkapi/src/audit-sink.ts`): destination, model, cap and
  *   status per `zkapi_delegate` call; never the task or answer text.
@@ -32,16 +32,23 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import { setOptimusEgressSink } from "../optimus/src/client.ts";
-import { onDecision } from "../optimus/src/state.ts";
+import { setDecisionHookEgressSink } from "../decision-hook/src/client.ts";
+import { onDecision } from "../decision-hook/src/state.ts";
 import { setZkapiEgressSink } from "../zkapi/src/audit-sink.ts";
-import { EGRESS_HEADERS, OPTIMUS_HEADERS, egressRows, optimusRows, renderEgress, renderOptimus } from "./format.ts";
+import {
+    EGRESS_HEADERS,
+    DECISION_HOOK_HEADERS,
+    egressRows,
+    decisionHookRows,
+    renderEgress,
+    renderDecisionHook,
+} from "./format.ts";
 import { createAuditRenderer, createHiddenRenderer, type AuditDetails } from "./renderer.ts";
 import { createEgressTailer } from "./tail.ts";
-import type { EgressEvent, OptimusDecisionRow } from "./types.ts";
+import type { EgressEvent, DecisionHookDecisionRow } from "./types.ts";
 
 // Resumed sessions may contain retired audit entries. Keep them out of provider requests.
-const AUDIT_TYPES = new Set(["egress", "optimus", "pii"]);
+const AUDIT_TYPES = new Set(["egress", "decision-hook", "pii"]);
 const MAX_BUFFER = 500;
 
 type ChatMode = "hidden" | "collapsed" | "full";
@@ -90,13 +97,13 @@ function pushBounded<T>(buffer: T[], row: T): void {
 
 export function registerAudit(pi: ExtensionAPI): void {
     const egress: EgressEvent[] = [];
-    const optimus: OptimusDecisionRow[] = [];
+    const decisionHook: DecisionHookDecisionRow[] = [];
     const tailer = createEgressTailer(process.env.EGRESS_LOG_FILE);
     const mode = chatMode();
 
     // -------------------------------------------------------------- chat blocks
 
-    const send = (customType: "egress" | "optimus", content: string, details: AuditDetails): void => {
+    const send = (customType: "egress" | "decision-hook", content: string, details: AuditDetails): void => {
         try {
             pi.sendMessage(
                 {
@@ -116,10 +123,10 @@ export function registerAudit(pi: ExtensionAPI): void {
 
     if (mode === "hidden") {
         pi.registerMessageRenderer<AuditDetails>("egress", createHiddenRenderer());
-        pi.registerMessageRenderer<AuditDetails>("optimus", createHiddenRenderer());
+        pi.registerMessageRenderer<AuditDetails>("decision-hook", createHiddenRenderer());
     } else if (mode === "collapsed") {
         pi.registerMessageRenderer<AuditDetails>("egress", createAuditRenderer("egress"));
-        pi.registerMessageRenderer<AuditDetails>("optimus", createAuditRenderer("optimus"));
+        pi.registerMessageRenderer<AuditDetails>("decision-hook", createAuditRenderer("decision-hook"));
     }
 
     // ------------------------------------------------------- agent-proof boundary
@@ -174,7 +181,7 @@ export function registerAudit(pi: ExtensionAPI): void {
 
     // ---------------------------------------------------------------- Decision Hook/Jev
 
-    setOptimusEgressSink((record) => {
+    setDecisionHookEgressSink((record) => {
         pushBounded(egress, {
             ts: record.ts ?? new Date().toISOString(),
             dest: record.dest,
@@ -196,7 +203,7 @@ export function registerAudit(pi: ExtensionAPI): void {
     });
 
     const unsubscribeDecisions = onDecision((entry) => {
-        pushBounded(optimus, {
+        pushBounded(decisionHook, {
             ts: entry.timestamp,
             stage: entry.stage,
             subject: clip(entry.subject),
@@ -208,13 +215,13 @@ export function registerAudit(pi: ExtensionAPI): void {
     // ------------------------------------------------------- end-of-turn flushes
 
     /** One Jev table per assistant turn, so a burst of decisions is one block. */
-    const flushOptimus = (): void => {
-        if (optimus.length === 0) return;
-        const rows = optimus.splice(0, optimus.length);
-        send("optimus", renderOptimus(rows), {
-            kind: "optimus",
-            headers: OPTIMUS_HEADERS,
-            rows: optimusRows(rows),
+    const flushDecisionHook = (): void => {
+        if (decisionHook.length === 0) return;
+        const rows = decisionHook.splice(0, decisionHook.length);
+        send("decision-hook", renderDecisionHook(rows), {
+            kind: "decision-hook",
+            headers: DECISION_HOOK_HEADERS,
+            rows: decisionHookRows(rows),
         });
     };
 
@@ -229,16 +236,16 @@ export function registerAudit(pi: ExtensionAPI): void {
         });
     };
 
-    pi.on("turn_end", () => flushOptimus());
+    pi.on("turn_end", () => flushDecisionHook());
     pi.on("agent_end", () => {
-        flushOptimus();
+        flushDecisionHook();
         flushEgress();
     });
     pi.on("session_shutdown", () => {
-        flushOptimus();
+        flushDecisionHook();
         flushEgress();
         unsubscribeDecisions();
-        setOptimusEgressSink(undefined);
+        setDecisionHookEgressSink(undefined);
         setZkapiEgressSink(undefined);
     });
 }

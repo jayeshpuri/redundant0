@@ -15,7 +15,7 @@ export interface EgressEvent {
     detail?: string;
 }
 
-export interface OptimusDecisionRow {
+export interface DecisionHookDecisionRow {
     ts: string;
     stage: string;
     subject: string;

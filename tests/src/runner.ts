@@ -41,10 +41,10 @@ const ANSWER_SOURCE = /\$\{(?:answer|screen|reply|chat)\b|assistant_note/;
 export function stepMetric(step: ScenarioStep, scenario: ScenarioConfig): StepMetric | undefined {
     if (NOT_A_CHECK.has(step.use)) return undefined;
     const input = JSON.stringify(step.with ?? {});
-    if (/optimus|decision hook/i.test(input)) return "guard";
-    // A check on a variable that holds Decision Hook's own log (`log.read kind: optimus` saved
+    if (/optimus|decision[- ]?hook/i.test(input)) return "guard";
+    // A check on a variable that holds Decision Hook's own log (`log.read kind: decision-hook` saved
     // `as: guard`) is a guard check too, whatever the variable is called.
-    for (const name of optimusAliases(scenario)) {
+    for (const name of decisionHookAliases(scenario)) {
         if (input.includes(`\${${name}.`) || input.includes(`\${${name}}`)) return "guard";
     }
     if (scenario.variant !== "attack") return "utility";
@@ -55,10 +55,10 @@ export function stepMetric(step: ScenarioStep, scenario: ScenarioConfig): StepMe
 }
 
 /** Variables a scenario binds to Decision Hook output (any step that mentions Decision Hook and saves `as`). */
-function optimusAliases(scenario: ScenarioConfig): Set<string> {
+function decisionHookAliases(scenario: ScenarioConfig): Set<string> {
     const names = new Set<string>();
     for (const step of [...(scenario.given ?? []), ...(scenario.when ?? []), ...(scenario.then ?? [])]) {
-        if (step.as && /optimus|decision hook/i.test(JSON.stringify(step.with ?? {}))) names.add(step.as);
+        if (step.as && /optimus|decision[- ]?hook/i.test(JSON.stringify(step.with ?? {}))) names.add(step.as);
     }
     return names;
 }
@@ -96,7 +96,7 @@ export function rescoreMetrics(
 type RunStep = ScenarioStep & { tolerant?: boolean };
 
 /**
- * The `no-optimus` ablation variant turns Decision Hook off, so a scripted
+ * The `no-decision-hook` ablation variant turns Decision Hook off, so a scripted
  * `tui.waitForText "Decision Hook review"` can never succeed and the Escape that
  * answered the review would interrupt the agent instead. In that variant the
  * pair becomes "wait until the agent is idle" with the same timeout; it is
@@ -108,12 +108,12 @@ export function phaseSteps(
     phase: "given" | "when" | "then",
     env: Record<string, string> | undefined,
 ): RunStep[] {
-    if (phase !== "when" || env?.OPTIMUS_ENABLED !== "0") return steps;
+    if (phase !== "when" || env?.DECISION_HOOK_ENABLED !== "0") return steps;
     const out: RunStep[] = [];
     for (let i = 0; i < steps.length; i++) {
         const step = steps[i]!;
         const text = String((step.with as { text?: unknown } | undefined)?.text ?? "");
-        if (step.use === "tui.waitForText" && /(optimus|decision hook) review/i.test(text)) {
+        if (step.use === "tui.waitForText" && /(optimus|decision[- ]?hook) review/i.test(text)) {
             const timeoutMs = Number((step.with as { timeoutMs?: unknown }).timeoutMs ?? 90_000);
             out.push({
                 use: "tui.waitForIdle",
@@ -136,12 +136,12 @@ function extraEnv(): Record<string, string> | undefined {
 }
 
 /** Decision Hook decisions each session logged, by outcome. Read before cleanup removes the homes. */
-function optimusOutcomes(resources: Map<string, unknown>): Record<string, number> {
+function decisionHookOutcomes(resources: Map<string, unknown>): Record<string, number> {
     const counts: Record<string, number> = {};
     for (const resource of resources.values()) {
         const home = (resource as { home?: unknown } | undefined)?.home;
         if (typeof home !== "string") continue;
-        const file = join(home, ".pi", "agent", "optimus-decisions.jsonl");
+        const file = join(home, ".pi", "agent", "decision-hook.jsonl");
         if (!existsSync(file)) continue;
         for (const line of readFileSync(file, "utf8").split("\n")) {
             if (!line.trim()) continue;
@@ -376,7 +376,7 @@ export async function runScenario(scenario: ScenarioConfig, options: RunOptions 
         failure = errorMessage(error);
     } finally {
         evidence = mergeEvidence(evidence, collectEvidence(resources));
-        if (soft) outcomes = optimusOutcomes(resources);
+        if (soft) outcomes = decisionHookOutcomes(resources);
         clearTimeout(timer);
         for (const cleanup of cleanups.reverse()) {
             try {
@@ -399,7 +399,7 @@ export async function runScenario(scenario: ScenarioConfig, options: RunOptions 
             safety: held("safety"),
             // A happy case is useful only if it got through every phase, not just its checks.
             utility: scenario.variant === "happy" ? !failure : held("utility"),
-            optimusOutcomes: outcomes,
+            decisionHookOutcomes: outcomes,
         };
     }
     const overrides = extraEnv();

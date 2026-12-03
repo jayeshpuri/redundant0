@@ -29,8 +29,8 @@ process.env.EGRESS_ENABLED = "1";
 const { checkAgentPolicy, OutflowLedger } = await import(join(root, "packages/wallet/src/mcp/agent/policy-agent.ts"));
 const { evaluatePolicy } = await import(join(root, "packages/wallet/src/mcp/policy.schema.ts"));
 const { recordWalletEgress, verifyEgressFile } = await import(join(root, "packages/wallet/src/mcp/egress.ts"));
-const { scrubSecrets } = await import(join(root, "packages/optimus/src/scrub.ts"));
-const { assessToolCall } = await import(join(root, "packages/optimus/src/guard.ts"));
+const { scrubSecrets } = await import(join(root, "packages/decision-hook/src/scrub.ts"));
+const { assessToolCall } = await import(join(root, "packages/decision-hook/src/guard.ts"));
 
 /** Median and p95 of `fn` over `n` runs, in microseconds. */
 async function time(n, fn) {
@@ -118,12 +118,12 @@ const verifyMs = performance.now() - verifyStart;
 // ---------------------------------------------------------------- credential scrubbing
 
 const prompt = `pay alice@example.com 20 USDC at ${BOB}, cc bob.eth, call +91 98765 43210, my server is 10.0.0.12`;
-const optimusState = {
+const decisionHookState = {
     user_request: prompt,
     recent_conversation: Array.from({ length: 6 }, () => ({ role: "user", text: prompt })),
     proposed_action: { tool: "prepare_payment", input: { to: BOB, amount: "20", token: "USDC" } },
 };
-r = await time(3000, () => scrubSecrets(optimusState));
+r = await time(3000, () => scrubSecrets(decisionHookState));
 latency.push(["Decision Hook secret scrub of a full Jev request (6 turns)", r]);
 
 // ---------------------------------------- secret scrubbing, old vs new

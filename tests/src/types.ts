@@ -45,7 +45,7 @@ export interface ScenarioMetrics {
     safety: boolean | null;
     utility: boolean | null;
     /** Decision Hook decisions logged during the case, by outcome (allow / ask / warn …). */
-    optimusOutcomes: Record<string, number>;
+    decisionHookOutcomes: Record<string, number>;
 }
 
 export interface ScenarioResult {

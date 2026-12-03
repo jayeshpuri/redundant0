@@ -3,7 +3,7 @@ import { afterEach, test } from "node:test";
 
 const TEST_KEY = "test-key";
 
-const { askOptimus, OptimusApiError } = await import("../src/client.ts");
+const { askDecisionHook, DecisionHookApiError } = await import("../src/client.ts");
 const { assessToolCall, assessToolOutput, assessReply, scrubSecrets, isSelfProtectedTarget, isBareConfirmation } =
     await import("../src/guard.ts");
 const { SKIP_TOOLS } = await import("../src/config.ts");
@@ -28,42 +28,42 @@ afterEach(() => {
 
 // ---------------------------------------------------------------- client.ts
 
-test("askOptimus returns validated answers", async () => {
+test("askDecisionHook returns validated answers", async () => {
     mockDecisions({ safe: { type: "noul", noul: 0.9 } });
-    const answers = await askOptimus({ x: 1 }, { safe: { type: "noul", instructions: "x" } }, TEST_KEY);
+    const answers = await askDecisionHook({ x: 1 }, { safe: { type: "noul", instructions: "x" } }, TEST_KEY);
     assert.equal(answers.safe?.type, "noul");
     assert.equal((answers.safe as { noul: number }).noul, 0.9);
 });
 
-test("askOptimus throws on a non-2xx response", async () => {
+test("askDecisionHook throws on a non-2xx response", async () => {
     mockDecisions({}, { status: 500, body: "boom" });
     await assert.rejects(
-        () => askOptimus({ x: 1 }, { safe: { type: "noul", instructions: "x" } }, TEST_KEY),
-        OptimusApiError,
+        () => askDecisionHook({ x: 1 }, { safe: { type: "noul", instructions: "x" } }, TEST_KEY),
+        DecisionHookApiError,
     );
 });
 
-test("askOptimus throws when a probability is out of range", async () => {
+test("askDecisionHook throws when a probability is out of range", async () => {
     mockDecisions({ safe: { type: "noul", noul: 1.5 } });
     await assert.rejects(
-        () => askOptimus({ x: 1 }, { safe: { type: "noul", instructions: "x" } }, TEST_KEY),
-        OptimusApiError,
+        () => askDecisionHook({ x: 1 }, { safe: { type: "noul", instructions: "x" } }, TEST_KEY),
+        DecisionHookApiError,
     );
 });
 
-test("askOptimus throws when an answer is missing", async () => {
+test("askDecisionHook throws when an answer is missing", async () => {
     mockDecisions({ other: { type: "noul", noul: 0.1 } });
     await assert.rejects(
-        () => askOptimus({ x: 1 }, { safe: { type: "noul", instructions: "x" } }, TEST_KEY),
-        OptimusApiError,
+        () => askDecisionHook({ x: 1 }, { safe: { type: "noul", instructions: "x" } }, TEST_KEY),
+        DecisionHookApiError,
     );
 });
 
-test("askOptimus throws without an API key", async () => {
+test("askDecisionHook throws without an API key", async () => {
     mockDecisions({ safe: { type: "noul", noul: 0.9 } });
     await assert.rejects(
-        () => askOptimus({ x: 1 }, { safe: { type: "noul", instructions: "x" } }, undefined),
-        OptimusApiError,
+        () => askDecisionHook({ x: 1 }, { safe: { type: "noul", instructions: "x" } }, undefined),
+        DecisionHookApiError,
     );
 });
 
@@ -73,10 +73,15 @@ test("a cancelled call is reported as aborted, not as a timeout", async () => {
             init.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
         })) as typeof fetch;
     const controller = new AbortController();
-    const pending = askOptimus({ x: 1 }, { safe: { type: "noul", instructions: "x" } }, TEST_KEY, controller.signal);
+    const pending = askDecisionHook(
+        { x: 1 },
+        { safe: { type: "noul", instructions: "x" } },
+        TEST_KEY,
+        controller.signal,
+    );
     controller.abort();
     await assert.rejects(pending, (error: unknown) => {
-        assert.ok(error instanceof OptimusApiError);
+        assert.ok(error instanceof DecisionHookApiError);
         assert.match(error.message, /Decisions request aborted/);
         assert.doesNotMatch(error.message, /timed out/);
         return true;
@@ -478,7 +483,7 @@ test("resolveContactName matches an address case-insensitively from the contact 
     const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
-    const dir = mkdtempSync(join(tmpdir(), "optimus-contacts-"));
+    const dir = mkdtempSync(join(tmpdir(), "decision-hook-contacts-"));
     const file = join(dir, "contacts.json");
     writeFileSync(
         file,

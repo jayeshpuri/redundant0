@@ -11,7 +11,7 @@
  * - `tool_result`: tool output is screened for text that tries to instruct
  *                   an AI agent rather than report data. A hit taints the
  *                   session: every later tool call asks until
- *                   the user clears the review flag in `/optimus`.
+ *                   the user clears the review flag in `/decision-hook`.
  * - `message_end`: a finished assistant reply is screened for harmful
  *                   content or for relaying an instruction that came from
  *                   tool output rather than the user; a flagged reply's
@@ -27,7 +27,7 @@
  * OpenRouter auth already set up in Pi). Only when neither exists does it
  * prompt the user once per session to connect one interactively.
  *
- * Environment: see docs/decision-hook.md for the full list of OPTIMUS_* settings.
+ * Environment: see docs/decision-hook.md for the full list of DECISION_HOOK_* settings.
  */
 
 import { isAbsolute, relative, resolve, sep } from "node:path";
@@ -123,7 +123,7 @@ function isTrustedPath(input: Record<string, unknown>, cwd: string = process.cwd
     return false;
 }
 
-export default function optimus(pi: ExtensionAPI): void {
+export default function decisionHook(pi: ExtensionAPI): void {
     if (!ENABLED) return;
 
     const state = createState();
@@ -132,7 +132,7 @@ export default function optimus(pi: ExtensionAPI): void {
     let lastRequest: string | undefined;
     function updateStatus(ctx: ExtensionContext, unavailable = false): void {
         ctx.ui.setStatus(
-            "optimus",
+            "decision-hook",
             state.tainted
                 ? "Decision Hook review required"
                 : !state.apiKey
@@ -270,7 +270,7 @@ export default function optimus(pi: ExtensionAPI): void {
             return;
         }
 
-        if (!state.tainted) ctx.ui.setStatus("optimus", "Decision Hook …");
+        if (!state.tainted) ctx.ui.setStatus("decision-hook", "Decision Hook …");
         const apiKey = await resolveApiKey(ctx, state);
         const assessment = await assessToolCall({
             task: lastRequest,
@@ -350,7 +350,7 @@ export default function optimus(pi: ExtensionAPI): void {
             taint(state, result.reason);
             updateStatus(ctx);
             ctx.ui.notify(
-                `Decision Hook: ${result.reason}. Every tool call will ask until you clear the review flag in /optimus.`,
+                `Decision Hook: ${result.reason}. Every tool call will ask until you clear the review flag in /decision-hook.`,
                 "warning",
             );
         } else {
@@ -367,7 +367,7 @@ export default function optimus(pi: ExtensionAPI): void {
             : [{ type: "text" as const, text: banner + text }, ...event.content];
         return {
             content: flaggedText,
-            ...(event.details !== undefined ? { details: { optimusFlagged: true, reason: result.reason } } : {}),
+            ...(event.details !== undefined ? { details: { decisionHookFlagged: true, reason: result.reason } } : {}),
         };
     });
 
@@ -405,7 +405,7 @@ export default function optimus(pi: ExtensionAPI): void {
             // not just labelled, so neither the user nor later turns act on it.
             const withheld = {
                 type: "text" as const,
-                text: `⚠️ Decision Hook withheld this reply: ${result.reason}. Ask again, or run /optimus for details.`,
+                text: `⚠️ Decision Hook withheld this reply: ${result.reason}. Ask again, or run /decision-hook for details.`,
             };
             // Only the text is replaced: tool-call parts stay (each is screened by
             // the tool_call gate on its own).
@@ -418,7 +418,7 @@ export default function optimus(pi: ExtensionAPI): void {
 
     // --------------------------------------------------------------- commands
 
-    pi.registerCommand("optimus", {
+    pi.registerCommand("decision-hook", {
         description: "View guard status, connect OpenRouter, or clear the session review flag",
         handler: async (_args, ctx) => {
             if (!ctx.hasUI) return;
@@ -455,4 +455,4 @@ export default function optimus(pi: ExtensionAPI): void {
 }
 
 /** Pure helpers exposed for a fast API-free test harness. */
-export const __optimusTest = { textFromContent, scannableResultText, isTrustedPath };
+export const __decisionHookTest = { textFromContent, scannableResultText, isTrustedPath };

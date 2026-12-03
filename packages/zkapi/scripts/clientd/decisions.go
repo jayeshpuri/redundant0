@@ -28,7 +28,7 @@ const DecisionsBudgetModel = "typesafe/jev-router"
 
 // decisionsTorIdentity keeps Decisions requests on their own Tor circuit,
 // apart from conversations (each conversation has its own identity).
-const decisionsTorIdentity = "pi-optimus-decisions"
+const decisionsTorIdentity = "pi-decision-hook"
 
 // DecisionsURL is the Decisions endpoint next to the inference base
 // (https://openrouter.ai/api/v1 → https://openrouter.ai/api/alpha/decisions).

@@ -16,9 +16,9 @@ re0/
     audit/              egress and Decision Hook audit blocks
     automations/        schedules and deferred-payment authorizations
     contactbook/        contacts and permission UI
-    cybertron/          filesystem and network sandbox
+    sandbox/            filesystem and network sandbox
     notifications/      native desktop notifications
-    optimus/            Jev-backed agent guardrail
+    decision-hook/      Jev-backed agent guardrail
     wallet/             EVM MCP server, CLI, Railgun signer and contracts
     zkapi/              private paid AI extension and operator tooling
   tests/                plugin integration and E2E security showcase
@@ -135,13 +135,13 @@ allows the transfer. See [`docs/automations.md`](docs/automations.md).
 
 - `packages/automations/` — durable schedules and human-signed deferred payments;
   see [`docs/automations.md`](docs/automations.md).
-- `packages/audit/` — `[egress]` and `[optimus]` audit blocks in `/export`, stripped
+- `packages/audit/` — `[egress]` and `[decision-hook]` audit blocks in `/export`, stripped
   from every LLM request.
 - `packages/contactbook/` — contacts and the modal permission card.
-- `packages/cybertron/` — filesystem/network sandbox; see
+- `packages/sandbox/` — filesystem/network sandbox; see
   [`docs/sandbox.md`](docs/sandbox.md).
 - `packages/notifications/` — native desktop notifications.
-- `packages/optimus/` — Jev-backed agent guardrail; see
+- `packages/decision-hook/` — Jev-backed agent guardrail; see
   [`docs/decision-hook.md`](docs/decision-hook.md).
 - `packages/wallet/` — public EVM MCP server, human CLI, and Railgun signer; see
   [`docs/wallet.md`](docs/wallet.md).
@@ -163,7 +163,7 @@ of `npm test`.
 
 Two audit blocks can appear in the session chat: `[egress]` (one combined
 block per prompt: Pi provider traffic, Jev calls, wallet RPC rows, sandbox
-requests) and `[optimus]` (one Jev decision table per assistant turn). They
+requests) and `[decision-hook]` (one Jev decision table per assistant turn). They
 are hidden by default (`EGRESS_CHAT=hidden`), still recorded with
 `display: true` in `/export`, and removed from model context by a filter.
 `EGRESS_CHAT=collapsed|full` changes the TUI presentation.
@@ -188,7 +188,7 @@ human approval modal and the sandbox remain the authoritative boundaries.
 
 ```bash
 npm test                   # all suites
-npm run typecheck          # root, wallet, cybertron, optimus
+npm run typecheck          # root, wallet, sandbox, decision-hook
 npm run test:integration   # whole plugin composed on one fake Pi
 npm run test:audit
 npm run test:zkapi         # zkAPI guard, /zkapi, operator gateway (offline)

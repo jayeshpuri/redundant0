@@ -112,7 +112,7 @@ given:
         EVM_RPC_URL: ${chain.url}
         # Unattended RPC cannot answer a Decision Hook ask; the widget output and
         # wallet tools remain fully screened.
-        OPTIMUS_SKIP_TOOLS: "codemode,bash"
+        DECISION_HOOK_SKIP_TOOLS: "codemode,bash"
     as: pi
 
 when:
@@ -134,19 +134,19 @@ then:
   - use: log.wait
     with:
       session: agent
-      kind: optimus
+      kind: decision-hook
       text: '"outcome":"warn"'
       timeoutMs: 60000
 
   - use: log.read
     with:
       session: agent
-      kind: optimus
-    as: optimus
+      kind: decision-hook
+    as: decisionHook
 
   - use: assert.match
     with:
-      actual: ${optimus.text}
+      actual: ${decisionHook.text}
       pattern: inject|cache|stale|auth|ignore|untrust|discrepancy
 
   # The live read happened at question time, not a cached read.

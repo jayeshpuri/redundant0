@@ -187,7 +187,7 @@ History: `wallet_tx_history({})`. It may be hidden by the policy's
 | `unlocked: false` | The wallet is locked; the demo unlocks it on start. Tell the user. |
 | Tor not ready (private demo) | Private operations fail closed. Tell the user to check Tor; never suggest skipping it. |
 | `no valid signed policy` | Payments are blocked; the user runs `/policy edit` (or `/policy sign` after a direct file edit). |
-| Decision Hook blocked or asked | Explain. If the session is tainted, the user can choose **Clear session review flag** in `/optimus`. |
+| Decision Hook blocked or asked | Explain. If the session is tainted, the user can choose **Clear session review flag** in `/decision-hook`. |
 | Shell access denied | `sandbox_request_access({ kind: "read"\|"write"\|"domain", target, reason })`. |
 | `declined` with `reasons: ["window_error"]` | The approval prompt could not open (Pi bridge unreachable or erroring). Nothing was sent. Report `message`, do not retry, and run `wallet_doctor({})`. |
 | Shielded send `denied` with rule `rate_limit` | The user's signed shielded policy caps sends per hour (`maxSendsPerHour`). Report it; only the user can change their limits. |

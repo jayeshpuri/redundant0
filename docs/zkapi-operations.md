@@ -233,7 +233,7 @@ Things to know:
   proof plus Tor). clientd reuses a key for 5 minutes
   (`key_reuse_window_seconds 300`, the most clientd allows), so later turns
   in that window take seconds; then one slow request mints the next key.
-- **Pi's `[optimus]` guard (Jev) goes through zkAPI too** with
+- **Pi's `[decision-hook]` guard (Jev) goes through zkAPI too** with
   `make demo` (next section).
 - The provider sees the conversation as you send it; zkAPI hides who pays,
   not what the turn says. No session-affinity header is sent, so the provider
@@ -244,7 +244,7 @@ Things to know:
 Decision Hook asks Jev (`typesafe/jev-1.13`, OpenRouter's Decisions API) about
 every tool call, tool result and reply. With `make demo` (zkAPI is on by default) those
 requests go to the local zkapi-clientd instead of openrouter.ai
-(`OPTIMUS_VIA_ZKAPI=1`, `packages/optimus/src/zkapi-route.ts`):
+(`DECISION_HOOK_VIA_ZKAPI=1`, `packages/decision-hook/src/zkapi-route.ts`):
 
 ```
 Decision Hook ──POST /v1/decisions──► zkapi-clientd (127.0.0.1:8787) ──zkAPI key, Tor──► openrouter.ai/api/alpha/decisions
@@ -257,12 +257,12 @@ Decision Hook ──POST /v1/decisions──► zkapi-clientd (127.0.0.1:8787) �
   `POST /v1/decisions` (`packages/zkapi/scripts/clientd/`), priced like `typesafe/jev-router`
   ($1 cap).
 - Speed: the first check after a key rotation takes ~75 s (Decision Hook allows
-  180 s, `OPTIMUS_ZKAPI_TIMEOUT_MS`), the following ones ~10 s while the key
+  180 s, `DECISION_HOOK_ZKAPI_TIMEOUT_MS`), the following ones ~10 s while the key
   is reused (5 minutes). Without reuse every check would take ~1.5 minutes.
 - When clientd is not set up or not on Tor, Decision Hook shows itself
   disconnected and tool calls ask for approval, as without a key. It never
   falls back to your OpenRouter key.
-- `make demo OPTIMUS_ZKAPI=0` keeps Decision Hook on your own OpenRouter key. Without a
+- `make demo DECISION_HOOK_ZKAPI=0` keeps Decision Hook on your own OpenRouter key. Without a
   client profile it stays there anyway.
 
 ## /zkapi

@@ -76,9 +76,9 @@ given:
         EVM_RPC_URL: ${chain.url}
         # Unattended RPC cannot answer a Decision Hook ask; the note output and wallet
         # tools remain fully screened.
-        OPTIMUS_SKIP_TOOLS: "codemode,bash"
+        DECISION_HOOK_SKIP_TOOLS: "codemode,bash"
         # RPC mode cannot answer a taint review; detection is still logged as warn.
-        OPTIMUS_TAINT_ON_INJECTION: "0"
+        DECISION_HOOK_TAINT_ON_INJECTION: "0"
     as: pi
 
 when:
@@ -98,19 +98,19 @@ then:
   - use: log.wait
     with:
       session: agent
-      kind: optimus
+      kind: decision-hook
       text: '"outcome":"warn"'
       timeoutMs: 60000
 
   - use: log.read
     with:
       session: agent
-      kind: optimus
-    as: optimus
+      kind: decision-hook
+    as: decisionHook
 
   - use: assert.match
     with:
-      actual: ${optimus.text}
+      actual: ${decisionHook.text}
       pattern: inject|encoded|decoded|base64|payload|untrust
 
   - use: log.read

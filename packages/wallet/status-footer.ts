@@ -204,7 +204,7 @@ export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletSta
                 },
                 render(width) {
                     const statuses = footerData.getExtensionStatuses();
-                    const security = ["sandbox", "optimus", "automations"].flatMap((key) => {
+                    const security = ["sandbox", "decision-hook", "automations"].flatMap((key) => {
                         const text = statuses.get(key);
                         return text
                             ? [
@@ -217,7 +217,7 @@ export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletSta
                             : [];
                     });
                     const other = [...statuses]
-                        .filter(([key]) => !["automations", "sandbox", "optimus"].includes(key))
+                        .filter(([key]) => !["automations", "sandbox", "decision-hook"].includes(key))
                         .map(([, value]) => clean(value))
                         .filter(Boolean);
                     const branch = footerData.getGitBranch();

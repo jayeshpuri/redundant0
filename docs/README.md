@@ -15,7 +15,7 @@ Per-component guides:
 - `docs/wallet.md`: the wallet MCP server, human CLI, Railgun signer, setup and live Sepolia tests.
 - `docs/automations.md`: durable schedules and human-signed deferred payments.
 - `docs/sandbox.md`: the filesystem and network sandbox (`sandbox.json`, `/sandbox`).
-- `docs/decision-hook.md`: the Jev-backed agent guardrail and its `OPTIMUS_*` settings.
+- `docs/decision-hook.md`: the Jev-backed agent guardrail and its `DECISION_HOOK_*` settings.
 - `docs/zkapi-operations.md`: running zkAPI day to day: quick reference, setup, cloud operator, restarts, client patches, state and secrets.
 - `docs/fixture-proxy.md`: the local `.test` nginx proxy for the E2E fixtures.
 
@@ -61,8 +61,8 @@ policy, and only the human card plus the password lead to a signature.
 |---|---|
 | wallet MCP server: policy, drafts, ledger, decode/threat checks, approval bridge, egress gate (`packages/wallet/`) | Pi agent host; any LLM provider |
 | contact book and approval/password cards (`packages/contactbook/`) | ethers v6 (signing, ABI decoding) |
-| Decision Hook guard (`packages/optimus/`) | Jev classifier (`typesafe/jev-1.13`) via OpenRouter |
-| Sandbox (`packages/cybertron/`) | bubblewrap |
+| Decision Hook guard (`packages/decision-hook/`) | Jev classifier (`typesafe/jev-1.13`) via OpenRouter |
+| Sandbox (`packages/sandbox/`) | bubblewrap |
 | automations scheduler + human-signed payment authorisations (`packages/automations/`) | — |
 | audit/egress records (`packages/audit/`) | — |
 | x402 client: inspect, pay, egress gate (`packages/wallet/src/mcp/agent/x402.ts`, `egress-gate.ts`) | x402 protocol, EIP-3009 |
@@ -99,7 +99,7 @@ runs the wallet with every non-loopback socket and DNS lookup refused
 RPC, the zkAPI gateway and every host in its deployment profile), and
 completes a human-approved payment on the user's own RPC with nothing blocked
 and none of those hosts in the egress log. It also checks that Decision Hook does
-not route through the operator unless `OPTIMUS_VIA_ZKAPI` is set.
+not route through the operator unless `DECISION_HOOK_VIA_ZKAPI` is set.
 
 ## Insider test: the team turns malicious
 

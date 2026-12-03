@@ -1,12 +1,12 @@
 /** Markdown tables and structured rows for the audit blocks. */
 
-import type { EgressEvent, OptimusDecisionRow } from "./types.ts";
+import type { EgressEvent, DecisionHookDecisionRow } from "./types.ts";
 
 const MAX_ROWS = 50;
 const MAX_CELL = 90;
 
 export const EGRESS_HEADERS = ["dest", "purpose", "status", "bytes"];
-export const OPTIMUS_HEADERS = ["stage", "subject", "outcome", "reason"];
+export const DECISION_HOOK_HEADERS = ["stage", "subject", "outcome", "reason"];
 
 function cell(value: unknown): string {
     const text = String(value ?? "")
@@ -41,7 +41,7 @@ export function egressRows(rows: EgressEvent[]): string[][] {
     ]);
 }
 
-export function optimusRows(rows: OptimusDecisionRow[]): string[][] {
+export function decisionHookRows(rows: DecisionHookDecisionRow[]): string[][] {
     return rows.map((row) => [row.stage, row.subject, row.outcome, row.reason]);
 }
 
@@ -49,6 +49,6 @@ export function renderEgress(rows: EgressEvent[]): string {
     return table("Egress", EGRESS_HEADERS, egressRows(rows));
 }
 
-export function renderOptimus(rows: OptimusDecisionRow[]): string {
-    return table("Jev (Decision Hook)", OPTIMUS_HEADERS, optimusRows(rows));
+export function renderDecisionHook(rows: DecisionHookDecisionRow[]): string {
+    return table("Jev (Decision Hook)", DECISION_HOOK_HEADERS, decisionHookRows(rows));
 }

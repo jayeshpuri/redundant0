@@ -19,7 +19,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { DEFAULT_SEPOLIA_RPC_URL } from "../../src/chains.ts";
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy, savePolicy } from "../../src/mcp/policy.ts";
-import { viaZkapi } from "../../../optimus/src/zkapi-route.ts";
+import { viaZkapi } from "../../../decision-hook/src/zkapi-route.ts";
 import { TEST_KEY_0, call, connect, startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
 import { SEPOLIA, startFundedChain, type FakeChain } from "./helpers/fake-chain.ts";
 
@@ -108,6 +108,10 @@ test("walkaway: with every team host unreachable, a human-approved payment compl
 });
 
 test("walkaway: with ZKAPI=0, Decision Hook does not route through the team's zkAPI operator", () => {
-    assert.equal(viaZkapi({}), false, "off unless OPTIMUS_VIA_ZKAPI is set (make demo sets it only with zkAPI on)");
-    assert.equal(viaZkapi({ OPTIMUS_VIA_ZKAPI: "0" }), false);
+    assert.equal(
+        viaZkapi({}),
+        false,
+        "off unless DECISION_HOOK_VIA_ZKAPI is set (make demo sets it only with zkAPI on)",
+    );
+    assert.equal(viaZkapi({ DECISION_HOOK_VIA_ZKAPI: "0" }), false);
 });

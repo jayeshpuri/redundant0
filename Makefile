@@ -77,9 +77,10 @@ DEMO_SETUP = $(WITH_NODE) $(PYTHON) packages/wallet/scripts/live/live.py setup -
 # With zkAPI on and a configured client, Decision Hook (Jev) also goes through
 # zkAPI: its checks are paid from the private note instead of your OpenRouter
 # account. Without a client profile Decision Hook stays on your OpenRouter key (it
-# would otherwise ask for approval on every tool call). OPTIMUS_ZKAPI=0 keeps
+# would otherwise ask for approval on every tool call). DECISION_HOOK_ZKAPI=0 keeps
 # Decision Hook on your own OpenRouter key.
-OPTIMUS_ZKAPI ?= 1
+# OPTIMUS_ZKAPI is the pre-rename name of the same switch; still honoured.
+DECISION_HOOK_ZKAPI ?= $(if $(OPTIMUS_ZKAPI),$(OPTIMUS_ZKAPI),1)
 # A finished client setup (packages/zkapi/scripts/join.mjs clientReady): config.json
 # plus the setup marker or a saved Sepolia password. A setup that stopped
 # half-way must not route Decision Hook to a clientd that cannot start.
@@ -87,10 +88,10 @@ ZKAPI_CLIENT_READY = [ -f "$(ZKAPI_HOME)/client/config.json" ] && { [ -f "$(ZKAP
 # A saved `/tor off` (make demo's Tor question, or /tor off in Pi): zkAPI only
 # works over Tor, so make demo then skips it.
 TOR_OFF = python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); sys.exit(0 if v.get("enabled") is False else 1)' "$(DEMO_WALLET_DIR)/tor.json" 2>/dev/null
-OPTIMUS_ZKAPI_ENV = $(if $(filter 1,$(ZKAPI)),$(if $(filter 1,$(OPTIMUS_ZKAPI)),if $(ZKAPI_CLIENT_READY) && ! $(TOR_OFF) && [ "$${ZKAPI_NOTE_FUNDED:-0}" = 1 ]; then export OPTIMUS_VIA_ZKAPI=1 ZKAPI_HOME="$(ZKAPI_HOME)"; fi;))
+DECISION_HOOK_ZKAPI_ENV = $(if $(filter 1,$(ZKAPI)),$(if $(filter 1,$(DECISION_HOOK_ZKAPI)),if $(ZKAPI_CLIENT_READY) && ! $(TOR_OFF) && [ "$${ZKAPI_NOTE_FUNDED:-0}" = 1 ]; then export DECISION_HOOK_VIA_ZKAPI=1 ZKAPI_HOME="$(ZKAPI_HOME)"; fi;))
 # Opens Pi on the env written by live.py.
 define START_PI
-	@set -a; . "$(DEMO_ENV)"; set +a; $(OPTIMUS_ZKAPI_ENV) \
+	@set -a; . "$(DEMO_ENV)"; set +a; $(DECISION_HOOK_ZKAPI_ENV) \
 		$(WITH_NODE) sh -c 'command -v "$$0" >/dev/null 2>&1 || { \
 			echo "error: $$0 was not found on PATH."; \
 			echo "The demo is set up; run: source $(DEMO_ENV) && $$0 -e $(CURDIR)/index.ts"; \

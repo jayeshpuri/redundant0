@@ -2,6 +2,8 @@
 
 OS-level filesystem and network sandboxing for Pi tool calls, backed by
 [`@carderne/sandbox-runtime`](https://www.npmjs.com/package/@carderne/sandbox-runtime).
+It lives in `packages/sandbox/` (called Cybertron before, in `packages/cybertron/`);
+its user-facing names (`sandbox.json`, the `/sandbox` commands) are unchanged.
 
 The extension wraps bash and `!` commands, and gates `read`, `write`, `edit`,
 `grep`, `find` and `ls` against the same policy. It accepts both `path` and
@@ -181,7 +183,7 @@ there.
 Global config: `~/.pi/agent/sandbox.json`
 Project config: `<project>/.pi/sandbox.json` (trusted projects only)
 
-See [`packages/cybertron/sandbox.json`](../packages/cybertron/sandbox.json) for a documented example. Project config
+See [`packages/sandbox/sandbox.json`](../packages/sandbox/sandbox.json) for a documented example. Project config
 may only add filesystem entries that stay inside the project; `enabled`,
 network policy, `environment`, `sandboxUserShell` and
 `enableAccessRequestTool` are global-only. Built-in deny paths and globs cannot
@@ -218,7 +220,7 @@ egress. A working SOCKS handshake cannot prove Tor has a usable circuit, so
 each destination connection still needs to succeed through Tor.
 
 To start a temporary Tor client and pass its SOCKS address to the sandbox,
-run `packages/cybertron/scripts/with-tor.sh -- pi` from the repository root (replace `pi`
+run `packages/sandbox/scripts/with-tor.sh -- pi` from the repository root (replace `pi`
 with the command that starts your Pi session). The script waits for Tor to
 bootstrap, exports `SANDBOX_TOR_SOCKS_ENDPOINT`, and stops Tor when the session
 ends. An explicit global `torSocksEndpoint` takes precedence over that variable.
@@ -320,7 +322,7 @@ needed: `pi -e` loads the TypeScript extension directly. Run `make setup` (or
 ```bash
 # Point this at your checkout of this repository.
 REPO_DIR=/path/to/this/repo
-SANDBOX_DIR="$REPO_DIR/cybertron"
+SANDBOX_DIR="$REPO_DIR/sandbox"
 
 # One-time dependency install (from the lockfile).
 cd "$REPO_DIR" && npm ci
@@ -439,7 +441,7 @@ On a machine with `bubblewrap`, use the automated test, which hides
 
 ```bash
 cd "$REPO_DIR"
-node --test packages/cybertron/tests/blocked-runtime.test.ts
+node --test packages/sandbox/tests/blocked-runtime.test.ts
 ```
 
 It checks that the dependency prompt is re-offered once on the first blocked

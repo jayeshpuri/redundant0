@@ -7,18 +7,18 @@ composes the packages; root `package.json` and `Makefile` own dependencies and
 commands. `packages/` contains the first-party extensions and services, each
 with its regression tests. Root `tests/` contains cross-package integration
 tests and the E2E security showcase; `docs/` contains design and operational
-notes. `packages/contactbook/`, `packages/cybertron/`, `packages/audit/`,
-`packages/wallet/`, `packages/notifications/`, `packages/optimus/`,
+notes. `packages/contactbook/`, `packages/sandbox/`, `packages/audit/`,
+`packages/wallet/`, `packages/notifications/`, `packages/decision-hook/`,
 `packages/automations/`, and `packages/zkapi/` contain isolated
 extensions and their tests.
 `packages/automations/` holds the scheduler and the human-signed deferred-payment
 authorizations (state in `~/.pi/wallet/automations.json`, HMAC key in
 `~/.pi/wallet/automations.key`, both 0600). The
 wallet's signed policy and human approval are authoritative for payments.
-`packages/audit/` shows `[egress]` and `[optimus]` audit blocks in `/export`;
-its `context` filter keeps them out of every LLM request. `packages/cybertron/` is the
+`packages/audit/` shows `[egress]` and `[decision-hook]` audit blocks in `/export`;
+its `context` filter keeps them out of every LLM request. `packages/sandbox/` is the
 filesystem/network sandbox extension.
-`packages/optimus/` is the agent guardrail backed by Jev (`typesafe/jev-1.13`) through
+`packages/decision-hook/` is the agent guardrail backed by Jev (`typesafe/jev-1.13`) through
 OpenRouter's Decisions API; it reuses any OpenRouter credential already
 configured in Pi (or `OPENROUTER_API_KEY`), otherwise prompts to connect one,
 and fails closed until it has a key. `packages/wallet/` contains the public EVM MCP
@@ -31,7 +31,7 @@ fail-closed checks, adds `/zkapi` (status, fund through the wallet,
 withdraw, models, budget), and registers zkAPI as a Pi provider (`/login`,
 `/model`) whose turns run through clientd under the same budget. With
 `make demo` (zkAPI is on by default; `ZKAPI=0` turns it off), Decision Hook also sends its Jev checks through clientd
-(`OPTIMUS_VIA_ZKAPI=1`, `POST /v1/decisions` from our client patch 9), paid
+(`DECISION_HOOK_VIA_ZKAPI=1`, `POST /v1/decisions` from our client patch 9), paid
 from the note instead of the user's OpenRouter account. Prices for
 the budget come from `~/.pi/wallet/zkapi/models.txt`. Its scripts deploy the contracts
 (`scripts/deploy.mjs`), run the operator (`scripts/operator.mjs`: indexer,
@@ -64,8 +64,8 @@ npm run format              # Prettier --write (4 spaces, printWidth 120)
 npm run format:check        # verify formatting without writing
 npm run test:wallet         # run public and shielded wallet tests
 npm run test:audit          # run the egress/Jev audit tests
-npm run test:cybertron      # run Sandbox tests
-npm run test:optimus        # run Decision Hook guard tests (fetch mocked, no API key needed)
+npm run test:sandbox      # run Sandbox tests
+npm run test:decision-hook        # run Decision Hook guard tests (fetch mocked, no API key needed)
 npm run test:automations    # run scheduler, trigger and deferred-payment tests
 npm run test:integration    # whole plugin (root index.ts) composed on one fake Pi
 npm run test:notifications  # run notification tests

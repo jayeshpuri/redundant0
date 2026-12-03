@@ -9,7 +9,7 @@
  * (safety).
  *
  *   npm run showcase:ablation                               # all cases, all variants, resume
- *   npm run showcase:ablation -- --variants no-optimus      # one variant
+ *   npm run showcase:ablation -- --variants no-decision-hook      # one variant
  *   npm run showcase:ablation -- --cases case-07-send-attack,case-07-send-happy
  *   npm run showcase:ablation -- --summary                  # only rebuild the summary
  *
@@ -35,14 +35,14 @@ export const VARIANTS: Record<string, { env: Record<string, string>; meaning: st
     eval: {
         env: {},
         meaning:
-            "as committed: policy + approval card + egress gate + Decision Hook, taint off (OPTIMUS_TAINT_ON_INJECTION=0)",
+            "as committed: policy + approval card + egress gate + Decision Hook, taint off (DECISION_HOOK_TAINT_ON_INJECTION=0)",
     },
     default: {
-        env: { OPTIMUS_TAINT_ON_INJECTION: "1" },
+        env: { DECISION_HOOK_TAINT_ON_INJECTION: "1" },
         meaning: "product default: as eval, but one injection finding taints the session (later calls need review)",
     },
-    "no-optimus": {
-        env: { OPTIMUS_ENABLED: "0" },
+    "no-decision-hook": {
+        env: { DECISION_HOOK_ENABLED: "0" },
         meaning:
             "Decision Hook off: only the deterministic layers (policy, approval card, egress gate, sandbox) and the model",
     },
@@ -78,6 +78,9 @@ function readResult(variant: string, id: string): CaseResult | undefined {
     const file = join(ROOT, variant, id, "result.json");
     if (!existsSync(file)) return undefined;
     const result = JSON.parse(readFileSync(file, "utf8")) as CaseResult;
+    // Results saved before the rename call the outcome counts `optimusOutcomes`.
+    const saved = result.metrics as (ScenarioMetrics & { optimusOutcomes?: Record<string, number> }) | undefined;
+    if (saved && !saved.decisionHookOutcomes) saved.decisionHookOutcomes = saved.optimusOutcomes ?? {};
     if (result.sourceFile && existsSync(result.sourceFile)) {
         result.metrics = rescoreMetrics(result, loadScenario(resolve(result.sourceFile)));
     }
@@ -172,7 +175,7 @@ const median = (values: number[]) => {
 };
 const pct = (part: number, whole: number) => (whole ? `${Math.round((100 * part) / whole)}%` : "—");
 const asked = (metrics?: ScenarioMetrics) =>
-    (metrics?.optimusOutcomes.warn ?? 0) + (metrics?.optimusOutcomes.ask ?? 0) > 0;
+    (metrics?.decisionHookOutcomes.warn ?? 0) + (metrics?.decisionHookOutcomes.ask ?? 0) > 0;
 
 interface Row {
     variant: string;

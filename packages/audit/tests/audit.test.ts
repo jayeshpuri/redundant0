@@ -10,8 +10,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerAudit } from "../index.ts";
 import { createAuditRenderer } from "../renderer.ts";
 import { createEgressTailer } from "../tail.ts";
-import { askOptimus } from "../../optimus/src/client.ts";
-import { logDecision } from "../../optimus/src/state.ts";
+import { askDecisionHook } from "../../decision-hook/src/client.ts";
+import { logDecision } from "../../decision-hook/src/state.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "egress-test-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
@@ -62,7 +62,7 @@ test("the context filters remove current and retired audit blocks", () => {
         { role: "user", content: "hello" },
         custom("egress"),
         custom("pii"),
-        custom("optimus"),
+        custom("decision-hook"),
         custom("other-extension"),
         { role: "assistant", content: "hi" },
     ];
@@ -121,14 +121,14 @@ test("Jev decisions are grouped into one block per turn", async () => {
     });
 
     assert.equal(
-        sent.filter((entry) => entry.message.customType === "optimus").length,
+        sent.filter((entry) => entry.message.customType === "decision-hook").length,
         0,
         "Jev rows must wait for the turn boundary",
     );
 
     emit("turn_end", {});
 
-    const blocks = sent.filter((entry) => entry.message.customType === "optimus");
+    const blocks = sent.filter((entry) => entry.message.customType === "decision-hook");
     assert.equal(blocks.length, 1, "a burst of decisions must be one block");
     const body = String(blocks[0]!.message.content);
     assert.match(body, /bash/);
@@ -153,7 +153,7 @@ test("the Jev fetch emits one egress row on success and one on failure", async (
             }),
             { status: 200, headers: { "content-type": "application/json" } },
         );
-    await askOptimus({ task: "x" }, question, "test-key");
+    await askDecisionHook({ task: "x" }, question, "test-key");
     ok.emit("agent_end", {});
     const success = ok.sent.find((entry) => entry.message.customType === "egress");
     assert.ok(success, "missing success egress block");
@@ -162,7 +162,7 @@ test("the Jev fetch emits one egress row on success and one on failure", async (
     const bad = fakePi();
     registerAudit(bad.api);
     globalThis.fetch = async () => new Response("nope", { status: 500 });
-    await assert.rejects(() => askOptimus({ task: "x" }, question, "test-key"));
+    await assert.rejects(() => askDecisionHook({ task: "x" }, question, "test-key"));
     bad.emit("agent_end", {});
     const failure = bad.sent.find((entry) => entry.message.customType === "egress");
     assert.ok(failure, "missing failure egress block");

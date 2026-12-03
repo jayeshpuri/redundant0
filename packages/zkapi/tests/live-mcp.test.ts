@@ -125,27 +125,27 @@ test("make demo has zkAPI on by default, reaches live.py and starts the operator
     // ...and only when the note can pay (an empty note would fail every check).
     assert.match(
         makefile,
-        /if \$\(ZKAPI_CLIENT_READY\) && ! \$\(TOR_OFF\) && \[ "\$\$\{ZKAPI_NOTE_FUNDED:-0\}" = 1 \]; then export OPTIMUS_VIA_ZKAPI=1/,
+        /if \$\(ZKAPI_CLIENT_READY\) && ! \$\(TOR_OFF\) && \[ "\$\$\{ZKAPI_NOTE_FUNDED:-0\}" = 1 \]; then export DECISION_HOOK_VIA_ZKAPI=1/,
     );
     assert.match(makefile, /^ZKAPI_CLIENT_READY = .*client\/config\.json.*client-setup-complete.*sepolia-password/m);
 });
 
-test("make demo: ZKAPI=0 and OPTIMUS_ZKAPI=0 turn zkAPI and Decision Hook-through-zkAPI off", () => {
+test("make demo: ZKAPI=0 and DECISION_HOOK_ZKAPI=0 turn zkAPI and Decision Hook-through-zkAPI off", () => {
     const dry = (...vars: string[]) => {
         const result = spawnSync("make", ["-n", "demo", ...vars], { cwd: REPO, encoding: "utf8" });
         return `${result.stdout}`;
     };
     const plain = dry();
     assert.match(plain, /--zkapi --zkapi-home/);
-    assert.match(plain, /export OPTIMUS_VIA_ZKAPI=1/);
+    assert.match(plain, /export DECISION_HOOK_VIA_ZKAPI=1/);
     assert.match(
         plain,
         /join\.mjs --ask \|\| echo "zkAPI: setup did not finish/,
         "make demo offers the zkAPI setup and never fails on it",
     );
     const off = dry("ZKAPI=0");
-    assert.doesNotMatch(off, /--zkapi|operator\.mjs up|OPTIMUS_VIA_ZKAPI|join\.mjs/);
-    const optimusOff = dry("OPTIMUS_ZKAPI=0");
-    assert.match(optimusOff, /--zkapi --zkapi-home/);
-    assert.doesNotMatch(optimusOff, /OPTIMUS_VIA_ZKAPI/);
+    assert.doesNotMatch(off, /--zkapi|operator\.mjs up|DECISION_HOOK_VIA_ZKAPI|join\.mjs/);
+    const decisionHookOff = dry("DECISION_HOOK_ZKAPI=0");
+    assert.match(decisionHookOff, /--zkapi --zkapi-home/);
+    assert.doesNotMatch(decisionHookOff, /DECISION_HOOK_VIA_ZKAPI/);
 });

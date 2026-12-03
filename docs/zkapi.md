@@ -28,7 +28,7 @@ re0 uses zkAPI in three places:
 |---|---|---|
 | `zkapi_delegate` tool | one hard, self-contained task sent to a stronger model | Pi tool, guarded by `packages/zkapi/src/guard.ts` |
 | zkAPI as a Pi model provider | every turn of the conversation (`/login` → zkAPI) | `packages/zkapi/src/provider.ts` |
-| Decision Hook guard checks | the Jev classifier calls that screen every tool call, tool output and reply | `packages/optimus/src/zkapi-route.ts` |
+| Decision Hook guard checks | the Jev classifier calls that screen every tool call, tool output and reply | `packages/decision-hook/src/zkapi-route.ts` |
 
 zkAPI is optional: the wallet, its policy and approvals work without it
 (`make demo ZKAPI=0`, or simply answering "no" when `make demo` offers it).
@@ -127,7 +127,7 @@ unlinkable (the proofs do), and everyone still pays from their own note.
 | `zkapi-walletd` | existing, **built with our patches** | user's machine | note secrets, Groth16 proving, signing |
 | Spending guard, budget, pricing | **built** (`packages/zkapi/src/`) | Pi | decides whether a paid call may go out |
 | `/zkapi` command, provider, audit rows | **built** | Pi | status, fund, withdraw, models, budget, provider turns |
-| Decision Hook → zkAPI route + clientd `/v1/decisions` | **built** (`packages/optimus/src/zkapi-route.ts`, `packages/zkapi/scripts/clientd/`) | Pi + clientd | pays guard checks from the note |
+| Decision Hook → zkAPI route + clientd `/v1/decisions` | **built** (`packages/decision-hook/src/zkapi-route.ts`, `packages/zkapi/scripts/clientd/`) | Pi + clientd | pays guard checks from the note |
 | Operator scripts | **built** (`packages/zkapi/scripts/`) | owner's machine → VM | deploy, run, move to cloud, join, password |
 | `make demo` integration | **built** (`Makefile`, `join.mjs`, `live.py`, `ensure-tor.sh`) | user's machine | one-command setup |
 
@@ -206,7 +206,7 @@ across keys. Only models listed in `models.txt` are offered, priced from it.
 
 ### 5.5 Decision Hook checks through zkAPI
 
-When the note is funded, `make demo` sets `OPTIMUS_VIA_ZKAPI=1`. Decision Hook then
+When the note is funded, `make demo` sets `DECISION_HOOK_VIA_ZKAPI=1`. Decision Hook then
 sends each Jev Decisions request to the local clientd (`POST /v1/decisions`,
 our patch 9), which pays for it with a zkAPI key and forwards it over Tor to
 `openrouter.ai/api/alpha/decisions`. The user's OpenRouter account is not
@@ -377,7 +377,7 @@ Requests are unlinkable to each other and to the deposit only if:
 
 | If… | Effect on the user | Mitigation |
 |---|---|---|
-| our operator disappears | zkAPI calls stop; Decision Hook (zkAPI mode) asks before tool calls; the wallet is unaffected | `make demo ZKAPI=0` or `OPTIMUS_ZKAPI=0`; the note can be exited **without the operator** (escape); run your own operator (`make zkapi-deploy`, `make zkapi-up`) |
+| our operator disappears | zkAPI calls stop; Decision Hook (zkAPI mode) asks before tool calls; the wallet is unaffected | `make demo ZKAPI=0` or `DECISION_HOOK_ZKAPI=0`; the note can be exited **without the operator** (escape); run your own operator (`make zkapi-deploy`, `make zkapi-up`) |
 | our operator turns malicious | it can refuse service, log timing, and (dev setup, §12) forge withdrawals of deposited test ETH | it cannot read which note paid or sign wallet actions; deposits are test ETH only; the OpenRouter credit caps real spend at $5–10 |
 | OpenRouter turns malicious | it reads task text and can return bad answers | the guard keeps secrets out; answers are advice, never signatures; the wallet's policy and approval card still gate every action |
 | the user's machine is compromised | note secrets and the funding key are on disk | out of scope (assumed clean), as for the wallet itself |
@@ -406,7 +406,7 @@ is a payment channel for AI calls, isolated from the signing path.
 ```bash
 npm run test:zkapi          # offline: fake daemon, fake CLI, fake Pi, gateway, live.py entry (113 tests)
 npm run test:integration    # whole plugin: Decision Hook first, then the zkAPI guard; audit row
-npm run test:optimus        # includes the zkAPI route for Jev
+npm run test:decision-hook        # includes the zkAPI route for Jev
 ZKAPI_LIVE=1 npm run test:sepolia   # paid: one real delegation on a funded note
 ```
 
@@ -425,7 +425,7 @@ does not apply exactly once.
 | `packages/zkapi/src/funding.ts` | `/zkapi fund` instruction (Railgun unshield or public) |
 | `packages/zkapi/src/audit-sink.ts` | `[egress]` rows (no text) |
 | `packages/zkapi/src/index.ts` | the extension: `/zkapi`, guard hook, provider registration |
-| `packages/optimus/src/zkapi-route.ts` | Decision Hook's Jev requests through clientd |
+| `packages/decision-hook/src/zkapi-route.ts` | Decision Hook's Jev requests through clientd |
 | `packages/zkapi/scripts/build-client.sh` | patched client build (§7) |
 | `packages/zkapi/scripts/clientd/` | the `/v1/decisions` route and its tests |
 | `packages/zkapi/scripts/deploy.mjs`, `operator.mjs`, `cloud.mjs`, `join.mjs`, `lib.mjs` | operator and joining |

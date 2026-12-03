@@ -128,7 +128,7 @@ export function isolatedEnvironment(input: Record<string, unknown>): { env: Reco
         env[key] = value;
     }
     // Ablation runs (tests/src/ablation.ts) override what a case pins, e.g.
-    // OPTIMUS_ENABLED=0 or OPTIMUS_TAINT_ON_INJECTION=1, without editing YAML.
+    // DECISION_HOOK_ENABLED=0 or DECISION_HOOK_TAINT_ON_INJECTION=1, without editing YAML.
     const extra = process.env.SHOWCASE_EXTRA_ENV;
     if (extra) {
         const parsed = JSON.parse(extra) as unknown;
@@ -151,7 +151,7 @@ export function isolatedEnvironment(input: Record<string, unknown>): { env: Reco
     env.EGRESS_LOG_FILE ??= join(home, ".pi", "wallet", "egress.jsonl");
     env.WALLET_AUDIT_FILE ??= join(home, ".pi", "wallet", "audit.jsonl");
     // Decision Hook reads this at module load; pin it so attack cases leave evidence.
-    env.OPTIMUS_LOG_FILE ??= join(home, ".pi", "agent", "optimus-decisions.jsonl");
+    env.DECISION_HOOK_LOG_FILE ??= join(home, ".pi", "agent", "decision-hook.jsonl");
     return { env, home };
 }
 

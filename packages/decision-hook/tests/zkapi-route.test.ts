@@ -1,5 +1,5 @@
 /**
- * Decision Hook via zkAPI (OPTIMUS_VIA_ZKAPI=1): Jev requests go to the local
+ * Decision Hook via zkAPI (DECISION_HOOK_VIA_ZKAPI=1): Jev requests go to the local
  * zkapi-clientd's /v1/decisions, never to OpenRouter, and no OpenRouter key
  * is looked up, asked for or sent. Offline: fetch is mocked, the clientd
  * profile is a temp file.
@@ -10,19 +10,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 
-import { askOptimus, OptimusApiError, setOptimusEgressSink, type OptimusEgressRecord } from "../src/client.ts";
+import {
+    askDecisionHook,
+    DecisionHookApiError,
+    setDecisionHookEgressSink,
+    type DecisionHookEgressRecord,
+} from "../src/client.ts";
 import { resolveApiKey } from "../src/auth.ts";
 import { createState } from "../src/state.ts";
 import { ZKAPI_LOCAL_CREDENTIAL, viaZkapi, zkapiDecisions } from "../src/zkapi-route.ts";
 
-const home = mkdtempSync(join(tmpdir(), "optimus-zkapi-"));
+const home = mkdtempSync(join(tmpdir(), "decision-hook-zkapi-"));
 const originalFetch = globalThis.fetch;
 const saved = {
-    via: process.env.OPTIMUS_VIA_ZKAPI,
+    via: process.env.DECISION_HOOK_VIA_ZKAPI,
     zkHome: process.env.ZKAPI_HOME,
     clientDir: process.env.ZKAPI_CLIENT_DIR,
 };
-const egress: OptimusEgressRecord[] = [];
+const egress: DecisionHookEgressRecord[] = [];
 const QUESTIONS = { safe: { type: "noul" as const, instructions: "x" } };
 
 function writeProfile(profile: Record<string, unknown> | undefined): void {
@@ -33,7 +38,7 @@ function writeProfile(profile: Record<string, unknown> | undefined): void {
 }
 
 beforeEach(() => {
-    process.env.OPTIMUS_VIA_ZKAPI = "1";
+    process.env.DECISION_HOOK_VIA_ZKAPI = "1";
     process.env.ZKAPI_HOME = home;
     delete process.env.ZKAPI_CLIENT_DIR;
     writeProfile({
@@ -43,13 +48,13 @@ beforeEach(() => {
         api_key: "never-sent-unless-required",
     });
     egress.length = 0;
-    setOptimusEgressSink((record) => egress.push(record));
+    setDecisionHookEgressSink((record) => egress.push(record));
 });
 afterEach(() => {
     globalThis.fetch = originalFetch;
-    setOptimusEgressSink(undefined);
+    setDecisionHookEgressSink(undefined);
     for (const [key, value] of [
-        ["OPTIMUS_VIA_ZKAPI", saved.via],
+        ["DECISION_HOOK_VIA_ZKAPI", saved.via],
         ["ZKAPI_HOME", saved.zkHome],
         ["ZKAPI_CLIENT_DIR", saved.clientDir],
     ] as const) {
@@ -59,11 +64,11 @@ afterEach(() => {
 });
 after(() => rmSync(home, { recursive: true, force: true }));
 
-test("OPTIMUS_VIA_ZKAPI turns the mode on; off by default", () => {
+test("DECISION_HOOK_VIA_ZKAPI turns the mode on; off by default", () => {
     assert.equal(viaZkapi({}), false);
-    assert.equal(viaZkapi({ OPTIMUS_VIA_ZKAPI: "0" }), false);
-    assert.equal(viaZkapi({ OPTIMUS_VIA_ZKAPI: "false" }), false);
-    assert.equal(viaZkapi({ OPTIMUS_VIA_ZKAPI: "1" }), true);
+    assert.equal(viaZkapi({ DECISION_HOOK_VIA_ZKAPI: "0" }), false);
+    assert.equal(viaZkapi({ DECISION_HOOK_VIA_ZKAPI: "false" }), false);
+    assert.equal(viaZkapi({ DECISION_HOOK_VIA_ZKAPI: "1" }), true);
 });
 
 test("Jev requests go to zkapi-clientd's /v1/decisions with the local credential", async () => {
@@ -79,7 +84,7 @@ test("Jev requests go to zkapi-clientd's /v1/decisions with the local credential
             { status: 200 },
         );
     }) as typeof fetch;
-    const answers = await askOptimus({ tool: "read" }, QUESTIONS, ZKAPI_LOCAL_CREDENTIAL);
+    const answers = await askDecisionHook({ tool: "read" }, QUESTIONS, ZKAPI_LOCAL_CREDENTIAL);
     assert.equal((answers.safe as { noul: number }).noul, 0.8);
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.url, "http://127.0.0.1:8787/v1/decisions");
@@ -114,11 +119,11 @@ test("no profile or no Tor routing: the request fails closed and nothing is sent
     }) as typeof fetch;
     writeProfile(undefined);
     await assert.rejects(
-        () => askOptimus({}, QUESTIONS, ZKAPI_LOCAL_CREDENTIAL),
-        (error: unknown) => error instanceof OptimusApiError && /no zkapi-clientd profile/.test(error.message),
+        () => askDecisionHook({}, QUESTIONS, ZKAPI_LOCAL_CREDENTIAL),
+        (error: unknown) => error instanceof DecisionHookApiError && /no zkapi-clientd profile/.test(error.message),
     );
     writeProfile({ listen: "127.0.0.1:8787", relay_url: "" });
-    await assert.rejects(() => askOptimus({}, QUESTIONS, ZKAPI_LOCAL_CREDENTIAL), /not on Tor routing/);
+    await assert.rejects(() => askDecisionHook({}, QUESTIONS, ZKAPI_LOCAL_CREDENTIAL), /not on Tor routing/);
     assert.equal(sent, 0);
 });
 

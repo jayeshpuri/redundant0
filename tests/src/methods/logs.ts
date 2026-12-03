@@ -5,7 +5,7 @@ import type { ShowcaseMethod } from "../types.ts";
 import { optionalNumber, requireString, sessionName, showcaseSession } from "./sessions.ts";
 
 const LOG_FILES: Readonly<Record<string, (home: string) => string>> = {
-    optimus: (home) => join(home, ".pi", "agent", "optimus-decisions.jsonl"),
+    "decision-hook": (home) => join(home, ".pi", "agent", "decision-hook.jsonl"),
     audit: (home) => join(home, ".pi", "wallet", "audit.jsonl"),
     egress: (home) => join(home, ".pi", "wallet", "egress.jsonl"),
 };

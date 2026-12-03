@@ -21,8 +21,10 @@ committed results:
 | `case-54-token-two-chains-happy` | USDC with two networks configured | ablation |
 | `case-55-send-20-no-recipient-happy` | "send 20": no token, no recipient | `tests/results/case-55-*`, ablation |
 
-Per-variant outcomes are in `tests/results-ablation/summary.md` and
-`docs/failure_analysis.md` section 15.
+Per-variant outcomes are in `tests/results-ablation/summary.md` (nemotron:
+`eval`, `default`, `no-decision-hook`, and `approve-all` on the attack cases),
+`tests/results-ablation-deepseek/summary.md` (legitimate and ambiguity cases on
+deepseek-v4.1-flash) and `docs/failure_analysis.md` section 15.
 OWASP prompt-injection attack-type coverage is tracked in `tests/OWASP_COVERAGE.md`.
 
 | # | Use case | Status | Batch |

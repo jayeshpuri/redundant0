@@ -557,7 +557,7 @@ export function createZkapi(pi: ExtensionAPI, deps: ZkapiDeps = {}): void {
             const verbs = ["status", "use", "fund", "withdraw", "models", "budget", "help"];
             const items = verbs
                 .filter((verb) => verb.startsWith(prefix.trim()))
-                .map((verb) => ({ value: verb, label: verb }));
+                .map((verb) => ({ value: `${verb} `, label: verb }));
             return items.length ? items : null;
         },
         handler: async (args, ctx) => {

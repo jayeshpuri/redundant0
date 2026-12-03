@@ -14,10 +14,16 @@ const { default: automations } = await import("../src/index.ts");
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
+type Completions = Array<{ value: string; label: string; description?: string }>;
+interface CommandDefinition {
+    description?: string;
+    getArgumentCompletions?: (prefix: string) => Completions | null;
+    handler: (args: string, ctx: unknown) => Promise<void>;
+}
 interface Harness {
     pi: unknown;
     ctx: unknown;
-    commands: Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>;
+    commands: Map<string, CommandDefinition>;
     tools: Map<string, { name: string; execute: (...args: unknown[]) => Promise<unknown> }>;
     sent: Array<{ content: string; options?: unknown }>;
     notes: Array<{ message: string; type?: string }>;
@@ -40,20 +46,14 @@ afterEach(async () => {
 
 function createHarness(approve = true): Harness {
     const handlers = new Map<string, Handler[]>();
-    const commands = new Map<
-        string,
-        { description?: string; handler: (args: string, ctx: unknown) => Promise<void> }
-    >();
+    const commands = new Map<string, CommandDefinition>();
     const tools = new Map<string, { name: string; execute: (...args: unknown[]) => Promise<unknown> }>();
     const sent: Array<{ content: string; options?: unknown }> = [];
     const pi = {
         on(name: string, handler: Handler) {
             handlers.set(name, [...(handlers.get(name) ?? []), handler]);
         },
-        registerCommand(
-            name: string,
-            definition: { description?: string; handler: (args: string, ctx: unknown) => Promise<void> },
-        ) {
+        registerCommand(name: string, definition: CommandDefinition) {
             commands.set(name, definition);
         },
         registerTool(definition: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) {
@@ -172,6 +172,49 @@ test("registers /automations, the eight codemode tools and lifecycle hooks", asy
         assert.ok(tools.has(name), `missing ${name}`);
     assert.ok((handlers.get("session_start") ?? []).length >= 1);
     assert.ok((handlers.get("session_shutdown") ?? []).length >= 1);
+});
+
+test("/automations argument completions: verbs first, then ids for the verbs that take one", async () => {
+    const harness = await start();
+    const command = harness.commands.get("automations")!;
+    assert.ok(command.getArgumentCompletions, "the command must register getArgumentCompletions");
+
+    // Bare and partial verbs: the full subcommand list, each inserting a trailing space.
+    const verbs = command.getArgumentCompletions("");
+    assert.equal(verbs?.length, 10);
+    assert.ok(verbs?.every((item) => item.value.endsWith(" ")));
+    assert.deepEqual(
+        command.getArgumentCompletions("pa")?.map((item) => item.label),
+        ["pause"],
+    );
+    assert.equal(command.getArgumentCompletions("nope"), null);
+
+    // Verbs that take no id, and unknown verbs with a space, suggest nothing.
+    assert.equal(command.getArgumentCompletions("list "), null);
+    assert.equal(command.getArgumentCompletions("create "), null);
+
+    // No automations yet: id suggestions return null rather than an empty menu.
+    assert.equal(command.getArgumentCompletions("pause "), null);
+
+    // Once one exists, the verbs that take an id offer it (prefixed or bare).
+    const created = await callTool(harness, "automation_create", {
+        name: "verb ids",
+        trigger: { type: "at", at: "in 10 minutes" },
+        action: { type: "prompt", prompt: "ping" },
+    });
+    const id = (JSON.parse(created.content[0]!.text) as { id: string }).id;
+    const ids = command.getArgumentCompletions("pause ");
+    assert.deepEqual(
+        ids?.map((item) => item.value),
+        [id],
+    );
+    assert.match(ids?.[0]?.description ?? "", new RegExp(id));
+    const filtered = command.getArgumentCompletions(`run ${id.slice(0, 6)}`);
+    assert.deepEqual(
+        filtered?.map((item) => item.value),
+        [id],
+    );
+    assert.equal(command.getArgumentCompletions(`run ${id}x`), null);
 });
 
 test("an agent-created payment needs a condition and a human popup", async () => {

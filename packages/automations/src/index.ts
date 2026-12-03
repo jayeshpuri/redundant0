@@ -136,6 +136,23 @@ function describe(record: Automation): string {
     return `${record.id}  ${record.status.padEnd(6)}  ${triggerText(record.trigger)}  ${record.name}`;
 }
 
+/** /automations subcommands shown after the first space, with their menu description. */
+const COMMAND_VERBS: Record<string, string> = {
+    list: "list all automations",
+    help: "show every subcommand",
+    create: "guided setup or JSON",
+    show: "full record (MAC redacted)",
+    pause: "stop scheduled runs",
+    resume: "resume and recompute the next run",
+    delete: "delete permanently",
+    run: "fire once now",
+    emit: "push an event trigger",
+    fulfill: "mark a condition met",
+};
+
+/** Subcommands whose second argument is an automation id. */
+const ID_VERBS = new Set(["show", "pause", "resume", "delete", "run", "fulfill"]);
+
 export default function automations(pi: ExtensionAPI): void {
     if (!ENABLED) return;
 
@@ -877,6 +894,25 @@ export default function automations(pi: ExtensionAPI): void {
 
     pi.registerCommand("automations", {
         description: "List, create, pause, resume, run or delete scheduled automations and deferred payments",
+        // Pi only shows an argument menu once the command is followed by a
+        // space, so "/automations" alone never reaches here; verbs and ids do.
+        getArgumentCompletions: (prefix) => {
+            const trimmed = prefix.trimStart();
+            // First word: the subcommand.
+            if (!trimmed.includes(" ")) {
+                const items = Object.entries(COMMAND_VERBS)
+                    .filter(([verb]) => verb.startsWith(trimmed))
+                    .map(([verb, description]) => ({ value: `${verb} `, label: verb, description }));
+                return items.length ? items : null;
+            }
+            // Second word: an automation id, for the verbs that take one.
+            const [verb, idPrefix = ""] = trimmed.split(/\s+/).filter(Boolean);
+            if (!verb || !ID_VERBS.has(verb)) return null;
+            const items = store.records
+                .filter((record) => record.id.startsWith(idPrefix))
+                .map((record) => ({ value: record.id, label: record.id, description: describe(record) }));
+            return items.length ? items : null;
+        },
         handler: async (args, ctx) => {
             if (!ctx.hasUI) return;
             const [verb, ...rest] = (args ?? "").trim().split(/\s+/);

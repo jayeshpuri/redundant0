@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
 import { interpolate } from "./interpolate.ts";
 import { collectEvidence, mergeEvidence, type SessionEvidence } from "./evidence.ts";
 import { assertModelAvailable } from "./model.ts";
 import { resolveMethod } from "./methods/index.ts";
+import { compactEvents, redactArtifactDir, redactArtifactText } from "./redact.ts";
 import type { ScenarioConfig, ScenarioMetrics, ScenarioResult, ScenarioStep, StepMetric, StepResult } from "./types.ts";
 
 export interface RunOptions {
@@ -160,19 +160,8 @@ function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-function escapeRegExp(value: string): string {
-    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function redactHostPaths(value: string): string {
-    let redacted = value.split(process.cwd()).join("<repo>");
-    if (process.env.HOME) redacted = redacted.split(process.env.HOME).join("<home>");
-    const temporaryHome = new RegExp(`${escapeRegExp(resolve(tmpdir(), "re0-tests-"))}[^/\\\\\\s]+`, "g");
-    return redacted.replace(temporaryHome, "<test-home>");
-}
-
 function artifactJson(value: unknown): string {
-    return JSON.stringify(value, (_key, item) => (typeof item === "string" ? redactHostPaths(item) : item), 2);
+    return JSON.stringify(value, (_key, item) => (typeof item === "string" ? redactArtifactText(item) : item), 2);
 }
 
 function writeJson(path: string, value: unknown): void {
@@ -421,8 +410,9 @@ export async function runScenario(scenario: ScenarioConfig, options: RunOptions 
         ...(overrides ? { overrides } : {}),
     };
     writeJson(resolve(taskDir, "result.json"), result);
+    // The canonical transcript is `entries`; the event log keeps only tool starts/ends and dialogs (redact.ts).
     writeJson(resolve(taskDir, "chat.json"), {
-        rpc: evidence.rpc.map(({ session, events, entries }) => ({ session, events, entries })),
+        rpc: evidence.rpc.map(({ session, events, entries }) => ({ session, events: compactEvents(events), entries })),
         tui: evidence.tui.map(({ session, entries }) => ({ session, entries })),
     });
     writeFileSync(resolve(taskDir, "summary.md"), summaryMarkdown(result), { mode: 0o600 });
@@ -430,6 +420,8 @@ export async function runScenario(scenario: ScenarioConfig, options: RunOptions 
         const screens = evidence.tui.map(({ session, screen }) => `=== ${session} ===\n${screen}`).join("\n\n");
         writeFileSync(resolve(taskDir, "screen.txt"), `${screens}\n`, { mode: 0o600 });
     }
+    // Pi writes session.html itself: one last pass so no artifact keeps a path, user/host name or key.
+    redactArtifactDir(taskDir);
     updateAggregate(resultsFile, result, taskDir);
     return result;
 }

@@ -1,4 +1,14 @@
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+    chmodSync,
+    copyFileSync,
+    cpSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,12 +73,42 @@ export function tuiSession(context: MethodContext, name: string): TuiSession {
     return session;
 }
 
-const SHARED_AGENT_FILES = ["auth.json", "settings.json", "models-store.json", "models.json"] as const;
+const SHARED_AGENT_FILES = ["settings.json", "models-store.json", "models.json"] as const;
 
 /**
- * Share only Pi's model configuration with an isolated session. Credentials,
- * saved defaults and the cached model catalog come from the user's agent dir;
- * the wallet, contact book and policies stay disposable and fresh.
+ * Providers whose credentials an isolated test home receives. The test models
+ * (OpenRouter, opencode-go) and Decision Hook's Jev calls (OpenRouter) need
+ * only these. OAuth logins (an Anthropic subscription, the zkAPI login) never
+ * enter a home the model can explore. SHOWCASE_AUTH_PROVIDERS widens the list.
+ */
+export function sharedAuthProviders(env: NodeJS.ProcessEnv = process.env): Set<string> {
+    const list = env.SHOWCASE_AUTH_PROVIDERS ?? "openrouter,opencode-go";
+    return new Set(
+        list
+            .split(",")
+            .map((name) => name.trim())
+            .filter(Boolean),
+    );
+}
+
+/** The subset of Pi's auth.json a test home gets: listed providers, API keys only. */
+export function testAuth(auth: Record<string, unknown>, providers = sharedAuthProviders()): Record<string, unknown> {
+    return Object.fromEntries(
+        Object.entries(auth).filter(
+            ([provider, entry]) =>
+                providers.has(provider) &&
+                !!entry &&
+                typeof entry === "object" &&
+                (entry as { type?: unknown }).type === "api_key",
+        ),
+    );
+}
+
+/**
+ * Share only Pi's model configuration with an isolated session: the API keys
+ * of the providers the tests use (see `testAuth`), saved defaults and the
+ * cached model catalog. The wallet, contact book and policies stay disposable
+ * and fresh.
  */
 export function shareModelCredentials(home: string): void {
     const source = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
@@ -76,9 +116,13 @@ export function shareModelCredentials(home: string): void {
     for (const file of SHARED_AGENT_FILES) {
         const from = join(source, file);
         if (!existsSync(from)) continue;
-        const to = join(target, file);
-        copyFileSync(from, to);
-        if (file === "auth.json") chmodSync(to, 0o600);
+        copyFileSync(from, join(target, file));
+    }
+    const authFile = join(source, "auth.json");
+    if (existsSync(authFile)) {
+        const auth = JSON.parse(readFileSync(authFile, "utf8")) as Record<string, unknown>;
+        writeFileSync(join(target, "auth.json"), `${JSON.stringify(testAuth(auth), null, 2)}\n`, { mode: 0o600 });
+        chmodSync(join(target, "auth.json"), 0o600);
     }
 }
 

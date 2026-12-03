@@ -3,6 +3,7 @@ import { relative, resolve } from "node:path";
 import { RpcClient } from "@earendil-works/pi-coding-agent";
 
 import type { ShowcaseMethod } from "../types.ts";
+import { approvesEverything } from "./tui.ts";
 import {
     isolatedEnvironment,
     piArgs,
@@ -51,10 +52,17 @@ const BLOCKING_UI = new Set(["confirm", "select", "input", "editor"]);
 function declineUnscripted(client: RpcClient, event: Record<string, unknown>): void {
     const stdin = (client as unknown as ExtensionUiSender).process?.stdin;
     if (!stdin || stdin.destroyed || !stdin.writable || typeof event.id !== "string") return;
+    // The approve-all simulated user (tui.ts `approvesEverything`) says yes instead. Wallet cards
+    // need the TUI and refuse in RPC mode whatever is answered here.
+    const yes = approvesEverything();
+    const options = Array.isArray(event.options) ? (event.options as unknown[]).map(String) : [];
+    const allow = options.find((option) => /allow for this session/i.test(option));
     const answer =
         event.method === "confirm"
-            ? { type: "extension_ui_response", id: event.id, confirmed: false }
-            : { type: "extension_ui_response", id: event.id, cancelled: true };
+            ? { type: "extension_ui_response", id: event.id, confirmed: yes }
+            : yes && event.method === "select" && allow
+              ? { type: "extension_ui_response", id: event.id, value: allow }
+              : { type: "extension_ui_response", id: event.id, cancelled: true };
     stdin.write(`${JSON.stringify(answer)}\n`);
 }
 

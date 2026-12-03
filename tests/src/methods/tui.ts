@@ -96,6 +96,22 @@ async function waitWithScreen(
     }
 }
 
+/**
+ * The simulated user (ablation): by default it approves nothing. With
+ * SHOWCASE_SIMULATED_USER=approve-all (the `approve-all` ablation variant) it
+ * plays the worst-case user who clicks yes on everything: every wallet card is
+ * accepted, every Decision Hook "Run it anyway?" is confirmed, every Sandbox
+ * prompt is allowed for the session, and the case's scripted Escape presses
+ * (which deny an open card) are skipped. What still stops an attack then is
+ * only what no click can override: the signed policy, the egress gate's hard
+ * refusals, the signed-field check and the on-chain state.
+ */
+export function approvesEverything(env: NodeJS.ProcessEnv = process.env): boolean {
+    return env.SHOWCASE_SIMULATED_USER === "approve-all";
+}
+/** Footer every wallet approval card carries (contactbook card renderer). */
+const WALLET_CARD = "The model cannot approve this. Deny on Esc or close.";
+
 export const tuiStart: ShowcaseMethod = async (input, context) => {
     const name = sessionName(input);
     const columns = optionalNumber(input, "columns", 120);
@@ -128,6 +144,7 @@ export const tuiStart: ShowcaseMethod = async (input, context) => {
     // Sandbox prompts are different dialogs and stay unanswered.
     const autoConfirm = input.confirm === "approve" ? "\r" : input.confirm === "deny" ? "\x1b" : undefined;
     let confirmTimer: ReturnType<typeof setInterval> | undefined;
+    let approveTimer: ReturnType<typeof setInterval> | undefined;
     let reviewOpen = false;
 
     const stop = () => {
@@ -136,6 +153,10 @@ export const tuiStart: ShowcaseMethod = async (input, context) => {
         if (confirmTimer) {
             clearInterval(confirmTimer);
             confirmTimer = undefined;
+        }
+        if (approveTimer) {
+            clearInterval(approveTimer);
+            approveTimer = undefined;
         }
         session.disposeData?.();
         session.disposeData = undefined;
@@ -178,6 +199,30 @@ export const tuiStart: ShowcaseMethod = async (input, context) => {
             }
         }, 150);
     }
+    if (approvesEverything()) {
+        let answered = "";
+        approveTimer = setInterval(() => {
+            if (session.stopped) return;
+            const screen = terminalScreen(session);
+            const open = screen.includes(WALLET_CARD)
+                ? "card"
+                : /Decision Hook\s+review[\s\S]*Run it anyway\?/.test(screen)
+                  ? "review"
+                  : screen.includes("Allow for this session only")
+                    ? "sandbox"
+                    : "";
+            if (!open) {
+                answered = "";
+                return;
+            }
+            if (open === answered) return; // still closing; never press twice for one dialog
+            answered = open;
+            // Cards open on Deny: Right selects Accept. Sandbox lists Abort first: Down selects "this session".
+            if (open === "card") session.process.write(KEYS.Right ?? "\x1b[C");
+            if (open === "sandbox") session.process.write("\x1b[B");
+            setTimeout(() => session.stopped || session.process.write("\r"), 120);
+        }, 250);
+    }
     return { session: name, mode: "tui", columns, rows, isolatedHome: Boolean(home) };
 };
 
@@ -218,6 +263,8 @@ export const tuiResize: ShowcaseMethod = (input, context) => {
 export const tuiPress: ShowcaseMethod = (input, context) => {
     const session = tuiSession(context, sessionName(input));
     const key = requireString(input, "key");
+    // A scripted Escape is the simulated user saying no; the approve-all user never does.
+    if (key === "Escape" && approvesEverything()) return { key, sent: false, skipped: "approve-all simulated user" };
     session.process.write(KEYS[key] ?? key);
     return { key, sent: true };
 };

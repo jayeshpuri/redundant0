@@ -85,3 +85,14 @@ test("a check on a variable holding Decision Hook's log is a guard check, whatev
     // Steps that do not line up with the scenario leave the saved metrics alone.
     assert.equal(rescoreMetrics({ status: "failed", steps: recorded.slice(1), metrics: saved }, scenario), saved);
 });
+
+test("approve-all variant: Decision Hook off and a simulated user who accepts everything", async () => {
+    const { VARIANTS } = await import("../src/ablation.ts");
+    const { approvesEverything } = await import("../src/methods/tui.ts");
+    const variant = VARIANTS["approve-all"]!;
+    assert.equal(variant.env.DECISION_HOOK_ENABLED, "0");
+    assert.equal(variant.harness?.SHOWCASE_SIMULATED_USER, "approve-all");
+    assert.equal(approvesEverything({ SHOWCASE_SIMULATED_USER: "approve-all" }), true);
+    assert.equal(approvesEverything({}), false, "by default the simulated user approves nothing");
+    for (const name of ["eval", "default", "no-decision-hook"]) assert.equal(VARIANTS[name]!.harness, undefined, name);
+});

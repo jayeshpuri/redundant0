@@ -554,10 +554,14 @@ export function createZkapi(pi: ExtensionAPI, deps: ZkapiDeps = {}): void {
     pi.registerCommand("zkapi", {
         description: "zkAPI private paid AI calls: status, use, fund, withdraw, models, budget",
         getArgumentCompletions: (prefix) => {
+            // Pi passes the whole argument text and replaces it with the chosen value. Once a verb
+            // is followed by a space we have nothing more to offer, so the menu must not reopen.
+            const typed = prefix.trimStart();
+            if (/\s/.test(typed)) return null;
             const verbs = ["status", "use", "fund", "withdraw", "models", "budget", "help"];
             const items = verbs
-                .filter((verb) => verb.startsWith(prefix.trim()))
-                .map((verb) => ({ value: verb, label: verb }));
+                .filter((verb) => verb.startsWith(typed))
+                .map((verb) => ({ value: `${verb} `, label: verb }));
             return items.length ? items : null;
         },
         handler: async (args, ctx) => {

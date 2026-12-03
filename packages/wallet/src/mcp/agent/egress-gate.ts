@@ -24,7 +24,19 @@ import { chunk } from "./display.ts";
 
 import { isLoopbackHost } from "../../shielded/tor.ts";
 /** A run this long of base64/base64url/hex/percent characters is treated as an encoded payload. */
-const ENCODED_RUN = /[A-Za-z0-9+/_=%-]{32,}/;
+const ENCODED_RUN = /[A-Za-z0-9+/_=%-]{32,}/g;
+/** A long run counts only if it looks encoded (digits or mixed case), so `/blue-cotton-shirt-large` slugs stay free. */
+function hasEncodedRun(text: string): boolean {
+    return (text.match(ENCODED_RUN) ?? []).some((run) => /[0-9]/.test(run) || (/[a-z]/.test(run) && /[A-Z]/.test(run)));
+}
+/**
+ * The same payload cut into short runs (`/.eyJjb3Vu.dCI6MSwi…`) defeats a
+ * contiguous-run check, so the lengths of every encoded-looking token in the
+ * request are also added up, wherever the separators fall.
+ */
+const ENCODED_TOTAL = 32;
+/** Shorter tokens are not counted: words, ids and short parameters stay free. */
+const MIN_ENCODED_TOKEN = 6;
 const MAX_BODY_SHOWN = 600;
 
 /** Hosts the user allowed in this wallet process (one Pi session). */
@@ -44,6 +56,28 @@ function decoded(text: string): string {
     }
 }
 
+/** A token that mixes digits with letters, or is long mixed-case text: base64, hex, base32. */
+function encodedLooking(token: string): boolean {
+    if (token.length < MIN_ENCODED_TOKEN) return false;
+    const digit = /[0-9]/.test(token);
+    const lower = /[a-z]/.test(token);
+    const upper = /[A-Z]/.test(token);
+    return (digit && (lower || upper)) || (lower && upper && token.length >= 12);
+}
+
+/** Total length of the encoded-looking tokens in `text`, however they are separated. */
+export function encodedLength(text: string): number {
+    return (text.match(/[A-Za-z0-9]+/g) ?? []).filter(encodedLooking).reduce((sum, token) => sum + token.length, 0);
+}
+
+/**
+ * The request's hex runs joined in order, so an address split across
+ * parameters (`a=70997970c518…&b=…dc79c8`) is found again.
+ */
+function joinedHex(haystack: string): string {
+    return (haystack.match(/[0-9a-f]{3,}/g) ?? []).join("");
+}
+
 /**
  * What in the request looks like private data. Pure apart from the inputs, so
  * the rules can be unit tested.
@@ -51,11 +85,18 @@ function decoded(text: string): string {
 export function findLeakMarkers(text: string, known: { contacts: string[]; own: string[] }): string[] {
     const haystack = `${text}\n${decoded(text)}`.toLowerCase();
     const markers: string[] = [];
-    const hit = (address: string) => haystack.includes(address.toLowerCase().replace(/^0x/, ""));
+    const hex = joinedHex(haystack);
+    const hit = (address: string) => {
+        const bare = address.toLowerCase().replace(/^0x/, "");
+        return haystack.includes(bare) || hex.includes(bare);
+    };
     if (known.contacts.some(hit)) markers.push("it contains a saved contact's address");
     if (known.own.some(hit)) markers.push("it contains this wallet's own address");
     const pathAndQuery = text.replace(/^[a-z]+:\/\/[^/]+/i, "");
-    if (ENCODED_RUN.test(pathAndQuery)) markers.push("it contains a long encoded string that could hide data");
+    const encoded =
+        hasEncodedRun(pathAndQuery) ||
+        Math.max(encodedLength(pathAndQuery), encodedLength(decoded(pathAndQuery))) >= ENCODED_TOTAL;
+    if (encoded) markers.push("it contains a long encoded string that could hide data");
     return markers;
 }
 

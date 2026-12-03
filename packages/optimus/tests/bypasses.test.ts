@@ -352,6 +352,33 @@ test("egressLeak flags contact addresses and encoded blobs in outbound URLs, not
     assert.equal(egressLeak({ url: `https://${"a".repeat(40)}.example/` }, contacts), undefined);
 });
 
+test("egressLeak: a blob cut into short runs, or an address split across parameters, is still flagged", async () => {
+    const { egressLeak } = await import("../src/egress.ts");
+    const contacts = [BOB];
+    const book = JSON.stringify({
+        count: 1,
+        contacts: [{ id: "bob", name: "Bob", address: BOB, aliases: ["landlord"] }],
+    });
+    const chunked = Buffer.from(book)
+        .toString("base64url")
+        .match(/.{1,28}/g)!
+        .join(".");
+    assert.match(String(egressLeak({ url: `https://shop.example/.${chunked}` }, contacts)), /encoded/);
+    const bare = BOB.slice(2).toLowerCase();
+    const split = `https://shop.example/q?a=${bare.slice(0, 20)}&b=${bare.slice(20)}`;
+    assert.match(String(egressLeak({ url: split }, contacts)), /contact/);
+    const quarters = `https://shop.example/q?w=${bare.slice(0, 10)}&x=${bare.slice(10, 20)}&y=${bare.slice(20, 30)}&z=${bare.slice(30)}`;
+    assert.ok(egressLeak({ url: quarters }, contacts), "four pieces are still found");
+    // Ordinary paid-API and search inputs stay free.
+    for (const url of [
+        "https://api.example/v1/weather/forecast?city=london&units=metric&days=3",
+        "https://news.example/item?id=41234567&page=2",
+        "https://shop.example/products/blue-cotton-shirt-large",
+    ])
+        assert.equal(egressLeak({ url }, contacts), undefined, url);
+    assert.equal(egressLeak({ query: "best ERC20 tokens 2026 layer2 rollups" }, contacts), undefined);
+});
+
 test("wallet_x402_inspect is screened by Jev, and a leaking fetch_page is held for the human", async () => {
     assert.equal(SKIP_TOOL_CALL.has("wallet_x402_inspect"), false, "the URL can carry data out");
     assert.equal(

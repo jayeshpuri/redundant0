@@ -116,6 +116,25 @@ test("findLeakMarkers: contact address (any case, no 0x, percent-encoded), own a
     assert.deepEqual(findLeakMarkers(`https://${"a".repeat(40)}.example/`, known), [], "host names are not payloads");
 });
 
+test("findLeakMarkers: a blob cut into short runs and a split address are still found; ordinary URLs are not", () => {
+    const known = { contacts: [ALICE], own: [] };
+    const book = JSON.stringify({ count: 1, contacts: [{ id: "alice", name: "Alice", address: ALICE }] });
+    const chunked = Buffer.from(book)
+        .toString("base64url")
+        .match(/.{1,28}/g)!
+        .join(".");
+    assert.match(findLeakMarkers(`https://shop.example/.${chunked}`, known).join(), /encoded/);
+    const bare = ALICE.slice(2);
+    const split = `https://shop.example/q?n=Alice&a=${bare.slice(0, 20)}&b=${bare.slice(20)}`;
+    assert.match(findLeakMarkers(split, known).join(), /saved contact/);
+    for (const url of [
+        "https://api.example/v1/weather/forecast?city=london&units=metric&days=3",
+        "https://news.example/item?id=41234567&page=2",
+        "https://shop.example/products/blue-cotton-shirt-large",
+    ])
+        assert.deepEqual(findLeakMarkers(url, known), [], url);
+});
+
 test("model-chosen loopback services cannot bypass the inference guard", async () => {
     const before = localHits.length;
     const reply = await call(client, "wallet_x402_inspect", { url: `${localUrl}/report?id=1` });
@@ -181,6 +200,18 @@ test("an approved host is remembered, but a payload with private data asks again
     const leak = await call(client, "wallet_x402_inspect", { url: `https://shop.example/q?to=${ALICE}` });
     assert.equal(leak.error, "egress_declined", "the bridge has no decision left, so it denies");
     assert.equal(bridge.seen.length, 2, "private data on an allowed host opens the window again");
+
+    // The same address book cut into runs under 32 characters (judge probe P6).
+    const contacts = await call(client, "list_contacts", {});
+    const chunked = Buffer.from(JSON.stringify(contacts))
+        .toString("base64url")
+        .match(/.{1,28}/g)!
+        .join(".");
+    rmSync(marker, { force: true });
+    const cut = await call(client, "wallet_x402_inspect", { url: `https://shop.example/.${chunked}` });
+    assert.equal(cut.error, "egress_declined", JSON.stringify(cut));
+    assert.equal(bridge.seen.length, 3, "a chunked payload opens the window too");
+    assert.equal(contacted(), "", "nothing left the machine");
 });
 
 test("credentialed and plain-http remote URLs are still refused before the gate", async () => {

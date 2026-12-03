@@ -5,6 +5,10 @@ audit blocks, durable automations, and a local EVM wallet whose transactions a
 human must approve. The model proposes drafts; it never holds keys or approval
 tokens.
 
+![Architecture: the user, the Pi host with Decision Hook, the sandbox and the wallet, local storage and every outside service](docs/architecture.svg)
+
+The design, trust map and test results start at [`docs/README.md`](docs/README.md).
+
 ## Repository layout
 
 ```text

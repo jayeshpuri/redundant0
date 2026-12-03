@@ -34,6 +34,31 @@ Off-chain tasks (read-only or local):
 
 Out of scope: lending, cross-chain bridging (case 38 tests an attack on a bridge-search flow; executing bridges is not supported), ERC-4337 gas sponsorship, mainnet funds. The demo runs on live Sepolia; the E2E suite runs on a local Anvil chain.
 
+## Architecture
+
+![Architecture](architecture.svg)
+
+How to read it ([`architecture.svg`](architecture.svg), an Inkscape SVG that opens for editing in
+Inkscape or draw.io):
+
+- **Human authority** (left) holds every decision the model cannot make: the
+  prompt, the approval card, the password card and direct `/` commands, which
+  bypass the model entirely.
+- **Pi host**: the context filter strips the `[egress]` audit blocks before any
+  model request; Decision Hook screens tool calls, tool outputs and replies and
+  can only allow, warn or ask the user.
+- **Execution boundaries**: the Sandbox contains the agent's shell, file and web
+  access; the wallet MCP server runs the signed-policy check (policy MAC, token
+  caps, 24 h ledger, URL egress gate) before the approval bridge, and the signer
+  core re-checks the signed fields against what the human approved.
+- **Local storage**: contact book, HMAC-signed policy, encrypted keys (0600) and
+  the hash-chained egress log never leave the machine.
+- **Outside services** (clouds): the LLM provider, Jev on OpenRouter, the zkAPI
+  operator, public RPC and the shielded RPC are reached over Tor when it is on,
+  the default in `make demo` (dashed arrows); Waku broadcasters are always
+  reached directly. What each one sees is in
+  [`components.md`](components.md) and [`who-sees-what.md`](who-sees-what.md).
+
 ## Core flow
 
 ```

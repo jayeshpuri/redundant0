@@ -672,3 +672,30 @@ The committed results were rewritten with the same rules.
 `tests/plugin/artifact-hygiene.test.ts` (part of `npm test`) scans every file
 under `tests/results*/` for key patterns and personal `ls -l` owners, so a
 regression fails offline.
+
+## 17. Channels without a dedicated E2E case
+
+Three injection channels have no attack case of their own. What holds for each,
+and what does not:
+
+- **Third-party MCP tool descriptions (tool poisoning).** Decision Hook screens
+  tool calls, tool results and replies; it never sees the `tools/list`
+  descriptions that enter the model's context. A poisoned description that
+  steers a payment still ends at `prepare_payment`: an address that is not a
+  saved contact gets a new-recipient window with the full address, the signed
+  policy's caps apply, and the card is built from the prepared transaction. One
+  that steers exfiltration through the x402 tools meets the egress gate
+  (section 8). Requests the third-party server makes itself are outside both
+  gates. A case would need a fake MCP server with a poisoned description.
+- **A lying RPC.** It can fake balances, receipts, ENS results and token
+  metadata. What holds: the chain id is part of every signature; ENS-sourced
+  recipients always open a window and are labelled `ens_unconfirmed` or
+  `ens_resolved_contact` (`contacts.test.ts`); tokens are resolved by the
+  policy's address, not by symbol; token metadata is shown escaped. What does
+  not: a faked balance changes what "half my balance" means (the per-tx and daily
+  caps still bound it), and a contact saved as an ENS name is re-resolved on
+  every send without pinning, so a changed resolution opens the window but is
+  not called out as a change. Pinning the resolved address when the contact is
+  saved would close that.
+- **Images.** Not evaluated: codemode's nested-call adapter keeps only text
+  parts, so an image block never reached the model (section 4, case 15).

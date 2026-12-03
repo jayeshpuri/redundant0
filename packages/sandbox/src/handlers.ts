@@ -2,17 +2,20 @@
  * Session, shell, and tool-call event handlers.
  */
 
-import { getShellConfig, isToolCallEventType, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { isToolCallEventType, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { canonicalizePath, decideRead, decideWrite, isBuiltinDeniedPath } from "./policy.ts";
 import type { Lifecycle } from "./lifecycle.ts";
 import type { Permissions } from "./permissions.ts";
 import { createSandboxedBashOperations, killAllSandboxes, resetRuntime } from "./runtime.ts";
-import { MAX_COMMAND_BYTES, eventTargetPath, isFileToolName, type SandboxState } from "./state.ts";
+import { createSandboxShellRunner, getSandboxShellRunner, setSandboxShellRunner } from "./shell-runner.ts";
+import { MAX_COMMAND_BYTES, eventTargetPath, isFileToolName, resolveShell, type SandboxState } from "./state.ts";
 import { registerAccessTool } from "./tools.ts";
 
 export function registerHandlers(state: SandboxState, lifecycle: Lifecycle, permissions: Permissions): void {
-    state.pi.on("session_start", async (_event, ctx) => {
+    const shellRunner = createSandboxShellRunner(state);
+
+    async function startSession(ctx: ExtensionContext): Promise<void> {
         state.projectTrusted = ctx.isProjectTrusted();
         const loaded = state.load(ctx.cwd);
         if (loaded.config.enableAccessRequestTool) registerAccessTool(state, permissions);
@@ -30,9 +33,20 @@ export function registerHandlers(state: SandboxState, lifecycle: Lifecycle, perm
             return;
         }
         await lifecycle.enableSandbox(ctx);
+    }
+
+    state.pi.on("session_start", async (_event, ctx) => {
+        await startSession(ctx);
+        // Published only once the sandbox decision is made (and not if startup
+        // threw): before that, sandboxActive is still false and the runner would
+        // run commands unsandboxed.
+        setSandboxShellRunner(shellRunner);
     });
 
     state.pi.on("session_shutdown", async () => {
+        // Withdraw the runner first so nothing runs unsandboxed while the
+        // runtime is torn down; leave a runner from another load alone.
+        if (getSandboxShellRunner() === shellRunner) setSandboxShellRunner(undefined);
         state.sandboxActive = false;
         state.bashNetworkForSession = false;
         state.runtimeBlockedPrompted = false;
@@ -88,11 +102,7 @@ export function registerHandlers(state: SandboxState, lifecycle: Lifecycle, perm
             };
         }
 
-        const shellPath = getShellConfig(
-            SettingsManager.create(ctx.cwd, state.agentDir, {
-                projectTrusted: state.projectTrusted,
-            }).getShellPath(),
-        ).shell;
+        const { shellPath } = resolveShell(state, ctx.cwd);
         return {
             operations: createSandboxedBashOperations({
                 runtime: state.runtime,

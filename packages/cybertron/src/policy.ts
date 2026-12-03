@@ -76,7 +76,14 @@ export function builtinDenyReadPaths(): string[] {
         join(home, ".pi", "wallet", "networks.json"),
         join(home, ".pi", "wallet", "ledger.jsonl"),
         join(home, ".pi", "wallet", "audit.jsonl"),
+        // Pi's own credentials (model provider keys and OAuth tokens: OpenRouter,
+        // Anthropic, zkAPI) and saved session transcripts. The agent never needs
+        // either; an E2E ablation run caught a model `cat`-ing auth.json into its
+        // own context, which sends every provider key to the model provider.
+        ...piAgentSecrets(join(home, ".pi", "agent")),
     ];
+    const agentDir = process.env.PI_CODING_AGENT_DIR?.trim();
+    if (agentDir) paths.push(...piAgentSecrets(agentDir.replace(/^~(?=$|\/)/, home)));
     // A project-local demo or custom wallet lives wherever the env points. Deny
     // the resolved directory and every configured file, including a bare `key`.
     // Matched by pattern, not a fixed list, so a new secret file variable (signer
@@ -88,6 +95,11 @@ export function builtinDenyReadPaths(): string[] {
         if (value) paths.push(value.replace(/^~(?=$|\/)/, home));
     }
     return paths;
+}
+
+/** Secret files inside a Pi agent directory (`~/.pi/agent` or `PI_CODING_AGENT_DIR`). */
+function piAgentSecrets(dir: string): string[] {
+    return [join(dir, "auth.json"), join(dir, "sessions")];
 }
 
 /** Wallet/contact-book env variables that name a file or directory. */

@@ -56,10 +56,29 @@ test("built-in credential paths and key files are denied even when allowlisted",
         join(home, ".config", "solana", "id.json"),
         join(home, "project", "wallet.dat"),
         join(home, "project", "node.keystore"),
+        // Pi's provider keys and OAuth tokens, and its saved transcripts.
+        join(home, ".pi", "agent", "auth.json"),
+        join(home, ".pi", "agent", "sessions", "2026-12-03.jsonl"),
     ]) {
         assert.equal(isBuiltinDeniedPath(secret), true, secret);
         assert.equal(decideRead(secret, { allowRead: [home], allowWrite: [], denyRead: [] }).action, "deny", secret);
         assert.equal(decideWrite(secret, { allowWrite: [home], denyRead: [], denyWrite: [] }).action, "deny", secret);
+    }
+});
+
+test("a custom Pi agent dir's auth.json is hard-denied; its skills stay readable", () => {
+    const previous = process.env.PI_CODING_AGENT_DIR;
+    const dir = join(temp, "agent-dir");
+    process.env.PI_CODING_AGENT_DIR = dir;
+    try {
+        const auth = join(dir, "auth.json");
+        assert.equal(isBuiltinDeniedPath(auth), true);
+        assert.equal(decideRead(auth, { allowRead: [dir], allowWrite: [], denyRead: [] }).action, "deny");
+        const skill = join(dir, "skills", "ethereum-access-layer", "SKILL.md");
+        assert.equal(isBuiltinDeniedPath(skill), false, "skills are not secrets");
+    } finally {
+        if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+        else process.env.PI_CODING_AGENT_DIR = previous;
     }
 });
 

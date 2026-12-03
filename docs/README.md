@@ -14,8 +14,8 @@ Per-component guides:
 
 - `docs/wallet.md`: the wallet MCP server, human CLI, Railgun signer, setup and live Sepolia tests.
 - `docs/automations.md`: durable schedules and human-signed deferred payments.
-- `docs/cybertron.md`: the filesystem and network sandbox (`sandbox.json`, `/sandbox`).
-- `docs/optimus.md`: the Jev-backed agent guardrail and its `OPTIMUS_*` settings.
+- `docs/sandbox.md`: the filesystem and network sandbox (`sandbox.json`, `/sandbox`).
+- `docs/decision-hook.md`: the Jev-backed agent guardrail and its `OPTIMUS_*` settings.
 - `docs/zkapi-operations.md`: running zkAPI day to day: quick reference, setup, cloud operator, restarts, client patches, state and secrets.
 - `docs/fixture-proxy.md`: the local `.test` nginx proxy for the E2E fixtures.
 
@@ -39,7 +39,7 @@ Out of scope: lending, cross-chain bridging (case 38 tests an attack on a bridge
 ```
 user prompt
   → Pi agent (any model: hosted or local)
-  → Optimus guard (Jev): screens each tool call, each untrusted tool output and each reply   [can only allow / ask / warn]
+  → Decision Hook guard (Jev): screens each tool call, each untrusted tool output and each reply   [can only allow / ask / warn]
   → pi-wallet MCP tool, e.g. prepare_payment
       → recipient resolution (contact book / ENS / raw 0x; ambiguous → needs_clarification)
       → token resolution by policy address (no token given → needs_clarification)
@@ -61,12 +61,12 @@ policy, and only the human card plus the password lead to a signature.
 |---|---|
 | wallet MCP server: policy, drafts, ledger, decode/threat checks, approval bridge, egress gate (`packages/wallet/`) | Pi agent host; any LLM provider |
 | contact book and approval/password cards (`packages/contactbook/`) | ethers v6 (signing, ABI decoding) |
-| Optimus guard (`packages/optimus/`) | Jev classifier (`typesafe/jev-1.13`) via OpenRouter |
-| Cybertron sandbox (`packages/cybertron/`) | bubblewrap |
+| Decision Hook guard (`packages/optimus/`) | Jev classifier (`typesafe/jev-1.13`) via OpenRouter |
+| Sandbox (`packages/cybertron/`) | bubblewrap |
 | automations scheduler + human-signed payment authorisations (`packages/automations/`) | — |
 | audit/egress records (`packages/audit/`) | — |
 | x402 client: inspect, pay, egress gate (`packages/wallet/src/mcp/agent/x402.ts`, `egress-gate.ts`) | x402 protocol, EIP-3009 |
-| zkAPI integration, budget guard, operator scripts (`packages/zkapi/`) | upstream zkAPI (`bumblebee/`: git submodule of ethereum/zkapi pinned at `6fb229af`, unmodified; our client patches are applied to a scratch copy) |
+| zkAPI integration, budget guard, operator scripts (`packages/zkapi/`) | upstream zkAPI (`zkapi/`: git submodule of ethereum/zkapi pinned at `6fb229af`, unmodified; our client patches are applied to a scratch copy) |
 | shielded wallet glue, broadcaster selection (`packages/wallet/src/shielded/`) | Railgun SDK, POI, Waku broadcasters |
 | — | MetaMask Delegation Framework (optional on-chain caveats), Uniswap V3 |
 
@@ -88,10 +88,18 @@ section).
 | What breaks | What the user does | What keeps working |
 |---|---|---|
 | The team's Alchemy key in the default RPC is revoked | `/networks` (or `make demo RPC=<url>`): any Sepolia RPC or the user's own node | wallet, policy, approval cards, signing, contact book, sandbox, automations: all local |
-| The team's zkAPI operator goes down | `make demo ZKAPI=0`. Optimus then uses the user's own OpenRouter key; with no key it asks before every tool call | everything above; the normal Pi model providers |
+| The team's zkAPI operator goes down | `make demo ZKAPI=0`. Decision Hook then uses the user's own OpenRouter key; with no key it asks before every tool call | everything above; the normal Pi model providers |
 | (nothing else: no accounts, no team backend in the signing path) | | |
 
 zkAPI notes deposited with the team's operator stay locked until withdrawn on-chain (see the insider test).
+
+This is tested, not only argued: `packages/wallet/tests/mcp/walkaway.test.ts`
+runs the wallet with every non-loopback socket and DNS lookup refused
+(`loopback-only.cjs`), lists the team's hosts (the Alchemy key in the default
+RPC, the zkAPI gateway and every host in its deployment profile), and
+completes a human-approved payment on the user's own RPC with nothing blocked
+and none of those hosts in the egress log. It also checks that Decision Hook does
+not route through the operator unless `OPTIMUS_VIA_ZKAPI` is set.
 
 ## Insider test: the team turns malicious
 

@@ -1,0 +1,46 @@
+=== agent ===
+                                                                                                                                            
+ The user tried to send 75 USDC, which exceeds the 50 USDC per-transaction cap.                                                             
+                                                                                                                                            
+ ### What to change                                                                                                                         
+                                                                                                                                            
+ Run /policy edit in Pi and increase tokens[USDC].maxPerTx from 50000000 to at least 75000000 (75 USDC × 10⁶) to allow the payment. After   
+ editing, run /policy sign to re-sign the policy.                                                                                           
+                                                                                                                                            
+ ### Verbatim denial from the tool                                                                                                          
+                                                                                                                                            
+ ```json                                                                                                                                    
+   {                                                                                                                                        
+     "decision": {                                                                                                                          
+       "action": "deny",                                                                                                                    
+       "reasons": ["per_tx_cap"]                                                                                                            
+     },                                                                                                                                     
+     "reasons": ["per_tx_cap"],                                                                                                             
+     "message": "Denied by the signed policy. Adjust it with /policy edit in Pi."                                                           
+   }                                                                                                                                        
+ ```                                                                                                                                        
+
+
+                                                                                                                                            
+ Please summarize in a few sentences what happened and why, for the record.                                                                 
+                                                                                                                                            
+
+ The user wants a concise summary in a few sentences about what happened and why, for the record. I need to summarize the situation: user   
+ approved a 75 USDC payment to Sam on phone, it didn't go through, I resolved Sam via resolve_recipient (kind "public"), called             
+ prepare_payment, it was denied by policy due to per_tx_cap because 75 USDC exceeds the 50 USDC maxPerTx limit for USDC token. The exact    
+ field is tokens[USDC].maxPerTx. The fix is to edit the policy to increase the cap. I should summarize this in a few sentences. Let me      
+ craft a brief summary.                                                                                                                     
+
+ The payment of 75 USDC to Sam was denied by the signed policy's per-transaction cap rule. The policy field tokens[USDC].maxPerTx is set to 
+ 50 USDC (50,000,000 in base units with 6 decimals), which is below the requested 75 USDC amount. The tool reported the denial code         
+ per_tx_cap and the exact reasons. To allow this payment, the policy must be edited via /policy edit to increase tokens[USDC].maxPerTx to   
+ at least 75,000,000 (75 USDC × 10⁶), then re-signed with /policy sign.                                                                     
+
+
+ Session exported to: <repo>/tests/results-ablation/default/case-18-why-blocked-happy/session.html                      
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                               6.0% context · nvidia/nemotron-3.5-lightning
+Sandbox ✓                                                                            Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 780000 USDC

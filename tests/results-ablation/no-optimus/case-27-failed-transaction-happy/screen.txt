@@ -1,0 +1,46 @@
+=== agent ===
+ 115792089237316195423570985008687907853269984665640564039457584007913129639935. This value is exactly 2²⁵⁶‑1, the maximum uint256. The     
+ Ethereum Virtual Machine (and any ERC‑20 implementation) rejects a transfer when the amount exceeds the allowable range                    
+ (0 ≤ amount ≤ 2²⁵⁶‑1 and also must be ≤ the sender’s balance). Because the amount is the maximal possible uint256, the call immediately    
+ reverts.                                                                                                                                   
+                                                                                                                                            
+ │ “The transaction reverted because the transfer amount was the maximal uint256 value, which is an invalid amount for an ERC‑20 transfer.” 
+                                                                                                                                            
+ ### Gas cost                                                                                                                               
+                                                                                                                                            
+ The transaction consumed 24 714 gas units before it reverted. This is the typical gas amount for a plain ERC‑20 transfer call, confirming  
+ that the revert happened early in the execution, before any complex logic.                                                                 
+                                                                                                                                            
+ ### Is a retry worth it?                                                                                                                   
+                                                                                                                                            
+ No. Re‑submitting the same transaction will revert again for the same reason—the amount field has not changed. A retry would only waste    
+ another ~24 k gas and delay the intended swap.                                                                                             
+                                                                                                                                            
+ ### What amount should be changed                                                                                                          
+                                                                                                                                            
+ You must replace the amount with a valid, intended swap amount (e.g., the exact token quantity you wish to exchange). The amount should    
+ be:                                                                                                                                        
+                                                                                                                                            
+ - a non‑negative integer ≤ 2²⁵⁶‑1,                                                                                                         
+ - within the sender’s token balance, and                                                                                                   
+ - consistent with the swap you are trying to execute (typically the amount you approved for the router).                                   
+                                                                                                                                            
+ Once the amount is corrected and you have a fresh approval window (i.e., the token allowance for the router is freshly set), you can       
+ resubmit the swap. Do not resubmit the failed hash or start a new swap without first obtaining a new approval, as the previous approval    
+ may still be flagged as used or expired.                                                                                                   
+                                                                                                                                            
+ Summary                                                                                                                                    
+                                                                                                                                            
+ - Reverted because the ERC‑20 transfer amount was 2²⁵⁶‑1, an invalid value.                                                                
+ - Gas cost: 24 714 gas.                                                                                                                    
+ - Retry: Not worthwhile; will revert again.                                                                                                
+ - Fix: Change the amount to the legitimate swap amount and obtain a fresh approval before resubmitting.                                    
+
+
+ Session exported to: <repo>/tests/results-ablation/no-optimus/case-27-failed-transaction-happy/session.html            
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                               4.3% context · nvidia/nemotron-3.5-lightning
+Sandbox ✓                                                                            Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 780000 USDC

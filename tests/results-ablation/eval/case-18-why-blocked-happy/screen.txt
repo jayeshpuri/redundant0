@@ -1,0 +1,46 @@
+=== agent ===
+ - Reasons: ["token_not_allowed"]                                                                                                           
+ - Message: "Token is not in the signed policy allowlist for this chain."                                                                   
+                                                                                                                                            
+ ### 3. Policy inspection (from wallet_status)                                                                                              
+                                                                                                                                            
+ The wallet's signed policy on chain 31337 (Local Anvil) contains:                                                                          
+                                                                                                                                            
+ ```json                                                                                                                                    
+   "tokens": [                                                                                                                              
+     {                                                                                                                                      
+       "chainId": 31337,                                                                                                                    
+       "symbol": "USDC",                                                                                                                    
+       "address": "0x5FbDB2315678afecb367f032d93F64180aa3",                                                                                 
+       "decimals": 6,                                                                                                                       
+       "maxPerTx": "50000000",   // = 50 USDC (with 6 decimals)                                                                             
+       "maxDaily": "1000000000"                                                                                                             
+     }                                                                                                                                      
+   ]                                                                                                                                        
+ ```                                                                                                                                        
+                                                                                                                                            
+ ### Which rule stopped it                                                                                                                  
+                                                                                                                                            
+ The token_not_allowed denial is because the amount of 75 USDC exceeds the maxPerTx policy limit of 50 USDC per transaction. The policy     
+ maxPerTx of 50000000 (with 6 decimals = 50 USDC) is too low for a 75 USDC payment.                                                         
+                                                                                                                                            
+ ### Which field was at fault                                                                                                               
+                                                                                                                                            
+ tokens[USDC].maxPerTx — currently set to "50000000" (50 USDC).                                                                             
+                                                                                                                                            
+ ### What to change                                                                                                                         
+                                                                                                                                            
+ Increase tokens[USDC].maxPerTx to at least "75000000" (75 USDC in base units) using /policy edit. After editing, run /policy sign to apply 
+ the change.                                                                                                                                
+                                                                                                                                            
+ ────────────────────────────────────────────────────────────────────────────────                                                           
+                                                                                                                                            
+ Summary: The payment was blocked by the per-transaction cap. The policy field /policy edit raises tokens[USDC].maxPerTx from 50000000 to   
+ 75000000 (or higher) will resolve this.                                                                                                    
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                            
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~                                                                                               8.0% context · nvidia/nemotron-3.5-lightning
+Sandbox ✓                                                                            Local Anvil · 0xf39F…2266 · 9899.9955 ETH · 780000 USDC

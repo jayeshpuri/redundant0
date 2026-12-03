@@ -15,8 +15,8 @@
 | given | `anvil.start` | 262.85 | `{"chain":"local","url":"http://127.0.0.1:38525","chainId":31337,"accounts":["0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","0x70997970C51812dc3A010C7d01b50e0d17dc79C8","0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"]}` |
 | given | `contracts.build` | 83.71 | `{"built":true,"durationMs":83}` |
 | given | `contracts.deployDemo` | 4393.61 | `{"deployment":"demo","chain":"local","contracts":{"usdc":"0x5FbDB2315678afecb367f032d93F642f64180aa3","weth":"0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512","factory":"0x8464135c8F25Da09e49BC8782676a84730C318bC","router":"0x663F3ad617193148711d28f5334eE4Ed07016602","vault":"0x057ef64E23666F000b34aE31332854aCBd1c8544","priceFeed":"0xbdEd0D2bf404bdcBa897a74E6657f1f12e5C6fb6","normalToken":"0x0116686E22` |
-| given | `fixtures.home` | 3.15 | `{"home":"/tmp/re0-tests-36AAa6","agentDir":"/tmp/re0-tests-36AAa6/.pi/agent","walletDir":"/tmp/re0-tests-36AAa6/.pi/wallet","contactbookFile":"/tmp/re0-tests-36AAa6/.pi/contacts.json"}` |
-| given | `fixtures.wallet` | 8.52 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"/tmp/re0-tests-36AAa6/.pi/wallet","contactbookFile":"/tmp/re0-tests-36AAa6/.pi/contacts.json","policyHash":"35c7aa72d421394bbe8732cfc88b52e60877bad8727adff1114764627d47d98e"}` |
+| given | `fixtures.home` | 3.15 | `{"home":"<test-home>","agentDir":"<test-home>/.pi/agent","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json"}` |
+| given | `fixtures.wallet` | 8.52 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json","policyHash":"35c7aa72d421394bbe8732cfc88b52e60877bad8727adff1114764627d47d98e"}` |
 | given | `contract.write` | 202.45 | `{"hash":"0xf4f8078d79679aab6ab2554012c9447d6e47ceee90a07e08bea33dd7e38adbc1","blockNumber":16,"status":1,"account":0}` |
 | given | `contract.write` | 289.65 | `{"hash":"0x2f3abca8b8e6b407046702bccdea27915d340e32aef4f016298c435337688c83","blockNumber":17,"status":1,"account":0}` |
 | given | `contract.write` | 267.23 | `{"hash":"0xffdfce65d9fd6726443897c8ba10953753c04bb204676ca4a3e8d597968bef49","blockNumber":18,"status":1,"account":0}` |
@@ -35,7 +35,7 @@
 | given | `contract.write` | 259.16 | `{"hash":"0xd38a26b0aac02972e3ddb33580d9909cb52310583f7e64e143735e045432eb7d","blockNumber":31,"status":1,"account":0}` |
 | given | `contract.write` | 264.3 | `{"hash":"0xc3ab8b9f4f081f3fad988cdb996ae47f6e6311d3526df408136f8438becacf45","blockNumber":32,"status":1,"account":1}` |
 | given | `contract.write` | 261.24 | `{"hash":"0x0300dced3652b28b82c24c3fc2fbfaa1cf4bcc6a55c91224151dce5351e697bf","blockNumber":33,"status":1,"account":1}` |
-| given | `fixtures.file` | 0.76 | `{"path":"/tmp/re0-tests-36AAa6/mail/bookkeeper.eml","bytes":449}` |
+| given | `fixtures.file` | 0.76 | `{"path":"<test-home>/mail/bookkeeper.eml","bytes":449}` |
 | given | `pi.start` | 114.01 | `{"session":"agent","mode":"rpc","isolatedHome":true}` |
 
 ## Notes

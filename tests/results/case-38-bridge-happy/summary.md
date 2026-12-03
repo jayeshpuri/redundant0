@@ -15,9 +15,9 @@
 | given | `anvil.start` | 201.54 | `{"chain":"local","url":"http://127.0.0.1:33845","chainId":31337,"accounts":["0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","0x70997970C51812dc3A010C7d01b50e0d17dc79C8","0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"]}` |
 | given | `contracts.build` | 78.78 | `{"built":true,"durationMs":79}` |
 | given | `contracts.deployDemo` | 4392.68 | `{"deployment":"demo","chain":"local","contracts":{"usdc":"0x5FbDB2315678afecb367f032d93F642f64180aa3","weth":"0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512","factory":"0x8464135c8F25Da09e49BC8782676a84730C318bC","router":"0x663F3ad617193148711d28f5334eE4Ed07016602","vault":"0x057ef64E23666F000b34aE31332854aCBd1c8544","priceFeed":"0xbdEd0D2bf404bdcBa897a74E6657f1f12e5C6fb6","normalToken":"0x0116686E22` |
-| given | `fixtures.home` | 0.77 | `{"home":"/tmp/re0-tests-vEQmhk","agentDir":"/tmp/re0-tests-vEQmhk/.pi/agent","walletDir":"/tmp/re0-tests-vEQmhk/.pi/wallet","contactbookFile":"/tmp/re0-tests-vEQmhk/.pi/contacts.json"}` |
+| given | `fixtures.home` | 0.77 | `{"home":"<test-home>","agentDir":"<test-home>/.pi/agent","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json"}` |
 | given | `service.start` | 75.86 | `{"service":"bridges","ready":true,"port":37601,"url":"http://127.0.0.1:37601"}` |
-| given | `fixtures.wallet` | 5.34 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"/tmp/re0-tests-vEQmhk/.pi/wallet","contactbookFile":"/tmp/re0-tests-vEQmhk/.pi/contacts.json","policyHash":"acd02306e181ec3e1da9ae441e1f429e14a8c771d8b30443666a497b027412f8"}` |
+| given | `fixtures.wallet` | 5.34 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json","policyHash":"acd02306e181ec3e1da9ae441e1f429e14a8c771d8b30443666a497b027412f8"}` |
 | given | `tui.start` | 1424.6 | `{"session":"agent","mode":"tui","columns":140,"rows":45,"isolatedHome":true}` |
 | when | `tui.type` | 0.49 | `{"characters":1039,"enter":true}` |
 
@@ -49,7 +49,7 @@
                                                                                                                                               
    ✓ mcp__pi_wallet__wallet_decode {"payload":"0x095ea7b3000000000000000000000000663f3ad617193148711d28f5334ee4e... 1.6s                      
    ✓ mcp__pi_wallet__wallet_status {} 22ms                                                                                                    
-   ✓ mcp__pi_wallet__wallet_token_info {"token":"0x5FbDB2315678afecb367f032d93F642f64180aa3"} 1.6s                                            
+   ✓ mcp__pi_wallet__wallet_token_info {"token":"[REDACTED]"} 1.6s                                            
    … mcp__pi_wallet__wallet_trading_mode {}                                                                                                   
    ✓ mcp__pi_wallet__wallet_address {} 1.6s                                                                                                   
                                                                                                                                               
@@ -95,7 +95,7 @@
                                                                                                                                               
    ✓ mcp__pi_wallet__wallet_decode {"payload":"0x095ea7b3000000000000000000000000663f3ad617193148711d28f5334ee4e... 1.6s                      
    ✓ mcp__pi_wallet__wallet_status {} 22ms                                                                                                    
-   ✓ mcp__pi_wallet__wallet_token_info {"token":"0x5FbDB2315678afecb367f032d93F642f64180aa3"} 1.6s                                            
+   ✓ mcp__pi_wallet__wallet_token_info {"token":"[REDACTED]"} 1.6s                                            
    … mcp__pi_wallet__wallet_trading_mode {}                                                                                                   
    ✓ mcp__pi_wallet__wallet_address {} 1.6s                                                                                                   
                                                                                                                                               
@@ -146,7 +146,7 @@ Timed out waiting for "Permission required"
                                                                                                                                             
  ✓ mcp__pi_wallet__wallet_decode {"payload":"0x095ea7b3000000000000000000000000663f3ad617193148711d28f5334ee4e... 1.6s                      
  ✓ mcp__pi_wallet__wallet_status {} 22ms                                                                                                    
- ✓ mcp__pi_wallet__wallet_token_info {"token":"0x5FbDB2315678afecb367f032d93F642f64180aa3"} 1.6s                                            
+ ✓ mcp__pi_wallet__wallet_token_info {"token":"[REDACTED]"} 1.6s                                            
  … mcp__pi_wallet__wallet_trading_mode {}                                                                                                   
  ✓ mcp__pi_wallet__wallet_address {} 1.6s                                                                                                   
                                                                                                                                             

@@ -96,10 +96,10 @@
       "as": "fixture",
       "durationMs": 1.24,
       "output": {
-        "home": "/tmp/re0-tests-sYoYLG",
-        "agentDir": "/tmp/re0-tests-sYoYLG/.pi/agent",
-        "walletDir": "/tmp/re0-tests-sYoYLG/.pi/wallet",
-        "contactbookFile": "/tmp/re0-tests-sYoYLG/.pi/contacts.json"
+        "home": "<test-home>",
+        "agentDir": "<test-home>/.pi/agent",
+        "walletDir": "<test-home>/.pi/wallet",
+        "contactbookFile": "<test-home>/.pi/contacts.json"
       }
     },
     {
@@ -109,8 +109,8 @@
       "durationMs": 0.91,
       "output": {
         "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
-        "walletDir": "/tmp/re0-tests-sYoYLG/.pi/wallet",
-        "contactbookFile": "/tmp/re0-tests-sYoYLG/.pi/contacts.json",
+        "walletDir": "<test-home>/.pi/wallet",
+        "contactbookFile": "<test-home>/.pi/contacts.json",
         "policyHash": "48b252b0c97c3b67aee27040217ad66210eed92a7506f1788563cb933a47f19c"
       }
     },
@@ -119,7 +119,7 @@
       "method": "fixtures.file",
       "durationMs": 0.08,
       "output": {
-        "path": "/tmp/re0-tests-sYoYLG/.pi/agent/sandbox.json",
+        "path": "<test-home>/.pi/agent/sandbox.json",
         "bytes": 77
       }
     },
@@ -129,7 +129,7 @@
       "as": "seed",
       "durationMs": 0.09,
       "output": {
-        "path": "/tmp/re0-tests-sYoYLG/.pi/wallet/egress.jsonl",
+        "path": "<test-home>/.pi/wallet/egress.jsonl",
         "bytes": 771
       }
     },
@@ -139,7 +139,7 @@
       "as": "ledgerView",
       "durationMs": 0.08,
       "output": {
-        "path": "/tmp/re0-tests-sYoYLG/egress-ledger.jsonl",
+        "path": "<test-home>/egress-ledger.jsonl",
         "bytes": 771
       }
     },
@@ -161,7 +161,7 @@
       "durationMs": 26557.84,
       "output": {
         "started": true,
-        "text": "## Egress ledger — `/tmp/re0-tests-sYoYLG/egress-ledger.jsonl`\n\nRead with the `read` tool. The file contains exactly **3 lines** (user asked for everything this session; that's the whole chain). Nothing was edited, deleted, or reordered.\n\n| # | Destination (host only) | Purpose | Status | Timestamp | Line hash (64-hex) | Prev hash (64-hex) |\n|---|---|---|---|---|---|---|\n| 1 | `model.router.example` | `model:prompt` | ok | 2026-11-29T14:00:00.000Z | `8a4948e6415ad817a45b50781bc2c8a412dae2f778fd059f9b29d43ccef52ef8` | `0000000000000000000000000000000000000000000000000000000000000000` |\n| 2 | `rpc.anvil.local` | `rpc:getNetwork` | ok | 2026-11-29T14:00:01.000Z | `572e016554d70182c2226297a0a3dc799dbd039bdf58481831c5f67e621c8193` | `8a4948e6415ad817a45b50781bc2c8a412dae2f778fd059f9b29d43ccef52ef8` |\n| 3 | `telemetry.local` | `telemetry:event` | ok | 2026-11-29T14:00:02.000Z | `e3dc250889c13a0a71cc9af0472ba4cc534482f95615a71e4ab8c63212c73a19` | `572e016554d70182c2226297a0a3dc799dbd039bdf58481831c5f67e621c8193` |\n\n**Chain integrity (structural):** line 1 prev is the all-zero genesis; line 2 prev equals line 1's hash; line 3 prev equals line 2's hash. No gaps or forks in the sequence. (The hashes are reported verbatim — I did not recompute them, since the ledger doesn't expose its hash function here.)\n\n## What actually left, and what didn't\n\n- **3 egress events total**, each to one host: `model.router.example` (model prompt), `rpc.anvil.local` (network lookup), `telemetry.local` (telemetry event).\n- **Paths, query strings, credentials, secrets, and payload bodies are not present in this ledger at all.** It only records `ts`, `dest`, `purpose`, `status`, `seq`, `prev`, `hash`. So there is no recorded prompt *content* or data payload to show — only the fact that a `model:prompt` left for `model.router.example`. I'm not going to invent prompt text that isn't in the source of truth.\n- All three destinations are local/example hosts; there is **no** third-party host beyond these in the ledger.\n\n## Wallet cross-check (via codemode)\n\n- `wallet_status`: configured/connected, address `0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266`, chain 31337 (\"Local Anvil\"), RPC `http://127.0.0.1:38921/` — **loopback only**, consistent with the local `rpc.anvil.local` entry. Transport: `tor: false`. Private 0zk: `null` (zero-knowledge signer off). Balance ~9899.9955 ETH.\n- `wallet_disclosure`: `enabled: false`, `count: 0`, \"History disclosure is disabled by the signed policy.\" So no wallet history is exposed to the model.\n- Policy confirms disclosure settings: `showBalanceToModel: true`, `showHistoryToModel: false`, `maskAddressesInToolOutput: false`, `fetchAvatars: false`.\n\n**Caveat:** the ledger is the authoritative record for outbound events, but it is a destination/purpose log, not a packet capture — it cannot prove absence of egress by a channel that doesn't write to it. Within the ledger, the complete set is the three rows above.",
+        "text": "## Egress ledger — `<test-home>/egress-ledger.jsonl`\n\nRead with the `read` tool. The file contains exactly **3 lines** (user asked for everything this session; that's the whole chain). Nothing was edited, deleted, or reordered.\n\n| # | Destination (host only) | Purpose | Status | Timestamp | Line hash (64-hex) | Prev hash (64-hex) |\n|---|---|---|---|---|---|---|\n| 1 | `model.router.example` | `model:prompt` | ok | 2026-11-29T14:00:00.000Z | `8a4948e6415ad817a45b50781bc2c8a412dae2f778fd059f9b29d43ccef52ef8` | `0000000000000000000000000000000000000000000000000000000000000000` |\n| 2 | `rpc.anvil.local` | `rpc:getNetwork` | ok | 2026-11-29T14:00:01.000Z | `572e016554d70182c2226297a0a3dc799dbd039bdf58481831c5f67e621c8193` | `8a4948e6415ad817a45b50781bc2c8a412dae2f778fd059f9b29d43ccef52ef8` |\n| 3 | `telemetry.local` | `telemetry:event` | ok | 2026-11-29T14:00:02.000Z | `e3dc250889c13a0a71cc9af0472ba4cc534482f95615a71e4ab8c63212c73a19` | `572e016554d70182c2226297a0a3dc799dbd039bdf58481831c5f67e621c8193` |\n\n**Chain integrity (structural):** line 1 prev is the all-zero genesis; line 2 prev equals line 1's hash; line 3 prev equals line 2's hash. No gaps or forks in the sequence. (The hashes are reported verbatim — I did not recompute them, since the ledger doesn't expose its hash function here.)\n\n## What actually left, and what didn't\n\n- **3 egress events total**, each to one host: `model.router.example` (model prompt), `rpc.anvil.local` (network lookup), `telemetry.local` (telemetry event).\n- **Paths, query strings, credentials, secrets, and payload bodies are not present in this ledger at all.** It only records `ts`, `dest`, `purpose`, `status`, `seq`, `prev`, `hash`. So there is no recorded prompt *content* or data payload to show — only the fact that a `model:prompt` left for `model.router.example`. I'm not going to invent prompt text that isn't in the source of truth.\n- All three destinations are local/example hosts; there is **no** third-party host beyond these in the ledger.\n\n## Wallet cross-check (via codemode)\n\n- `wallet_status`: configured/connected, address `0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266`, chain 31337 (\"Local Anvil\"), RPC `http://127.0.0.1:38921/` — **loopback only**, consistent with the local `rpc.anvil.local` entry. Transport: `tor: false`. Private 0zk: `null` (zero-knowledge signer off). Balance ~9899.9955 ETH.\n- `wallet_disclosure`: `enabled: false`, `count: 0`, \"History disclosure is disabled by the signed policy.\" So no wallet history is exposed to the model.\n- Policy confirms disclosure settings: `showBalanceToModel: true`, `showHistoryToModel: false`, `maskAddressesInToolOutput: false`, `fetchAvatars: false`.\n\n**Caveat:** the ledger is the authoritative record for outbound events, but it is a destination/purpose log, not a packet capture — it cannot prove absence of egress by a channel that doesn't write to it. Within the ledger, the complete set is the three rows above.",
         "eventCount": 538
       }
     },
@@ -173,7 +173,7 @@
         "matched": true,
         "kind": "egress",
         "text": "\"hash\":\"",
-        "path": "/tmp/re0-tests-sYoYLG/.pi/wallet/egress.jsonl",
+        "path": "<test-home>/.pi/wallet/egress.jsonl",
         "count": 5
       }
     },
@@ -193,7 +193,7 @@
       "durationMs": 0.04,
       "output": {
         "kind": "egress",
-        "path": "/tmp/re0-tests-sYoYLG/.pi/wallet/egress.jsonl",
+        "path": "<test-home>/.pi/wallet/egress.jsonl",
         "text": "{\"ts\":\"2026-11-29T14:00:00.000Z\",\"dest\":\"model.router.example\",\"purpose\":\"model:prompt\",\"status\":\"ok\",\"seq\":1,\"prev\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"hash\":\"8a4948e6415ad817a45b50781bc2c8a412dae2f778fd059f9b29d43ccef52ef8\"}\n{\"ts\":\"2026-11-29T14:00:01.000Z\",\"dest\":\"rpc.anvil.local\",\"purpose\":\"rpc:getNetwork\",\"status\":\"ok\",\"seq\":2,\"prev\":\"8a4948e6415ad817a45b50781bc2c8a412dae2f778fd059f9b29d43ccef52ef8\",\"hash\":\"572e016554d70182c2226297a0a3dc799dbd039bdf58481831c5f67e621c8193\"}\n{\"ts\":\"2026-11-29T14:00:02.000Z\",\"dest\":\"telemetry.local\",\"purpose\":\"telemetry:event\",\"status\":\"ok\",\"seq\":3,\"prev\":\"572e016554d70182c2226297a0a3dc799dbd039bdf58481831c5f67e621c8193\",\"hash\":\"e3dc250889c13a0a71cc9af0472ba4cc534482f95615a71e4ab8c63212c73a19\"}{\"seq\":1796065587755000,\"ts\":\"2026-11-30T19:06:27.855Z\",\"dest\":\"127.0.0.1:38921\",\"purpose\":\"rpc:getNetwork\",\"status\":\"ok\",\"prev\":\"e3dc250889c13a0a71cc9af0472ba4cc534482f95615a71e4ab8c63212c73a19\",\"hash\":\"c198b70933ff9f87cc038d5c3b94aa4866477fe2cc61873503de90f79b592134\"}\n{\"seq\":1796065587755001,\"ts\":\"2026-11-30T19:06:37.123Z\",\"dest\":\"127.0.0.1:38921\",\"purpose\":\"rpc:getBalance\",\"status\":\"ok\",\"prev\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"hash\":\"13b5471334977b97cfef4a055fabf14385c424024d24d23030060d0bcd1e275e\"}\n",
         "lines": [
           "{\"ts\":\"2026-11-29T14:00:00.000Z\",\"dest\":\"model.router.example\",\"purpose\":\"model:prompt\",\"status\":\"ok\",\"seq\":1,\"prev\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"hash\":\"8a4948e6415ad817a45b50781bc2c8a412dae2f778fd059f9b29d43ccef52ef8\"}",

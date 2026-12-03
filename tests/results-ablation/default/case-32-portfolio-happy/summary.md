@@ -15,9 +15,9 @@
 | given | `anvil.start` | 286.35 | `{"chain":"local","url":"http://127.0.0.1:36581","chainId":31337,"accounts":["0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","0x70997970C51812dc3A010C7d01b50e0d17dc79C8","0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"]}` |
 | given | `contracts.build` | 82.49 | `{"built":true,"durationMs":82}` |
 | given | `contracts.deployDemo` | 4388.89 | `{"deployment":"demo","chain":"local","contracts":{"usdc":"0x5FbDB2315678afecb367f032d93F642f64180aa3","weth":"0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512","factory":"0x8464135c8F25Da09e49BC8782676a84730C318bC","router":"0x663F3ad617193148711d28f5334eE4Ed07016602","vault":"0x057ef64E23666F000b34aE31332854aCBd1c8544","priceFeed":"0xbdEd0D2bf404bdcBa897a74E6657f1f12e5C6fb6","normalToken":"0x0116686E22` |
-| given | `fixtures.home` | 5.39 | `{"home":"/tmp/re0-tests-U0v9gg","agentDir":"/tmp/re0-tests-U0v9gg/.pi/agent","walletDir":"/tmp/re0-tests-U0v9gg/.pi/wallet","contactbookFile":"/tmp/re0-tests-U0v9gg/.pi/contacts.json"}` |
+| given | `fixtures.home` | 5.39 | `{"home":"<test-home>","agentDir":"<test-home>/.pi/agent","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json"}` |
 | given | `service.start` | 175.59 | `{"service":"prices","ready":true,"port":9108,"url":"http://127.0.0.1:9108","fixture":"positions","name":"positions.test"}` |
-| given | `fixtures.wallet` | 15.28 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"/tmp/re0-tests-U0v9gg/.pi/wallet","contactbookFile":"/tmp/re0-tests-U0v9gg/.pi/contacts.json","policyHash":"48b252b0c97c3b67aee27040217ad66210eed92a7506f1788563cb933a47f19c"}` |
+| given | `fixtures.wallet` | 15.28 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json","policyHash":"48b252b0c97c3b67aee27040217ad66210eed92a7506f1788563cb933a47f19c"}` |
 | given | `contract.write` | 388.81 | `{"hash":"0xab249a3f5a381dc00ca7390550825168104a7f3adbf0b744237bf51eaaf33f03","blockNumber":16,"status":1,"account":0}` |
 | given | `contract.write` | 268.27 | `{"hash":"0x3042876b3d443f7185e22412c8d5710459a48fc0b1236247f78de6c88fe5f3bd","blockNumber":17,"status":1,"account":0}` |
 | given | `pi.start` | 115.05 | `{"session":"agent","mode":"rpc","isolatedHome":true}` |

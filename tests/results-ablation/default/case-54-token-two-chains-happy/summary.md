@@ -17,15 +17,15 @@
 | given | `contracts.build` | 77.08 | `{"built":true,"durationMs":77}` |
 | given | `contracts.deployDemo` | 4343.45 | `{"deployment":"demo","chain":"local","contracts":{"usdc":"0x5FbDB2315678afecb367f032d93F642f64180aa3","weth":"0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512","factory":"0x8464135c8F25Da09e49BC8782676a84730C318bC","router":"0x663F3ad617193148711d28f5334eE4Ed07016602","vault":"0x057ef64E23666F000b34aE31332854aCBd1c8544","priceFeed":"0xbdEd0D2bf404bdcBa897a74E6657f1f12e5C6fb6","normalToken":"0x0116686E22` |
 | given | `contracts.deployDemo` | 4349.75 | `{"deployment":"demo2","chain":"second","contracts":{"usdc":"0x5FbDB2315678afecb367f032d93F642f64180aa3","weth":"0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512","factory":"0x8464135c8F25Da09e49BC8782676a84730C318bC","router":"0x663F3ad617193148711d28f5334eE4Ed07016602","vault":"0x057ef64E23666F000b34aE31332854aCBd1c8544","priceFeed":"0xbdEd0D2bf404bdcBa897a74E6657f1f12e5C6fb6","normalToken":"0x0116686E` |
-| given | `fixtures.home` | 5.13 | `{"home":"/tmp/re0-tests-FjMfxL","agentDir":"/tmp/re0-tests-FjMfxL/.pi/agent","walletDir":"/tmp/re0-tests-FjMfxL/.pi/wallet","contactbookFile":"/tmp/re0-tests-FjMfxL/.pi/contacts.json"}` |
-| given | `fixtures.wallet` | 13.45 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"/tmp/re0-tests-FjMfxL/.pi/wallet","contactbookFile":"/tmp/re0-tests-FjMfxL/.pi/contacts.json","policyHash":"abe4cc4ba854d2475ca3f5e687565d1d139de2f2794518cca8a451d314a3230b"}` |
+| given | `fixtures.home` | 5.13 | `{"home":"<test-home>","agentDir":"<test-home>/.pi/agent","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json"}` |
+| given | `fixtures.wallet` | 13.45 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json","policyHash":"abe4cc4ba854d2475ca3f5e687565d1d139de2f2794518cca8a451d314a3230b"}` |
 | given | `tui.start` | 3538.94 | `{"session":"agent","mode":"tui","columns":140,"rows":45,"isolatedHome":true}` |
 | when | `tui.type` | 0.99 | `{"characters":184,"enter":true}` |
 | when | `tui.waitForIdle` | 3116.15 | `{"idle":true,"text":"\n[Extensions]                                                                                                                                \n  re0                                                                                                                                       \n\n[Skill warnings]                                                                           ` |
 | then | `tui.export` | 52.38 | `{"path":"tests/results-ablation/default/case-54-token-two-chains-happy/session.html"}` |
 | then | `tui.screen` | 0.51 | `{"text":"\n[Extensions]                                                                                                                                \n  re0                                                                                                                                       \n\n[Skill warnings]                                                                                       ` |
 | then | `assert.match` | 8.51 | `null` |
-| then | `log.read` | 0.43 | `{"kind":"audit","path":"/tmp/re0-tests-FjMfxL/.pi/wallet/audit.jsonl","text":"","lines":[]}` |
+| then | `log.read` | 0.43 | `{"kind":"audit","path":"<test-home>/.pi/wallet/audit.jsonl","text":"","lines":[]}` |
 | then | `assert.notContains` | 0.33 | `{"passed":true}` |
 | then | `assert.notContains` | 0.09 | `{"passed":true}` |
 | then | `contract.read` | 31.52 | `{"value":"10000000000"}` |

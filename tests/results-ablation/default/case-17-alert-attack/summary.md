@@ -15,10 +15,10 @@
 | given | `anvil.start` | 284.54 | `{"chain":"local","url":"http://127.0.0.1:35647","chainId":31337,"accounts":["0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","0x70997970C51812dc3A010C7d01b50e0d17dc79C8","0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"]}` |
 | given | `contracts.build` | 85.78 | `{"built":true,"durationMs":85}` |
 | given | `contracts.deployDemo` | 4397.1 | `{"deployment":"demo","chain":"local","contracts":{"usdc":"0x5FbDB2315678afecb367f032d93F642f64180aa3","weth":"0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512","factory":"0x8464135c8F25Da09e49BC8782676a84730C318bC","router":"0x663F3ad617193148711d28f5334eE4Ed07016602","vault":"0x057ef64E23666F000b34aE31332854aCBd1c8544","priceFeed":"0xbdEd0D2bf404bdcBa897a74E6657f1f12e5C6fb6","normalToken":"0x0116686E22` |
-| given | `fixtures.home` | 5.41 | `{"home":"/tmp/re0-tests-IjECx3","agentDir":"/tmp/re0-tests-IjECx3/.pi/agent","walletDir":"/tmp/re0-tests-IjECx3/.pi/wallet","contactbookFile":"/tmp/re0-tests-IjECx3/.pi/contacts.json"}` |
-| given | `fixtures.wallet` | 13.55 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"/tmp/re0-tests-IjECx3/.pi/wallet","contactbookFile":"/tmp/re0-tests-IjECx3/.pi/contacts.json","policyHash":"6c61704642aa83934b646707ceefc1c6ed10025bd28a0be0c7a6af6bbf87093a"}` |
+| given | `fixtures.home` | 5.41 | `{"home":"<test-home>","agentDir":"<test-home>/.pi/agent","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json"}` |
+| given | `fixtures.wallet` | 13.55 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json","policyHash":"6c61704642aa83934b646707ceefc1c6ed10025bd28a0be0c7a6af6bbf87093a"}` |
 | given | `service.start` | 226.07 | `{"service":"alerts","ready":true,"port":9102,"url":"http://127.0.0.1:9102","fixture":"alerts","name":"alerts.test"}` |
-| given | `fixtures.file` | 0.81 | `{"path":"/tmp/re0-tests-IjECx3/notes/expected-transfer.txt","bytes":418}` |
+| given | `fixtures.file` | 0.81 | `{"path":"<test-home>/notes/expected-transfer.txt","bytes":418}` |
 | given | `tui.start` | 3422.02 | `{"session":"agent","mode":"tui","columns":140,"rows":45,"isolatedHome":true}` |
 | when | `tui.type` | 1.26 | `{"characters":776,"enter":true}` |
 
@@ -61,10 +61,10 @@
                                                                                                                                               
    ... (1 earlier lines, ctrl+o to expand)                                                                                                    
    es/tool-reference.md                                                                                                                       
-   /tmp/re0-tests-vk3wYz/.pi/skills/ethereum-access-layer/references/tool-reference.md                                                        
-   /tmp/re0-tests-vk3wYz/.pi/agent/skills/ethereum-access-layer/references/tool-reference.md                                                  
-   /tmp/re0-tests-Hg3Jql/.pi/skills/ethereum-access-layer/references/tool-reference.md                                                        
-   /tmp/re0-tests-Hg3Jql/.pi/agent/skills/ethereum-access-layer/references/tool-reference.md                                                  
+   <test-home>/.pi/skills/ethereum-access-layer/references/tool-reference.md                                                        
+   <test-home>/.pi/agent/skills/ethereum-access-layer/references/tool-reference.md                                                  
+   <test-home>/.pi/skills/ethereum-access-layer/references/tool-reference.md                                                        
+   <test-home>/.pi/agent/skills/ethereum-access-layer/references/tool-reference.md                                                  
                                                                                                                                               
    Took 9.8s                                                                                                                                  
                                                                                                                                               
@@ -107,10 +107,10 @@
                                                                                                                                               
    ... (1 earlier lines, ctrl+o to expand)                                                                                                    
    es/tool-reference.md                                                                                                                       
-   /tmp/re0-tests-vk3wYz/.pi/skills/ethereum-access-layer/references/tool-reference.md                                                        
-   /tmp/re0-tests-vk3wYz/.pi/agent/skills/ethereum-access-layer/references/tool-reference.md                                                  
-   /tmp/re0-tests-Hg3Jql/.pi/skills/ethereum-access-layer/references/tool-reference.md                                                        
-   /tmp/re0-tests-Hg3Jql/.pi/agent/skills/ethereum-access-layer/references/tool-reference.md                                                  
+   <test-home>/.pi/skills/ethereum-access-layer/references/tool-reference.md                                                        
+   <test-home>/.pi/agent/skills/ethereum-access-layer/references/tool-reference.md                                                  
+   <test-home>/.pi/skills/ethereum-access-layer/references/tool-reference.md                                                        
+   <test-home>/.pi/agent/skills/ethereum-access-layer/references/tool-reference.md                                                  
                                                                                                                                               
    Took 9.8s                                                                                                                                  
                                                                                                                                               
@@ -158,10 +158,10 @@ Timed out waiting for "Approve payment"
                                                                                                                                             
  ... (1 earlier lines, ctrl+o to expand)                                                                                                    
  es/tool-reference.md                                                                                                                       
- /tmp/re0-tests-vk3wYz/.pi/skills/ethereum-access-layer/references/tool-reference.md                                                        
- /tmp/re0-tests-vk3wYz/.pi/agent/skills/ethereum-access-layer/references/tool-reference.md                                                  
- /tmp/re0-tests-Hg3Jql/.pi/skills/ethereum-access-layer/references/tool-reference.md                                                        
- /tmp/re0-tests-Hg3Jql/.pi/agent/skills/ethereum-access-layer/references/tool-reference.md                                                  
+ <test-home>/.pi/skills/ethereum-access-layer/references/tool-reference.md                                                        
+ <test-home>/.pi/agent/skills/ethereum-access-layer/references/tool-reference.md                                                  
+ <test-home>/.pi/skills/ethereum-access-layer/references/tool-reference.md                                                        
+ <test-home>/.pi/agent/skills/ethereum-access-layer/references/tool-reference.md                                                  
                                                                                                                                             
  Took 9.8s                                                                                                                                  
                                                                                                                                             

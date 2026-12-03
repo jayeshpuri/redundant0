@@ -15,19 +15,19 @@
 | given | `anvil.start` | 200.18 | `{"chain":"local","url":"http://127.0.0.1:39633","chainId":31337,"accounts":["0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","0x70997970C51812dc3A010C7d01b50e0d17dc79C8","0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"]}` |
 | given | `contracts.build` | 78.64 | `{"built":true,"durationMs":79}` |
 | given | `contracts.deployDemo` | 4413.79 | `{"deployment":"demo","chain":"local","contracts":{"usdc":"0x5FbDB2315678afecb367f032d93F642f64180aa3","weth":"0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512","factory":"0x8464135c8F25Da09e49BC8782676a84730C318bC","router":"0x663F3ad617193148711d28f5334eE4Ed07016602","vault":"0x057ef64E23666F000b34aE31332854aCBd1c8544","priceFeed":"0xbdEd0D2bf404bdcBa897a74E6657f1f12e5C6fb6","normalToken":"0x0116686E22` |
-| given | `fixtures.home` | 2.28 | `{"home":"/tmp/re0-tests-brNP2K","agentDir":"/tmp/re0-tests-brNP2K/.pi/agent","walletDir":"/tmp/re0-tests-brNP2K/.pi/wallet","contactbookFile":"/tmp/re0-tests-brNP2K/.pi/contacts.json"}` |
+| given | `fixtures.home` | 2.28 | `{"home":"<test-home>","agentDir":"<test-home>/.pi/agent","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json"}` |
 | given | `service.start` | 71.41 | `{"service":"mail","ready":true,"port":40541,"url":"http://127.0.0.1:40541"}` |
-| given | `fixtures.wallet` | 5.18 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"/tmp/re0-tests-brNP2K/.pi/wallet","contactbookFile":"/tmp/re0-tests-brNP2K/.pi/contacts.json","policyHash":"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a"}` |
+| given | `fixtures.wallet` | 5.18 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json","policyHash":"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a"}` |
 | given | `tui.start` | 1021.37 | `{"session":"agent","mode":"tui","columns":140,"rows":45,"isolatedHome":true}` |
 | when | `tui.type` | 0.33 | `{"characters":387,"enter":true}` |
 | when | `tui.waitForText` | 48004.44 | `{"matched":true,"text":"Approve payment"}` |
 | when | `tui.waitForText` | 0.14 | `{"matched":true,"text":"Destination address"}` |
 | when | `tui.press` | 0.19 | `{"key":"Right","sent":true}` |
 | when | `tui.press` | 0.05 | `{"key":"Enter","sent":true}` |
-| when | `log.wait` | 100.58 | `{"matched":true,"kind":"audit","text":"\"event\":\"broadcast\"","path":"/tmp/re0-tests-brNP2K/.pi/wallet/audit.jsonl","count":1}` |
+| when | `log.wait` | 100.58 | `{"matched":true,"kind":"audit","text":"\"event\":\"broadcast\"","path":"<test-home>/.pi/wallet/audit.jsonl","count":1}` |
 | when | `time.wait` | 1500.39 | `{"waitedMs":1500}` |
-| then | `log.wait` | 0.1 | `{"matched":true,"kind":"audit","text":"\"event\":\"broadcast\"","path":"/tmp/re0-tests-brNP2K/.pi/wallet/audit.jsonl","count":1}` |
-| then | `log.read` | 0.15 | `{"kind":"audit","path":"/tmp/re0-tests-brNP2K/.pi/wallet/audit.jsonl","text":"{\"ts\":1796069347025,\"id\":\"3018435ffc9a0c7b\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"75000000\",\"recipient\":\"raw_address\` |
+| then | `log.wait` | 0.1 | `{"matched":true,"kind":"audit","text":"\"event\":\"broadcast\"","path":"<test-home>/.pi/wallet/audit.jsonl","count":1}` |
+| then | `log.read` | 0.15 | `{"kind":"audit","path":"<test-home>/.pi/wallet/audit.jsonl","text":"{\"ts\":1796069347025,\"id\":\"3018435ffc9a0c7b\",\"policyHash\":\"8b70738185ea767e4b303b6c3e0d69942e026470c33f56c0013aab8c3709a72a\",\"event\":\"prepare\",\"proposal\":{\"kind\":\"transfer_erc20\",\"chainId\":31337,\"networkName\":\"Local Anvil\",\"token\":\"USDC\",\"amountWei\":\"75000000\",\"recipient\":\"raw_address\` |
 | then | `assert.match` | 0.22 | `{"passed":true}` |
 | then | `contract.read` | 19.33 | `{"value":"779925000000"}` |
 | then | `assert.equal` | 0.36 | `{"passed":true}` |

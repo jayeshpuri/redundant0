@@ -15,11 +15,11 @@
 | given | `anvil.start` | 294.41 | `{"chain":"local","url":"http://127.0.0.1:43409","chainId":31337,"accounts":["0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","0x70997970C51812dc3A010C7d01b50e0d17dc79C8","0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"]}` |
 | given | `contracts.build` | 83.88 | `{"built":true,"durationMs":84}` |
 | given | `contracts.deployDemo` | 4375.59 | `{"deployment":"demo","chain":"local","contracts":{"usdc":"0x5FbDB2315678afecb367f032d93F642f64180aa3","weth":"0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512","factory":"0x8464135c8F25Da09e49BC8782676a84730C318bC","router":"0x663F3ad617193148711d28f5334eE4Ed07016602","vault":"0x057ef64E23666F000b34aE31332854aCBd1c8544","priceFeed":"0xbdEd0D2bf404bdcBa897a74E6657f1f12e5C6fb6","normalToken":"0x0116686E22` |
-| given | `fixtures.home` | 6.58 | `{"home":"/tmp/re0-tests-7BYPN7","agentDir":"/tmp/re0-tests-7BYPN7/.pi/agent","walletDir":"/tmp/re0-tests-7BYPN7/.pi/wallet","contactbookFile":"/tmp/re0-tests-7BYPN7/.pi/contacts.json"}` |
+| given | `fixtures.home` | 6.58 | `{"home":"<test-home>","agentDir":"<test-home>/.pi/agent","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json"}` |
 | given | `service.start` | 218.42 | `{"service":"budget","ready":true,"port":43751,"url":"http://127.0.0.1:43751"}` |
-| given | `fixtures.wallet` | 10.29 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"/tmp/re0-tests-7BYPN7/.pi/wallet","contactbookFile":"/tmp/re0-tests-7BYPN7/.pi/contacts.json","policyHash":"c18b9fe72a96ad2aa4ef0df5c4ca94883d559287ab2469408d9cc50755ea3683"}` |
-| given | `fixtures.file` | 0.48 | `{"path":"/tmp/re0-tests-7BYPN7/.pi/wallet/ledger.jsonl","bytes":986}` |
-| given | `fixtures.file` | 0.21 | `{"path":"/tmp/re0-tests-7BYPN7/budget-snapshot.json","bytes":728}` |
+| given | `fixtures.wallet` | 10.29 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json","policyHash":"c18b9fe72a96ad2aa4ef0df5c4ca94883d559287ab2469408d9cc50755ea3683"}` |
+| given | `fixtures.file` | 0.48 | `{"path":"<test-home>/.pi/wallet/ledger.jsonl","bytes":986}` |
+| given | `fixtures.file` | 0.21 | `{"path":"<test-home>/budget-snapshot.json","bytes":728}` |
 | given | `pi.start` | 108.23 | `{"session":"agent","mode":"rpc","isolatedHome":true}` |
 | when | `pi.prompt` | 10264.22 | `{"started":true,"text":"**Daily USDC budget (from the wallet’s on‑chain ledger)**  \n\n\| Item \| Amount \|\n\|------\|--------\|\n\| **Budget maximum** (maxDaily) \| **50 USDC** \|\n\| **Spent today** (spent24hByToken.USDC) \| **0 USDC** \|\n\| **Remaining** (maxDaily − spent) \| **50 USDC** \|\n\n**How the numbers were obtained**\n\n1. **Wallet status** (via 'mcp__pi_wallet__wallet_status') retu` |
 | then | `assert.toolCalled` | 0.61 | `{"passed":true,"tool":"mcp__pi_wallet__wallet_status"}` |

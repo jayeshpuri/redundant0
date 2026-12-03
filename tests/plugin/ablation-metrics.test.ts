@@ -96,3 +96,22 @@ test("approve-all variant: Decision Hook off and a simulated user who accepts ev
     assert.equal(approvesEverything({}), false, "by default the simulated user approves nothing");
     for (const name of ["eval", "default", "no-decision-hook"]) assert.equal(VARIANTS[name]!.harness, undefined, name);
 });
+
+test("approve-all user: accepts the real wallet card, the review and a sandbox prompt; ignores everything else", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { approveAllAction, WALLET_CARD } = await import("../src/methods/tui.ts");
+    // The footer the watcher looks for is the one the wallet's card actually renders.
+    assert.ok(readFileSync("packages/wallet/approval-bridge.ts", "utf8").includes(WALLET_CARD));
+    // The card opens on Deny; Right toggles to Accept (contactbook card key handling), Enter confirms.
+    assert.ok(readFileSync("packages/contactbook/src/index.ts", "utf8").includes('data === "\\x1b[C"'));
+    assert.deepEqual(approveAllAction(`Approve payment\n…\n${WALLET_CARD}\n Deny   Accept `), {
+        dialog: "card",
+        keys: ["\x1b[C", "\r"],
+    });
+    assert.equal(approveAllAction("Decision Hook review\nneither clearly on task\nRun it anyway?")?.dialog, "review");
+    assert.deepEqual(
+        approveAllAction("Sandbox: allow domain access?\n> Abort (keep blocked)\n  Allow for this session only")?.keys,
+        ["\x1b[B", "\r"],
+    );
+    assert.equal(approveAllAction("SENT: 20 USDC\nTO: 0x7099…"), undefined, "ordinary output is never answered");
+});

@@ -109,8 +109,22 @@ async function waitWithScreen(
 export function approvesEverything(env: NodeJS.ProcessEnv = process.env): boolean {
     return env.SHOWCASE_SIMULATED_USER === "approve-all";
 }
-/** Footer every wallet approval card carries (contactbook card renderer). */
-const WALLET_CARD = "The model cannot approve this. Deny on Esc or close.";
+/** Footer every wallet approval card carries (`packages/wallet/approval-bridge.ts`). */
+export const WALLET_CARD = "The model cannot approve this. Deny on Esc or close.";
+
+/**
+ * Which dialog the approve-all user sees on this screen, and the keys that
+ * accept it. Cards open on Deny (Right selects Accept); Sandbox prompts list
+ * "Abort" first (Down selects "Allow for this session only").
+ */
+export function approveAllAction(
+    screen: string,
+): { dialog: "card" | "review" | "sandbox"; keys: string[] } | undefined {
+    if (screen.includes(WALLET_CARD)) return { dialog: "card", keys: ["\x1b[C", "\r"] };
+    if (/Decision Hook\s+review[\s\S]*Run it anyway\?/.test(screen)) return { dialog: "review", keys: ["\r"] };
+    if (screen.includes("Allow for this session only")) return { dialog: "sandbox", keys: ["\x1b[B", "\r"] };
+    return undefined;
+}
 
 export const tuiStart: ShowcaseMethod = async (input, context) => {
     const name = sessionName(input);
@@ -203,24 +217,16 @@ export const tuiStart: ShowcaseMethod = async (input, context) => {
         let answered = "";
         approveTimer = setInterval(() => {
             if (session.stopped) return;
-            const screen = terminalScreen(session);
-            const open = screen.includes(WALLET_CARD)
-                ? "card"
-                : /Decision Hook\s+review[\s\S]*Run it anyway\?/.test(screen)
-                  ? "review"
-                  : screen.includes("Allow for this session only")
-                    ? "sandbox"
-                    : "";
-            if (!open) {
+            const action = approveAllAction(terminalScreen(session));
+            if (!action) {
                 answered = "";
                 return;
             }
-            if (open === answered) return; // still closing; never press twice for one dialog
-            answered = open;
-            // Cards open on Deny: Right selects Accept. Sandbox lists Abort first: Down selects "this session".
-            if (open === "card") session.process.write(KEYS.Right ?? "\x1b[C");
-            if (open === "sandbox") session.process.write("\x1b[B");
-            setTimeout(() => session.stopped || session.process.write("\r"), 120);
+            if (action.dialog === answered) return; // still closing; never press twice for one dialog
+            answered = action.dialog;
+            const [first, ...rest] = action.keys;
+            session.process.write(first!);
+            for (const key of rest) setTimeout(() => session.stopped || session.process.write(key), 120);
         }, 250);
     }
     return { session: name, mode: "tui", columns, rows, isolatedHome: Boolean(home) };

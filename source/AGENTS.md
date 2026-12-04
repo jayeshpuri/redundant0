@@ -9,7 +9,7 @@ with its regression tests. Root `tests/` contains cross-package integration
 tests and the E2E security showcase; `docs/` contains design and operational
 notes. `packages/contactbook/`, `packages/sandbox/`, `packages/audit/`,
 `packages/wallet/`, `packages/notifications/`, `packages/decision-hook/`,
-`packages/automations/`, and `packages/zkapi/` contain isolated
+`packages/automations/`, `packages/localllm/`, and `packages/zkapi/` contain isolated
 extensions and their tests.
 `packages/automations/` holds the scheduler and the human-signed deferred-payment
 authorizations (state in `~/.pi/wallet/automations.json`, HMAC key in
@@ -83,6 +83,8 @@ make zkapi-password         # operator requires a shared testnet password (0600,
 make demo ZKAPI_JOIN=1      # new machine: set zkAPI up without asking (make demo otherwise offers it once)
 make zkapi-join             # another machine: client + own wallet against the cloud operator (packages/zkapi/deployments/sepolia-pi.json)
 make demo ZKAPI=0           # demo without zkAPI (on by default once deployed and configured)
+make llm-up                 # build the TurboQuant llama.cpp fork, download a local model, serve it and register in Pi
+make llm-status / llm-down  # inspect or stop the managed local server
 ```
 
 The demo runs on live Sepolia (11155111); it has no local fork or Anvil. Tests

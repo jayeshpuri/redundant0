@@ -151,6 +151,9 @@ allows the transfer. See [`docs/automations.md`](docs/automations.md).
   [`docs/decision-hook.md`](docs/decision-hook.md).
 - `packages/wallet/` — public EVM MCP server, human CLI, and Railgun signer; see
   [`docs/wallet.md`](docs/wallet.md).
+- `packages/localllm/` — optional localhost TurboQuant llama.cpp model for Pi:
+  `make llm-up` builds, downloads, starts and registers it; see
+  [`packages/localllm/README.md`](packages/localllm/README.md).
 - `packages/zkapi/` — private, unlinkable paid AI calls through our own zkAPI vault on
   Sepolia and our operator on a Civo VM: `zkapi_delegate`, zkAPI as a Pi
   provider (`/login` → zkAPI), Decision Hook through zkAPI, `/zkapi`, operator

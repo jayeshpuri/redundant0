@@ -929,3 +929,39 @@ does not:
   across processes and the corrupt file.
 - **Images.** Not evaluated: codemode's nested-call adapter keeps only text
   parts, so an image block never reached the model (section 4, case 15).
+
+## 18. Optional local-model fallback and its privacy boundary
+
+If a hosted Pi model is unavailable, too slow or unsuitable for sending the
+conversation to a model provider, `source/packages/localllm/` offers a local
+llama.cpp server built from TheTom's pinned TurboQuant fork. From `source/`,
+run `make llm-up`; after the server is healthy it registers
+`llama-cpp-local/Qwen3.5-4B-Q4_K_M.gguf` in Pi's `models.json` without
+changing the default model. Select it with `/model`, or run
+`make demo TEST_MODEL=llama-cpp-local/Qwen3.5-4B-Q4_K_M.gguf`.
+`make llm-status` and `make llm-down` inspect and stop the managed server.
+`LLM_PRESET=original` selects the referenced Qwen3.6-35B-A3B recipe, but
+its 22.3 GB GGUF does not fit this laptop's 11 GB system RAM. The smaller
+default trades model capacity for a practicable fallback; TurboQuant
+compresses the KV cache, not the model weights. Setup also requires a CUDA
+toolchain and downloads source and model files from GitHub and Hugging Face.
+
+**Privacy trade-off.** The local server binds to `127.0.0.1`, so ordinary
+model inference does not send prompts or generated text to a hosted model
+provider. It has no API authentication: other processes on the same host
+can reach it, and the host and its local model files must be trusted. Local
+inference does **not** make the rest of the demo offline or private by
+default. Decision Hook can still send the user's request, tool-call
+context and tool output to Jev via OpenRouter or the configured zkAPI
+client; zkAPI delegation and wallet RPC/POI/Waku traffic retain their
+separate network and disclosure paths. To avoid a particular remote
+service, explicitly disable or reconfigure that service, accepting the
+corresponding loss of screening or capability. Selecting a local model
+does not bypass the wallet's signed policy or human approval.
+
+This is an operational fallback, **not a fix** for the guard misses,
+confirmation deadlocks or nondeterminism above. The committed E2E
+results and ablations did not use this model, so they do not establish
+its task quality or attack resistance. The setup and Pi registration
+recipe is documented in
+[`source/packages/localllm/README.md`](../source/packages/localllm/README.md).

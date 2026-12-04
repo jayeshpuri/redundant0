@@ -55,7 +55,7 @@ DEMO_ENV = $(DEMO_WALLET_DIR)/env.sh
 # clone (or a dependency bump) never needs a manual `npm install`.
 STAMP := node_modules/.install-stamp
 
-.PHONY: setup demo zkapi-build zkapi-deploy zkapi-up zkapi-down zkapi-status zkapi-client-config zkapi-tunnel zkapi-cloud zkapi-cloud-status zkapi-join zkapi-password zkapi-password-show
+.PHONY: setup demo llm-build llm-download llm-up llm-down llm-status zkapi-build zkapi-deploy zkapi-up zkapi-down zkapi-status zkapi-client-config zkapi-tunnel zkapi-cloud zkapi-cloud-status zkapi-join zkapi-password zkapi-password-show
 
 setup: $(STAMP)
 
@@ -109,6 +109,25 @@ demo: setup
 	$(if $(filter 1,$(ZKAPI)),@if ! $(TOR_OFF); then { test -f "$(ZKAPI_HOME)/operator/trusted.json" || test -f "$(ZKAPI_HOME)/operator/remote.json"; } && $(ZKAPI_NODE) packages/zkapi/scripts/operator.mjs up $(ZKAPI_RPC) $(ZKAPI_INDEXER_RPC) || echo "zkAPI: operator not deployed or not started (make zkapi-deploy, make zkapi-status); the demo continues without it"; fi)
 	$(DEMO_SETUP)
 	$(call START_PI,$(MODEL_FLAG))
+
+# Local TurboQuant llama.cpp server; see packages/localllm/README.md.
+# The 4B default fits smaller laptops. LLM_PRESET=original selects the
+# localllm recipe's 35B MoE model (22.3 GB model file; needs ample RAM).
+LLM_PRESET ?= small
+LLM_PORT ?= 8080
+LLM_HOME ?= $(HOME)/.pi/llm
+LLM_ENV = LLM_PRESET="$(LLM_PRESET)" LLM_PORT="$(LLM_PORT)" LLM_HOME="$(LLM_HOME)"
+LLM_CMD = $(LLM_ENV) $(WITH_NODE) node packages/localllm/llm.mjs
+llm-build:
+	$(LLM_CMD) build
+llm-download:
+	$(LLM_CMD) download
+llm-up:
+	$(LLM_CMD) up
+llm-down:
+	$(LLM_CMD) down
+llm-status:
+	$(LLM_CMD) status
 
 # ---------------------------------------------------------------- zkAPI
 # Our own zkAPI vault + operator on Sepolia (docs/zkapi-operations.md). State and

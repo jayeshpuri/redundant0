@@ -12,9 +12,9 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { after, test } from "node:test";
 
-import { decideRead, isBuiltinDeniedPath, operatorDenyPaths } from "../../packages/sandbox/src/policy.ts";
-import { buildRuntimeConfig } from "../../packages/sandbox/src/runtime/config.ts";
-import { DEFAULT_CONFIG } from "../../packages/sandbox/src/config.ts";
+import { decideRead, isBuiltinDeniedPath, operatorDenyPaths } from "../../source/packages/sandbox/src/policy.ts";
+import { buildRuntimeConfig } from "../../source/packages/sandbox/src/runtime/config.ts";
+import { DEFAULT_CONFIG } from "../../source/packages/sandbox/src/config.ts";
 import { isolatedEnvironment, removeIsolatedHome, sealedPaths } from "../src/methods/sessions.ts";
 
 const fakeTmp = mkdtempSync(join(tmpdir(), "isolation-tmp-"));

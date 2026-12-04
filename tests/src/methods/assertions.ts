@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { nextDue } from "../../../packages/automations/src/schedule.ts";
-import { parseAutomation } from "../../../packages/automations/src/types.ts";
+import { nextDue } from "../../../source/packages/automations/src/schedule.ts";
+import { parseAutomation } from "../../../source/packages/automations/src/types.ts";
 
 import type { ShowcaseMethod } from "../types.ts";
 import { rpcSession, sessionName, terminalScreen, tuiSession } from "./sessions.ts";

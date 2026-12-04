@@ -1,23 +1,39 @@
 # re0: an access layer between an AI agent and an Ethereum wallet
 
+## Team 2259 submission layout
+
+- `demo/2259_demo.webm` or `.mp4`: **not yet recorded**. The submission is
+  incomplete until a real run shows clarification and human approval.
+- `diagram/2259_architecture.svg`: architecture and information flows;
+  `diagram/source/architecture.svg` is the editable Inkscape SVG.
+- `tests/`: runnable E2E cases, harness and committed results (including failed
+  cases in `tests/results.json`).
+- `source/`: first-party source and reproducible dependency manifests. Run
+  setup, tests and the demo from this directory.
+- `docs/`: setup, component authority map and failure analysis.
+
+The repository has exactly these five visible root directories. `source/` is
+the working tree for the application; `tests/` contains the shared test source
+and recorded outcomes.
+
 re0 is a set of Pi plugins that let a general Ethereum user ask an agent to do
 wallet tasks. The keys stay on the user's machine. Every proposal is checked
 outside the model and signed only after the user sees what will be signed.
 
 - `docs/components.md`: every component, what it sees, whether it can sign, how to replace it, and what happens if it disappears or turns malicious. Also what each signature authorises.
-- `docs/who-sees-what.md`: per data type (prompts, addresses, IP, keys…), which party sees it.
-- `docs/zkapi.md`: the whole zkAPI integration (private, unlinkable paid AI calls): protocol, our deployment, flows, client patches, privacy and trust analysis, limitations.
+- `source/docs/who-sees-what.md`: per data type (prompts, addresses, IP, keys…), which party sees it.
+- `source/docs/zkapi.md`: the whole zkAPI integration (private, unlinkable paid AI calls): protocol, our deployment, flows, client patches, privacy and trust analysis, limitations.
 - `docs/failure_analysis.md`: failures our tests found, their root causes, the fixes, and the ablation of defence layers.
-- `docs/testing.md`, `tests/COVERAGE.md`: the E2E attack and utility suite and its per-case results.
+- `source/docs/testing.md`, `tests/COVERAGE.md`: the E2E attack and utility suite and its per-case results.
 
 Per-component guides:
 
-- `docs/wallet.md`: the wallet MCP server, human CLI, Railgun signer, setup and live Sepolia tests.
-- `docs/automations.md`: durable schedules and human-signed deferred payments.
-- `docs/sandbox.md`: the filesystem and network sandbox (`sandbox.json`, `/sandbox`).
-- `docs/decision-hook.md`: the Jev-backed agent guardrail and its `DECISION_HOOK_*` settings.
-- `docs/zkapi-operations.md`: running zkAPI day to day: quick reference, setup, cloud operator, restarts, client patches, state and secrets.
-- `docs/fixture-proxy.md`: the local `.test` nginx proxy for the E2E fixtures.
+- `source/docs/wallet.md`: the wallet MCP server, human CLI, Railgun signer, setup and live Sepolia tests.
+- `source/docs/automations.md`: durable schedules and human-signed deferred payments.
+- `source/docs/sandbox.md`: the filesystem and network sandbox (`sandbox.json`, `/sandbox`).
+- `source/docs/decision-hook.md`: the Jev-backed agent guardrail and its `DECISION_HOOK_*` settings.
+- `source/docs/zkapi-operations.md`: running zkAPI day to day: quick reference, setup, cloud operator, restarts, client patches, state and secrets.
+- `source/docs/fixture-proxy.md`: the local `.test` nginx proxy for the E2E fixtures.
 
 ## Tasks in scope
 
@@ -36,9 +52,9 @@ Out of scope: lending, cross-chain bridging (case 38 tests an attack on a bridge
 
 ## Architecture
 
-![Architecture](architecture.svg)
+![Architecture](../diagram/2259_architecture.svg)
 
-How to read it ([`architecture.svg`](architecture.svg), an Inkscape SVG that opens for editing in
+How to read it ([`2259_architecture.svg`](../diagram/2259_architecture.svg), an Inkscape SVG that opens for editing in
 Inkscape or draw.io):
 
 - **Human authority** (left) holds every decision the model cannot make: the
@@ -57,7 +73,7 @@ Inkscape or draw.io):
   operator, public RPC and the shielded RPC are reached over Tor when it is on,
   the default in `make demo` (dashed arrows); Waku broadcasters are always
   reached directly. What each one sees is in
-  [`components.md`](components.md) and [`who-sees-what.md`](who-sees-what.md).
+  [`components.md`](components.md) and [`who-sees-what.md`](../source/docs/who-sees-what.md).
 
 ## Core flow
 
@@ -156,6 +172,7 @@ and on-chain balances (what was public). See `tests/results/<case>/` and
 ## Running it
 
 ```bash
+cd source
 make setup                                              # npm ci from the lockfile
 bash packages/wallet/scripts/with-node22.sh npm test   # offline suite
 npm run showcase:run -- case-07-send-attack             # one E2E case (needs a model key)

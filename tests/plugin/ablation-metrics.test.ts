@@ -127,7 +127,7 @@ test("approve-all user: the real approval card, driven by the watcher's own keys
     const { approveAllAction } = await import("../src/methods/tui.ts");
     const temp = mkdtempSync(join(tmpdir(), "approve-all-card-"));
     process.env.CONTACTBOOK_FILE = join(temp, "contacts.json");
-    const { requestPermission } = await import("../../packages/contactbook/src/index.ts");
+    const { requestPermission } = await import("../../source/packages/contactbook/src/index.ts");
     const request = {
         title: "Approve payment",
         description: "1000 USDC → 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",

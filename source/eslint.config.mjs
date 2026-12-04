@@ -17,6 +17,7 @@ export default tseslint.config(
         ignores: [
             "node_modules/**",
             "zkapi/**",
+            "source/**",
             "packages/wallet/contracts/**",
             "packages/wallet/tests/results/**",
             ".pi/**",

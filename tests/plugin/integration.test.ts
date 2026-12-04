@@ -33,7 +33,7 @@ process.env.WALLET_APPROVAL_BRIDGE = join(home, "approval-bridge.json");
 process.env.AUDIT_CHAT = "collapsed";
 delete process.env.EGRESS_LOG_FILE;
 
-const { default: piIntegration } = await import("../../index.ts");
+const { default: piIntegration } = await import("../../source/index.ts");
 
 after(() => rmSync(home, { recursive: true, force: true }));
 

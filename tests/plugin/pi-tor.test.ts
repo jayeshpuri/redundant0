@@ -10,13 +10,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import { configurePiTor } from "../../pi-tor.ts";
+import { configurePiTor } from "../../source/pi-tor.ts";
 import {
     torRoutingEndpoint,
     uninstallDirectEgressTap,
     uninstallTorProcessRouting,
-} from "../../packages/wallet/src/shielded/tor.ts";
-import { saveTorPreference } from "../../packages/wallet/src/tor-preference.ts";
+} from "../../source/packages/wallet/src/shielded/tor.ts";
+import { saveTorPreference } from "../../source/packages/wallet/src/tor-preference.ts";
 
 const nativeFetch = globalThis.fetch;
 const dirs: string[] = [];

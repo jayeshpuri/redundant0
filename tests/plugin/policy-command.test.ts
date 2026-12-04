@@ -12,10 +12,10 @@ for (const name of ["WALLET_DIR", "WALLET_POLICY_FILE", "WALLET_POLICY_KEY_FILE"
     delete process.env[name];
 }
 
-const { default: policyCommand } = await import("../../policy-command.ts");
-const { __policyEditorTest } = await import("../../policy-editor.ts");
-const { loadConfig } = await import("../../packages/wallet/src/mcp/config.ts");
-const { initPolicy, loadPolicy } = await import("../../packages/wallet/src/mcp/policy.ts");
+const { default: policyCommand } = await import("../../source/policy-command.ts");
+const { __policyEditorTest } = await import("../../source/policy-editor.ts");
+const { loadConfig } = await import("../../source/packages/wallet/src/mcp/config.ts");
+const { initPolicy, loadPolicy } = await import("../../source/packages/wallet/src/mcp/policy.ts");
 
 after(() => rmSync(home, { recursive: true, force: true }));
 

@@ -4,8 +4,8 @@ import { dirname, join, relative, resolve } from "node:path";
 
 import { Wallet } from "ethers";
 
-import { loadConfig } from "../../../packages/wallet/src/mcp/config.ts";
-import { initPolicy } from "../../../packages/wallet/src/mcp/policy.ts";
+import { loadConfig } from "../../../source/packages/wallet/src/mcp/config.ts";
+import { initPolicy } from "../../../source/packages/wallet/src/mcp/policy.ts";
 import type { ShowcaseMethod } from "../types.ts";
 import { optionalNumber, requireString, shareModelCredentials, shareSkills } from "./sessions.ts";
 

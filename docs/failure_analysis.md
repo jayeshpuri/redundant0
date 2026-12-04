@@ -970,6 +970,15 @@ default trades model capacity for a practicable fallback; TurboQuant
 compresses the KV cache, not the model weights. Setup also requires a CUDA
 toolchain and downloads source and model files from GitHub and Hugging Face.
 
+**Local verification (2026-12-04).** On this machine, `make llm-up` built
+`llama-server` in the isolated `build-pi/` directory, found the default 4B
+GGUF, started the localhost server and registered the model in Pi.
+`make llm-status` reported it ready, `pi --list-models llama-cpp-local`
+listed the model, and a direct `/v1/chat/completions` request returned
+`content: "OK"` with `finish_reason: "stop"`. This checks server startup,
+registration and direct inference; it is **not** a Pi conversation or an
+E2E evaluation of the local model.
+
 **Privacy trade-off.** The local server binds to `127.0.0.1`, so ordinary
 model inference does not send prompts or generated text to a hosted model
 provider. It has no API authentication: other processes on the same host

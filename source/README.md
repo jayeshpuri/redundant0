@@ -22,7 +22,7 @@ re0/
     contactbook/        contacts and permission UI
     sandbox/            filesystem and network sandbox
     notifications/      native desktop notifications
-    decision-hook/      Jev-backed agent guardrail
+    decision-hook/      agent guardrail (any decision model)
     wallet/             EVM MCP server, CLI, Railgun signer and contracts
     zkapi/              private paid AI extension and operator tooling
   tests/                plugin integration and E2E security showcase
@@ -107,7 +107,7 @@ pi-wallet networks use <chainId>     # switch; mainnets ask for confirmation
 
 In Pi, `/networks` is the interactive picker and `/wallets` manages accounts,
 balances, and Wallet help. `/tor` shows or changes Tor routing for the wallet,
-the sandbox, and Pi's own LLM/Jev traffic; the same setting is available as
+the sandbox, and Pi's own LLM/Decision Hook traffic; the same setting is available as
 `pi-wallet tor status|on|off` and applies after restarting Pi. Turning Tor off
 disables shielded operations instead of sending them directly, and Pi's own
 traffic goes direct again.
@@ -157,7 +157,7 @@ human card at scheduling. See [`docs/automations.md`](docs/automations.md).
 - `packages/sandbox/` — filesystem/network sandbox; see
   [`docs/sandbox.md`](docs/sandbox.md).
 - `packages/notifications/` — native desktop notifications.
-- `packages/decision-hook/` — Jev-backed agent guardrail; see
+- `packages/decision-hook/` — agent guardrail (any decision model); see
   [`docs/decision-hook.md`](docs/decision-hook.md).
 - `packages/wallet/` — public EVM MCP server, human CLI, and Railgun signer; see
   [`docs/wallet.md`](docs/wallet.md).
@@ -181,8 +181,8 @@ of `npm test`.
 ## Safety and audit
 
 Two audit blocks can appear in the session chat: `[egress]` (one combined
-block per prompt: Pi provider traffic, Jev calls, wallet RPC rows, sandbox
-requests) and `[decision-hook]` (one Jev decision table per assistant turn). They
+block per prompt: Pi provider traffic, Decision Hook calls, wallet RPC rows, sandbox
+requests) and `[decision-hook]` (one Decision Hook decision table per assistant turn). They
 are hidden by default (`EGRESS_CHAT=hidden`), still recorded with
 `display: true` in `/export`, and removed from model context by a filter.
 `EGRESS_CHAT=collapsed|full` changes the TUI presentation.
@@ -192,11 +192,11 @@ With `make demo` (zkAPI is on by default), each `zkapi_delegate` call adds an `[
 reads the task in plain text.
 
 Wallet egress is appended to a hash-chained JSONL file by the MCP server and
-tailed by the host; `EGRESS_ENABLED=0` disables it. The LLM provider (and Jev,
+tailed by the host; `EGRESS_ENABLED=0` disables it. The LLM provider (and Decision Hook,
 when enabled) see conversation text and tool results, so keep secrets out of
 chat; the Ethereum RPC sees your public address, balances and sends; optional
 Tor routing (`WALLET_TOR=1`, or `/tor on`) hides your IP from those services and
-also routes Pi's own LLM and Jev calls through the same SOCKS proxy. Loopback
+also routes Pi's own LLM and Decision Hook calls through the same SOCKS proxy. Loopback
 services (approval bridge, local paid APIs) stay direct, a dead proxy fails
 closed, and a few Pi transports (Codex WebSocket, Bedrock's AWS SDK) do not use
 the fetch hook. The local signed policy is not an

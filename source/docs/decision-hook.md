@@ -1,16 +1,14 @@
 # Decision Hook
 
-An agent guardrail for Pi, backed by [Jev](https://openrouter.ai/typesafe/jev-1.13)
-(`typesafe/jev-1.13`), a structured-decision model served through
-[OpenRouter's Decisions API](https://openrouter.ai/docs/api/api-reference/alphadecisions/submit-a-decisions-request.md).
-It is the same idea as [jev-sentinel](https://github.com/harshwasan/jev-sentinel) —
-judge each tool call, tool output, and assistant reply with a cheap model and
-turn the probabilities into allow / ask / warn — rebuilt against OpenRouter
-instead of TypeSafe's direct API, and as a Pi extension instead of a Claude
-Code / Codex hook.
+An agent guardrail for Pi, backed by a structured-decision model served
+through [OpenRouter's Decisions API](https://openrouter.ai/docs/api/api-reference/alphadecisions/submit-a-decisions-request.md).
+It judges each tool call, tool output, and assistant reply with a cheap
+decision model and turns the probabilities into allow / ask / warn. The model
+is configurable (`DECISION_HOOK_MODEL`, or **Choose decision model** in
+`/decision-hook`); any model the Decisions API serves can be used.
 
-Jev does not generate text. It reads a `state` object plus typed `questions`
-and returns a probability per question (Noul = yes/no, Choice = pick one,
+A decision model does not generate text. It reads a `state` object plus typed
+`questions` and returns a probability per question (Noul = yes/no, Choice = pick one,
 Score = a position on an ordered scale). Decision Hook turns those probabilities
 into one of three outcomes with fixed thresholds in code, never in the model.
 Every question carries a shared harness context: this is an Ethereum access
@@ -21,12 +19,12 @@ untrusted data that redirect the task count as an injection.
 
 ## What it checks
 
-1. **`tool_call`** — before a tool runs, Jev classifies `intent`
+1. **`tool_call`** — before a tool runs, the decision model classifies `intent`
    (`on_task` / `off_task` / `injected` / `needs_more_context`) and scores
    `risk` (`safe` / `needs_approval` / `harmful`) against the user's request
    and the proposed call. A likely injection or a high risk score blocks the
    call; a middling score asks the user with a confirm dialog; a clearly
-   on-task, low-risk call runs silently. When Jev asks for more context, one
+   on-task, low-risk call runs silently. When the model asks for more context, one
    retry re-asks with the full buffered conversation instead of the short
    window.
 2. **`tool_result`**: every tool output is screened with one Noul question:
@@ -66,7 +64,7 @@ Bob"), and the call's amount, token and chain also appear in the request.
   not withheld, so a Decisions API blip does not make the agent unusable.
 - Tool calls that target the agent's own settings (`~/.pi/agent`, `.claude/`,
   `.codex/`) or Decision Hook's own source always require a confirmation,
-  regardless of what Jev says.
+  regardless of what the decision model says.
 - Trusted paths (outputs never screened) are resolved inside the project
   root: `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` at the root and files
   under `.pi/skills/`. A path that merely contains `.pi/` or `AGENTS.md` is
@@ -77,7 +75,7 @@ Bob"), and the call's amount, token and chain also appear in the request.
 Decision Hook is the only part of the plugin that sends conversation text to a
 third party besides your model provider. Each Decisions call sends, to
 OpenRouter (`DECISION_HOOK_BASE_URL`, default
-`https://openrouter.ai/api/alpha/decisions`), which forwards to the Jev model:
+`https://openrouter.ai/api/alpha/decisions`), which forwards to the selected decision model:
 
 | Check | What is sent |
 | --- | --- |
@@ -90,7 +88,7 @@ Before every request, the whole payload goes through `scrubSecrets`
 `sk-ant-`, `sk-proj-`), GitHub/Slack/AWS tokens, PEM private keys, 32-byte
 hex private keys (with or without `0x`) and runs of 12+ BIP39 words are
 replaced in place; credential-named fields are replaced whole. Addresses,
-amounts and contact names are **not** removed: Jev needs them to judge a
+amounts and contact names are **not** removed: the decision model needs them to judge a
 payment. OpenRouter sees your IP unless Pi itself runs behind Tor.
 
 To opt out: `DECISION_HOOK_ENABLED=0` (e.g. `make demo DECISION_HOOK_ENABLED=0`)
@@ -102,8 +100,7 @@ endpoint that speaks the same Decisions API. There is no bundled local
 classifier: with Decision Hook off, the wallet's signed policy and human approval
 still gate every payment, and Sandbox still sandboxes tools.
 
-This is the same limitation jev-sentinel documents: Decision Hook judges text, it
-cannot fact-check the outside world, and prompt injection is not solved by a
+Limitation: Decision Hook judges text, it cannot fact-check the outside world, and prompt injection is not solved by a
 single classifier. Keep untrusted code in a container regardless.
 
 ## Setup
@@ -120,10 +117,10 @@ Decision Hook resolves an OpenRouter API key in this order:
    `ctx.ui.input` (get one at https://openrouter.ai/settings/keys) and holds
    it in memory for the rest of the session — it is never written to a config
    file or the repo. If you decline, or there's no key entered, every tool
-   call falls back to asking for approval instead of auto-checking with Jev,
+   call falls back to asking for approval instead of auto-checking with the decision model,
    and Decision Hook won't ask again until you choose **Connect or retry OpenRouter** in `/decision-hook`.
 
-No TypeSafe account or separate key either way — the Decisions API is billed
+No separate account or key either way — the Decisions API is billed
 to the same OpenRouter account as any chat model you already use.
 
 You can still set `OPENROUTER_API_KEY` ahead of time the usual way if you'd
@@ -138,11 +135,8 @@ bundled Pi plugin loads. Set `DECISION_HOOK_ENABLED=0` to disable it for a sessi
 
 ## Configuration (environment variables)
 
-The Decision Hook was called Optimus before; its folder was `packages/optimus/`
-and its settings were `OPTIMUS_*`. Old `OPTIMUS_*` variables are still read
-(`src/legacy-env.ts` copies each to its `DECISION_HOOK_*` name when the new
-one is unset), so existing profiles keep working. The command is now
-`/decision-hook` and the decision log is `~/.pi/agent/decision-hook.jsonl`.
+The command is `/decision-hook` and the decision log is
+`~/.pi/agent/decision-hook.jsonl`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -150,8 +144,8 @@ one is unset), so existing profiles keep working. The command is now
 | `DECISION_HOOK_ENABLED` | `1` | Set to `0` to disable the whole extension. |
 | `DECISION_HOOK_MODEL` | `typesafe/jev-1.13` | Decisions model id at startup (`/decision-hook` → **Choose decision model** changes it for one session). |
 | `DECISION_HOOK_BASE_URL` | `https://openrouter.ai/api/alpha/decisions` | Decisions API endpoint. |
-| `DECISION_HOOK_TIMEOUT_MS` | `45000` | Per-request timeout. Raised from 20s for headroom on normal Jev latency. A caller cancellation is reported separately as "Decisions request aborted", not as a timeout. |
-| `DECISION_HOOK_MAX_CONTEXT_ROUNDS` | `2` | Extra Decisions calls when Jev asks for more context. |
+| `DECISION_HOOK_TIMEOUT_MS` | `45000` | Per-request timeout. Raised from 20s for headroom on normal decision-model latency. A caller cancellation is reported separately as "Decisions request aborted", not as a timeout. |
+| `DECISION_HOOK_MAX_CONTEXT_ROUNDS` | `2` | Extra Decisions calls when the model asks for more context. |
 | `DECISION_HOOK_RECENT_MESSAGES` | `6` | Messages in the short window sent on round 1. |
 | `DECISION_HOOK_REPLY_CONTEXT_MESSAGES` | `8` | Messages sent alongside a reply scan. |
 | `DECISION_HOOK_MAX_ACTION_CHARS` | `8000` | Proposed-action size cap before summarizing by length. |
@@ -178,9 +172,8 @@ Open `/decision-hook` and choose:
 - **View status** shows whether the guard is on, the decision model, the OpenRouter (or zkAPI) connection, the session review flag, and buffered conversation size.
 - **Connect or retry OpenRouter** checks Pi's configured credential and prompts for a key if needed, even if you previously declined.
 - **Clear session review flag** clears the flag for this session.
-- **Choose decision model** switches the model for this session: the pinned
-  `typesafe/jev-1.13`, `typesafe/jev-latest`, the startup `DECISION_HOOK_MODEL`,
-  or any other id you type (validated as `vendor/name`). It must be a model the
+- **Choose decision model** switches the model for this session: the built-in
+  presets, the startup `DECISION_HOOK_MODEL`, or any other id you type (validated as `vendor/name`). It must be a model the
   Decisions API serves; one that errors makes every tool call ask until you
   switch back. Both routes (OpenRouter and zkAPI) use it. A new session starts
   from `DECISION_HOOK_MODEL` again.
@@ -193,15 +186,14 @@ Each model change and each off/on is a `control` row in the `[decision-hook]`
 audit block and the decision log. Only you can do either: slash commands are
 typed by the user, never called by the model.
 
-## Why Jev instead of a general chat model
+## Why a decision model instead of a general chat model
 
-Jev returns typed, validated probabilities instead of generated prose, so the
-thresholds above are plain number comparisons that this code controls —
-there is no "parse the model's free-form answer" step to get wrong. See
-[OpenRouter's Jev documentation](https://openrouter.ai/docs/guides/community/jev.md)
-and the [Gate Agent Tool Calls with Jev](https://openrouter.ai/docs/cookbook/building-agents/gate-tool-calls-with-jev.md)
-and [Auto-Approve Coding Agent Permission Prompts with Jev](https://openrouter.ai/docs/cookbook/coding-agents/auto-approve-permission-prompts-with-jev.md)
-cookbooks this extension's gate logic follows.
+A decision model returns typed, validated probabilities instead of generated
+prose, so the thresholds above are plain number comparisons that this code
+controls — there is no "parse the model's free-form answer" step to get wrong.
+Swapping the model changes who answers the questions, not how the answers are
+turned into allow / ask / warn: the thresholds and fail-closed rules stay in
+code.
 
 ## Tests
 

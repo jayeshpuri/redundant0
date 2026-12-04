@@ -62,7 +62,7 @@ In Pi:
 | `/export` | `[egress]` rows: model, tokens, cost, never text |
 
 Speed: about 1 minute for the first call after a key change (payment proof +
-Tor), then ~10 s for 5 minutes. Decision Hook (Jev) checks go through zkAPI too
+Tor), then ~10 s for 5 minutes. Decision Hook checks go through zkAPI too
 (footer `Decision Hook ✓ (zkAPI)`).
 
 ### Owner tasks
@@ -233,15 +233,15 @@ Things to know:
   proof plus Tor). clientd reuses a key for 5 minutes
   (`key_reuse_window_seconds 300`, the most clientd allows), so later turns
   in that window take seconds; then one slow request mints the next key.
-- **Pi's `[decision-hook]` guard (Jev) goes through zkAPI too** with
+- **Pi's `[decision-hook]` guard goes through zkAPI too** with
   `make demo` (next section).
 - The provider sees the conversation as you send it; zkAPI hides who pays,
   not what the turn says. No session-affinity header is sent, so the provider
   gets no stable session ID across the unlinkable keys.
 
-## Decision Hook (Jev) through zkAPI
+## Decision Hook through zkAPI
 
-Decision Hook asks Jev (`typesafe/jev-1.13`, OpenRouter's Decisions API) about
+Decision Hook asks its decision model (any model on OpenRouter's Decisions API) about
 every tool call, tool result and reply. With `make demo` (zkAPI is on by default) those
 requests go to the local zkapi-clientd instead of openrouter.ai
 (`DECISION_HOOK_VIA_ZKAPI=1`, `packages/decision-hook/src/zkapi-route.ts`):
@@ -252,10 +252,10 @@ Decision Hook ──POST /v1/decisions──► zkapi-clientd (127.0.0.1:8787) �
 
 - Paid from the private note with a zkAPI key; your OpenRouter account and
   key are not used and never sent to clientd. The footer shows
-  `Decision Hook ✓ (zkAPI)`, and `[egress]` rows read `zkapi/jev (Tor)`.
+  `Decision Hook ✓ (zkAPI)`, and `[egress]` rows show the zkAPI route over Tor.
 - clientd has no Decisions route of its own: patch 9 of our client build adds
-  `POST /v1/decisions` (`packages/zkapi/scripts/clientd/`), priced like `typesafe/jev-router`
-  ($1 cap).
+  `POST /v1/decisions` (`packages/zkapi/scripts/clientd/`), priced at the smallest reviewed Decisions
+  budget cap ($1).
 - Speed: the first check after a key rotation takes ~75 s (Decision Hook allows
   180 s, `DECISION_HOOK_ZKAPI_TIMEOUT_MS`), the following ones ~10 s while the key
   is reused (5 minutes). Without reuse every check would take ~1.5 minutes.

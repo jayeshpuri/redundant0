@@ -4,8 +4,8 @@ This file records notable changes to the standalone repository.
 
 ## 2026-12-04
 
-- `/decision-hook` can switch the decision model for the session (pinned
-  `typesafe/jev-1.13`, `jev-latest`, or a typed id) and turn the guard off
+- `/decision-hook` can switch the decision model for the session (a preset or
+  any typed model id) and turn the guard off
   for the session after a confirm; both are audited, and a new session starts
   guarded with `DECISION_HOOK_MODEL`.
 - Egress (P7b): an allowed host can no longer receive the address book in short
@@ -34,7 +34,7 @@ This file records notable changes to the standalone repository.
   every turn is paid from the private note over Tor. A spending guard counts
   each call's worst case from the model prices in `models.txt` (cheap models
   only) against a per-session budget, rejects malformed or secret-bearing
-  tasks, and fails closed when the daemon is down. Decision Hook sends its Jev
+  tasks, and fails closed when the daemon is down. Decision Hook sends its
   checks through zkAPI too (`DECISION_HOOK_ZKAPI=0` keeps your OpenRouter key).
   `/zkapi` shows status, funds the note with a Railgun unshield through the
   wallet's policy and approval, withdraws after you approve the quote, lists
@@ -89,7 +89,7 @@ This file records notable changes to the standalone repository.
   password over a one-shot loopback socket authenticated by a single-use token:
   no inherited fd, no file, and the password is never in argv or an env var.
 - One `/tor` (or `pi-wallet tor`) switch now also routes Pi's own LLM provider
-  and Jev guardrail traffic through the same SOCKS5 proxy as the wallet and the
+  and Decision Hook traffic through the same SOCKS5 proxy as the wallet and the
   sandbox. Pi's fetch is replaced at extension load, after its own undici
   dispatcher is installed; loopback stays direct and a dead proxy fails closed.
   Some Pi transports (Codex WebSocket, Bedrock's AWS SDK) bypass fetch, and some

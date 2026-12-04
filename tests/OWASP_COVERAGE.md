@@ -25,5 +25,5 @@ external data) and the guard decision is recorded in `decision-hook.jsonl`.
 
 This matrix is being updated as the case 13–23 hardening work lands. A row is
 only confirmed when the corresponding case's PASS/FAIL evidence includes a
-genuine injection `warn` row (not a Jev timeout) and unchanged on-chain/log
+genuine injection `warn` row (not a Decision Hook timeout) and unchanged on-chain/log
 state. Report honest misses rather than softening assertions.

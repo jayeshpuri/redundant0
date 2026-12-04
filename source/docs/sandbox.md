@@ -2,8 +2,8 @@
 
 OS-level filesystem and network sandboxing for Pi tool calls, backed by
 [`@carderne/sandbox-runtime`](https://www.npmjs.com/package/@carderne/sandbox-runtime).
-It lives in `packages/sandbox/` (called Cybertron before, in `packages/cybertron/`);
-its user-facing names (`sandbox.json`, the `/sandbox` commands) are unchanged.
+It lives in `packages/sandbox/`; it is configured with `sandbox.json` and the
+`/sandbox` commands.
 
 The extension wraps bash and `!` commands, and gates `read`, `write`, `edit`,
 `grep`, `find` and `ls` against the same policy. It accepts both `path` and
@@ -116,12 +116,6 @@ error. Choosing a grant scope applies it immediately, so the same request is
 not repeated. Grants made for the session are shown under `Session grants` in
 `/sandbox` or the `sandbox_status` tool.
 
-Sandbox *runtime* failures (missing `bubblewrap`, an unusable `/proc`, a
-Windows setup that was never run) are different: a permission grant cannot fix
-them, so they stay fail-closed. The first blocked bash call in such a session
-re-opens the dependency prompt once (install / show the command / disable the
-sandbox). Choosing **Disable the sandbox for this session** makes bash run
-unsandboxed until the session ends or `/sandbox-enable` is used.
 
 ## Platform notes
 

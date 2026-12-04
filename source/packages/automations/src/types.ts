@@ -16,7 +16,7 @@
  */
 
 export type Trigger =
-    | { type: "at"; at: string }
+    | { type: "at"; at: string; tz?: string }
     | { type: "every"; every: string }
     | { type: "cron"; cron: string; tz?: string }
     | { type: "event"; server: string; event: string; args?: Record<string, unknown> }
@@ -54,7 +54,21 @@ export interface PaymentAuthorization {
     expiresAt: string;
     maxUses: number;
     uses: number;
+    /** The automation this scope belongs to; MAC-bound so it cannot be moved to another record. */
+    automationId?: string;
+    /** Canonical JSON of the trigger the human approved; MAC-bound so the schedule cannot be swapped. */
+    trigger?: string;
     mac: string;
+}
+
+/** Who scheduled an automation. Missing on older records, which are treated as agent-created. */
+export type Creator = "human" | "agent";
+
+/** A human approval card accepted when the automation was scheduled. */
+export interface Approval {
+    approvedAt: string;
+    /** The scope text the human saw, e.g. "shell: ./backup.sh". */
+    scope: string;
 }
 
 export interface Automation {
@@ -64,6 +78,10 @@ export interface Automation {
     action: Action;
     status: AutomationStatus;
     createdAt: string;
+    createdBy?: Creator;
+    approval?: Approval;
+    /** Consecutive failed runs; reset by a successful run or a resume. */
+    failures?: number;
     /** Absolute ISO time of the next time-based run; absent for event/condition. */
     nextDueAt?: string;
     expires?: string;
@@ -88,7 +106,34 @@ const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const ENS_RE = /^(?:[a-z0-9-]+\.)+eth$/i;
 const AMOUNT_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 const CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
-const MAX_STATE_CHARS = 8_192;
+const ANSI_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+const CONTROL_GLOBAL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
+export const MAX_STATE_CHARS = 8_192;
+export const MAX_OUTPUT_CHARS = 2_000;
+
+/**
+ * Display text from an untrusted source (command output, error messages): ANSI escape
+ * sequences and control characters are removed so a coloured `ls` cannot make the
+ * stored record invalid, then the result is capped.
+ */
+export function cleanText(value: string, max: number): string {
+    return value.replace(ANSI_RE, "").replace(CONTROL_GLOBAL_RE, " ").trim().slice(0, max);
+}
+
+/** Canonical JSON of a trigger, as bound into a payment authorization's MAC. */
+export function triggerKey(trigger: Trigger): string {
+    const sorted = Object.fromEntries(Object.entries(trigger).sort(([left], [right]) => left.localeCompare(right)));
+    return JSON.stringify(sorted);
+}
+
+/** True when `state` serializes within the persisted cap. */
+export function stateFits(state: Record<string, unknown>): boolean {
+    try {
+        return JSON.stringify(state).length <= MAX_STATE_CHARS;
+    } catch {
+        return false;
+    }
+}
 
 function text(value: unknown, max: number): string | null {
     if (typeof value !== "string") return null;
@@ -138,7 +183,9 @@ export function parseTrigger(input: unknown): Trigger | null {
     switch (input.type) {
         case "at": {
             const at = text(input.at, 64);
-            return at ? { type: "at", at } : null;
+            if (!at) return null;
+            const tz = optionalText(input.tz, 64);
+            return tz === null ? null : { type: "at", at, ...(tz ? { tz } : {}) };
         }
         case "every": {
             const every = text(input.every, 64);
@@ -232,6 +279,10 @@ export function authorizationFields(auth: PaymentAuthorization): Record<string, 
         signedAt: auth.signedAt,
         expiresAt: auth.expiresAt,
         maxUses: auth.maxUses,
+        // Older authorizations predate these bindings; when present they are signed, so
+        // stripping or editing either one breaks the MAC.
+        ...(auth.automationId !== undefined ? { automationId: auth.automationId } : {}),
+        ...(auth.trigger !== undefined ? { trigger: auth.trigger } : {}),
     };
 }
 
@@ -258,6 +309,9 @@ export function parseAuthorization(input: unknown): PaymentAuthorization | null 
     const chainId = input.chainId;
     if (memo === null || (chainId !== undefined && (!Number.isSafeInteger(chainId) || (chainId as number) < 1)))
         return null;
+    if (input.automationId !== undefined && (typeof input.automationId !== "string" || !ID_RE.test(input.automationId)))
+        return null;
+    if (input.trigger !== undefined && (typeof input.trigger !== "string" || input.trigger.length > 2_000)) return null;
     return {
         id: input.id,
         to: (input.to as string).trim(),
@@ -270,8 +324,19 @@ export function parseAuthorization(input: unknown): PaymentAuthorization | null 
         expiresAt,
         maxUses: input.maxUses as number,
         uses: input.uses as number,
+        ...(input.automationId !== undefined ? { automationId: input.automationId as string } : {}),
+        ...(input.trigger !== undefined ? { trigger: input.trigger as string } : {}),
         mac,
     };
+}
+
+function parseApproval(input: unknown): Approval | undefined | null {
+    if (input === undefined) return undefined;
+    if (!isPlainObject(input)) return null;
+    const approvedAt = text(input.approvedAt, 40);
+    const scope = text(input.scope, 500);
+    if (!approvedAt || !scope || !Number.isFinite(Date.parse(approvedAt))) return null;
+    return { approvedAt, scope };
 }
 
 function parseOutcome(value: unknown): Outcome | undefined | null {
@@ -297,16 +362,41 @@ export function parseAutomation(input: unknown): Automation | null {
 
     const status = input.status;
     if (status !== "active" && status !== "paused" && status !== "done") return null;
-    const state = boundedState(input.state);
-    if (state === null) return null;
+    const boundedInput = boundedState(input.state);
+    if (boundedInput === null) return null;
+    const state: Record<string, unknown> = { ...boundedInput };
 
     const nextDueAt = optionalText(input.nextDueAt, 40);
     const expires = optionalText(input.expires, 40);
     const lastRunAt = optionalText(input.lastRunAt, 40);
-    const lastOutput = optionalText(input.lastOutput, 2_000);
+    // Display-only and fed by command output: clean it instead of rejecting the whole record.
+    const lastOutput =
+        typeof input.lastOutput === "string" ? cleanText(input.lastOutput, MAX_OUTPUT_CHARS) || undefined : undefined;
     const tz = optionalText(input.tz, 64);
     const outcome = parseOutcome(input.lastOutcome);
-    if ([nextDueAt, expires, lastRunAt, lastOutput, tz, outcome].includes(null)) return null;
+    if ([nextDueAt, expires, lastRunAt, tz, outcome].includes(null)) return null;
+    const createdBy = input.createdBy;
+    if (createdBy !== undefined && createdBy !== "human" && createdBy !== "agent") return null;
+    const failures = input.failures;
+    if (failures !== undefined && (!Number.isSafeInteger(failures) || (failures as number) < 0)) return null;
+
+    // Older records kept the approval in free-form state. Only shell and payment actions were
+    // ever approved by a card; the keys are dropped from state for every action.
+    let approval = parseApproval(input.approval);
+    if (approval === null) return null;
+    if ("humanApprovedAt" in state || "approvalScope" in state) {
+        const { humanApprovedAt, approvalScope } = state;
+        if (
+            approval === undefined &&
+            (action.type === "shell" || action.type === "payment") &&
+            typeof humanApprovedAt === "string" &&
+            typeof approvalScope === "string"
+        ) {
+            approval = parseApproval({ approvedAt: humanApprovedAt, scope: approvalScope }) ?? undefined;
+        }
+        delete state.humanApprovedAt;
+        delete state.approvalScope;
+    }
     if (
         [nextDueAt, expires, lastRunAt].some(
             (value) => typeof value === "string" && !Number.isFinite(Date.parse(value)),
@@ -325,6 +415,9 @@ export function parseAutomation(input: unknown): Automation | null {
         action,
         status,
         createdAt,
+        ...(createdBy ? { createdBy: createdBy as Creator } : {}),
+        ...(approval ? { approval } : {}),
+        ...(failures ? { failures: failures as number } : {}),
         ...(nextDueAt ? { nextDueAt } : {}),
         ...(expires ? { expires } : {}),
         runCount: input.runCount as number,

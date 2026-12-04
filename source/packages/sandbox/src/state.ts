@@ -8,6 +8,8 @@ import {
     CONFIG_DIR_NAME,
     createBashToolDefinition,
     getAgentDir,
+    getShellConfig,
+    SettingsManager,
     type ExtensionAPI,
     type ToolCallEvent,
 } from "@earendil-works/pi-coding-agent";
@@ -60,6 +62,19 @@ export const MAX_COMMAND_BYTES = 100 * 1024;
 export function isInsideProject(cwd: string, path: string): boolean {
     const rel = relative(cwd, path);
     return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/** The shell and command prefix Pi's bash tool would use for this cwd. */
+export function resolveShell(
+    state: Pick<SandboxState, "agentDir" | "projectTrusted">,
+    cwd: string,
+): { shellPath: string; commandPrefix: string | undefined } {
+    const settings = SettingsManager.create(cwd, state.agentDir, { projectTrusted: state.projectTrusted });
+    // getShellConfig resolves Git Bash on Windows and bash/sh on Unix.
+    return {
+        shellPath: getShellConfig(settings.getShellPath()).shell,
+        commandPrefix: settings.getShellCommandPrefix(),
+    };
 }
 
 const CWD_SCOPED_TOOLS = new Set(["grep", "find", "ls", "glob"]);

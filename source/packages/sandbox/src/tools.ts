@@ -3,13 +3,13 @@
  * optional access-request tool.
  */
 
-import { createBashToolDefinition, getShellConfig, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { createBashToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 import { canonicalizePath, decideRead, decideWrite, domainIsAllowed, isBuiltinDeniedPath } from "./policy.ts";
 import type { Permissions } from "./permissions.ts";
 import { createSandboxedBashOperations, describeRuntime } from "./runtime.ts";
-import type { SandboxState } from "./state.ts";
+import { resolveShell, type SandboxState } from "./state.ts";
 
 export function registerAccessTool(state: SandboxState, permissions: Permissions): void {
     if (state.accessToolsRegistered) return;
@@ -106,12 +106,7 @@ export function registerTools(state: SandboxState): void {
         ...state.localBash,
         label: "bash (sandboxed)",
         async execute(id, params, signal, onUpdate, ctx) {
-            const settings = SettingsManager.create(ctx.cwd, state.agentDir, {
-                projectTrusted: state.projectTrusted,
-            });
-            // getShellConfig resolves Git Bash on Windows and bash/sh on Unix.
-            const shellPath = getShellConfig(settings.getShellPath()).shell;
-            const commandPrefix = settings.getShellCommandPrefix();
+            const { shellPath, commandPrefix } = resolveShell(state, ctx.cwd);
 
             if (state.sandboxActive && !state.runtime) {
                 throw new Error(

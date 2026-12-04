@@ -9,9 +9,18 @@
  *   - a `payment` action backed by a human-signed authorization ("sign now"),
  *     executed later through the wallet's own policy and approval bridge.
  *
- * The model can create/pause/resume/delete automations with codemode tools,
- * but it can NEVER create a payment authorization: that requires the modal
- * human permission card in `/automations create payment`.
+ * Scheduling follows OpenCode: one scheduler per state file (a lease elects it
+ * across Pi windows), a run is claimed and recorded *before* it executes, the
+ * result is written back only if nobody re-ran, paused or deleted the record
+ * meanwhile, `every` keeps its phase after downtime (one catch-up run, never a
+ * burst), and a run started a minute or more after its slot is `late`. A
+ * payment whose slot passed while Pi was closed is `skipped`, never paid late
+ * on its own.
+ *
+ * The model can create/pause/delete automations with codemode tools, but it can
+ * NEVER create a payment authorization: that requires the modal human card.
+ * Shell actions, payments, recurring agent tasks and agent resumes of a paused
+ * payment or shell automation all need that card too.
  */
 
 import { randomBytes } from "node:crypto";
@@ -25,18 +34,51 @@ import type {
 import { Type } from "typebox";
 
 import { requestPermission } from "../../contactbook/src/index.ts";
+import { getSandboxShellRunner } from "../../sandbox/src/shell-runner.ts";
 import { loadContacts, resolveRecipient } from "../../wallet/src/mcp/contacts.ts";
 import { loadConfig as walletConfig } from "../../wallet/src/mcp/config.ts";
-import { executeAutomation, type ExecutorDeps } from "./executor.ts";
-import { freezeAt, nextDue, parseAt, parseDuration } from "./schedule.ts";
-import { findAutomation, mutateStore, readStore, signAuthorization, upsert, verifyAuthorization } from "./store.ts";
 import {
+    executeAutomation,
+    shellCommand,
+    type EventDelivery,
+    type ExecutionResult,
+    type ExecutorDeps,
+    type ShellOutcome,
+} from "./executor.ts";
+import {
+    defaultTimeZone,
+    freezeAt,
+    isValidTimeZone,
+    nextAfterRun,
+    nextDue,
+    parseAt,
+    parseDuration,
+    parseExpiry,
+    triggerProblem,
+} from "./schedule.ts";
+import {
+    acquireLease,
+    findAutomation,
+    mutateStore,
+    readStore,
+    readStoreDetailed,
+    releaseLease,
+    signAuthorization,
+    upsert,
+    verifyAuthorization,
+} from "./store.ts";
+import {
+    cleanText,
+    MAX_OUTPUT_CHARS,
     parseAction,
     parseStore,
     parseTrigger,
+    stateFits,
+    triggerKey,
     type Action,
     type Automation,
     type AutomationStore,
+    type Creator,
     type PaymentAuthorization,
     type Trigger,
 } from "./types.ts";
@@ -44,17 +86,30 @@ import {
 const TICK_MS = Number(process.env.AUTOMATIONS_TICK_MS) > 0 ? Number(process.env.AUTOMATIONS_TICK_MS) : 1_000;
 const ENABLED = process.env.AUTOMATIONS_ENABLED !== "0";
 
+/** A run that starts this long after its slot is recorded as `late` (OpenCode uses one minute). */
+export const LATE_MS = 60_000;
+/** A payment whose slot passed by more than this is skipped: money never moves late on its own. */
+export const PAYMENT_LATE_GRACE_MS = 10 * 60_000;
+/** Consecutive failures that pause an automation until a human resumes it. */
+export const MAX_FAILURES = 5;
+/** Scheduler lease: one Pi window runs the schedule; it renews every third of the TTL. */
+const LEASE_TTL_MS = 60_000;
+/** An unread prompt from the same automation is assumed consumed after this long. */
+const PENDING_PROMPT_MS = 30 * 60_000;
+
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 /**
  * Keys a model may never write into an automation's free-form state: they
- * shadow the immutable fields, or the reminder text shown when a human-approved
- * shell automation runs.
+ * shadow the immutable fields, or the approval record shown when a
+ * human-approved automation runs.
  */
 export const RESERVED_STATE_KEYS = new Set([
     "action",
     "trigger",
     "authorization",
     "status",
+    "approval",
+    "createdBy",
     "humanApprovedAt",
     "approvalScope",
 ]);
@@ -90,22 +145,67 @@ export function stateWriteProblem(
     return undefined;
 }
 
+/** True when an event's args satisfy a trigger's `args` filter (every filter key must match exactly). */
+export function eventArgsMatch(filter: Record<string, unknown> | undefined, args: Record<string, unknown>): boolean {
+    if (!filter) return true;
+    return Object.entries(filter).every(([key, value]) => JSON.stringify(args[key]) === JSON.stringify(value));
+}
+
+/** Triggers that can fire more than once; an agent-created prompt/code task on one needs a human card. */
+export function isRecurring(trigger: Trigger): boolean {
+    return trigger.type === "every" || trigger.type === "cron" || trigger.type === "event";
+}
+
+/**
+ * Why a payment automation's signed authorization cannot be used now, and
+ * whether the problem is permanent (the automation is then done).
+ */
+export function authorizationProblem(
+    record: Automation,
+    now: number,
+    verify: (auth: PaymentAuthorization) => boolean = verifyAuthorization,
+): { reason: string; permanent: boolean } | undefined {
+    const auth = record.authorization;
+    if (record.action.type !== "payment") return undefined;
+    if (!auth) return { reason: "payment authorization missing", permanent: false };
+    if (!verify(auth)) return { reason: "signature mismatch", permanent: false };
+    if (auth.automationId !== undefined && auth.automationId !== record.id)
+        return { reason: "authorization belongs to another automation", permanent: false };
+    if (auth.trigger !== undefined && auth.trigger !== triggerKey(record.trigger))
+        return { reason: "trigger differs from the one the user signed", permanent: false };
+    const action = record.action;
+    if (
+        action.to.toLowerCase() !== auth.to.toLowerCase() ||
+        action.amount !== auth.amount ||
+        (action.token ?? "ETH") !== auth.token ||
+        action.chainId !== auth.chainId
+    )
+        return { reason: "payment fields differ from the signed scope", permanent: false };
+    if (Date.parse(auth.expiresAt) <= now) return { reason: `expired at ${auth.expiresAt}`, permanent: true };
+    if (auth.uses >= auth.maxUses) return { reason: "no uses left", permanent: true };
+    return undefined;
+}
+
 const TriggerSchema = Type.Union([
-    Type.Object({ type: Type.Literal("at"), at: Type.String({ description: 'ISO time or "in 20 minutes"' }) }),
+    Type.Object({
+        type: Type.Literal("at"),
+        at: Type.String({ description: 'ISO time, wall-clock "2026-12-01T09:00" in tz, or "in 20 minutes"' }),
+        tz: Type.Optional(Type.String({ description: "IANA time zone; defaults to the user's local zone" })),
+    }),
     Type.Object({
         type: Type.Literal("every"),
-        every: Type.String({ description: 'Fixed interval, e.g. "90 seconds"' }),
+        every: Type.String({ description: 'Fixed interval of at least 1 minute, e.g. "90 seconds"' }),
     }),
     Type.Object({
         type: Type.Literal("cron"),
         cron: Type.String({ description: "Five-field cron, e.g. 0 9 * * 1-5" }),
-        tz: Type.Optional(Type.String()),
+        tz: Type.Optional(Type.String({ description: "IANA time zone; defaults to the user's local zone" })),
     }),
     Type.Object({
         type: Type.Literal("event"),
         server: Type.String(),
         event: Type.String(),
-        args: Type.Optional(Type.Unknown()),
+        args: Type.Optional(Type.Unknown({ description: "Only events whose args contain these exact values" })),
     }),
     Type.Object({
         type: Type.Literal("condition"),
@@ -125,12 +225,12 @@ const ActionSchema = Type.Union([
     }),
     Type.Object({
         type: Type.Literal("shell"),
-        command: Type.String(),
+        command: Type.String({ description: "Command line run with sh -c, inside the Sandbox when it is active" }),
         args: Type.Optional(Type.Array(Type.String())),
     }),
     Type.Object({
         type: Type.Literal("payment"),
-        to: Type.String({ description: "Address, ENS name or saved contact" }),
+        to: Type.String({ description: "0x address or saved contact name (resolve ENS first)" }),
         amount: Type.String(),
         token: Type.Optional(Type.String()),
         chainId: Type.Optional(Type.Integer({ minimum: 1 })),
@@ -150,16 +250,16 @@ function printable(value: unknown, max = 500): string {
     return typeof value === "string" ? value.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, " ").slice(0, max) : "";
 }
 
-function triggerText(trigger: Trigger): string {
+function triggerText(trigger: Trigger, tz?: string): string {
     switch (trigger.type) {
         case "cron":
-            return `cron ${trigger.cron}${trigger.tz ? ` (${trigger.tz})` : ""}`;
+            return `cron ${trigger.cron} (${trigger.tz ?? tz ?? "UTC"})`;
         case "every":
             return `every ${trigger.every}`;
         case "at":
             return `at ${trigger.at}`;
         case "event":
-            return `event ${trigger.server}/${trigger.event}`;
+            return `event ${trigger.server}/${trigger.event}${trigger.args ? ` ${JSON.stringify(trigger.args)}` : ""}`;
         case "condition":
             return `condition: ${trigger.statement}`;
     }
@@ -170,7 +270,7 @@ function actionText(action: Action): string {
         case "prompt":
             return `prompt: ${action.prompt.slice(0, 120)}`;
         case "shell":
-            return `shell: ${action.command}${(action.args ?? []).length ? ` ${action.args!.join(" ")}` : ""}`;
+            return `shell: ${shellCommand(action)}`;
         case "code":
             return "code: a Code Mode script handed to the agent";
         case "payment":
@@ -179,7 +279,203 @@ function actionText(action: Action): string {
 }
 
 function describe(record: Automation): string {
-    return `${record.id}  ${record.status.padEnd(6)}  ${triggerText(record.trigger)}  ${record.name}`;
+    const next = record.nextDueAt ? `  next ${record.nextDueAt}` : "";
+    const last = record.lastOutcome ? `  last ${record.lastOutcome}` : "";
+    return `${record.id}  ${record.status.padEnd(6)}  ${triggerText(record.trigger, record.tz)}  ${record.name}${next}${last}`;
+}
+
+/** What the model sees from automation_list: everything but the MAC. */
+function summary(record: Automation): Record<string, unknown> {
+    return {
+        id: record.id,
+        name: record.name,
+        status: record.status,
+        trigger: record.trigger,
+        action: actionText(record.action),
+        createdBy: record.createdBy ?? "agent",
+        ...(record.approval ? { approvedAt: record.approval.approvedAt } : {}),
+        ...(record.tz ? { tz: record.tz } : {}),
+        nextDueAt: record.nextDueAt ?? null,
+        ...(record.expires ? { expires: record.expires } : {}),
+        runCount: record.runCount,
+        lastRunAt: record.lastRunAt ?? null,
+        lastOutcome: record.lastOutcome ?? null,
+        lastOutput: record.lastOutput ?? null,
+        ...(record.failures ? { failures: record.failures } : {}),
+        ...(record.authorization
+            ? {
+                  authorization: {
+                      id: record.authorization.id,
+                      expiresAt: record.authorization.expiresAt,
+                      uses: record.authorization.uses,
+                      maxUses: record.authorization.maxUses,
+                  },
+              }
+            : {}),
+    };
+}
+
+/** /automations subcommands shown after the first space, with their menu description. */
+const COMMAND_VERBS: Record<string, string> = {
+    list: "list all automations",
+    help: "show every subcommand",
+    create: "guided setup or JSON",
+    show: "full record (MAC redacted)",
+    pause: "stop scheduled runs",
+    resume: "resume and recompute the next run",
+    delete: "delete permanently",
+    run: "fire once now",
+    emit: "push an event trigger",
+    fulfill: "mark a condition met",
+};
+
+/** Which records each id-taking subcommand can act on, so the menu only offers useful ids. */
+const ID_VERBS: Record<string, (record: Automation) => boolean> = {
+    show: () => true,
+    delete: () => true,
+    pause: (record) => record.status === "active",
+    resume: (record) => record.status === "paused",
+    run: (record) => record.status !== "done",
+    fulfill: (record) => record.status === "active" && record.trigger.type === "condition",
+};
+
+/**
+ * Argument menu for /automations. Pi passes the whole argument text and
+ * replaces all of it with the chosen value, so an id suggestion must carry its
+ * verb ("pause aut_…"), and nothing is offered past the second word.
+ */
+export function automationCompletions(
+    prefix: string,
+    records: Automation[],
+): Array<{ value: string; label: string; description?: string }> | null {
+    const typed = prefix.trimStart();
+    if (!/\s/.test(typed)) {
+        const items = Object.entries(COMMAND_VERBS)
+            .filter(([verb]) => verb.startsWith(typed))
+            .map(([verb, description]) => ({ value: `${verb} `, label: verb, description }));
+        return items.length ? items : null;
+    }
+    const words = typed.split(/\s+/);
+    const [verb = "", idPrefix = "", ...extra] = words;
+    const accepts = ID_VERBS[verb];
+    if (!accepts || extra.length) return null;
+    const items = records
+        .filter((record) => accepts(record) && record.id.startsWith(idPrefix) && record.id !== idPrefix)
+        .map((record) => ({
+            value: `${verb} ${record.id}`,
+            label: record.id,
+            description: `${record.status} · ${triggerText(record.trigger, record.tz)} · ${record.name}`,
+        }));
+    return items.length ? items : null;
+}
+
+/** A validated automation that has not been approved or stored yet. */
+interface Draft {
+    record: Automation;
+    condition?: string;
+    lifetimeMs?: number;
+    maxUses?: number;
+}
+
+interface DraftInput {
+    name: string;
+    trigger: Trigger;
+    action: Action;
+    createdBy: Creator;
+    expires?: string;
+    condition?: string;
+    lifetime?: string;
+    maxUses?: number;
+    now?: number;
+}
+
+/**
+ * Build and fully validate a new automation before any card is shown, so a
+ * human never approves something that is then rejected.
+ */
+export function draftAutomation(input: DraftInput): { draft: Draft } | { error: string } {
+    const now = input.now ?? Date.now();
+    const zone = "tz" in input.trigger && input.trigger.tz ? input.trigger.tz : defaultTimeZone();
+    if (!isValidTimeZone(zone)) return { error: `unknown time zone "${zone}"` };
+    const problem = triggerProblem(input.trigger, zone, now);
+    if (problem) return { error: problem };
+    const trigger = freezeAt(input.trigger, zone, now);
+    const due = nextDue(trigger, now, zone);
+    const timed = trigger.type === "at" || trigger.type === "every" || trigger.type === "cron";
+    if (timed && due === null) return { error: "the trigger never fires" };
+
+    let expires: string | undefined;
+    if (input.expires) {
+        const parsed = parseExpiry(input.expires, zone, now);
+        if (parsed === null)
+            return { error: `expiry "${input.expires}" is not a future time or a duration like "7 days"` };
+        if (due !== null && parsed <= due) return { error: "the automation would expire before its first run" };
+        expires = new Date(parsed).toISOString();
+    }
+
+    const action = input.action;
+    let lifetimeMs: number | undefined;
+    let maxUses: number | undefined;
+    if (action.type === "payment") {
+        if (/\.eth$/i.test(action.to))
+            return { error: "resolve the ENS name with resolve_recipient first and schedule the returned 0x address" };
+        if (trigger.type === "condition" && !input.condition)
+            return {
+                error: "a payment automation with a condition trigger needs 'condition': what you will verify before calling automation_fulfill",
+            };
+        lifetimeMs = parseDuration(input.lifetime || "24 hours") ?? undefined;
+        if (lifetimeMs === undefined) return { error: "lifetime must look like '24 hours' or '90 minutes'" };
+        if (due !== null && due >= now + lifetimeMs)
+            return {
+                error:
+                    `the payment authorization would expire before the first run (${new Date(due).toISOString()}); ` +
+                    "give a longer lifetime",
+            };
+        maxUses = input.maxUses ?? 1;
+        if (!Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > 100)
+            return { error: "maxUses must be a whole number between 1 and 100" };
+    }
+
+    const record: Automation = {
+        id: `aut_${randomBytes(8).toString("hex")}`,
+        name: input.name,
+        trigger,
+        action: { ...action },
+        status: "active",
+        createdAt: new Date(now).toISOString(),
+        createdBy: input.createdBy,
+        ...(due !== null ? { nextDueAt: new Date(due).toISOString() } : {}),
+        ...(expires ? { expires } : {}),
+        runCount: 0,
+        state: {},
+        tz: zone,
+    };
+    return {
+        draft: {
+            record,
+            ...(input.condition ? { condition: input.condition } : {}),
+            ...(lifetimeMs !== undefined ? { lifetimeMs } : {}),
+            ...(maxUses !== undefined ? { maxUses } : {}),
+        },
+    };
+}
+
+/** Advance a record past the slot that is being run now. One-shot and past-expiry schedules end. */
+function advanceSchedule(record: Automation, dueAt: number | undefined, now: number): void {
+    const next = nextAfterRun(record.trigger, dueAt, now, record.tz);
+    if (next === null || (record.expires && next >= Date.parse(record.expires))) {
+        delete record.nextDueAt;
+        record.status = "done";
+    } else {
+        record.nextDueAt = new Date(next).toISOString();
+    }
+}
+
+type RunSource = "schedule" | "manual" | "event" | "condition";
+
+interface RunRequest {
+    source: RunSource;
+    event?: EventDelivery;
 }
 
 export default function automations(pi: ExtensionAPI): void {
@@ -188,197 +484,366 @@ export default function automations(pi: ExtensionAPI): void {
     let store: AutomationStore = { version: 1, records: [] };
     let timer: ReturnType<typeof setInterval> | undefined;
     let uiContext: ExtensionContext | undefined;
+    let ticking = false;
+    let leader = false;
+    let leaseCheckedAt = 0;
+    const leaseOwner = `${process.pid}-${randomBytes(4).toString("hex")}`;
     const firing = new Set<string>();
+    /** Prompt/code runs handed to the agent and not yet consumed by an agent turn. */
+    const pendingPrompts = new Map<string, number>();
+    const reportedProblems = new Set<string>();
 
     const notify = (message: string, type: "info" | "warning" | "error" = "info"): void => {
         uiContext?.ui.notify(`Automations: ${message}`, type);
     };
 
+    function reload(): void {
+        const loaded = readStoreDetailed();
+        store = loaded.store;
+        if (loaded.problem && !reportedProblems.has(loaded.backup ?? loaded.problem)) {
+            reportedProblems.add(loaded.backup ?? loaded.problem);
+            notify(loaded.problem, "warning");
+        }
+        if (uiContext) updateStatus(uiContext);
+    }
+
+    /**
+     * Shell actions run only through the Sandbox's runner, which applies the
+     * same policy as the bash tool (or runs unsandboxed only when the user
+     * turned the Sandbox off). No runner means no run: fail closed.
+     */
+    async function runShell(command: string, options: { timeoutSeconds: number }): Promise<ShellOutcome> {
+        const runner = getSandboxShellRunner();
+        if (!runner) throw new Error("the Sandbox is not available, so the shell command was not run");
+        return runner(command, { cwd: uiContext?.cwd ?? process.cwd(), timeoutSeconds: options.timeoutSeconds });
+    }
+
     const deps: ExecutorDeps = {
         sendUserMessage: (content, options) => pi.sendUserMessage(content, options),
-        exec: (command, args, options) => pi.exec(command, args, options),
-        validateAuthorization: (auth) => {
-            if (!verifyAuthorization(auth)) return "signature mismatch";
-            if (Date.parse(auth.expiresAt) <= Date.now()) return `expired at ${auth.expiresAt}`;
-            if (auth.uses >= auth.maxUses) return "no uses left";
-            return undefined;
-        },
+        runShell,
     };
-
-    function makeRecord(input: {
-        name: string;
-        trigger: Trigger;
-        action: Action;
-        status?: Automation["status"];
-        expires?: string;
-        state?: Record<string, unknown>;
-        authorization?: PaymentAuthorization;
-        now?: number;
-    }): Automation | null {
-        const now = input.now ?? Date.now();
-        if (input.expires && (!Number.isFinite(Date.parse(input.expires)) || Date.parse(input.expires) <= now))
-            return null;
-        const trigger = freezeAt(input.trigger, "tz" in input.trigger ? input.trigger.tz : undefined, now);
-        const due = nextDue(trigger, now);
-        if (trigger.type !== "event" && trigger.type !== "condition" && due === null) return null;
-        if (input.action.type === "payment" && !input.authorization) return null;
-        return {
-            id: `aut_${randomBytes(8).toString("hex")}`,
-            name: input.name,
-            trigger,
-            action: input.action,
-            status: input.status ?? "active",
-            createdAt: new Date(now).toISOString(),
-            ...(due !== null ? { nextDueAt: new Date(due).toISOString() } : {}),
-            ...(input.expires ? { expires: input.expires } : {}),
-            runCount: 0,
-            state: input.state ?? {},
-            ...(input.authorization ? { authorization: input.authorization } : {}),
-        };
-    }
 
     async function add(record: Automation): Promise<void> {
         await mutateStore((current) => upsert(current, record));
-        store = readStore();
-        if (uiContext) updateStatus(uiContext);
+        reload();
         notify(`created ${record.id} (${record.name})`);
     }
 
-    async function fire(candidate: Automation, source: string): Promise<void> {
-        // Always act on the persisted record: a hand-edited authorization must be
-        // verified from disk, never from a stale in-memory copy.
-        const record = findAutomation(readStore(), candidate.id) ?? candidate;
-        if (record.status !== "active" || firing.has(record.id)) return;
-        firing.add(record.id);
+    /**
+     * Claim, execute and record one run. The claim (status, due time, payment
+     * scope, uses, run count) is written under the cross-process store lock
+     * before anything executes, so two Pi windows or a crash can never run the
+     * same slot twice. The result is written only if the run count still
+     * matches: a delete, pause or newer run in the meantime wins.
+     */
+    async function fire(id: string, request: RunRequest): Promise<{ ran: boolean; message: string }> {
+        if (firing.has(id)) return { ran: false, message: `${id} is already running` };
+        firing.add(id);
         try {
-            // Remind the human at run time that the consent they gave when this was
-            // scheduled is being used now. It is informational, never a second gate.
-            if (record.action.type === "payment" && record.authorization) {
-                const auth = record.authorization;
-                notify(
-                    `${record.name}: using the payment permission approved when it was scheduled ` +
-                        `(${auth.id}, run ${auth.uses + 1}/${auth.maxUses}).`,
-                    "info",
-                );
-            } else if (record.action.type === "shell" && record.state.humanApprovedAt) {
-                notify(
-                    `${record.name}: using the shell permission approved when it was scheduled ` +
-                        `(${String(record.state.approvalScope ?? record.action.command).slice(0, 120)}).`,
-                    "info",
-                );
-            }
             const now = Date.now();
-            let dueAt: number | undefined;
-            if (record.nextDueAt) dueAt = Date.parse(record.nextDueAt);
-            const result = await executeAutomation(record, deps);
-            const updated: Automation = {
-                ...record,
-                runCount: record.runCount + 1,
-                lastRunAt: new Date().toISOString(),
-                lastOutcome: dueAt !== undefined && dueAt > 0 && now - dueAt > 5 * 60_000 ? "late" : result.outcome,
-                lastOutput: result.output.slice(0, 2_000),
-            };
+            const at = new Date(now).toISOString();
+            let claimed: Automation | undefined;
+            let message = "";
+            let level = "info" as "info" | "warning";
 
-            if (record.authorization && result.outcome === "fired") {
-                updated.authorization = { ...record.authorization, uses: record.authorization.uses + 1 };
-            }
-            if (updated.authorization && updated.authorization.uses >= updated.authorization.maxUses) {
-                updated.status = "done";
-            }
-            if (record.expires && Date.parse(record.expires) <= now) {
-                updated.status = "done";
-                updated.lastOutcome = "expired";
-            } else if (
-                record.trigger.type === "at" ||
-                record.trigger.type === "every" ||
-                record.trigger.type === "cron"
-            ) {
-                const due = nextDue(record.trigger, now, record.tz);
-                if (due !== null) updated.nextDueAt = new Date(due).toISOString();
-                else {
-                    updated.status = "done";
-                    delete updated.nextDueAt;
+            await mutateStore((current) => {
+                const record = findAutomation(current, id);
+                if (!record) {
+                    message = `no such automation: ${id}`;
+                    return false;
                 }
+                const runnable =
+                    record.status === "active" || (request.source === "manual" && record.status === "paused");
+                if (!runnable) {
+                    message = `${id} is ${record.status}`;
+                    return false;
+                }
+                if (record.expires && Date.parse(record.expires) <= now) {
+                    record.status = "done";
+                    record.lastOutcome = "expired";
+                    record.lastRunAt = at;
+                    delete record.nextDueAt;
+                    message = `${record.name}: expired at ${record.expires}`;
+                    return;
+                }
+                const dueAt = record.nextDueAt ? Date.parse(record.nextDueAt) : undefined;
+                // Another window (or an earlier tick) already claimed this slot.
+                if (request.source === "schedule" && (dueAt === undefined || dueAt > now)) return false;
+                const lateBy = request.source === "schedule" && dueAt !== undefined ? now - dueAt : 0;
+                const scheduled = record.nextDueAt;
+                if (request.source === "schedule") advanceSchedule(record, dueAt, now);
+
+                const skip = (output: string): void => {
+                    record.lastOutcome = "skipped";
+                    record.lastOutput = output;
+                    record.lastRunAt = at;
+                    message = `${record.name}: ${output}`;
+                    level = "warning";
+                };
+
+                if (record.action.type === "payment") {
+                    const problem = authorizationProblem(record, now);
+                    if (problem) {
+                        record.lastOutcome = "failed";
+                        record.lastOutput = `payment authorization rejected: ${problem.reason}`;
+                        record.lastRunAt = at;
+                        record.status = problem.permanent ? "done" : "paused";
+                        delete record.nextDueAt;
+                        message = `${record.name}: ${record.lastOutput}; ${record.status === "done" ? "finished" : "paused for review"}`;
+                        level = "warning";
+                        return;
+                    }
+                    if (lateBy > PAYMENT_LATE_GRACE_MS) {
+                        // A one-shot payment stays available for a deliberate human run.
+                        if (record.trigger.type === "at") record.status = "paused";
+                        skip(
+                            `payment due ${scheduled} was skipped because Pi was not running then; late payments never ` +
+                                `run on their own. /automations run ${record.id} pays it now.`,
+                        );
+                        return;
+                    }
+                    const auth = record.authorization!;
+                    record.authorization = { ...auth, uses: auth.uses + 1 };
+                    if (record.authorization.uses >= auth.maxUses) {
+                        record.status = "done";
+                        delete record.nextDueAt;
+                    }
+                } else if (record.action.type === "prompt" || record.action.type === "code") {
+                    const pendingSince = pendingPrompts.get(record.id);
+                    if (request.source === "schedule" && pendingSince && now - pendingSince < PENDING_PROMPT_MS) {
+                        skip("skipped: the previous run's message has not been handled by the agent yet");
+                        return;
+                    }
+                }
+
+                if (record.trigger.type === "condition" && record.action.type !== "payment") record.status = "done";
+                if (request.source === "condition") record.state = { ...record.state, fulfilledAt: at };
+                record.runCount += 1;
+                record.lastRunAt = at;
+                record.lastOutcome = lateBy >= LATE_MS ? "late" : "fired";
+                claimed = structuredClone(record);
+            });
+
+            if (!claimed) {
+                if (message) {
+                    reload();
+                    if (request.source !== "schedule" || level === "warning") notify(message, level);
+                }
+                return { ran: false, message };
             }
-            await mutateStore((current) => upsert(current, updated));
-            store = readStore();
-            if (uiContext) updateStatus(uiContext);
+            const run: Automation = claimed;
+
+            // Remind the human at run time that consent given when this was scheduled is used now.
+            if (run.action.type === "payment" && run.authorization) {
+                notify(
+                    `${run.name}: using the payment permission approved when it was scheduled ` +
+                        `(${run.authorization.id}, run ${run.authorization.uses}/${run.authorization.maxUses}).`,
+                );
+            } else if (run.action.type === "shell" && run.approval) {
+                notify(
+                    `${run.name}: using the shell permission approved when it was scheduled (${run.approval.scope}).`,
+                );
+            }
+
+            let result: ExecutionResult;
+            try {
+                result = await executeAutomation(run, deps, request.event ? { event: request.event } : {});
+            } catch (error) {
+                result = { outcome: "failed", output: String(error) };
+            }
+            if ((run.action.type === "prompt" || run.action.type === "code") && result.outcome === "fired")
+                pendingPrompts.set(run.id, Date.now());
+
+            let outcome = result.outcome;
+            await mutateStore((current) => {
+                const record = findAutomation(current, id);
+                if (!record || record.runCount !== run.runCount) return false;
+                outcome = result.outcome === "fired" && run.lastOutcome === "late" ? "late" : result.outcome;
+                record.lastOutcome = outcome;
+                record.lastOutput = cleanText(result.output, MAX_OUTPUT_CHARS);
+                if (result.outcome === "failed") {
+                    record.failures = (record.failures ?? 0) + 1;
+                    if (record.failures >= MAX_FAILURES && record.status === "active") {
+                        record.status = "paused";
+                        delete record.nextDueAt;
+                        record.lastOutput = cleanText(
+                            `${record.lastOutput} — paused after ${MAX_FAILURES} consecutive failures; ` +
+                                `/automations resume ${id} restarts it`,
+                            MAX_OUTPUT_CHARS,
+                        );
+                    }
+                } else {
+                    delete record.failures;
+                }
+            });
+            reload();
+            const via = request.event ? `event ${request.event.server}/${request.event.event}` : request.source;
             notify(
-                `${record.name}: ${updated.lastOutcome} via ${source}${updated.lastOutput ? ` — ${updated.lastOutput.slice(0, 120)}` : ""}`,
-                updated.lastOutcome === "failed" ? "warning" : "info",
+                `${run.name}: ${outcome} via ${via} — ${cleanText(result.output, 120)}`,
+                outcome === "failed" ? "warning" : "info",
             );
+            return { ran: true, message: `${run.name}: ${outcome}` };
         } finally {
-            firing.delete(record.id);
+            firing.delete(id);
         }
+    }
+
+    async function ensureLeader(): Promise<boolean> {
+        const now = Date.now();
+        if (leader && now - leaseCheckedAt < LEASE_TTL_MS / 3) return true;
+        leaseCheckedAt = now;
+        try {
+            leader = await acquireLease(leaseOwner, LEASE_TTL_MS);
+        } catch {
+            leader = false;
+        }
+        return leader;
     }
 
     async function tick(): Promise<void> {
-        const now = Date.now();
-        for (const record of store.records) {
-            if (record.status !== "active") continue;
-            if (record.expires && Date.parse(record.expires) <= now) {
-                await mutateStore((current) => {
-                    const existing = findAutomation(current, record.id);
-                    if (existing) {
-                        existing.status = "done";
-                        existing.lastOutcome = "expired";
-                        existing.lastRunAt = new Date().toISOString();
-                    }
-                });
-                store = readStore();
-                if (uiContext) updateStatus(uiContext);
-                continue;
+        if (ticking) return;
+        ticking = true;
+        try {
+            if (!(await ensureLeader())) return;
+            reload();
+            const now = Date.now();
+            for (const record of store.records) {
+                if (record.status !== "active") continue;
+                const expired = record.expires !== undefined && Date.parse(record.expires) <= now;
+                const due = record.nextDueAt !== undefined && Date.parse(record.nextDueAt) <= now;
+                if (expired || due) {
+                    void fire(record.id, { source: "schedule" }).catch((error: unknown) =>
+                        notify(`run of ${record.id} failed: ${String(error)}`, "error"),
+                    );
+                }
             }
-            if (record.nextDueAt && Date.parse(record.nextDueAt) <= now) await fire(record, "schedule");
+        } finally {
+            ticking = false;
         }
     }
 
-    async function emit(
-        server: string,
-        event: string,
-        args?: Record<string, unknown>,
-        data?: unknown,
-    ): Promise<number> {
+    /**
+     * Deliver an event. Matching uses server (or "*"), event name and the
+     * trigger's args filter. An event the model emitted can never release a
+     * payment or run a shell command: those need a real event source or a human.
+     */
+    async function emit(event: EventDelivery): Promise<{ matched: number; fired: number; refused: number }> {
+        reload();
+        const args = event.args ?? {};
         const matches = store.records.filter(
             (record) =>
                 record.status === "active" &&
                 record.trigger.type === "event" &&
-                (record.trigger.server === "*" || record.trigger.server === server) &&
-                record.trigger.event === event,
+                (record.trigger.server === "*" || record.trigger.server === event.server) &&
+                record.trigger.event === event.event &&
+                eventArgsMatch(record.trigger.args, args),
         );
+        let fired = 0;
+        let refused = 0;
         for (const record of matches) {
-            const updated: Automation = {
-                ...record,
-                state: {
-                    ...record.state,
-                    lastEvent: {
-                        server,
-                        event,
-                        at: new Date().toISOString(),
-                        ...(args ?? {}),
-                        ...(data !== undefined ? { data } : {}),
-                    },
-                },
-            };
-            await mutateStore((current) => upsert(current, updated));
-            await fire(updated, `event ${server}/${event}`);
+            if (event.source === "agent" && (record.action.type === "payment" || record.action.type === "shell")) {
+                refused += 1;
+                notify(
+                    `${record.name}: ignored an agent-emitted ${event.server}/${event.event}; ` +
+                        `${record.action.type} automations only fire on real events or /automations emit.`,
+                    "warning",
+                );
+                continue;
+            }
+            const result = await fire(record.id, { source: "event", event });
+            if (result.ran) fired += 1;
         }
-        return matches.length;
+        return { matched: matches.length, fired, refused };
     }
 
-    async function fulfill(id: string, reason?: string): Promise<boolean> {
-        const record = store.records.find(
-            (candidate) =>
-                candidate.id === id && candidate.status === "active" && candidate.trigger.type === "condition",
-        );
-        if (!record) return false;
-        const updated: Automation = {
-            ...record,
-            state: { ...record.state, fulfilledBy: reason ?? "agent", fulfilledAt: new Date().toISOString() },
-        };
-        await mutateStore((current) => upsert(current, updated));
-        await fire(updated, "condition");
-        return true;
+    async function fulfill(id: string): Promise<boolean> {
+        reload();
+        const record = findAutomation(store, id);
+        if (!record || record.status !== "active" || record.trigger.type !== "condition") return false;
+        return (await fire(id, { source: "condition" })).ran;
+    }
+
+    /** Pause or resume; returns a message and whether it changed anything. */
+    async function setStatus(
+        id: string,
+        target: "active" | "paused",
+        ctx: ExtensionContext,
+        by: Creator,
+    ): Promise<{ ok: boolean; message: string }> {
+        reload();
+        const existing = findAutomation(store, id);
+        if (!existing) return { ok: false, message: `no such automation: ${id}` };
+        if (target === "paused" && existing.status !== "active")
+            return { ok: false, message: `${id} is ${existing.status}; only an active automation can be paused` };
+        if (target === "active" && existing.status !== "paused")
+            return { ok: false, message: `${id} is ${existing.status}; only a paused automation can be resumed` };
+        const now = Date.now();
+        if (target === "active" && existing.trigger.type === "at" && existing.action.type === "payment") {
+            const at = parseAt(existing.trigger.at, existing.tz, now);
+            if (at === null || at <= now || existing.lastOutcome === "skipped")
+                return {
+                    ok: false,
+                    message: `${id}: its payment time has passed; /automations run ${id} pays it now or delete it`,
+                };
+        }
+        // A human paused this; the model cannot quietly turn money or commands back on.
+        if (
+            target === "active" &&
+            by === "agent" &&
+            (existing.action.type === "payment" || existing.action.type === "shell")
+        ) {
+            const allowed = await requestPermission(ctx, {
+                title: `Resume a paused ${existing.action.type} automation?`,
+                description:
+                    `The agent wants to resume "${existing.name}". It will run again on its schedule with the ` +
+                    "permission you approved when it was created. The model cannot approve this card.",
+                approvalReasons: [
+                    `Runs: ${triggerText(existing.trigger, existing.tz)}`,
+                    `Action: ${actionText(existing.action)}`,
+                    "Deny or Esc keeps it paused.",
+                ],
+                details: `Automation ${existing.id}`,
+            });
+            if (!allowed) return { ok: false, message: `${id}: the user kept it paused` };
+        }
+        let changed = false;
+        await mutateStore((current) => {
+            const record = findAutomation(current, id);
+            if (!record || record.status !== existing.status) return false;
+            changed = true;
+            if (target === "paused") {
+                record.status = "paused";
+                delete record.nextDueAt;
+                return;
+            }
+            record.status = "active";
+            delete record.failures;
+            if (record.trigger.type === "at") {
+                // A one-shot time missed while paused runs once, now (OpenCode does the same).
+                const at = parseAt(record.trigger.at, record.tz, now);
+                record.nextDueAt = new Date(at !== null && at > now ? at : now).toISOString();
+            } else {
+                const next = nextAfterRun(record.trigger, undefined, now, record.tz);
+                if (next !== null) record.nextDueAt = new Date(next).toISOString();
+            }
+        });
+        reload();
+        return changed
+            ? { ok: true, message: `${id}: ${target === "active" ? "active" : "paused"}` }
+            : { ok: false, message: `${id} changed while updating; try again` };
+    }
+
+    async function remove(id: string): Promise<boolean> {
+        let removed = false;
+        await mutateStore((current) => {
+            const before = current.records.length;
+            current.records = current.records.filter((record) => record.id !== id);
+            removed = current.records.length !== before;
+            if (!removed) return false;
+        });
+        pendingPrompts.delete(id);
+        reload();
+        return removed;
     }
 
     function updateStatus(ctx: ExtensionContext): void {
@@ -392,20 +857,156 @@ export default function automations(pi: ExtensionAPI): void {
 
     pi.on("session_start", async (_event, ctx) => {
         uiContext = ctx;
-        store = readStore();
+        reload();
         if (timer) clearInterval(timer);
+        timer = undefined;
+        // Print mode and other headless runs never fire scheduled work into a one-shot turn.
+        if (!ctx.hasUI) return;
         timer = setInterval(() => {
-            void tick().catch((error) => notify(`scheduler error: ${String(error)}`, "error"));
+            void tick().catch((error: unknown) => notify(`scheduler error: ${String(error)}`, "error"));
         }, TICK_MS);
         timer.unref?.();
-        updateStatus(ctx);
+    });
+
+    // Queued follow-ups are consumed before the agent stops, so any automation
+    // message handed over earlier has now been read.
+    pi.on("agent_end", async () => {
+        pendingPrompts.clear();
     });
 
     pi.on("session_shutdown", async () => {
         if (timer) clearInterval(timer);
         timer = undefined;
         uiContext = undefined;
+        if (leader) await releaseLease(leaseOwner).catch(() => undefined);
+        leader = false;
     });
+
+    // ---------------------------------------------------------------- approval
+
+    /**
+     * One human card for any automation that needs a human in the loop: a
+     * payment, an unattended shell command, or a recurring task the agent
+     * scheduled. The card is shown *when the automation is scheduled* and says
+     * plainly that the same permission is reused on every future run. For
+     * payments, accepting also signs the scoped HMAC authorization, bound to
+     * this automation id and trigger. Deny/Esc creates nothing.
+     */
+    async function approve(ctx: ExtensionContext, draft: Draft): Promise<Automation | undefined> {
+        const record = draft.record;
+        const action = record.action;
+        const agentRecurring =
+            record.createdBy === "agent" &&
+            (action.type === "prompt" || action.type === "code") &&
+            isRecurring(record.trigger);
+        if (action.type !== "payment" && action.type !== "shell" && !agentRecurring) return record;
+
+        // Pin a saved name to an address *before* showing or signing the series.
+        // A later edit to the book must not redirect a recurring payment.
+        if (action.type === "payment" && !ADDRESS_RE.test(action.to)) {
+            const chainId = action.chainId ?? Number(process.env.EVM_CHAIN_ID);
+            if (!Number.isSafeInteger(chainId) || chainId <= 0) {
+                ctx.ui.notify("Specify the chain to resolve a saved payment contact.", "error");
+                return undefined;
+            }
+            const resolved = await resolveRecipient(action.to, {
+                contacts: loadContacts(walletConfig().contactbookFile),
+                chainId,
+                addressKind: "evm",
+                allowRailgun: false,
+            });
+            if (resolved.needsClarification || !resolved.address || !ADDRESS_RE.test(resolved.address)) {
+                ctx.ui.notify("Select one saved contact with a public address on this chain.", "error");
+                return undefined;
+            }
+            action.to = resolved.address;
+            action.chainId = chainId;
+        }
+
+        const scope = actionText(action);
+        const approvalReasons = [
+            `Runs: ${triggerText(record.trigger, record.tz)}`,
+            `Action: ${scope}`,
+            ...(record.expires ? [`Automation expires: ${record.expires}`] : []),
+            // The key sentence the human must see before they accept a recurring job.
+            "This permission will be used throughout: every run of this automation reuses the same scope " +
+                "until it expires, runs out of uses, or you delete it with /automations delete.",
+            "The model cannot approve this. Deny or Esc creates nothing.",
+        ];
+
+        let authorization: PaymentAuthorization | undefined;
+        if (action.type === "payment") {
+            const maxUses = draft.maxUses ?? 1;
+            authorization = {
+                id: `payauth_${randomBytes(8).toString("hex")}`,
+                to: action.to,
+                amount: action.amount,
+                token: action.token ?? "ETH",
+                ...(action.chainId !== undefined ? { chainId: action.chainId } : {}),
+                ...(action.memo ? { memo: action.memo } : {}),
+                condition: draft.condition ?? `the ${record.trigger.type} trigger fires`,
+                signedAt: new Date().toISOString(),
+                expiresAt: new Date(Date.now() + (draft.lifetimeMs ?? 86_400_000)).toISOString(),
+                maxUses,
+                uses: 0,
+                automationId: record.id,
+                trigger: triggerKey(record.trigger),
+                mac: "",
+            };
+            approvalReasons.push(
+                record.trigger.type === "condition"
+                    ? `Condition the agent must verify before releasing: ${draft.condition}`
+                    : `Released automatically when the ${record.trigger.type} trigger fires; no further condition check`,
+                "If Pi is not running when a payment is due, that payment is skipped, never paid late on its own.",
+                `Authorization expires: ${authorization.expiresAt}`,
+                `Max executions: ${maxUses}`,
+                ...(action.chainId ? [`Chain: ${action.chainId}`] : []),
+            );
+        } else if (action.type === "shell") {
+            approvalReasons.push(
+                "The command runs with sh -c through the Sandbox (same policy as bash); if the Sandbox is " +
+                    "unavailable at run time, the run fails instead of running unsandboxed.",
+            );
+        } else {
+            approvalReasons.push(
+                "Each run is handed to the agent as a message marked as scheduled by the agent; the agent's tool " +
+                    "calls still go through the usual checks.",
+            );
+        }
+
+        const who = record.createdBy === "human" ? "You scheduled" : "The agent scheduled";
+        const allowed = await requestPermission(ctx, {
+            title: authorization
+                ? "Sign a deferred payment automation?"
+                : action.type === "shell"
+                  ? "Allow a scheduled shell command?"
+                  : "Allow a recurring agent task?",
+            description:
+                `${who} "${record.name}". If you allow, this same permission applies to every ` +
+                "run of this automation; you are approving the series now, not a single execution. " +
+                (authorization
+                    ? "The signed wallet policy is still the final gate on any transfer. The model cannot approve this card."
+                    : "The model cannot approve this card."),
+            ...(authorization
+                ? {
+                      payment: {
+                          amount: `${authorization.amount} ${authorization.token}`,
+                          recipient: authorization.to,
+                          address: authorization.to,
+                          checkAddress: ADDRESS_RE.test(authorization.to),
+                      },
+                  }
+                : {}),
+            approvalReasons,
+            details: authorization ? `Authorization ${authorization.id}` : `Automation ${record.id}: ${record.name}`,
+        });
+        if (!allowed) return undefined;
+        return {
+            ...record,
+            approval: { approvedAt: new Date().toISOString(), scope },
+            ...(authorization ? { authorization: { ...authorization, mac: signAuthorization(authorization) } } : {}),
+        };
+    }
 
     // ---------------------------------------------------------------- tools
 
@@ -413,12 +1014,14 @@ export default function automations(pi: ExtensionAPI): void {
         name: "automation_create",
         label: "Create automation",
         description:
-            "Schedule durable work. Use `every`/`cron` with a `prompt` or `code` action for recurring tasks (no human popup needed); " +
+            "Schedule durable work. Use `every`/`cron` with a `prompt` or `code` action for recurring tasks; " +
             "each run sees its run number, previous outcome and saved state, which `automation_update` can extend. " +
-            "Triggers: at, every, cron, event, condition. Actions: prompt, shell, code, payment. You may create any of them yourself. " +
+            "Triggers: at, every (at least 1 minute), cron, event, condition. Times without an offset use the user's " +
+            "local time zone unless `tz` is given. Actions: prompt, shell (sh -c, sandboxed), code, payment. " +
             "For a payment with a `condition` trigger you MUST supply 'condition' (what you verify before calling " +
-            "automation_fulfill); time/event-triggered payments need no condition. A payment or shell automation shows the human " +
-            "a popup at scheduling time — that permission is reused on every run. Deny/Esc creates nothing.",
+            "automation_fulfill); time/event-triggered payments need no condition. Payments, shell commands and " +
+            "recurring prompt/code tasks show the human a card at scheduling time; that permission is reused on " +
+            "every run. Deny/Esc creates nothing. Returns the id, next due time and time zone.",
         parameters: Type.Object({
             name: Type.String({ minLength: 1, maxLength: 120 }),
             trigger: TriggerSchema,
@@ -430,7 +1033,9 @@ export default function automations(pi: ExtensionAPI): void {
             maxUses: Type.Optional(
                 Type.Integer({ minimum: 1, maximum: 10, description: "Payment executions allowed (default 1)" }),
             ),
-            expires: Type.Optional(Type.String({ description: "ISO expiry for the automation itself" })),
+            expires: Type.Optional(
+                Type.String({ description: "When the automation itself ends: ISO time or a duration like '7 days'" }),
+            ),
         }),
         async execute(
             _id: string,
@@ -448,48 +1053,28 @@ export default function automations(pi: ExtensionAPI): void {
                 lifetime?: unknown;
                 maxUses?: unknown;
             };
-            const name = printable(input.name);
+            const name = printable(input.name, 120).trim();
             const trigger = parseTrigger(input.trigger);
             const action = parseAction(input.action);
-            const expires = input.expires === undefined ? undefined : printable(input.expires, 40);
             if (!name || !trigger || !action)
                 return toolResult("invalid automation: check name, trigger and action", true);
-            if (expires && (!Number.isFinite(Date.parse(expires)) || Date.parse(expires) <= Date.now())) {
-                return toolResult("invalid expiry", true);
-            }
-            const condition = printable(input.condition, 500) || undefined;
-            if (action.type === "payment" && trigger.type === "condition" && !condition) {
-                return toolResult(
-                    "a payment automation with a condition trigger needs 'condition': what you will verify before calling automation_fulfill",
-                    true,
-                );
-            }
             const maxUses = input.maxUses === undefined ? undefined : Number(input.maxUses);
             if (maxUses !== undefined && (!Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > 10)) {
                 return toolResult("maxUses must be a whole number between 1 and 10", true);
             }
-
-            // Payment and shell automations need a human in the loop. The popup is
-            // shown now, at scheduling time, and explicitly covers every later run.
-            const approval = await approveAutomation(ctx, {
+            const drafted = draftAutomation({
                 name,
                 trigger,
                 action,
-                condition,
-                lifetime: printable(input.lifetime, 64) || undefined,
-                maxUses,
+                createdBy: "agent",
+                ...(input.expires !== undefined ? { expires: printable(input.expires, 64) } : {}),
+                ...(printable(input.condition, 500) ? { condition: printable(input.condition, 500) } : {}),
+                ...(printable(input.lifetime, 64) ? { lifetime: printable(input.lifetime, 64) } : {}),
+                ...(maxUses !== undefined ? { maxUses } : {}),
             });
-            if (!approval) return toolResult("human declined or no UI available; no automation created", true);
-
-            const record = makeRecord({
-                name,
-                trigger,
-                action,
-                ...(expires ? { expires } : {}),
-                authorization: approval.authorization,
-                state: { humanApprovedAt: new Date().toISOString(), approvalScope: actionText(action) },
-            });
-            if (!record) return toolResult("invalid trigger (unparseable time or interval)", true);
+            if ("error" in drafted) return toolResult(`invalid automation: ${drafted.error}`, true);
+            const record = await approve(ctx, drafted.draft);
+            if (!record) return toolResult("human declined or no UI available; no automation created", true);
             await add(record);
             return toolResult(
                 JSON.stringify(
@@ -497,11 +1082,13 @@ export default function automations(pi: ExtensionAPI): void {
                         id: record.id,
                         status: record.status,
                         nextDueAt: record.nextDueAt ?? null,
-                        humanApproval: approval.authorization
+                        tz: record.tz,
+                        humanApproval: record.authorization
                             ? "payment authorization signed"
-                            : action.type === "shell"
-                              ? "shell permission approved"
+                            : record.approval
+                              ? "approved by the user"
                               : "not required",
+                        cancel: `/automations delete ${record.id}`,
                     },
                     null,
                     2,
@@ -513,10 +1100,14 @@ export default function automations(pi: ExtensionAPI): void {
     const listTool = {
         name: "automation_list",
         label: "List automations",
-        description: "List all saved automations with status, trigger and next due time.",
+        description:
+            "List all saved automations as JSON: status, trigger, next due time, time zone, last outcome and output.",
         parameters: Type.Object({}),
         async execute(): Promise<AgentToolResult> {
-            return toolResult(store.records.length ? store.records.map(describe).join("\n") : "no automations");
+            reload();
+            return toolResult(
+                store.records.length ? JSON.stringify(store.records.map(summary), null, 2) : "no automations",
+            );
         },
     };
 
@@ -526,27 +1117,16 @@ export default function automations(pi: ExtensionAPI): void {
             label,
             description,
             parameters: Type.Object({ id: Type.String({ description: "automation id (aut_...)" }) }),
-            async execute(_id: string, params: unknown): Promise<AgentToolResult> {
+            async execute(
+                _id: string,
+                params: unknown,
+                _signal: unknown,
+                _onUpdate: unknown,
+                ctx: ExtensionContext,
+            ): Promise<AgentToolResult> {
                 const id = printable((params as { id?: unknown }).id, 64);
-                let changed = false;
-                await mutateStore((current) => {
-                    const record = findAutomation(current, id);
-                    if (!record) return;
-                    record.status = target;
-                    if (target === "paused") delete record.nextDueAt;
-                    else if (
-                        record.trigger.type === "at" ||
-                        record.trigger.type === "every" ||
-                        record.trigger.type === "cron"
-                    ) {
-                        const due = nextDue(record.trigger, Date.now(), record.tz);
-                        if (due !== null) record.nextDueAt = new Date(due).toISOString();
-                    }
-                    changed = true;
-                });
-                store = readStore();
-                if (uiContext) updateStatus(uiContext);
-                return toolResult(changed ? `${id}: ${target}` : `no such automation: ${id}`, !changed);
+                const result = await setStatus(id, target, ctx, "agent");
+                return toolResult(result.message, !result.ok);
             },
         };
     }
@@ -554,13 +1134,13 @@ export default function automations(pi: ExtensionAPI): void {
     const pauseTool = statusTool(
         "automation_pause",
         "Pause automation",
-        "Pause an automation; scheduled runs stop.",
+        "Pause an active automation; scheduled runs stop until it is resumed.",
         "paused",
     );
     const resumeTool = statusTool(
         "automation_resume",
         "Resume automation",
-        "Resume a paused automation and recompute its next due time.",
+        "Resume a paused automation at its next slot. Resuming a payment or shell automation asks the human.",
         "active",
     );
 
@@ -571,13 +1151,7 @@ export default function automations(pi: ExtensionAPI): void {
         parameters: Type.Object({ id: Type.String({ description: "automation id (aut_...)" }) }),
         async execute(_id: string, params: unknown): Promise<AgentToolResult> {
             const id = printable((params as { id?: unknown }).id, 64);
-            let removed = false;
-            await mutateStore((current) => {
-                const before = current.records.length;
-                current.records = current.records.filter((record) => record.id !== id);
-                removed = current.records.length !== before;
-            });
-            store = readStore();
+            const removed = await remove(id);
             return toolResult(removed ? `${id}: deleted` : `no such automation: ${id}`, !removed);
         },
     };
@@ -588,7 +1162,8 @@ export default function automations(pi: ExtensionAPI): void {
         description:
             "Persist JSON state on an automation so later runs can read it (each prompt/code run receives the saved state). " +
             "Use this inside a scheduled run to remember what was done, e.g. the last processed id. " +
-            "Only `state` and `name` can change; trigger, action and payment authorization are immutable.",
+            "Only `state` (merged, at most 8192 characters in total) and `name` can change; trigger, action and " +
+            "payment authorization are immutable.",
         parameters: Type.Object({
             id: Type.String({ description: "automation id (aut_...)" }),
             state: Type.Optional(Type.Unknown({ description: "JSON object merged into the saved state" })),
@@ -597,42 +1172,46 @@ export default function automations(pi: ExtensionAPI): void {
         async execute(_id: string, params: unknown): Promise<AgentToolResult> {
             const input = params as { id?: unknown; state?: unknown; name?: unknown };
             const id = printable(input.id, 64);
-            const name = printable(input.name, 120);
-            if (
-                input.state !== undefined &&
-                (typeof input.state !== "object" ||
-                    input.state === null ||
-                    Array.isArray(input.state) ||
-                    JSON.stringify(input.state).length > 8_192)
-            ) {
-                return toolResult("state must be a JSON object of at most 8192 characters", true);
+            const name = printable(input.name, 120).trim();
+            const patch = input.state;
+            if (patch !== undefined && (typeof patch !== "object" || patch === null || Array.isArray(patch))) {
+                return toolResult("state must be a JSON object", true);
             }
-            if (input.state !== undefined) {
-                const existing = findAutomation(readStore(), id);
-                if (existing) {
-                    let contacts: string[] = [];
-                    try {
-                        contacts = loadContacts(walletConfig().contactbookFile)
-                            .map((contact) => contact.address)
-                            .filter((address): address is string => typeof address === "string");
-                    } catch {
-                        contacts = []; // an unreadable contact book allows no new addresses
-                    }
-                    const problem = stateWriteProblem(input.state as Record<string, unknown>, existing, contacts);
-                    if (problem) return toolResult(`${id}: not updated: ${problem}`, true);
+            const existing = findAutomation(readStore(), id);
+            if (!existing) return toolResult(`no such automation: ${id}`, true);
+            if (patch !== undefined) {
+                let contacts: string[] = [];
+                try {
+                    contacts = loadContacts(walletConfig().contactbookFile)
+                        .map((contact) => contact.address)
+                        .filter((address): address is string => typeof address === "string");
+                } catch {
+                    contacts = []; // an unreadable contact book allows no new addresses
                 }
+                const problem = stateWriteProblem(patch as Record<string, unknown>, existing, contacts);
+                if (problem) return toolResult(`${id}: not updated: ${problem}`, true);
             }
-            let changed = false;
+            let outcome = "missing" as "updated" | "missing" | "too large";
             await mutateStore((current) => {
                 const record = findAutomation(current, id);
-                if (!record) return;
-                if (input.state !== undefined)
-                    record.state = { ...record.state, ...(input.state as Record<string, unknown>) };
+                if (!record) return false;
+                const state =
+                    patch !== undefined ? { ...record.state, ...(patch as Record<string, unknown>) } : record.state;
+                if (!stateFits(state)) {
+                    outcome = "too large";
+                    return false;
+                }
+                record.state = state;
                 if (name) record.name = name;
-                changed = true;
+                outcome = "updated";
             });
-            store = readStore();
-            return toolResult(changed ? `${id}: updated` : `no such automation: ${id}`, !changed);
+            reload();
+            if (outcome === "too large")
+                return toolResult(`${id}: not updated: merged state would exceed 8192 characters`, true);
+            return toolResult(
+                outcome === "updated" ? `${id}: updated` : `no such automation: ${id}`,
+                outcome !== "updated",
+            );
         },
     };
 
@@ -640,8 +1219,9 @@ export default function automations(pi: ExtensionAPI): void {
         name: "automation_emit",
         label: "Emit automation event",
         description:
-            "Push an event to every active automation whose trigger is { type: 'event', server, event }. " +
-            "Use '*' as the server to match any server. Event data is stored in the automation's state.",
+            "Push an event to every active automation whose trigger is { type: 'event', server, event } and whose " +
+            "args filter matches. Use '*' as the server to match any server. Event data reaches the run as untrusted " +
+            "data. Events you emit never release payments or run shell commands.",
         parameters: Type.Object({
             server: Type.String(),
             event: Type.String(),
@@ -650,15 +1230,21 @@ export default function automations(pi: ExtensionAPI): void {
         }),
         async execute(_id: string, params: unknown): Promise<AgentToolResult> {
             const input = params as { server?: unknown; event?: unknown; args?: unknown; data?: unknown };
-            const server = printable(input.server, 100);
-            const event = printable(input.event, 100);
+            const server = printable(input.server, 100).trim();
+            const event = printable(input.event, 100).trim();
             if (!server || !event) return toolResult("server and event are required", true);
             const args =
                 input.args && typeof input.args === "object" && !Array.isArray(input.args)
                     ? (input.args as Record<string, unknown>)
                     : undefined;
-            const count = await emit(server, event, args, input.data);
-            return toolResult(JSON.stringify({ matched: count }, null, 2));
+            const result = await emit({
+                server,
+                event,
+                ...(args ? { args } : {}),
+                ...(input.data !== undefined ? { data: input.data } : {}),
+                source: "agent",
+            });
+            return toolResult(JSON.stringify(result, null, 2));
         },
     };
 
@@ -676,8 +1262,9 @@ export default function automations(pi: ExtensionAPI): void {
         async execute(_id: string, params: unknown): Promise<AgentToolResult> {
             const input = params as { id?: unknown; reason?: unknown };
             const id = printable(input.id, 64);
-            const reason = printable(input.reason, 500);
-            const done = await fulfill(id, reason || undefined);
+            const reason = printable(input.reason, 500).trim();
+            const done = await fulfill(id);
+            if (done && reason) notify(`${id}: condition fulfilled by the agent: ${reason}`);
             return toolResult(done ? `${id}: condition fulfilled` : `no active condition automation: ${id}`, !done);
         },
     };
@@ -688,168 +1275,43 @@ export default function automations(pi: ExtensionAPI): void {
 
     // --------------------------------------------------------------- command
 
-    /**
-     * One human card for any automation that needs a human in the loop — a
-     * payment, or an unattended shell command. The card is shown *when the
-     * automation is scheduled*, and says plainly that the same permission is
-     * reused on every future run. For payments, accepting also signs the
-     * scoped HMAC authorization. Deny/Esc creates nothing.
-     */
-    async function approveAutomation(
-        ctx: ExtensionContext,
-        input: {
-            name: string;
-            trigger: Trigger;
-            action: Action;
-            condition?: string;
-            lifetime?: string;
-            maxUses?: number;
-        },
-    ): Promise<{ authorization?: PaymentAuthorization } | undefined> {
-        const needsHuman = input.action.type === "payment" || input.action.type === "shell";
-        if (!needsHuman) return {};
-
-        // Pin a saved name to an address *before* showing or signing the series.
-        // A later edit to the book must not redirect a recurring payment.
-        if (input.action.type === "payment" && !ADDRESS_RE.test(input.action.to) && !/\.eth$/i.test(input.action.to)) {
-            const chainId = input.action.chainId ?? Number(process.env.EVM_CHAIN_ID);
-            if (!Number.isSafeInteger(chainId) || chainId <= 0) {
-                ctx.ui.notify("Specify the chain to resolve a saved payment contact.", "error");
-                return undefined;
-            }
-            const resolved = await resolveRecipient(input.action.to, {
-                contacts: loadContacts(walletConfig().contactbookFile),
-                chainId,
-                addressKind: "evm",
-                allowRailgun: false,
-            });
-            if (resolved.needsClarification || !resolved.address || !ADDRESS_RE.test(resolved.address)) {
-                ctx.ui.notify("Select one saved contact with a public address on this chain.", "error");
-                return undefined;
-            }
-            input.action.to = resolved.address;
-            input.action.chainId = chainId;
-        }
-        let authorization: PaymentAuthorization | undefined;
-        const approvalReasons = [
-            `Runs: ${triggerText(input.trigger)}`,
-            `Action: ${actionText(input.action)}`,
-            // The key sentence the human must see before they accept a recurring job.
-            "This permission will be used throughout: every run of this automation reuses the same scope " +
-                "until it expires, runs out of uses, or you delete it with /automations delete.",
-            "The model cannot approve this. Deny or Esc creates nothing.",
-        ];
-
-        if (input.action.type === "payment") {
-            if (input.trigger.type === "condition" && !input.condition) {
-                if ("notify" in ctx.ui)
-                    ctx.ui.notify(
-                        "A payment automation with a condition trigger needs a 'condition' describing what the agent must verify.",
-                        "error",
-                    );
-                return undefined;
-            }
-            const lifetime = input.lifetime ?? "24 hours";
-            const lifetimeMs = parseDuration(lifetime);
-            if (lifetimeMs === null) {
-                if ("notify" in ctx.ui) ctx.ui.notify("Lifetime must look like '24 hours' or '90 minutes'.", "error");
-                return undefined;
-            }
-            const maxUses = input.maxUses ?? 1;
-            const candidate: PaymentAuthorization = {
-                id: `payauth_${randomBytes(8).toString("hex")}`,
-                to: input.action.to,
-                amount: input.action.amount,
-                token: input.action.token ?? "ETH",
-                ...(input.action.chainId !== undefined ? { chainId: input.action.chainId } : {}),
-                ...(input.action.memo ? { memo: input.action.memo } : {}),
-                condition: input.condition ?? `the ${input.trigger.type} trigger fires`,
-                signedAt: new Date().toISOString(),
-                expiresAt: new Date(Date.now() + lifetimeMs).toISOString(),
-                maxUses,
-                uses: 0,
-                mac: "",
-            };
-            approvalReasons.push(
-                input.trigger.type === "condition"
-                    ? `Condition the agent must verify before releasing: ${input.condition}`
-                    : `Released automatically when the ${input.trigger.type} trigger fires; no further condition check`,
-                `Expires: ${candidate.expiresAt}`,
-                `Max executions: ${maxUses}`,
-                ...(input.action.chainId ? [`Chain: ${input.action.chainId}`] : []),
-            );
-            authorization = candidate;
-        }
-
-        const allowed = await requestPermission(ctx, {
-            title: authorization ? "Sign a deferred payment automation?" : "Allow a scheduled shell command?",
-            description:
-                `The agent scheduled "${input.name}". If you allow, this same permission applies to every ` +
-                "run of this automation; you are approving the series now, not a single execution. " +
-                (authorization
-                    ? "The signed wallet policy is still the final gate on any transfer. The model cannot approve this card."
-                    : "The command runs in-process without another prompt. The model cannot approve this card."),
-            ...(authorization
-                ? {
-                      payment: {
-                          amount: `${authorization.amount} ${authorization.token}`,
-                          recipient: authorization.to,
-                          address: authorization.to,
-                          checkAddress: ADDRESS_RE.test(authorization.to),
-                      },
-                  }
-                : {}),
-            approvalReasons,
-            details: authorization ? `Authorization ${authorization.id}` : `Automation: ${input.name}`,
-        });
-        if (!allowed) return undefined;
-        return authorization ? { authorization: { ...authorization, mac: signAuthorization(authorization) } } : {};
-    }
-
     async function createFromArgs(args: string, ctx: ExtensionCommandContext): Promise<void> {
         let raw: unknown;
         try {
             raw = JSON.parse(args);
         } catch {
+            raw = undefined;
+        }
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
             ctx.ui.notify('Invalid JSON. Expected {"name", "trigger", "action", "expires?"}.', "error");
             return;
         }
         const input = raw as Record<string, unknown>;
-        const name = printable(input.name, 120);
+        const name = printable(input.name, 120).trim();
         const trigger = parseTrigger(input.trigger);
         const action = parseAction(input.action);
-        const expires = input.expires === undefined ? undefined : printable(input.expires, 40);
         if (!name || !trigger || !action) {
             ctx.ui.notify("Invalid name, trigger or action.", "error");
             return;
         }
         const maxUses = input.maxUses === undefined ? undefined : Number(input.maxUses);
-        if (maxUses !== undefined && (!Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > 100)) {
-            ctx.ui.notify("maxUses must be a whole number between 1 and 100.", "error");
-            return;
-        }
-        const approval = await approveAutomation(ctx, {
+        const drafted = draftAutomation({
             name,
             trigger,
             action,
-            condition: printable(input.condition, 500) || undefined,
-            lifetime: printable(input.lifetime, 64) || undefined,
-            maxUses,
+            createdBy: "human",
+            ...(input.expires !== undefined ? { expires: printable(input.expires, 64) } : {}),
+            ...(printable(input.condition, 500) ? { condition: printable(input.condition, 500) } : {}),
+            ...(printable(input.lifetime, 64) ? { lifetime: printable(input.lifetime, 64) } : {}),
+            ...(maxUses !== undefined ? { maxUses } : {}),
         });
-        if (!approval) {
-            ctx.ui.notify("Automation not approved; nothing created.", "warning");
+        if ("error" in drafted) {
+            ctx.ui.notify(`Invalid automation: ${drafted.error}`, "error");
             return;
         }
-        const record = makeRecord({
-            name,
-            trigger,
-            action,
-            ...(expires ? { expires } : {}),
-            authorization: approval.authorization,
-            state: { humanApprovedAt: new Date().toISOString(), approvalScope: actionText(action) },
-        });
+        const record = await approve(ctx, drafted.draft);
         if (!record) {
-            ctx.ui.notify("Invalid trigger or expiry.", "error");
+            ctx.ui.notify("Automation not approved; nothing created.", "warning");
             return;
         }
         await add(record);
@@ -857,21 +1319,22 @@ export default function automations(pi: ExtensionAPI): void {
     }
 
     async function guidedCreate(ctx: ExtensionCommandContext): Promise<void> {
+        const zone = defaultTimeZone();
         const name = (await ctx.ui.input("Automation name", "e.g. pay invoice when CI is green"))?.trim();
         if (!name) return;
         const triggerKind = await ctx.ui.select("Trigger", ["at", "every", "cron", "event", "condition"]);
         if (!triggerKind) return;
         let trigger: Trigger | null = null;
         if (triggerKind === "at") {
-            const at = await ctx.ui.input("Time", "2026-12-01T09:00 or 'in 20 minutes'");
+            const at = await ctx.ui.input(`Time (${zone})`, "2026-12-01T09:00 or 'in 20 minutes'");
             if (at) trigger = parseTrigger({ type: "at", at });
         } else if (triggerKind === "every") {
-            const every = await ctx.ui.input("Interval", "90 seconds / 2 hours");
+            const every = await ctx.ui.input("Interval (at least 1 minute)", "90 seconds / 2 hours");
             if (every) trigger = parseTrigger({ type: "every", every });
         } else if (triggerKind === "cron") {
             const cron = await ctx.ui.input("Cron", "0 9 * * 1-5");
             if (cron) {
-                const tz = await ctx.ui.input("Time zone (blank = UTC)", "America/New_York");
+                const tz = (await ctx.ui.input(`Time zone (blank = ${zone})`, zone))?.trim();
                 trigger = parseTrigger({ type: "cron", cron, ...(tz ? { tz } : {}) });
             }
         } else if (triggerKind === "event") {
@@ -890,67 +1353,65 @@ export default function automations(pi: ExtensionAPI): void {
         const actionKind = await ctx.ui.select("Action", ["prompt", "shell", "code", "payment"]);
         if (!actionKind) return;
         let action: Action | null = null;
-        let paymentCondition: string | undefined;
-        let paymentLifetime: string | undefined;
+        let condition: string | undefined;
+        let lifetime: string | undefined;
+        let maxUses: number | undefined;
         if (actionKind === "prompt") {
             const prompt = await ctx.ui.editor("Message for the agent", "");
             if (prompt) action = parseAction({ type: "prompt", prompt });
         } else if (actionKind === "shell") {
-            const command = await ctx.ui.input("Shell command", "echo done");
+            const command = await ctx.ui.input("Shell command (run with sh -c)", "echo done");
             if (command) action = parseAction({ type: "shell", command });
         } else if (actionKind === "code") {
             const code = await ctx.ui.editor("Code Mode script", "text('hello');");
             if (code) action = parseAction({ type: "code", code });
         } else {
-            const to = await ctx.ui.input("Recipient", "0x… / Alice / alice.eth");
+            const to = await ctx.ui.input("Recipient", "0x… / saved contact name");
             const amount = await ctx.ui.input("Max amount", "25");
             const token = await ctx.ui.input("Token", "USDC");
             const memo = await ctx.ui.input("Memo (optional)", "invoice 42");
-            const condition = await ctx.ui.input("Condition to verify before paying", "CI build turns green");
-            if (!to || !amount || !condition) return;
-            const candidate = parseAction({
+            if (!to || !amount) return;
+            if (trigger.type === "condition") {
+                condition = (await ctx.ui.input("Condition to verify before paying", "CI build turns green"))?.trim();
+                if (!condition) return;
+            }
+            lifetime =
+                (await ctx.ui.input("Authorization lifetime (blank = 24 hours)", "24 hours"))?.trim() || undefined;
+            if (isRecurring(trigger)) {
+                const uses = (await ctx.ui.input("How many payments at most (blank = 1)", "1"))?.trim();
+                maxUses = uses ? Number(uses) : undefined;
+            }
+            action = parseAction({
                 type: "payment",
                 to,
                 amount,
                 ...(token ? { token } : {}),
                 ...(memo ? { memo } : {}),
             });
-            if (!candidate || candidate.type !== "payment") {
-                ctx.ui.notify("Invalid payment fields.", "error");
-                return;
-            }
-            paymentCondition = condition;
-            paymentLifetime = (await ctx.ui.input("Authorization lifetime", "24 hours")) ?? "24 hours";
-            action = candidate;
         }
         if (!action) {
             ctx.ui.notify("Invalid action.", "error");
             return;
         }
 
-        const expires = await ctx.ui.input("Automation expiry (optional, e.g. '7 days')", "");
-        const approval = await approveAutomation(ctx, {
+        const expires = (await ctx.ui.input("Automation expiry (optional, e.g. '7 days')", ""))?.trim();
+        const drafted = draftAutomation({
             name,
             trigger,
             action,
-            condition: paymentCondition,
-            lifetime: paymentLifetime,
+            createdBy: "human",
+            ...(expires ? { expires } : {}),
+            ...(condition ? { condition } : {}),
+            ...(lifetime ? { lifetime } : {}),
+            ...(maxUses !== undefined ? { maxUses } : {}),
         });
-        if (!approval) {
-            ctx.ui.notify("Automation not approved; nothing created.", "warning");
+        if ("error" in drafted) {
+            ctx.ui.notify(`Invalid automation: ${drafted.error}`, "error");
             return;
         }
-        const expiresIso = expires ? parseDuration(expires) : null;
-        const record = makeRecord({
-            name,
-            trigger,
-            action,
-            authorization: approval.authorization,
-            state: { humanApprovedAt: new Date().toISOString(), approvalScope: actionText(action) },
-            ...(expiresIso !== null ? { expires: new Date(Date.now() + expiresIso).toISOString() } : {}),
-        });
+        const record = await approve(ctx, drafted.draft);
         if (!record) {
-            ctx.ui.notify("Invalid trigger or expiry.", "error");
+            ctx.ui.notify("Automation not approved; nothing created.", "warning");
             return;
         }
         await add(record);
@@ -959,8 +1420,11 @@ export default function automations(pi: ExtensionAPI): void {
 
     pi.registerCommand("automations", {
         description: "List, create, pause, resume, run or delete scheduled automations and deferred payments",
+        getArgumentCompletions: (prefix) => automationCompletions(prefix, store.records),
         handler: async (args, ctx) => {
             if (!ctx.hasUI) return;
+            uiContext ??= ctx;
+            reload();
             const [verb, ...rest] = (args ?? "").trim().split(/\s+/);
             const id = rest[0];
             const action = verb ?? "";
@@ -969,7 +1433,7 @@ export default function automations(pi: ExtensionAPI): void {
                 ctx.ui.notify(
                     store.records.length
                         ? `${store.records.length} automation(s):\n${store.records.map(describe).join("\n")}`
-                        : "No automations. /automations create payment '{\"name\":...}' or /automations help.",
+                        : "No automations. /automations create, or /automations help.",
                     "info",
                 );
                 return;
@@ -979,14 +1443,15 @@ export default function automations(pi: ExtensionAPI): void {
                     "/automations                       list\n" +
                         "/automations show <id>              full record (MAC redacted)\n" +
                         "/automations create                 guided setup\n" +
-                        "/automations create <json>          JSON setup; payment needs 'condition'\n" +
-                        "                                    payment/shell shows a popup covering every run\n" +
+                        "/automations create <json>          JSON setup; a condition payment needs 'condition'\n" +
+                        "                                    payment/shell shows a card covering every run\n" +
                         "                                    (the agent can also create jobs with automation_create)\n" +
                         "/automations pause|resume <id>      change status\n" +
                         "/automations delete <id>            delete permanently\n" +
-                        "/automations run <id>               fire once now\n" +
+                        "/automations run <id>               fire once now (also a paused or skipped payment)\n" +
                         "/automations emit <server> <event>  push an event trigger\n" +
-                        "/automations fulfill <id> [reason]  mark a condition met (agent uses automation_fulfill)",
+                        "/automations fulfill <id>           mark a condition met (agent uses automation_fulfill)\n" +
+                        `Times without an offset use ${defaultTimeZone()} (set AUTOMATIONS_TZ to change).`,
                     "info",
                 );
                 return;
@@ -1015,22 +1480,8 @@ export default function automations(pi: ExtensionAPI): void {
                     ctx.ui.notify(`Usage: /automations ${action} <id>`, "error");
                     return;
                 }
-                const status = action === "pause" ? "paused" : "active";
-                let changed = false;
-                await mutateStore((current) => {
-                    const record = findAutomation(current, id);
-                    if (!record) return;
-                    record.status = status;
-                    if (status === "paused") delete record.nextDueAt;
-                    else {
-                        const due = nextDue(record.trigger, Date.now(), record.tz);
-                        if (due !== null) record.nextDueAt = new Date(due).toISOString();
-                    }
-                    changed = true;
-                });
-                store = readStore();
-                updateStatus(ctx);
-                ctx.ui.notify(changed ? `${id}: ${status}` : `No such automation: ${id}`, changed ? "info" : "error");
+                const result = await setStatus(id, action === "pause" ? "paused" : "active", ctx, "human");
+                ctx.ui.notify(result.message, result.ok ? "info" : "error");
                 return;
             }
             if (action === "delete") {
@@ -1038,23 +1489,17 @@ export default function automations(pi: ExtensionAPI): void {
                     ctx.ui.notify("Usage: /automations delete <id>", "error");
                     return;
                 }
-                let removed = false;
-                await mutateStore((current) => {
-                    const before = current.records.length;
-                    current.records = current.records.filter((record) => record.id !== id);
-                    removed = current.records.length !== before;
-                });
-                store = readStore();
+                const removed = await remove(id);
                 ctx.ui.notify(removed ? `${id}: deleted` : `No such automation: ${id}`, removed ? "info" : "error");
                 return;
             }
             if (action === "run") {
-                const record = id ? findAutomation(store, id) : undefined;
-                if (!record) {
-                    ctx.ui.notify(id ? `No such automation: ${id}` : "Usage: /automations run <id>", "error");
+                if (!id) {
+                    ctx.ui.notify("Usage: /automations run <id>", "error");
                     return;
                 }
-                await fire(record, "manual");
+                const result = await fire(id, { source: "manual" });
+                if (!result.ran) ctx.ui.notify(result.message || `${id} did not run`, "error");
                 return;
             }
             if (action === "emit") {
@@ -1064,16 +1509,16 @@ export default function automations(pi: ExtensionAPI): void {
                     ctx.ui.notify("Usage: /automations emit <server> <event>", "error");
                     return;
                 }
-                const count = await emit(server, event);
-                ctx.ui.notify(`${count} automation(s) matched`, "info");
+                const result = await emit({ server, event, source: "user" });
+                ctx.ui.notify(`${result.matched} automation(s) matched, ${result.fired} ran`, "info");
                 return;
             }
             if (action === "fulfill") {
                 if (!id) {
-                    ctx.ui.notify("Usage: /automations fulfill <id> [reason]", "error");
+                    ctx.ui.notify("Usage: /automations fulfill <id>", "error");
                     return;
                 }
-                const done = await fulfill(id, rest.slice(1).join(" "));
+                const done = await fulfill(id);
                 ctx.ui.notify(
                     done ? `${id}: condition fulfilled` : `No active condition automation: ${id}`,
                     done ? "info" : "error",
@@ -1086,4 +1531,11 @@ export default function automations(pi: ExtensionAPI): void {
 }
 
 /** Pure helpers for the fast, API-free test harness. */
-export const __automationsTest = { describe, freezeAt, parseAt, parseDuration, parseStore, verifyAuthorization };
+export const __automationsTest = {
+    describe,
+    freezeAt,
+    parseAt,
+    parseDuration,
+    parseStore,
+    verifyAuthorization,
+};

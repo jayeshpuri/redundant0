@@ -3,10 +3,19 @@
  *
  * `every` durations look like OpenCode's ("90 seconds", "2 hours", "30m").
  * `at` is either relative ("in 20 minutes") or an absolute wall-clock time;
- * absolute times without an offset are interpreted in `tz` (default UTC) so
- * they stay unambiguous across machines. `cron` is the usual five-field form
- * (minute hour day-of-month month day-of-week); optional `tz` makes DST and
- * local alignment explicit.
+ * absolute times without an offset are interpreted in `tz`. `cron` is the
+ * usual five-field form (minute hour day-of-month month day-of-week); its own
+ * `tz` wins over the caller's.
+ *
+ * Time zones: callers pass `defaultTimeZone()` (AUTOMATIONS_TZ, else the
+ * machine's zone, else UTC) so "weekdays at 9" means 09:00 where the user is.
+ * The functions themselves still fall back to UTC when `tz` is undefined, which
+ * keeps them deterministic in tests.
+ *
+ * Interval rules (see `triggerProblem`): `every` is at least one minute and
+ * at most 366 days, `at` must be in the future, and `cron` must parse, use a
+ * known zone and match within the scan window. After downtime, `every` runs
+ * once and keeps its phase (`nextEvery`), and `cron` skips missed slots.
  */
 
 import type { Trigger } from "./types.ts";
@@ -40,14 +49,39 @@ const UNITS: Record<string, number> = {
     weeks: 604_800_000,
 };
 
-/** Parse "90 seconds" / "2 hours" / "30m" / "1.5h" into milliseconds. */
+/** Longest accepted duration; anything above is almost certainly a mistake. */
+const MAX_DURATION_MS = 366 * 86_400_000;
+
+/** Shortest accepted `every` interval. */
+export const MIN_INTERVAL_MS = 60_000;
+
+/** Parse "90 seconds" / "2 hours" / "30m" / "1.5h" into milliseconds (at most 366 days). */
 export function parseDuration(input: string): number | null {
     const match = /^\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]+)\s*$/.exec(input);
     if (!match) return null;
     const unit = UNITS[match[2]!.toLowerCase()];
     if (!unit) return null;
     const value = Number(match[1]) * unit;
-    return Number.isFinite(value) && value >= 1 ? Math.round(value) : null;
+    return Number.isFinite(value) && value >= 1 && value <= MAX_DURATION_MS ? Math.round(value) : null;
+}
+
+/** True when `tz` is an IANA zone (or alias) this runtime knows. */
+export function isValidTimeZone(tz: string): boolean {
+    try {
+        new Intl.DateTimeFormat("en-US", { timeZone: tz });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** AUTOMATIONS_TZ if valid, else the machine's zone if valid, else UTC. */
+export function defaultTimeZone(env: NodeJS.ProcessEnv = process.env): string {
+    const configured = env.AUTOMATIONS_TZ?.trim();
+    if (configured && isValidTimeZone(configured)) return configured;
+    const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (local && isValidTimeZone(local)) return local;
+    return "UTC";
 }
 
 interface ZonedParts {
@@ -313,4 +347,76 @@ export function freezeAt(trigger: Trigger, tz?: string, now: number = Date.now()
     if (trigger.type !== "at") return trigger;
     const parsed = parseAt(trigger.at, tz, now);
     return parsed === null ? trigger : { type: "at", at: new Date(parsed).toISOString() };
+}
+
+/** Why a time trigger cannot be scheduled, or undefined when it can. */
+export function triggerProblem(trigger: Trigger, tz: string | undefined, now: number = Date.now()): string | undefined {
+    if (tz !== undefined && !isValidTimeZone(tz)) return `unknown time zone "${tz}"`;
+    switch (trigger.type) {
+        case "every": {
+            const duration = parseDuration(trigger.every);
+            if (duration === null)
+                return `interval "${trigger.every}" is not a duration like "90 seconds" or "2 hours"`;
+            if (duration < MIN_INTERVAL_MS) return "interval must be at least 1 minute";
+            return undefined;
+        }
+        case "at": {
+            const parsed = parseAt(trigger.at, tz, now);
+            if (parsed === null) {
+                return (
+                    `time "${trigger.at}" is not understood; use "in 20 minutes", a wall-clock time like ` +
+                    `2026-12-01T09:00 (in ${tz ?? "UTC"}), or ISO with an offset like 2026-12-01T09:00:00Z`
+                );
+            }
+            if (parsed <= now) return `time ${new Date(parsed).toISOString()} is in the past`;
+            return undefined;
+        }
+        case "cron": {
+            if (!parseCron(trigger.cron)) {
+                return `cron "${trigger.cron}" is not a five-field expression (minute hour day-of-month month day-of-week)`;
+            }
+            if (trigger.tz !== undefined && !isValidTimeZone(trigger.tz)) return `unknown time zone "${trigger.tz}"`;
+            if (nextCron(trigger.cron, now, trigger.tz ?? tz) === null) {
+                return `cron "${trigger.cron}" never matches in the next 8 years`;
+            }
+            return undefined;
+        }
+        default:
+            return undefined;
+    }
+}
+
+/**
+ * Next `every` slot strictly after `nowMs`, keeping the phase of `dueMs`.
+ * Downtime produces one run, not a burst of catch-up runs.
+ */
+export function nextEvery(everyMs: number, dueMs: number, nowMs: number): number {
+    if (nowMs < dueMs) return dueMs;
+    return dueMs + (Math.floor((nowMs - dueMs) / everyMs) + 1) * everyMs;
+}
+
+/** Next slot after a run that was due at `dueMs` and executed at `nowMs`; null for one-shot triggers. */
+export function nextAfterRun(trigger: Trigger, dueMs: number | undefined, nowMs: number, tz?: string): number | null {
+    switch (trigger.type) {
+        case "every": {
+            const duration = parseDuration(trigger.every);
+            if (duration === null) return null;
+            return dueMs === undefined ? nowMs + duration : nextEvery(duration, dueMs, nowMs);
+        }
+        case "cron":
+            // Slots missed while offline are skipped; the next one is after now.
+            return nextCron(trigger.cron, nowMs, trigger.tz ?? tz);
+        default:
+            return null;
+    }
+}
+
+/**
+ * Parse an expiry: anything `parseAt` accepts, or a bare duration ("7 days")
+ * meaning now + duration. Null when unparseable or not strictly in the future.
+ */
+export function parseExpiry(input: string, tz?: string, now: number = Date.now()): number | null {
+    const duration = parseDuration(input);
+    const parsed = duration !== null ? now + duration : parseAt(input, tz, now);
+    return parsed !== null && parsed > now ? parsed : null;
 }

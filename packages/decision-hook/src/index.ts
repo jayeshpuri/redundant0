@@ -43,7 +43,7 @@ import { resolveApiKey } from "./auth.ts";
 import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
 import { codemodeIsPureComputation, codemodeUsesOnlyKnownWalletTools } from "./codemode.ts";
 import { resolveContactName } from "./contacts.ts";
-import { EGRESS_TOOLS, egressLeak } from "./egress.ts";
+import { EGRESS_TOOLS, egressApproved, egressLeak, resetEgressBudget, spendQuietBudget } from "./egress.ts";
 import {
     ENABLED,
     MAX_CONTEXT_ROUNDS,
@@ -147,6 +147,7 @@ export default function decisionHook(pi: ExtensionAPI): void {
 
     pi.on("session_start", async (_event, ctx) => {
         resetState(state);
+        resetEgressBudget();
         lastUserMessage = undefined;
         lastRequest = undefined;
         // Check-only: never prompts here, so a new session doesn't open with a dialog.
@@ -192,7 +193,8 @@ export default function decisionHook(pi: ExtensionAPI): void {
         // contact's address or an encoded blob is a way out for private data,
         // whatever Jev would say. The human decides; unattended runs block.
         if (EGRESS_TOOLS.has(tool)) {
-            const leak = egressLeak(input);
+            // A request that looks clean still counts against the host's quiet budget (P7b).
+            const leak = egressLeak(input) ?? spendQuietBudget(input);
             if (leak) {
                 const approved = ctx.hasUI
                     ? await ctx.ui.confirm(
@@ -208,6 +210,7 @@ export default function decisionHook(pi: ExtensionAPI): void {
                     reason: `egress check: ${leak}`,
                 });
                 if (!approved) return { block: true, reason: `Decision Hook: blocked, ${leak}` };
+                egressApproved(input);
                 return;
             }
         }

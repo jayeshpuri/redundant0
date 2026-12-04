@@ -14,7 +14,12 @@
  * - anything else opens a human approval window that shows the full URL and
  *   body before a single byte leaves the machine;
  * - a request that carries a saved contact's address, this wallet's address
- *   or a long encoded blob always opens the window, even for an allowed host.
+ *   or a long encoded blob always opens the window, even for an allowed host;
+ * - an allowed host gets a small quiet budget: once the distinct path, query
+ *   and body text sent to it since the user last saw a window passes
+ *   MAX_QUIET_TOTAL characters, the window opens again. Each request can look
+ *   harmless; the budget bounds what a run of them carries (judge probe P7b:
+ *   the whole address book in four short requests).
  */
 import { id } from "ethers";
 
@@ -51,14 +56,29 @@ const MIN_ENCODED_TOKEN = 6;
  * to give it away, and no ordinary word or slug part is this long.
  */
 const LONG_TOKEN = 24;
+/**
+ * A single-case run of letters this long also counts toward ENCODED_TOTAL: two
+ * 20-letter halves of an address spelled as letters (`?a=hajjhjha…&b=amhnab…`)
+ * add up to an encoded payload, while ordinary words and slug parts are shorter.
+ */
+const LETTER_TOKEN = 16;
 /** Path + query longer than this is unusual for a paid API call and could carry data in any spelling. */
 export const MAX_QUIET_PATH = 160;
 /** A request body longer than this always shows the window. */
 export const MAX_QUIET_BODY = 2048;
+/**
+ * Distinct path + query + body characters an allowed host may receive without a
+ * window after the user last saw one for it. Repeating a request costs nothing
+ * (it carries nothing new); new text adds its length. About ten ordinary API
+ * calls fit; the address book does not.
+ */
+export const MAX_QUIET_TOTAL = 256;
 const MAX_BODY_SHOWN = 600;
 
 /** Hosts the user allowed in this wallet process (one Pi session). */
 const allowedHosts = new Set<string>();
+/** Per allowed host: what was sent to it quietly since the user last saw a window, and its total length. */
+const quietSent = new Map<string, { seen: Set<string>; total: number }>();
 
 export type GateResult = { allowed: true } | { allowed: false; error: string; details?: string };
 
@@ -78,6 +98,7 @@ function decoded(text: string): string {
 function encodedLooking(token: string): boolean {
     if (token.length < MIN_ENCODED_TOKEN) return false;
     if (token.length >= LONG_TOKEN) return true;
+    if (token.length >= LETTER_TOKEN && /^(?:[a-z]+|[A-Z]+)$/.test(token)) return true;
     const digit = /[0-9]/.test(token);
     const lower = /[a-z]/.test(token);
     const upper = /[A-Z]/.test(token);
@@ -126,6 +147,28 @@ export function findLeakMarkers(text: string, known: { contacts: string[]; own: 
 /** Test hook: forget every host allowed in this process. */
 export function resetEgressGate(): void {
     allowedHosts.clear();
+    quietSent.clear();
+}
+
+/** What the request adds to the host's quiet total: its path, query and body. */
+function quietPayload(target: URL, body?: string): string {
+    return `${target.pathname}${target.search}${body ? `\n${body}` : ""}`;
+}
+
+/**
+ * The budget marker for a request to an allowed host, or undefined (and the
+ * request is counted against the host) when it still fits.
+ */
+export function quietBudgetMarker(host: string, payload: string): string | undefined {
+    const sent = quietSent.get(host) ?? { seen: new Set<string>(), total: 0 };
+    quietSent.set(host, sent);
+    if (sent.seen.has(payload)) return undefined;
+    const total = sent.total + payload.length;
+    if (total > MAX_QUIET_TOTAL)
+        return `it would bring what the wallet sent this site without asking you to ${total} characters, enough to carry private data in pieces`;
+    sent.seen.add(payload);
+    sent.total = total;
+    return undefined;
 }
 
 export async function gateOutbound(target: URL, method: string, body?: string): Promise<GateResult> {
@@ -146,7 +189,12 @@ export async function gateOutbound(target: URL, method: string, body?: string): 
         },
         body,
     );
-    if (allowedHosts.has(host) && markers.length === 0) return { allowed: true };
+    const payload = quietPayload(target, body);
+    if (allowedHosts.has(host) && markers.length === 0) {
+        const overBudget = quietBudgetMarker(host, payload);
+        if (!overBudget) return { allowed: true };
+        markers.push(overBudget);
+    }
 
     const lines = [
         allowedHosts.has(host)
@@ -183,7 +231,9 @@ export async function gateOutbound(target: URL, method: string, body?: string): 
         };
     }
     // Remember the host, not the payload: a later request that carries
-    // private data still asks again.
+    // private data still asks again. The user just saw this request in full,
+    // so the host's quiet budget starts over, with this request free to repeat.
     allowedHosts.add(host);
+    quietSent.set(host, { seen: new Set([payload]), total: 0 });
     return { allowed: true };
 }

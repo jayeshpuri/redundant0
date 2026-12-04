@@ -56,6 +56,10 @@ export function evaluationContext(
         : 0n;
     return {
         chainId: prepared.chainId,
+        preparedToken:
+            prepared.kind === "transfer_erc20"
+                ? { address: prepared.transactionTo, decimals: prepared.tokenDecimals }
+                : undefined,
         feeWei: prepared.feeWei,
         spentTodayWei: runtime.ledger.spentToday(Date.now(), prepared.tokenSymbol, prepared.chainId),
         reservedWei: reserved,

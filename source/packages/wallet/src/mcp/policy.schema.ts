@@ -234,6 +234,8 @@ export interface PaymentProposal {
 
 export interface EvaluationContext {
     chainId: number;
+    /** Set from the transaction destination and amount units when evaluating a prepared ERC-20 payment. */
+    preparedToken?: { address: string; decimals: number };
     feeWei: bigint;
     spentTodayWei: bigint;
     reservedWei: bigint;
@@ -255,11 +257,16 @@ export function evaluatePolicy(proposal: PaymentProposal, policy: Policy, ctx: E
 
     if (!policy.chains.includes(ctx.chainId)) deny.push("chain_not_allowed");
 
+    const preparedToken = ctx.preparedToken;
     const token =
         proposal.kind === "transfer_erc20"
             ? policy.tokens.find(
                   (entry) =>
-                      entry.chainId === ctx.chainId && entry.symbol.toUpperCase() === proposal.token.toUpperCase(),
+                      entry.chainId === ctx.chainId &&
+                      entry.symbol.toUpperCase() === proposal.token.toUpperCase() &&
+                      (preparedToken === undefined ||
+                          (entry.address.toLowerCase() === preparedToken.address.toLowerCase() &&
+                              entry.decimals === preparedToken.decimals)),
               )
             : undefined;
     if (proposal.kind === "transfer_erc20" && !token) deny.push("token_not_allowed");

@@ -7,6 +7,7 @@ import { parseEther } from "ethers";
 
 import { canonicalJson } from "../../src/mcp/canonical.ts";
 import { loadConfig } from "../../src/mcp/config.ts";
+import { changesForDenial } from "../../src/mcp/policy-update.ts";
 import { initPolicy, loadPolicy, PolicyError, savePolicy } from "../../src/mcp/policy.ts";
 import {
     evaluatePolicy,
@@ -215,6 +216,25 @@ test("outside a session every signature requires a human window", () => {
     );
     assert.equal(decision.action, "clarify");
     assert.ok(decision.reasons.includes("human_approval_required"));
+});
+
+test("prepared ERC-20 payments use the exact policy entry on their chain", () => {
+    const token = { ...policy().tokens[0]!, address: `0x${"ab".repeat(20)}` };
+    const sameSymbol = { ...token, address: TOKEN };
+    const proposal = { kind: "transfer_erc20" as const, token: token.symbol, amountWei: 1n, recipient: ADDRESS };
+    const context = ctx({ preparedToken: { address: `0x${"AB".repeat(20)}`, decimals: token.decimals } });
+    const disabled = policy({ tokens: [sameSymbol, { ...token, maxPerTx: "0" }] });
+    const decision = evaluatePolicy(proposal, disabled, context);
+    assert.equal(decision.action, "deny");
+    assert.ok(decision.reasons.includes("token_disabled"), "caps must come from the prepared contract's entry");
+    assert.equal(changesForDenial(decision, proposal, disabled, context), undefined, "no cap edit for the other token");
+    assert.equal(evaluatePolicy(proposal, policy({ tokens: [sameSymbol, token] }), context).action, "clarify");
+
+    for (const entry of [sameSymbol, { ...token, chainId: 1 }, { ...token, decimals: 18 }]) {
+        const changed = evaluatePolicy(proposal, policy({ tokens: [entry] }), context);
+        assert.equal(changed.action, "deny");
+        assert.ok(changed.reasons.includes("token_not_allowed"));
+    }
 });
 
 test("denies chain, token, amount, caps, fee, and session", () => {

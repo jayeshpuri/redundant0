@@ -256,13 +256,21 @@ export function changesForDenial(
         }
     }
 
-    // A token change can only raise a cap on a token the signed policy already
-    // knows; otherwise applyPolicyUpdate would silently skip it.
-    if (
-        isErc20 &&
-        !policy.tokens.some((t) => t.chainId === ctx.chainId && t.symbol.toUpperCase() === proposal.token.toUpperCase())
-    ) {
-        return undefined;
+    if (isErc20) {
+        // The existing cap-update wire format selects the first entry by symbol.
+        // Don't offer to raise another contract's cap for an address-selected draft.
+        const token = policy.tokens.find(
+            (entry) => entry.chainId === ctx.chainId && entry.symbol.toUpperCase() === proposal.token.toUpperCase(),
+        );
+        if (!token) return undefined;
+        if (
+            ctx.preparedToken &&
+            changes.some((change) => change.kind === "raise_token_cap") &&
+            (token.address.toLowerCase() !== ctx.preparedToken.address.toLowerCase() ||
+                token.decimals !== ctx.preparedToken.decimals)
+        ) {
+            return undefined;
+        }
     }
     return changes.length > 0 && changes.every(validPolicyUpdateChange) ? changes : undefined;
 }

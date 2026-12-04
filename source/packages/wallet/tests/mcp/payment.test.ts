@@ -12,7 +12,7 @@ import { loadConfig } from "../../src/mcp/config.ts";
 import { applyPolicyUpdate, type PolicyUpdateChange } from "../../src/mcp/policy-update.ts";
 import { initPolicy, loadPolicy, savePolicy } from "../../src/mcp/policy.ts";
 import { startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
-import { startFundedChain, type FakeChain } from "./helpers/fake-chain.ts";
+import { startFundedChain, TEST_ADDR_0, type FakeChain } from "./helpers/fake-chain.ts";
 
 const CHAIN_ID = 11155111;
 const OWNER_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -174,6 +174,73 @@ test("an ambiguous RPC send keeps the durable daily and session charge", async (
         await first?.close();
         await restarted?.close();
         await chain.close();
+    }
+});
+
+test("an approved ERC-20 draft can only broadcast while its contract is allowed", async () => {
+    const chain = await startChain();
+    const dir = join(temp, "prepared-token");
+    const env = sessionEnv(dir, chain.url, {
+        sessionCap: "0",
+        autoApprove: "0",
+        perTx: "0",
+        daily: "0",
+    });
+    const bridge = await startFakeBridge(dir);
+    env.WALLET_APPROVAL_BRIDGE = bridge.file;
+    env.WALLET_APPROVAL_MODE = "auto";
+    env.WALLET_KEY_FILE = join(dir, "key");
+    env.WALLET_NETWORKS_FILE = join(dir, "networks.json");
+    env.WALLET_NOTIFICATIONS = "0";
+    env.NODE_OPTIONS = `--require ${new URL("./loopback-only.cjs", import.meta.url).pathname}`;
+    const config = loadConfig(env);
+    const token = {
+        chainId: CHAIN_ID,
+        address: `0x${"ab".repeat(20)}`,
+        symbol: "TST",
+        decimals: 6,
+        maxPerTx: "10000000",
+        maxDaily: "10000000",
+    };
+    let client: Client | undefined;
+    try {
+        const policy = { ...loadPolicy(config).policy, tokens: [token] };
+        const updated = { ...policy, tokens: [{ ...token, address: `0x${"cd".repeat(20)}` }] };
+        savePolicy(config, policy);
+        chain.addToken(token);
+        chain.setTokenBalance(token.address, TEST_ADDR_0, 10_000_000n);
+        client = await connect(env);
+
+        bridge.decisions.push(true);
+        const sent = await call(client, "prepare_payment", { to: RECIPIENT, amount: "1", token: token.symbol });
+        assert.equal(sent.status, "sent", JSON.stringify(sent));
+        assert.equal(chain.txs.length, 1);
+        assert.equal(chain.txs[0]?.to?.toLowerCase(), token.address);
+        assert.equal(chain.tokenBalance(token.address, RECIPIENT), 1_000_000n);
+
+        let updateOnSimulation = false;
+        chain.onCall(({ to, from }) => {
+            if (!updateOnSimulation || to?.toLowerCase() !== token.address || !from) return undefined;
+            // Approval has returned and send-time simulation has started.
+            updateOnSimulation = false;
+            savePolicy(config, updated);
+            return undefined;
+        });
+        bridge.beforeDecision = () => {
+            updateOnSimulation = true;
+        };
+        bridge.decisions.push(true);
+        const stale = await call(client, "prepare_payment", { to: RECIPIENT, amount: "2", token: token.symbol });
+        assert.equal(updateOnSimulation, false, "the signed policy changed during send-time simulation");
+        assert.equal(stale.status, "denied", JSON.stringify(stale));
+        assert.ok((stale.reasons as string[]).includes("token_not_allowed"));
+        assert.equal(stale.txHash, undefined);
+        assert.equal(chain.methods.filter((method) => method === "eth_sendRawTransaction").length, 1);
+        assert.equal(readFileSync(env.WALLET_LEDGER_FILE!, "utf8").trim().split("\n").length, 1);
+    } finally {
+        await client?.close();
+        await bridge.close();
+        await stopChain(chain);
     }
 });
 

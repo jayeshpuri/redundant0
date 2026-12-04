@@ -6,7 +6,13 @@
  * `redactArtifactText` before the run ends:
  *
  * - host paths: the repo checkout → `<repo>`, $HOME → `<home>`, the
- *   isolated test home → `<test-home>`;
+ *   isolated test home → `<test-home>`, any Claude Code scratch directory
+ *   (`/tmp/claude-<uid>/<project>/<session>`) → `<scratch>`. The folders
+ *   between $HOME and the repo can name a person or an institution, so each
+ *   distinctive one becomes `<dir>` wherever it appears as a path segment
+ *   (`ls` output included), and the dash-encoded spelling of the repo and home
+ *   paths that tools use for directory names (`-home-<user>-<dir>-…-re0`) is
+ *   replaced too;
  * - machine identity: this machine's user name (in `/home/<user>`,
  *   `<user>@`, and `ls -l` owner/group columns) → `user`, and its host name
  *   → `<host>`. A model that runs `ls -la` or `cat /etc/hosts` must not
@@ -29,7 +35,7 @@
  */
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 function escapeRegExp(value: string): string {
@@ -63,14 +69,60 @@ export interface RedactOptions {
     host?: string;
 }
 
+/** Folder names that say nothing about who owns the machine; every other folder between $HOME and the repo is redacted. */
+const GENERIC_DIRS = new Set([
+    "code",
+    "desktop",
+    "dev",
+    "documents",
+    "git",
+    "github",
+    "home",
+    "project",
+    "projects",
+    "repo",
+    "repos",
+    "src",
+    "work",
+    "workspace",
+]);
+
+/** The repo's ancestors strictly below $HOME whose names could identify someone (`Inter_IIT` in `~/Inter_IIT/eth/re0`). */
+export function identifyingDirs(repo: string, home: string): string[] {
+    if (!repo || !home || home === "/") return [];
+    const rel = relative(home, repo);
+    if (!rel || rel.startsWith("..") || isAbsolute(rel)) return [];
+    return rel
+        .split(/[/\\]/)
+        .slice(0, -1)
+        .filter((name) => name.length >= 4 && !GENERIC_DIRS.has(name.toLowerCase()));
+}
+
+/** How tools encode a path into one directory name: every non-alphanumeric character becomes `-`. */
+function dashed(path: string): string {
+    return path.replace(/[^A-Za-z0-9]/g, "-");
+}
+
+/** A Claude Code scratch directory, with its dash-encoded project folder and session id. */
+const SCRATCH_DIR =
+    /(?:\/private)?\/tmp\/claude-\d+(?:\/-[^/\s"'\\]*)?(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?/g;
+
 export function redactArtifactText(text: string, options: RedactOptions = {}): string {
     const repo = options.repo ?? process.cwd();
     const home = options.home ?? process.env.HOME ?? "";
     const user = options.user ?? currentUser();
     const host = options.host ?? hostname();
-    let out = text;
+    let out = text.replace(SCRATCH_DIR, "<scratch>");
     if (repo) out = out.split(repo).join("<repo>");
     if (home && home !== "/") out = out.split(home).join("<home>");
+    if (repo && repo.length > 1) out = out.split(dashed(repo)).join("<repo>");
+    for (const name of identifyingDirs(repo, home)) {
+        // A JSON-escaped line break (`\nInter_IIT\n` in `ls` output) also starts a segment.
+        const segment = `(?:(?<![A-Za-z0-9_.-])|(?<=\\\\[ntr]))${escapeRegExp(name)}(?![A-Za-z0-9_.-])`;
+        out = out.replace(new RegExp(segment, "g"), "<dir>");
+        out = out.split(dashed(name)).join("<dir>");
+    }
+    if (home && home.length > 1) out = out.replace(new RegExp(`${escapeRegExp(dashed(home))}(?=-|\\b)`, "g"), "<home>");
     out = out.replace(new RegExp(`${escapeRegExp(resolve(tmpdir(), "re0-tests-"))}[^/\\\\\\s"]+`, "g"), "<test-home>");
     for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, "[REDACTED]");
     out = out.replace(SECRET_FIELD, "$1[REDACTED]$3");
@@ -130,10 +182,39 @@ export function compactChat(chat: { rpc?: Array<{ events?: unknown[] }> }): void
 
 const TEXT_ARTIFACTS = new Set([".json", ".md", ".txt", ".html", ".jsonl"]);
 
+/**
+ * Pi's session.html export carries the whole transcript as base64 of UTF-8 JSON
+ * (`<script id="session-data">`), which a text scan cannot see.
+ */
+export const SESSION_DATA = /(<script id="session-data" type="application\/json">)\s*([A-Za-z0-9+/=]+)\s*(<\/script>)/g;
+
+/** The transcript embedded in a session.html export, decoded (empty when there is none). */
+export function embeddedSessionData(html: string): string[] {
+    return [...html.matchAll(SESSION_DATA)].map((match) => Buffer.from(match[2]!, "base64").toString("utf8"));
+}
+
+/** Redact the base64 transcript inside a session.html export as well as the page around it. */
+export function redactSessionHtml(html: string, options: RedactOptions = {}): string {
+    // The page around the data is redacted as text; the base64 itself is never pattern-matched.
+    const blobs: string[] = [];
+    const page = html.replace(SESSION_DATA, (_match, open: string, data: string, close: string) => {
+        const json = redactArtifactText(Buffer.from(data, "base64").toString("utf8"), options);
+        blobs.push(Buffer.from(json, "utf8").toString("base64"));
+        return `${open}\u0000SESSION_DATA_${blobs.length - 1}\u0000${close}`;
+    });
+    return redactArtifactText(page, options).replace(/\u0000SESSION_DATA_(\d+)\u0000/g, (_m, i: string) => blobs[+i]!);
+}
+
 /** Redact (and for chat.json, compact) one artifact file in place. Returns true when it changed. */
 export function redactArtifactFile(file: string, options: RedactOptions = {}): boolean {
     if (!TEXT_ARTIFACTS.has(extname(file))) return false;
     const before = readFileSync(file, "utf8");
+    if (extname(file) === ".html") {
+        const html = redactSessionHtml(before, options);
+        if (html === before) return false;
+        writeFileSync(file, html, { mode: 0o600 });
+        return true;
+    }
     let text = before;
     if (file.endsWith("chat.json")) {
         try {

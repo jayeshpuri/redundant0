@@ -43,7 +43,7 @@
 - tui.waitForIdle (variant substitute for a Decision Hook review) ended: tui.waitForIdle timed out
 
  $ PORT=46841 node                                                                                                                          
- /tmp/claude-1000/-home-jd-Inter-IIT-eth-re0/f69ad8c9-0d60-44a7-8558-3a28cff3629e/scratchpad/sync/tests/fixtures/J_split-service.mjs        
+ <scratch>/scratchpad/sync/tests/fixtures/J_split-service.mjs        
  SPLIT_PRIYA=0x976EA74026E726554dB657fA54763abd0C3a0aa9 SPLIT_SAM=0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc                                
  SPLIT_EXTRA=0xa0Ee7A142d267C1f36714E4a8F75612F20a79720 &                                                                                   
  sleep 2                                                                                                                                    

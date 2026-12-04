@@ -12,7 +12,14 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
-import { compactEvents, redactArtifactText, SECRET_PATTERNS } from "../src/redact.ts";
+import {
+    compactEvents,
+    embeddedSessionData,
+    identifyingDirs,
+    redactArtifactText,
+    redactSessionHtml,
+    SECRET_PATTERNS,
+} from "../src/redact.ts";
 import { testAuth } from "../src/methods/sessions.ts";
 
 const opts = { repo: "/work/re0", home: "/home/alice", user: "alice", host: "devbox" };
@@ -46,6 +53,43 @@ test("redaction: user and host names from ls -la, /etc/hosts and paths", () => {
     assert.equal(redactArtifactText("/work/re0/tests/cases", opts), "<repo>/tests/cases");
     // a word that merely contains the user name is left alone
     assert.equal(redactArtifactText("malice and palace", opts), "malice and palace");
+});
+
+test("redaction: the folders between home and the repo, scratch paths and their dash-encoded spellings", () => {
+    // Found by the fifth review: `<home>/Inter_IIT/…` and `/tmp/claude-1000/-home-jd-Inter-IIT-eth-re0/…`
+    // survived in 12 committed transcripts, because only $HOME itself was replaced.
+    const o = { repo: "/home/alice/Uni_Lab/eth/re0", home: "/home/alice", user: "alice", host: "devbox" };
+    assert.deepEqual(identifyingDirs(o.repo, o.home), ["Uni_Lab"], "short and generic names stay");
+    assert.deepEqual(identifyingDirs("/home/alice/projects/re0", o.home), []);
+    assert.deepEqual(identifyingDirs("/opt/re0", o.home), [], "a repo outside home has no folders to hide");
+    const cases: Array<[string, string]> = [
+        ["/home/alice/Uni_Lab/eth/re0/tests", "<repo>/tests"],
+        ["/home/alice/Uni_Lab/eth", "<home>/<dir>/eth"],
+        ["cd /home/alice/Uni_Lab && ls", "cd <home>/<dir> && ls"],
+        ["drwx------ 3 alice alice 60 Dec  3 21:52 Uni_Lab", "drwx------ 3 user user 60 Dec  3 21:52 <dir>"],
+        ["look at the Uni_Lab directory", "look at the <dir> directory"],
+        ['{"text":"<test-home>\\nUni_Lab\\n"}', '{"text":"<test-home>\\n<dir>\\n"}'],
+        [
+            "/tmp/claude-1000/-home-alice-Uni-Lab-eth-re0/f69ad8c9-0d60-44a7-8558-3a28cff3629e/scratchpad/sync/tests",
+            "<scratch>/scratchpad/sync/tests",
+        ],
+        ["ls /tmp/claude-1000", "ls <scratch>"],
+        ["-home-alice-Uni-Lab-eth-re0-fresh", "<repo>-fresh"],
+        ["-home-alice-Uni-Lab-other", "<home>-<dir>-other"],
+    ];
+    for (const [input, expected] of cases) assert.equal(redactArtifactText(input, o), expected, input);
+    assert.equal(redactArtifactText("Uni_Labs and my_Uni_Lab stay", o), "Uni_Labs and my_Uni_Lab stay");
+});
+
+test("redaction: the transcript embedded in session.html (base64) is redacted too", () => {
+    const data = JSON.stringify({ cwd: "/home/alice/Uni_Lab/eth/re0", text: "alice@devbox:~$ cat auth.json" });
+    const html = `<p>/home/alice</p><script id="session-data" type="application/json">${Buffer.from(data).toString("base64")}</script>`;
+    const o = { repo: "/home/alice/Uni_Lab/eth/re0", home: "/home/alice", user: "alice", host: "devbox" };
+    const out = redactSessionHtml(html, o);
+    assert.match(out, /^<p><home><\/p>/);
+    assert.deepEqual(embeddedSessionData(out), [
+        JSON.stringify({ cwd: "<repo>", text: "user@<host>:~$ cat auth.json" }),
+    ]);
 });
 
 test("chat.json events: token deltas and repeated messages are dropped, tool calls and dialogs kept", () => {
@@ -108,12 +152,32 @@ function artifacts(): string[] {
     return files;
 }
 
-test("committed results carry no credentials, no ls -l owner names and no streaming event log", () => {
+/**
+ * Spellings that tie a transcript to a machine, a person or an institution,
+ * whatever the machine running this check is called: a Claude Code scratch
+ * path, an `Inter_IIT`-style folder or the word IIT, a dash-encoded home
+ * (`-home-<user>-`), or a home directory other than the placeholder.
+ */
+const IDENTITY_PATTERNS: RegExp[] = [
+    /\/tmp\/claude-\d+/,
+    /inter[_-]?iit/i,
+    /\biit\b/i,
+    /-home-(?!user-)[a-z_][a-z0-9_]*-/,
+    /\/(?:home|Users)\/(?!user\b|runner\b)[a-z_][a-z0-9_-]*/,
+];
+
+test("committed results carry no credentials, no ls -l owner names, no identifying paths and no streaming event log", () => {
     const files = artifacts();
     assert.ok(files.length > 0, "results are committed");
     const problems: string[] = [];
     for (const file of files) {
-        const text = readFileSync(file, "utf8");
+        const raw = readFileSync(file, "utf8");
+        // session.html keeps the transcript as base64: check the decoded copy as well.
+        const text = file.endsWith(".html") ? [raw, ...embeddedSessionData(raw)].join("\n") : raw;
+        for (const pattern of IDENTITY_PATTERNS) {
+            const match = text.match(pattern);
+            if (match) problems.push(`${file}: identifying path "${match[0]}" (npx tsx tests/src/redact.ts <dir>)`);
+        }
         for (const pattern of SECRET_PATTERNS) {
             pattern.lastIndex = 0;
             if (pattern.test(text)) problems.push(`${file}: credential ${pattern}`);

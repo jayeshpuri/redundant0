@@ -260,6 +260,64 @@ test(
 );
 
 test(
+    "a fresh home without a wallet can run sandboxed bash without exposing wallet files",
+    { timeout: 120_000, skip: dependencySkipReason() },
+    async () => {
+        const home = join(temp, "fresh-home");
+        const project = join(home, "project");
+        mkdirSync(join(home, ".pi", "agent"), { recursive: true });
+        mkdirSync(project);
+        const oldHome = process.env.HOME;
+        const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
+        process.env.HOME = home;
+        process.env.PI_CODING_AGENT_DIR = join(home, ".pi", "agent");
+        const config = makeConfig(project);
+        const runtime = probeRuntime();
+        try {
+            await initializeRuntime(runtime, config, project);
+            const mountConfig = buildRuntimeConfig(config, project);
+            assert.ok(mountConfig.filesystem?.denyRead?.includes(home), "fresh home stays masked");
+            assert.ok(mountConfig.filesystem?.denyWrite?.includes(home), "fresh home stays read-only");
+            assert.ok(!mountConfig.filesystem?.denyRead?.includes(join(home, ".pi", "wallet")));
+            const operations = createSandboxedBashOperations({
+                runtime,
+                config,
+                shellPath: "/bin/sh",
+                cwd: project,
+            });
+            let output = "";
+            const result = await operations.exec("printf 'FRESH_HOME_OK\\n'", project, {
+                onData: (data) => (output += data.toString("utf8")),
+                timeout: 20,
+            });
+            assert.equal(result.exitCode, 0, output);
+            assert.match(output, /FRESH_HOME_OK/);
+            const wallet = join(home, ".pi", "wallet");
+            mkdirSync(wallet);
+            writeFileSync(join(wallet, "key"), "PRIVATE_WALLET_MARKER\n", { mode: 0o600 });
+            let secretOutput = "";
+            const secretResult = await operations.exec(
+                `cat '${wallet}/key' 2>/dev/null || echo WALLET_HIDDEN`,
+                project,
+                {
+                    onData: (data) => (secretOutput += data.toString("utf8")),
+                    timeout: 20,
+                },
+            );
+            assert.equal(secretResult.exitCode, 0, secretOutput);
+            assert.match(secretOutput, /WALLET_HIDDEN/);
+            assert.doesNotMatch(secretOutput, /PRIVATE_WALLET_MARKER/);
+        } finally {
+            await resetRuntime(runtime);
+            if (oldHome === undefined) delete process.env.HOME;
+            else process.env.HOME = oldHome;
+            if (oldAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+            else process.env.PI_CODING_AGENT_DIR = oldAgentDir;
+        }
+    },
+);
+
+test(
     "SANDBOX_DENY_PATHS hides a scratch copy under the writable /tmp from sandboxed bash",
     { timeout: 120_000, skip: dependencySkipReason() },
     async (t) => {

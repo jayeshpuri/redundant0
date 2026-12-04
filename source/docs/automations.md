@@ -134,6 +134,10 @@ untrusted data; they are not written into state. Events the agent emits with
 `automation_emit` never release a payment or run a shell command — those
 matches are counted as `refused` (`automation_emit` returns
 `{ matched, fired, refused }`). `/automations emit` by the human can fire them.
+The `server` field is a matching label, **not a live MCP subscription**. Pi's
+current MCP runtime does not deliver server push events to this extension:
+only explicit `/automations emit` and `automation_emit` produce events. Do not
+promise an automatic payment or reminder on an external MCP notification.
 
 ### Actions
 
@@ -151,6 +155,12 @@ still passes Decision Hook and the wallet approval bridge. Each `prompt` and
 "Scheduled by the agent … this is not a new message from the user" — so earlier
 agent text never reads as a fresh user instruction. A payment message says the
 user pre-authorized it and is built only from the signed scope.
+In particular, a `code` action is a request to the model, **not** deterministic
+unattended JavaScript execution. It requires a live Pi agent turn, can be
+skipped while the agent is busy, and its completion depends on the model
+calling `codemode`. For unattended work that needs no Pi tools, use a Sandbox
+`shell` action instead. Tool-using code cannot run model-free until Pi exposes
+a host-level tool API to extensions.
 
 **Shell** runs under the same Sandbox policy as the bash tool, and unsandboxed
 only if the user turned the Sandbox off. If the Sandbox runner is not

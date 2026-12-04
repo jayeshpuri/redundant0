@@ -203,7 +203,9 @@ const TriggerSchema = Type.Union([
     }),
     Type.Object({
         type: Type.Literal("event"),
-        server: Type.String(),
+        server: Type.String({
+            description: "Label matched against manual /automations emit or automation_emit; not an MCP subscription",
+        }),
         event: Type.String(),
         args: Type.Optional(Type.Unknown({ description: "Only events whose args contain these exact values" })),
     }),
@@ -1018,6 +1020,8 @@ export default function automations(pi: ExtensionAPI): void {
             "each run sees its run number, previous outcome and saved state, which `automation_update` can extend. " +
             "Triggers: at, every (at least 1 minute), cron, event, condition. Times without an offset use the user's " +
             "local time zone unless `tz` is given. Actions: prompt, shell (sh -c, sandboxed), code, payment. " +
+            "Events require an explicit /automations emit or automation_emit; MCP push is not connected. Code actions " +
+            "are sent to the agent, not executed independently of the model. " +
             "For a payment with a `condition` trigger you MUST supply 'condition' (what you verify before calling " +
             "automation_fulfill); time/event-triggered payments need no condition. Payments, shell commands and " +
             "recurring prompt/code tasks show the human a card at scheduling time; that permission is reused on " +

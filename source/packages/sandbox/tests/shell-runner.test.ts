@@ -22,9 +22,7 @@ const agentDir = join(home, ".pi", "agent");
 const project = join(home, "project");
 mkdirSync(agentDir, { recursive: true });
 mkdirSync(project, { recursive: true });
-// Real setups have ~/.pi/wallet; without it bubblewrap cannot mount the hard-denied
-// paths below it ("Destination is not a directory") and every sandboxed command fails.
-mkdirSync(join(home, ".pi", "wallet"), { recursive: true });
+// Deliberately no ~/.pi/wallet: the Sandbox must run before wallet setup too.
 writeFileSync(
     join(agentDir, "sandbox.json"),
     JSON.stringify({ promptTimeoutSeconds: 0, network: { allowBashNetwork: false } }),

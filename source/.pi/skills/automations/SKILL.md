@@ -1,6 +1,6 @@
 ---
 name: automations
-description: Schedule recurring tasks, timed prompts, cron jobs, event-triggered work, and human-signed deferred payments. Use for ANY request to do something later, repeatedly, on a schedule, in N minutes, every hour/day, weekdays at 9, when an event arrives, when a condition is met, or when the user says "set a task", "remind me", "pay later", "wait and then pay", "set an automation", or asks to list/cancel/modify scheduled work. Covers the automation_* codemode tools and what to do when an automation fires.
+description: Schedule recurring tasks, timed prompts, cron jobs, manually emitted events, and human-signed deferred payments. Use for ANY request to do something later, repeatedly, on a schedule, in N minutes, every hour/day, weekdays at 9, when a manually emitted event arrives, when a condition is met, or when the user says "set a task", "remind me", "pay later", "wait and then pay", "set an automation", or asks to list/cancel/modify scheduled work. Covers the automation_* codemode tools and what to do when an automation fires.
 ---
 
 # Automations: schedule it, then do it when it fires
@@ -37,7 +37,7 @@ read the extension source to learn the API.
 { type: "at", at: "in 5 minutes" }                       // once; also "2026-12-01T09:00" (+ optional tz)
 { type: "every", every: "90 seconds" }                   // repeating interval, at least 1 minute
 { type: "cron", cron: "0 9 * * 1-5", tz: "America/New_York" } // weekdays 9am in that zone
-{ type: "event", server: "pi-wallet", event: "payment_received", args: { token: "USDC" } }
+{ type: "event", server: "my-script", event: "check_finished", args: { result: "ok" } }
 { type: "condition", statement: "CI build 918 is green" } // you fulfill it after verifying
 ```
 
@@ -48,7 +48,9 @@ read the extension source to learn the API.
   ranges, lists and names work. Missed slots while Pi was closed are skipped.
 - `every` keeps its phase: after downtime it runs once, never a burst.
 - `event` supports `server: "*"`; `args` is an exact-match filter on the
-  emitted event's args.
+  emitted event's args. Events arrive **only** via `/automations emit` (human)
+  or `automation_emit` (agent). Pi does not forward real MCP server push
+  notifications; `server` is a matching label, not a live subscription.
 - Durations are at most 366 days. Optional `expires` (ISO or `"7 days"`) must
   fall after the first run. Invalid input is rejected before any card shows.
 
@@ -66,7 +68,9 @@ read the extension source to learn the API.
   inside a run to carry memory forward (merged state ≤ 8192 characters, else
   refused). A **recurring** one (`every` / `cron` / `event`) shows the human an
   "Allow a recurring agent task?" card; a one-shot (`at` / `condition`) does
-  not.
+  not. A `code` action is handed to you as a message: call `codemode` to
+  execute it. It is not a model-free tool invocation, so do not promise it
+  will run independently of a live agent turn.
 - **`shell`: unattended command line.** Runs with `sh -c` through the Sandbox
   (same policy as `bash`), 120 s timeout; if the Sandbox is unavailable the run
   fails. Scheduling shows a human card once; the permission is reused on every

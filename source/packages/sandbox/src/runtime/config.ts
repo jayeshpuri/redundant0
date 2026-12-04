@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -120,7 +121,7 @@ export function buildRuntimeConfig(
     // the project allow ACE.
     const denyHomeRoots = isWindows
         ? []
-        : ["/home", "/Users", "/root", "/var/root"].filter(
+        : ["/home", "/Users", "/root", "/var/root", homedir()].filter(
               (path) => path !== "/" && basename(path) !== "" && existsSync(path),
           );
 
@@ -138,7 +139,13 @@ export function buildRuntimeConfig(
         .filter((entry) => !hasGlob(entry))
         .map((entry) => absoluteEntry(entry, cwd));
 
-    const denyRead = unique([...denyHomeRoots, ...builtinDenyReadPaths(), ...configuredDenyRead, ...forbidden]);
+    // bubblewrap cannot mask a path whose parent has not been mounted: a fresh
+    // ~/.pi/agent without ~/.pi/wallet otherwise makes every command fail.
+    // The policy still hard-denies future wallet paths; the home root is
+    // masked at runtime even if the wallet directory appears after startup.
+    const denyRead = unique([...denyHomeRoots, ...builtinDenyReadPaths(), ...configuredDenyRead, ...forbidden]).filter(
+        existsSync,
+    );
 
     // Bash reads the whole project (builds, tests and git need it; it cannot
     // prompt per file like the read tool). Every hard-denied secret inside it is
@@ -155,7 +162,12 @@ export function buildRuntimeConfig(
         (entry) => !isBuiltinDeniedPath(entry, cwd),
     );
 
-    const denyWrite = unique([...builtinDenyReadPaths(), ...configuredDenyWrite, ...forbidden]);
+    const denyWrite = unique([
+        ...denyHomeRoots,
+        ...builtinDenyReadPaths(),
+        ...configuredDenyWrite,
+        ...forbidden,
+    ]).filter(existsSync);
 
     const network = config.network.allowBashNetwork
         ? {

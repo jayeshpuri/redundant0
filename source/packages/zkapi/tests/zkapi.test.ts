@@ -211,7 +211,7 @@ describe("success", () => {
         const log = join(home.root, "clientd.log");
         writeFileSync(
             log,
-            "zkapi-clientd: wallet: the RPC https://eth-sepolia.g.alchemy.com/v2/qNkPWtpPRHTWTmsFdCvbQ is unavailable\n[supervisor] zkapi-clientd serve exited (code 1); restarting in 5 s\n",
+            "zkapi-clientd: wallet: the RPC https://eth-sepolia.g.alchemy.com/v2/alch_cI158Zx-1iDa-86liS-xT is unavailable\n[supervisor] zkapi-clientd serve exited (code 1); restarting in 5 s\n",
         );
         const p = serveProgress(log)!;
         assert.match(p.line, /alchemy\.com\/v2\/<key> is unavailable/);

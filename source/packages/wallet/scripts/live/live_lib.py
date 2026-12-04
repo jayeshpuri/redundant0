@@ -23,7 +23,7 @@ PROJECT_MCP = ROOT / ".pi" / "mcp.json"
 
 SEPOLIA_CHAIN_ID = 11155111
 # Mirrors DEFAULT_SEPOLIA_RPC_URL in packages/wallet/src/chains.ts.
-DEFAULT_SEPOLIA_RPC_URL = "https://eth-sepolia.g.alchemy.com/v2/qNkPWtpPRHTWTmsFdCvbQ"
+DEFAULT_SEPOLIA_RPC_URL = "https://eth-sepolia.g.alchemy.com/v2/alch_cI158Zx-1iDa-86liS-xT"
 # Sepolia tokens Railgun and the wallet catalogs already pin (packages/wallet/src/shielded/tokens.ts,
 # packages/wallet/src/mcp/catalogs.ts).
 SEPOLIA_USDC = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"

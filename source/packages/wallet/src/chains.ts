@@ -20,7 +20,7 @@ export const SEPOLIA_CHAIN_ID = 11155111;
  * seller, setup scripts) starts here; change it at runtime with /networks
  * ("edit RPC"), or with RPC=<url> on `make demo`.
  */
-export const DEFAULT_SEPOLIA_RPC_URL = "https://eth-sepolia.g.alchemy.com/v2/qNkPWtpPRHTWTmsFdCvbQ";
+export const DEFAULT_SEPOLIA_RPC_URL = "https://eth-sepolia.g.alchemy.com/v2/alch_cI158Zx-1iDa-86liS-xT";
 
 /** Well-known mainnet EVM chains the public wallet may use. */
 export const MAINNET_CHAIN_IDS: ReadonlySet<number> = new Set([

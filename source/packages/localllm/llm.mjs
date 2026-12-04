@@ -94,7 +94,13 @@ function build() {
         run("git", ["fetch", "origin", revision], checkout);
         run("git", ["checkout", "--detach", revision], checkout);
     }
-    run("cmake", ["-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release", "-DGGML_CUDA=ON"], checkout);
+    // Only the localhost API is used. The optional embedded UI has its own
+    // Node/npm build and can fail independently of a working CUDA toolchain.
+    run(
+        "cmake",
+        ["-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release", "-DGGML_CUDA=ON", "-DLLAMA_BUILD_UI=OFF"],
+        checkout,
+    );
     run("cmake", ["--build", "build", "--config", "Release", "--target", "llama-server", "-j", "2"], checkout);
 }
 

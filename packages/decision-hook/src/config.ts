@@ -59,6 +59,34 @@ export const PROVIDER_ID = "openrouter";
  */
 export const MODEL = process.env.DECISION_HOOK_MODEL || "typesafe/jev-1.13";
 
+/** The pinned, verified release, offered first in `/decision-hook` → Choose decision model. */
+export const PINNED_MODEL = "typesafe/jev-1.13";
+
+/** An OpenRouter model id: `vendor/name` (or a bare name), no spaces, quotes or path tricks. */
+const MODEL_ID = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._:-]*)?$/i;
+
+export function isDecisionModelId(id: string): boolean {
+    return id.length <= 100 && MODEL_ID.test(id);
+}
+
+let activeModel = MODEL;
+
+/** The model Decision Hook asks right now: `DECISION_HOOK_MODEL` until the user picks another for the session. */
+export function decisionModel(): string {
+    return activeModel;
+}
+
+/** Switch the model for this session (`/decision-hook`). Throws on a malformed id; the caller validates first. */
+export function setDecisionModel(id: string): void {
+    if (!isDecisionModelId(id)) throw new Error(`not a model id: ${JSON.stringify(id)}`);
+    activeModel = id;
+}
+
+/** A new session starts from the startup model again. */
+export function resetDecisionModel(): void {
+    activeModel = MODEL;
+}
+
 /** Decisions API endpoint. Override only to point at a proxy or mock. */
 export const BASE_URL = process.env.DECISION_HOOK_BASE_URL || "https://openrouter.ai/api/alpha/decisions";
 

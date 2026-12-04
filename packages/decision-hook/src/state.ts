@@ -24,10 +24,12 @@ export interface DecisionHookState {
     apiKey?: string;
     /** Set after the user declines the connect prompt, so it isn't repeated every tool call. */
     declinedConnect: boolean;
+    /** The user turned the guard off for this session in `/decision-hook`; a new session turns it back on. */
+    off: boolean;
 }
 
 export function createState(): DecisionHookState {
-    return { recentConversation: [], tainted: false, declinedConnect: false };
+    return { recentConversation: [], tainted: false, declinedConnect: false, off: false };
 }
 
 export function resetState(state: DecisionHookState): void {
@@ -36,6 +38,7 @@ export function resetState(state: DecisionHookState): void {
     state.taintReason = undefined;
     state.apiKey = undefined;
     state.declinedConnect = false;
+    state.off = false;
 }
 
 export function pushTurn(state: DecisionHookState, turn: ConversationTurn, maxKept: number): void {
@@ -62,7 +65,8 @@ export function clearTaint(state: DecisionHookState): void {
 
 export interface DecisionLogEntry {
     timestamp: string;
-    stage: "tool_call" | "tool_result" | "reply";
+    /** `control`: the user changed the guard itself (model, off/on) in `/decision-hook`. */
+    stage: "tool_call" | "tool_result" | "reply" | "control";
     subject: string;
     outcome: string;
     reason: string;

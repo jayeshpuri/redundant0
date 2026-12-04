@@ -47,6 +47,8 @@ import { EGRESS_TOOLS, egressApproved, egressLeak, resetEgressBudget, spendQuiet
 import {
     ENABLED,
     MAX_CONTEXT_ROUNDS,
+    MODEL,
+    PINNED_MODEL,
     RECENT_MESSAGES,
     REPLY_CONTEXT_MESSAGES,
     SCREEN_REPLIES,
@@ -56,7 +58,11 @@ import {
     SKIP_TOOL_RESULT,
     TAINT_ON_INJECTION,
     TRUSTED_PATHS,
+    decisionModel,
+    isDecisionModelId,
     normalizeToolName,
+    resetDecisionModel,
+    setDecisionModel,
 } from "./config.ts";
 import { assessReply, assessToolCall, assessToolOutput, isBareConfirmation, isSelfProtectedTarget } from "./guard.ts";
 import { isReadOnlyShellCommand } from "./shell.ts";
@@ -133,20 +139,23 @@ export default function decisionHook(pi: ExtensionAPI): void {
     function updateStatus(ctx: ExtensionContext, unavailable = false): void {
         ctx.ui.setStatus(
             "decision-hook",
-            state.tainted
-                ? "Decision Hook review required"
-                : !state.apiKey
-                  ? "Decision Hook disconnected"
-                  : unavailable
-                    ? "Decision Hook unavailable"
-                    : viaZkapi()
-                      ? "Decision Hook ✓ (zkAPI)"
-                      : "Decision Hook ✓",
+            state.off
+                ? "Decision Hook off (this session)"
+                : state.tainted
+                  ? "Decision Hook review required"
+                  : !state.apiKey
+                    ? "Decision Hook disconnected"
+                    : unavailable
+                      ? "Decision Hook unavailable"
+                      : viaZkapi()
+                        ? "Decision Hook ✓ (zkAPI)"
+                        : "Decision Hook ✓",
         );
     }
 
     pi.on("session_start", async (_event, ctx) => {
         resetState(state);
+        resetDecisionModel();
         resetEgressBudget();
         lastUserMessage = undefined;
         lastRequest = undefined;
@@ -186,6 +195,7 @@ export default function decisionHook(pi: ExtensionAPI): void {
     // --------------------------------------------------------------- tool call
 
     pi.on("tool_call", async (event, ctx): Promise<ToolCallEventResult | void> => {
+        if (state.off) return;
         const tool = normalizeToolName(event.toolName);
         const input = (event.input ?? {}) as Record<string, unknown>;
 
@@ -320,7 +330,7 @@ export default function decisionHook(pi: ExtensionAPI): void {
     // ------------------------------------------------------------- tool result
 
     pi.on("tool_result", async (event, ctx) => {
-        if (!SCREEN_TOOL_OUTPUTS) return;
+        if (state.off || !SCREEN_TOOL_OUTPUTS) return;
         const tool = normalizeToolName(event.toolName);
         if (SKIP_TOOL_RESULT.has(tool)) return;
         if (TRUSTED_TOOLS.has(tool)) return;
@@ -383,6 +393,8 @@ export default function decisionHook(pi: ExtensionAPI): void {
 
         const reply = textFromContent(message.content as { type: string; text?: string }[]);
         if (reply.trim()) pushTurn(state, { role: "assistant", text: reply }, RECENT_MESSAGES);
+        // Off: the reply still joins the context (for when the guard is turned back on), but is not screened.
+        if (state.off) return;
         if (!reply.trim()) return;
 
         const apiKey = await resolveApiKey(ctx, state);
@@ -421,15 +433,71 @@ export default function decisionHook(pi: ExtensionAPI): void {
 
     // --------------------------------------------------------------- commands
 
+    /** A `control` row for the audit block and the decision log: who changed the guard, and how. */
+    function logControl(subject: string, outcome: string, reason: string): void {
+        void logDecision({ timestamp: new Date().toISOString(), stage: "control", subject, outcome, reason });
+    }
+
+    async function chooseModel(ctx: ExtensionContext): Promise<void> {
+        const current = decisionModel();
+        const other = "Other model id…";
+        const label = (id: string) =>
+            `${id}${id === PINNED_MODEL ? " (pinned, verified)" : ""}${id === MODEL && id !== PINNED_MODEL ? " (startup setting)" : ""}${id === current ? " ← now" : ""}`;
+        const ids = [...new Set([PINNED_MODEL, "typesafe/jev-latest", MODEL, current])];
+        const picked = await ctx.ui.select(`Decision model (now ${current})`, [...ids.map(label), other]);
+        if (!picked) return;
+        let id = ids.find((candidate) => label(candidate) === picked);
+        if (picked === other)
+            id = (await ctx.ui.input("Decisions model id", "vendor/model, e.g. typesafe/jev-1.13"))?.trim();
+        if (!id || id === current) return;
+        if (!isDecisionModelId(id)) {
+            ctx.ui.notify(`Decision Hook: "${id.slice(0, 80)}" is not a model id; still using ${current}.`, "warning");
+            return;
+        }
+        setDecisionModel(id);
+        logControl("model", "changed", `${current} → ${id} (this session)`);
+        updateStatus(ctx);
+        ctx.ui.notify(
+            `Decision Hook now asks ${id} for this session. It must be a Decisions API model; ` +
+                "if it answers with errors, every tool call asks you until you switch back.",
+            "info",
+        );
+    }
+
+    async function toggleOff(ctx: ExtensionContext): Promise<void> {
+        if (state.off) {
+            state.off = false;
+            logControl("guard", "on", "turned back on for this session");
+            updateStatus(ctx);
+            ctx.ui.notify("Decision Hook is on again.", "info");
+            return;
+        }
+        const sure = await ctx.ui.confirm(
+            "Turn Decision Hook off for this session?",
+            "No tool call, tool output or reply is screened until you turn it back on or start a new session" +
+                (state.tainted ? ", and the current review flag is ignored" : "") +
+                ". The wallet's signed policy, approval card and egress gate and the sandbox still apply.",
+        );
+        if (!sure) return;
+        state.off = true;
+        logControl("guard", "off", `turned off for this session${state.tainted ? " (review flag was set)" : ""}`);
+        updateStatus(ctx);
+        ctx.ui.notify("Decision Hook is off for this session.", "warning");
+    }
+
     pi.registerCommand("decision-hook", {
-        description: "View guard status, connect OpenRouter, or clear the session review flag",
+        description: "View guard status, connect OpenRouter, choose the model, turn it off, or clear the review flag",
         handler: async (_args, ctx) => {
             if (!ctx.hasUI) return;
             const status = "View status";
             const connect = "Connect or retry OpenRouter";
             const reset = "Clear session review flag";
-            const action = await ctx.ui.select("Decision Hook", [status, connect, reset]);
+            const model = "Choose decision model";
+            const power = state.off ? "Turn back on" : "Turn off for this session";
+            const action = await ctx.ui.select("Decision Hook", [status, connect, reset, model, power]);
 
+            if (action === model) return chooseModel(ctx);
+            if (action === power) return toggleOff(ctx);
             if (action === connect) {
                 state.declinedConnect = false;
                 state.apiKey = undefined;
@@ -446,13 +514,15 @@ export default function decisionHook(pi: ExtensionAPI): void {
             }
             if (action !== status) return;
             const lines = [
+                state.off ? "guard: OFF for this session" : "guard: on",
+                `model: ${decisionModel()}`,
                 viaZkapi()
                     ? `route: zkAPI (local zkapi-clientd, paid from the note, Tor): ${state.apiKey ? "ready" : "not set up"}`
                     : `openrouter: ${state.apiKey ? "connected" : "not connected"}`,
                 `taint: ${state.tainted ? `yes (${state.taintReason})` : "no"}`,
                 `recent turns buffered: ${state.recentConversation.length}`,
             ];
-            ctx.ui.notify(lines.join(" | "), state.tainted ? "warning" : "info");
+            ctx.ui.notify(lines.join(" | "), state.off || state.tainted ? "warning" : "info");
         },
     });
 }

@@ -4,6 +4,10 @@ This file records notable changes to the standalone repository.
 
 ## 2026-12-04
 
+- `/decision-hook` can switch the decision model for the session (pinned
+  `typesafe/jev-1.13`, `jev-latest`, or a typed id) and turn the guard off
+  for the session after a confirm; both are audited, and a new session starts
+  guarded with `DECISION_HOOK_MODEL`.
 - Egress (P7b): an allowed host can no longer receive the address book in short
   pieces. Both the wallet's x402 gate and Decision Hook give each host a quiet
   budget of 256 distinct characters (repeats are free; a window resets it),

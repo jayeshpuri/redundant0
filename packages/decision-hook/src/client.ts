@@ -9,7 +9,7 @@
 
 import { z } from "zod";
 
-import { BASE_URL, MODEL, TIMEOUT_MS, ZKAPI_TIMEOUT_MS } from "./config.ts";
+import { BASE_URL, TIMEOUT_MS, ZKAPI_TIMEOUT_MS, decisionModel } from "./config.ts";
 import { scrubSecrets } from "./scrub.ts";
 import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
 
@@ -156,7 +156,7 @@ export async function askDecisionHook(
     signal?.addEventListener("abort", onAbort);
 
     // Every payload is scrubbed here, whatever builder produced it.
-    const body = JSON.stringify({ model: MODEL, state: scrubSecrets(state), questions });
+    const body = JSON.stringify({ model: decisionModel(), state: scrubSecrets(state), questions });
     const bytes = Buffer.byteLength(body, "utf8");
 
     let res: Response;

@@ -93,8 +93,10 @@ replaced in place; credential-named fields are replaced whole. Addresses,
 amounts and contact names are **not** removed: Jev needs them to judge a
 payment. OpenRouter sees your IP unless Pi itself runs behind Tor.
 
-To opt out: `DECISION_HOOK_ENABLED=0` disables Decision Hook entirely (no request is
-ever made), `DECISION_HOOK_SCREEN_TOOL_OUTPUTS=0` / `DECISION_HOOK_SCREEN_REPLIES=0`
+To opt out: `DECISION_HOOK_ENABLED=0` (e.g. `make demo DECISION_HOOK_ENABLED=0`)
+disables Decision Hook entirely (no request is ever made); **Turn off for this
+session** in `/decision-hook` does the same mid-session until you turn it back
+on or start a new session; `DECISION_HOOK_SCREEN_TOOL_OUTPUTS=0` / `DECISION_HOOK_SCREEN_REPLIES=0`
 turn off individual checks, and `DECISION_HOOK_BASE_URL` can point at any
 endpoint that speaks the same Decisions API. There is no bundled local
 classifier: with Decision Hook off, the wallet's signed policy and human approval
@@ -146,7 +148,7 @@ one is unset), so existing profiles keep working. The command is now
 | --- | --- | --- |
 | `OPENROUTER_API_KEY` | — | Optional. Skips the interactive connect prompt if already set. |
 | `DECISION_HOOK_ENABLED` | `1` | Set to `0` to disable the whole extension. |
-| `DECISION_HOOK_MODEL` | `typesafe/jev-1.13` | Decisions model id. |
+| `DECISION_HOOK_MODEL` | `typesafe/jev-1.13` | Decisions model id at startup (`/decision-hook` → **Choose decision model** changes it for one session). |
 | `DECISION_HOOK_BASE_URL` | `https://openrouter.ai/api/alpha/decisions` | Decisions API endpoint. |
 | `DECISION_HOOK_TIMEOUT_MS` | `45000` | Per-request timeout. Raised from 20s for headroom on normal Jev latency. A caller cancellation is reported separately as "Decisions request aborted", not as a timeout. |
 | `DECISION_HOOK_MAX_CONTEXT_ROUNDS` | `2` | Extra Decisions calls when Jev asks for more context. |
@@ -173,9 +175,23 @@ one is unset), so existing profiles keep working. The command is now
 
 Open `/decision-hook` and choose:
 
-- **View status** shows the OpenRouter connection, session review flag, and buffered conversation size.
+- **View status** shows whether the guard is on, the decision model, the OpenRouter (or zkAPI) connection, the session review flag, and buffered conversation size.
 - **Connect or retry OpenRouter** checks Pi's configured credential and prompts for a key if needed, even if you previously declined.
 - **Clear session review flag** clears the flag for this session.
+- **Choose decision model** switches the model for this session: the pinned
+  `typesafe/jev-1.13`, `typesafe/jev-latest`, the startup `DECISION_HOOK_MODEL`,
+  or any other id you type (validated as `vendor/name`). It must be a model the
+  Decisions API serves; one that errors makes every tool call ask until you
+  switch back. Both routes (OpenRouter and zkAPI) use it. A new session starts
+  from `DECISION_HOOK_MODEL` again.
+- **Turn off for this session** (after a confirm) stops all screening,
+  including the contact/encoded-data egress check, until **Turn back on** or a
+  new session. The wallet's signed policy, approval card and egress gate and
+  the sandbox still apply.
+
+Each model change and each off/on is a `control` row in the `[decision-hook]`
+audit block and the decision log. Only you can do either: slash commands are
+typed by the user, never called by the model.
 
 ## Why Jev instead of a general chat model
 

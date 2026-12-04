@@ -30,6 +30,7 @@ Per-component guides:
 
 - `source/docs/wallet.md`: the wallet MCP server, human CLI, Railgun signer, setup and live Sepolia tests.
 - `source/docs/automations.md`: durable schedules and human-signed deferred payments.
+- `source/packages/localllm/README.md`: optional localhost llama.cpp server and Pi model registration.
 - `source/docs/sandbox.md`: the filesystem and network sandbox (`sandbox.json`, `/sandbox`).
 - `source/docs/decision-hook.md`: the Jev-backed agent guardrail and its `DECISION_HOOK_*` settings.
 - `source/docs/zkapi-operations.md`: running zkAPI day to day: quick reference, setup, cloud operator, restarts, client patches, state and secrets.
@@ -69,7 +70,8 @@ Inkscape or draw.io):
   core re-checks the signed fields against what the human approved.
 - **Local storage**: contact book, HMAC-signed policy, encrypted keys (0600) and
   the hash-chained egress log never leave the machine.
-- **Outside services** (clouds): the LLM provider, Jev on OpenRouter, the zkAPI
+- **Outside services** (clouds): a hosted LLM provider (optional when using
+  the local model), Jev on OpenRouter, the zkAPI
   operator, public RPC and the shielded RPC are reached over Tor when it is on,
   the default in `make demo` (dashed arrows); Waku broadcasters are always
   reached directly. What each one sees is in
@@ -104,7 +106,8 @@ policy, and only the human card plus the password lead to a signature.
 | contact book and approval/password cards (`packages/contactbook/`) | ethers v6 (signing, ABI decoding) |
 | Decision Hook guard (`packages/decision-hook/`) | Jev classifier (`typesafe/jev-1.13`) via OpenRouter |
 | Sandbox (`packages/sandbox/`) | bubblewrap |
-| automations scheduler + human-signed payment authorisations (`packages/automations/`) | — |
+| automations scheduler, cross-process lease, Sandbox-backed shell runner and human-signed payment authorisations (`packages/automations/`, `packages/sandbox/`) | — |
+| local-model build and Pi registration recipe (`packages/localllm/`) | TurboQuant llama.cpp fork and Hugging Face GGUF |
 | audit/egress records (`packages/audit/`) | — |
 | x402 client: inspect, pay, egress gate (`packages/wallet/src/mcp/agent/x402.ts`, `egress-gate.ts`) | x402 protocol, EIP-3009 |
 | zkAPI integration, budget guard, operator scripts (`packages/zkapi/`) | upstream zkAPI (`zkapi/`: git submodule of ethereum/zkapi pinned at `6fb229af`, unmodified; our client patches are applied to a scratch copy) |
@@ -130,6 +133,7 @@ section).
 |---|---|---|
 | The team's Alchemy key in the default RPC is revoked | `/networks` (or `make demo RPC=<url>`): any Sepolia RPC or the user's own node | wallet, policy, approval cards, signing, contact book, sandbox, automations: all local |
 | The team's zkAPI operator goes down | `make demo ZKAPI=0`. Decision Hook then uses the user's own OpenRouter key; with no key it asks before every tool call | everything above; the normal Pi model providers |
+| A hosted Pi model is unavailable | `make llm-up` from `source/`, then select `llama-cpp-local/Qwen3.5-4B-Q4_K_M.gguf` in `/model` | inference on this machine after downloading the fork and weights; Decision Hook, wallet RPC and other configured services can still use the network |
 | (nothing else: no accounts, no team backend in the signing path) | | |
 
 zkAPI notes deposited with the team's operator stay locked until withdrawn on-chain (see the insider test).
@@ -155,7 +159,7 @@ not route through the operator unless `DECISION_HOOK_VIA_ZKAPI` is set.
 | OS | Ubuntu 24.04.4 LTS, Linux 7.0 |
 | Hardware | AMD Ryzen 5 6600H (6 cores / 12 threads), 14 GB RAM, integrated GPU (not used) |
 | Runtime | Node 22.18+ (`.nvmrc`), Foundry `forge` for contract tests |
-| Models | hosted only (no local weights). The E2E suite uses `opencode-go/deepseek-v4.1-flash` and `opencode-go/hy4-flash-free`; Jev runs on OpenRouter |
+| Models used for recorded E2E results | hosted only (no local weights). The E2E suite uses `opencode-go/deepseek-v4.1-flash` and `opencode-go/hy4-flash-free`; Jev runs on OpenRouter. The optional local fallback was not part of these results |
 | Offline test suite | `bash packages/wallet/scripts/with-node22.sh npm test`: about 5 min (about 800 tests + 11 Foundry), about 1.4 GB peak RSS including `make setup`, no network, no keys |
 | E2E showcase | 64 cases, median 31 s per case (10–188 s), with real Pi, a real model and Anvil (`tests/results.json`) |
 | Live demo | `make demo`: live Sepolia, Railgun proofs generated locally on the CPU |

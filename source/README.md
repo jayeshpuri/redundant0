@@ -132,10 +132,12 @@ denials (bad amount, invalid session, unknown token) are never auto-offered.
 chat.
 
 For work that must happen later, `/automations` creates a durable schedule
-(interval, cron, event, or a condition the agent verifies). A payment can be
-**signed now and paid later**: the human approves a scoped card once, and the
-agent can execute it only when the automation fires and the signed policy still
-allows the transfer. See [`docs/automations.md`](docs/automations.md).
+(interval, cron, event, or a condition the agent verifies). A deferred payment
+gets a human-signed **authorization scope** when scheduled, not a pre-signed
+wallet transaction. When it fires, the agent can request payment only within
+that scope; the wallet policy and human transaction approval still apply.
+Shell actions run through the Sandbox, and recurring agent tasks require a
+human card at scheduling. See [`docs/automations.md`](docs/automations.md).
 
 ## Components
 

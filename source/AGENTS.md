@@ -15,6 +15,10 @@ extensions and their tests.
 authorizations (state in `~/.pi/wallet/automations.json`, HMAC key in
 `~/.pi/wallet/automations.key`, both 0600). The
 wallet's signed policy and human approval are authoritative for payments.
+The scheduler uses a cross-process lease and claims runs before executing them;
+shell actions go through Sandbox (fail closed if its runner is unavailable).
+Payments, shell actions and recurring agent-created tasks need a human card at
+scheduling; a deferred-payment HMAC does not pre-sign a wallet transaction.
 `packages/audit/` shows `[egress]` and `[decision-hook]` audit blocks in `/export`;
 its `context` filter keeps them out of every LLM request. `packages/sandbox/` is the
 filesystem/network sandbox extension.

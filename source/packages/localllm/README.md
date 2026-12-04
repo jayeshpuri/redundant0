@@ -13,8 +13,10 @@ make llm-down
 on PATH. It checks out
 [`TheTom/llama-cpp-turboquant`](https://github.com/TheTom/llama-cpp-turboquant)
 at pinned commit `f7c3638e` and builds `llama-server` with `GGML_CUDA=ON`.
-The optional embedded web UI is disabled (`LLAMA_BUILD_UI=OFF`); Pi only needs
-the localhost API.
+Both the npm and prebuilt embedded web-UI paths are disabled
+(`LLAMA_BUILD_UI=OFF`, `LLAMA_USE_PREBUILT_UI=OFF`); Pi only needs the
+localhost API. The build uses a separate `build-pi/` directory so stale
+UI assets from an earlier build cannot be embedded.
 The first build and model download take time. State, logs, binaries and GGUF
 stay outside the repository under `~/.pi/llm/` (override with `LLM_HOME=…`).
 `make llm-build` and `make llm-download` run those stages separately.

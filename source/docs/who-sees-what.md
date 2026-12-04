@@ -38,6 +38,11 @@ This is the main residual privacy gap called out by the evaluation criterion.
   amount, or contact name, the provider can see it. The audit extension records
   provider request/response metadata, but does not remove content from the
   provider request itself (`packages/audit/index.ts`).
+- **Optional local model:** `make llm-up` registers a TurboQuant llama.cpp
+  server on `127.0.0.1`. Selecting it in `/model` keeps ordinary model
+  inference on this machine, but any local process can reach its
+  unauthenticated API. It does not stop Decision Hook/Jev, zkAPI, wallet RPC
+  or other enabled services from sending their own data off-device.
 - **Decision Hook/Jev:** Decision Hook builds a structured state object for Jev and sends it
   to OpenRouter Decisions API, or to local `zkapi-clientd /v1/decisions` when
   `DECISION_HOOK_VIA_ZKAPI=1` (`packages/decision-hook/src/client.ts`,

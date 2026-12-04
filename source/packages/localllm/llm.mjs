@@ -41,7 +41,7 @@ const port = Number(process.env.LLM_PORT || 8080);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("LLM_PORT must be 1024–65535");
 const home = resolve(process.env.LLM_HOME || join(homedir(), ".pi", "llm"));
 const checkout = join(home, "llama-cpp-turboquant");
-const binary = join(checkout, "build", "bin", "llama-server");
+const binary = join(checkout, "build-pi", "bin", "llama-server");
 const modelPath = join(home, "models", model.file);
 const pidFile = join(home, "server.pid");
 const endpoint = `http://127.0.0.1:${port}`;
@@ -98,10 +98,19 @@ function build() {
     // Node/npm build and can fail independently of a working CUDA toolchain.
     run(
         "cmake",
-        ["-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release", "-DGGML_CUDA=ON", "-DLLAMA_BUILD_UI=OFF"],
+        [
+            "-S",
+            ".",
+            "-B",
+            "build-pi",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DGGML_CUDA=ON",
+            "-DLLAMA_BUILD_UI=OFF",
+            "-DLLAMA_USE_PREBUILT_UI=OFF",
+        ],
         checkout,
     );
-    run("cmake", ["--build", "build", "--config", "Release", "--target", "llama-server", "-j", "2"], checkout);
+    run("cmake", ["--build", "build-pi", "--config", "Release", "--target", "llama-server", "-j", "2"], checkout);
 }
 
 function download() {

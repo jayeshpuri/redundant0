@@ -22,6 +22,40 @@ export const SEPOLIA_CHAIN_ID = 11155111;
  */
 export const DEFAULT_SEPOLIA_RPC_URL = "https://eth-sepolia.g.alchemy.com/v2/alch_cI158Zx-1iDa-86liS-xT";
 
+/** Second team endpoint (a different Alchemy key): used when the default fails. */
+export const FALLBACK_SEPOLIA_RPC_URL = "https://eth-sepolia.g.alchemy.com/v2/4YqhqXNGh2CODm5OqsS9L";
+
+/** Earlier team defaults that no longer serve requests (monthly capacity exhausted). */
+export const RETIRED_SEPOLIA_RPC_URLS: ReadonlySet<string> = new Set([
+    "https://eth-sepolia.g.alchemy.com/v2/qNkPWtpPRHTWTmsFdCvbQ",
+]);
+
+const TEAM_SEPOLIA_RPC_URLS = [DEFAULT_SEPOLIA_RPC_URL, FALLBACK_SEPOLIA_RPC_URL];
+
+/**
+ * The RPC URLs to try, in order, for one network entry.
+ *
+ * A network on one of the team's endpoints (or a retired one) fails over
+ * across all of them. A user's own RPC never falls back to ours on its own:
+ * that would send their address and balance reads to a provider they did not
+ * choose. They can list their own fallbacks in WALLET_RPC_FALLBACK_URLS
+ * (comma-separated); every URL is still checked to serve `chainId` before use.
+ */
+export function rpcCandidates(chainId: number, rpcUrl: string, env: NodeJS.ProcessEnv = process.env): string[] {
+    const configured = rpcUrl.trim();
+    const team =
+        chainId === SEPOLIA_CHAIN_ID &&
+        (TEAM_SEPOLIA_RPC_URLS.includes(configured) || RETIRED_SEPOLIA_RPC_URLS.has(configured));
+    const extra = (env.WALLET_RPC_FALLBACK_URLS ?? "")
+        .split(",")
+        .map((url) => url.trim())
+        .filter(Boolean);
+    const urls = [configured, ...(team ? TEAM_SEPOLIA_RPC_URLS : []), ...extra].filter(
+        (url) => url && !RETIRED_SEPOLIA_RPC_URLS.has(url),
+    );
+    return [...new Set(urls)];
+}
+
 /** Well-known mainnet EVM chains the public wallet may use. */
 export const MAINNET_CHAIN_IDS: ReadonlySet<number> = new Set([
     1, // Ethereum

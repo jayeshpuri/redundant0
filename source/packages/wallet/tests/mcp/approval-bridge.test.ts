@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -194,6 +196,75 @@ test(
                     await client.close();
                 }
             } finally {
+                await chain.close();
+            }
+        });
+    },
+);
+
+test(
+    "status answers inside the footer's 5 s window when the RPC never answers balance reads",
+    { skip: process.platform !== "linux" },
+    async () => {
+        await withBridge(async ({ file, source }) => {
+            const chain = await startFundedChain();
+            // Forward everything to the fake chain except eth_getBalance, which never
+            // answers: a throttled or stalled RPC (ethers retrying HTTP 429, a slow Tor
+            // circuit) must not turn the footer into "Wallet unavailable".
+            const stalled = createServer((req, res) => {
+                let body = "";
+                req.on("data", (chunk) => (body += chunk));
+                req.on("end", () => {
+                    if (body.includes('"eth_getBalance"')) return;
+                    void fetch(chain.url, { method: "POST", headers: { "content-type": "application/json" }, body })
+                        .then(async (upstream) =>
+                            res
+                                .writeHead(upstream.status, { "content-type": "application/json" })
+                                .end(await upstream.text()),
+                        )
+                        .catch(() => res.writeHead(502).end());
+                });
+            });
+            await new Promise<void>((resolve) => stalled.listen(0, "127.0.0.1", resolve));
+            const port = (stalled.address() as AddressInfo).port;
+            try {
+                const dir = dirname(file);
+                const password = join(dir, "password");
+                writeFileSync(password, "test password", { mode: 0o600 });
+                const env = {
+                    ...process.env,
+                    WALLET_DIR: dir,
+                    WALLET_PASSWORD_FILE: password,
+                    WALLET_KEYSTORE_SCRYPT_N: "1024",
+                    WALLET_APPROVAL_MODE: "auto",
+                    WALLET_PRIVATE_KEY: TEST_KEY_0,
+                    WALLET_APPROVAL_BRIDGE: file,
+                    WALLET_SIGNER_ENABLED: "0",
+                    EVM_CHAIN_ID: String(SEPOLIA),
+                    EVM_RPC_URL: `http://127.0.0.1:${port}`,
+                };
+                initPolicy(loadConfig(env), { force: true });
+                const client = await connect(env);
+                try {
+                    for (let i = 0; !source() && i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+                    const statusSource = source();
+                    assert.ok(statusSource, "wallet announces its local status source");
+                    const started = Date.now();
+                    const response = await fetch(`http://127.0.0.1:${statusSource.port}/status`, {
+                        headers: { authorization: `Bearer ${statusSource.token}` },
+                        signal: AbortSignal.timeout(5_000),
+                    });
+                    assert.equal(response.status, 200);
+                    assert.ok(Date.now() - started < 5_000, "answered before the footer gives up");
+                    const snapshot = (await response.json()) as WalletSnapshot;
+                    assert.equal(snapshot.account?.address, TEST_ADDR_0, "the account is still shown");
+                    assert.equal(snapshot.public[0].amount, null, "the stalled balance is reported as unknown");
+                } finally {
+                    await client.close();
+                }
+            } finally {
+                stalled.closeAllConnections();
+                stalled.close();
                 await chain.close();
             }
         });

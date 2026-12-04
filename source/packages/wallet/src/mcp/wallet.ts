@@ -18,6 +18,8 @@ import { AccountStore } from "./agent/accounts.ts";
 import type { WalletMcpConfig } from "./config.ts";
 import { describeHost, nowIso, recordWalletEgress } from "./egress.ts";
 import { loadNetworks, NetworksError, redactRpcUrl, type NetworkConfig } from "./networks.ts";
+import { FailoverRpcProvider } from "./rpc-failover.ts";
+import { rpcCandidates } from "../chains.ts";
 import type { KeyUnlocker } from "./unlock.ts";
 
 const ERC20 = new Interface([
@@ -168,13 +170,18 @@ export function signPurpose(prepared: PreparedPayment): string[] {
     ];
 }
 
+/** Background reconnect: first retry, then doubling up to the cap. */
+const RECONNECT_FIRST_MS = 3_000;
+const RECONNECT_MAX_MS = 60_000;
+
 export class NormalWallet {
     private readonly config: WalletMcpConfig;
     private readonly unlock: KeyUnlocker;
     private addressValue: string;
     private networks: NetworkConfig[];
     private active: NetworkConfig;
-    private provider: JsonRpcProvider | undefined;
+    private provider: FailoverRpcProvider | undefined;
+    private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     private connectionError: string | undefined;
     private nextNonce: number | undefined;
     private sendLock: Promise<unknown> = Promise.resolve();
@@ -206,16 +213,47 @@ export class NormalWallet {
         const instance = new NormalWallet(config, account, file.networks, active);
         instance.lastSeenDiskChain = file.activeChainId;
         if (deferConfiguredRpc && active.chainId === config.chainId && active.rpcUrl === config.rpcUrl) {
-            instance.connectionError =
-                "The configured RPC was unavailable at demo startup. Change it with /networks or retry the connection.";
+            // Do not block startup on the RPC that failed setup's check, but do
+            // not give up on it either: connect in the background.
+            instance.connectionError = "The RPC was unavailable at startup; reconnecting in the background.";
+            instance.scheduleReconnect(RECONNECT_FIRST_MS);
             return instance;
         }
         try {
             await instance.switchNetwork(active.chainId);
         } catch (error) {
             instance.connectionError = error instanceof Error ? error.message : String(error);
+            instance.scheduleReconnect(RECONNECT_FIRST_MS);
         }
         return instance;
+    }
+
+    /**
+     * Keep trying to connect while disconnected (a slow Tor circuit or an RPC
+     * outage at startup used to leave the wallet disconnected for the whole
+     * session). Backs off to RECONNECT_MAX_MS; stops once connected.
+     */
+    private scheduleReconnect(delayMs: number): void {
+        if (this.reconnectTimer || this.provider) return;
+        this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = undefined;
+            if (this.provider) return;
+            this.switchNetwork(this.active.chainId).then(
+                () => console.error(`[pi-wallet] connected to ${this.active.name} after a startup RPC failure`),
+                (error: unknown) => {
+                    this.connectionError = `${error instanceof Error ? error.message : String(error)} (retrying)`;
+                    this.scheduleReconnect(Math.min(delayMs * 2, RECONNECT_MAX_MS));
+                },
+            );
+        }, delayMs);
+        this.reconnectTimer.unref?.();
+    }
+
+    /** Stop background reconnects (server shutdown, tests). */
+    close(): void {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = undefined;
+        this.provider?.destroy();
     }
 
     get address(): string {
@@ -288,16 +326,15 @@ export class NormalWallet {
             );
         }
 
-        const provider = new JsonRpcProvider(network.rpcUrl, network.chainId);
+        // Every candidate URL is checked to serve this chain before it is used;
+        // the team endpoints back each other up, a user's own RPC does not
+        // silently fall back to ours (rpcCandidates).
+        const provider = new FailoverRpcProvider(rpcCandidates(network.chainId, network.rpcUrl), network.chainId, {
+            onSwitch: (from, to, reason) =>
+                console.error(`[pi-wallet] ${network.name} RPC: ${from} failed (${reason}); using ${to}`),
+        });
         try {
-            const detected = await this.traceRpcOn(describeHost(network.rpcUrl), "rpc:getNetwork", () =>
-                provider.getNetwork(),
-            );
-            if (Number(detected.chainId) !== network.chainId) {
-                throw new Error(
-                    `RPC chain ID ${detected.chainId} does not match configured chainId ${network.chainId} for ${network.name}`,
-                );
-            }
+            await this.traceRpcOn(describeHost(network.rpcUrl), "rpc:getNetwork", () => provider.verify());
         } catch (error) {
             provider.destroy();
             throw error;
@@ -309,6 +346,8 @@ export class NormalWallet {
         this.connectionError = undefined;
         this.nextNonce = undefined;
         previous?.destroy();
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = undefined;
         return network;
     }
 
@@ -760,6 +799,7 @@ export class NormalWallet {
 
     private requireProvider(): JsonRpcProvider {
         if (!this.provider) {
+            this.scheduleReconnect(RECONNECT_FIRST_MS);
             throw new Error(
                 `Wallet is not connected to ${this.active.name} (chain ${this.active.chainId}): ${
                     this.connectionError ?? "RPC unavailable"
@@ -781,7 +821,7 @@ export class NormalWallet {
     }
 
     private async traceRpc<T>(purpose: string, run: () => Promise<T>): Promise<T> {
-        return this.traceRpcOn(describeHost(this.active.rpcUrl), purpose, run);
+        return this.traceRpcOn(describeHost(this.provider?.activeUrl ?? this.active.rpcUrl), purpose, run);
     }
 
     private async traceRpcOn<T>(host: string, purpose: string, run: () => Promise<T>): Promise<T> {

@@ -217,7 +217,7 @@ export async function askDecisionHook(
 
     const missing = Object.keys(questions).filter((key) => parsed.data.answers[key] === undefined);
     if (missing.length > 0) {
-        throw new DecisionHookApiError(`Jev did not answer: ${missing.join(", ")}`);
+        throw new DecisionHookApiError(`Decision model did not answer: ${missing.join(", ")}`);
     }
 
     return parsed.data.answers;

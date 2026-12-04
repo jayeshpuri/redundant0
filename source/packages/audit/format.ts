@@ -50,5 +50,5 @@ export function renderEgress(rows: EgressEvent[]): string {
 }
 
 export function renderDecisionHook(rows: DecisionHookDecisionRow[]): string {
-    return table("Jev (Decision Hook)", DECISION_HOOK_HEADERS, decisionHookRows(rows));
+    return table("Decision Hook", DECISION_HOOK_HEADERS, decisionHookRows(rows));
 }

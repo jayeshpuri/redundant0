@@ -236,6 +236,9 @@ Common situations:
   on your own.
 - `transport.tor: false` → private operations fail closed
   without Tor. Tell the user; do not look for a workaround.
+  `transport.tor: true` with `exit: "checking"` means traffic already goes
+  through Tor and the exit is still being confirmed: Tor is **on**; do not
+  tell the user it is off.
 - `private0zk: null` → the shielded wallet is not created or unlocked yet.
 - No valid policy → `wallet_status` still works, payments do not. The user fixes it with `/policy edit` (or `/policy sign` after editing the file).
 - Balances or history missing from a result → hidden by the policy's

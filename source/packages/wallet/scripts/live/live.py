@@ -64,6 +64,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from live_lib import (  # noqa: E402
     DEFAULT_SEPOLIA_RPC_URL,
     PROJECT_MCP,
+    RETIRED_SEPOLIA_RPC_URLS,
+    rpc_candidates,
     ROOT,
     SEPOLIA_USDC,
     SEPOLIA_WETH,
@@ -627,7 +629,8 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str, broadcast: s
         "WALLET_SIGNER_DIR": str(p["signer"]),
         # No password or passphrase file: Pi asks the user for their password.
         "WALLET_SIGNER_CHAIN_ID": str(CHAIN_ID),
-        "WALLET_SIGNER_RPC_URLS": rpc,
+        # The Railgun engine takes the whole list and fails over itself.
+        "WALLET_SIGNER_RPC_URLS": ",".join(rpc_candidates(rpc)),
         # waku: a Railgun broadcaster signs private sends (no fallback to self-signing).
         # public_wallet: your 0x signs and pays gas, which links it to them.
         "WALLET_SIGNER_BROADCAST": broadcast,
@@ -797,6 +800,10 @@ def resolve_rpc(p: dict[str, Path], explicit: str | None) -> tuple[str, str]:
     if explicit and explicit.strip():
         return explicit.strip(), "RPC="
     configured = networks_rpc(p)
+    if configured in RETIRED_SEPOLIA_RPC_URLS:
+        # A saved copy of an old team default, not a user's own RPC: use the
+        # current default (setup then rewrites networks.json with it).
+        return DEFAULT_SEPOLIA_RPC_URL, "default (replaced a retired default saved in networks.json)"
     if configured:
         return configured, f"{p['networks']} (/networks)"
     return DEFAULT_SEPOLIA_RPC_URL, "default"
@@ -949,14 +956,26 @@ def cmd_setup(args: argparse.Namespace) -> None:
             "`bash packages/wallet/scripts/tor.sh up`)."
         )
     socks = args.tor_socks if tor else None
-    rpc_available = True
-    try:
-        check_rpc(rpc, socks)
-    except RpcUnavailable as error:
-        rpc_available = False
+    # The configured RPC first, then (for the team endpoints only) the fallback.
+    # networks.json keeps the configured one; the wallet fails over at runtime.
+    rpc_available = False
+    working_rpc = rpc
+    failures: list[str] = []
+    for candidate in rpc_candidates(rpc):
+        try:
+            check_rpc(candidate, socks)
+        except RpcUnavailable as error:
+            failures.append(str(error))
+            continue
+        rpc_available, working_rpc = True, candidate
+        if candidate != rpc:
+            warn(f"{failures[0]}. Using the fallback RPC {redact(candidate)} instead.")
+        break
+    if not rpc_available:
         warn(
-            f"{error}. Continuing to Pi without the startup balance check or Railgun. "
-            "Fix the RPC with /networks in Pi and rerun make demo to re-enable Railgun."
+            f"{'; '.join(failures)}. Continuing to Pi without the startup balance check or Railgun; "
+            "the wallet keeps reconnecting in the background. Fix the RPC with /networks in Pi and rerun "
+            "make demo to re-enable Railgun."
         )
 
     # Only the default layout has older siblings to fold in; a custom --wallet-dir is left alone.
@@ -1005,7 +1024,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     write_mcp(values, zkapi_entry)
 
     address = wallet.get("signing") or wallet.get("address", "")
-    eth, usdc = balances(rpc, address, socks) if rpc_available and address else (None, None)
+    eth, usdc = balances(working_rpc, address, socks) if rpc_available and address else (None, None)
     log("")
     log(f"=== Sepolia wallet ({'Tor ON' if tor else 'no Tor'}) ===")
     rpc_status = f"chain {CHAIN_ID}" if rpc_available else "startup check unavailable"

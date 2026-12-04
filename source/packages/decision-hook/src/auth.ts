@@ -29,7 +29,7 @@ export async function resolveApiKey(ctx: ExtensionContext, state: DecisionHookSt
         state.apiKey = undefined;
         if (!state.declinedConnect && ctx.hasUI) {
             ctx.ui.notify(
-                `Decision Hook via zkAPI: ${route.reason}. Tool calls will ask for approval instead of auto-checking with Jev.`,
+                `Decision Hook via zkAPI: ${route.reason}. Tool calls will ask for approval instead of auto-checking with the decision model.`,
                 "warning",
             );
         }
@@ -50,14 +50,14 @@ export async function resolveApiKey(ctx: ExtensionContext, state: DecisionHookSt
 
     const connect = await ctx.ui.confirm(
         "Decision Hook: connect OpenRouter",
-        "Decision Hook judges tool calls, tool output, and replies with Jev, served through OpenRouter. " +
+        "Decision Hook judges tool calls, tool output, and replies with a decision model served through OpenRouter. " +
             "No OpenRouter API key is configured yet (checked Pi's provider settings and OPENROUTER_API_KEY). " +
             "Connect one now? Get a key at https://openrouter.ai/settings/keys",
     );
     if (!connect) {
         state.declinedConnect = true;
         ctx.ui.notify(
-            "Decision Hook: no OpenRouter key. Tool calls will ask for approval instead of auto-checking with Jev. " +
+            "Decision Hook: no OpenRouter key. Tool calls will ask for approval instead of auto-checking with the decision model. " +
                 "Choose Connect or retry OpenRouter in /decision-hook to add one.",
             "warning",
         );

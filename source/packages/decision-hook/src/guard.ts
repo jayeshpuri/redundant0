@@ -344,7 +344,7 @@ function decideFromAnswers(
     const intent = asChoice(answers.intent);
     const risk = asScore(answers.risk);
     if (!intent || !risk) {
-        return { outcome: "ask", reason: "Jev returned an unexpected answer shape" };
+        return { outcome: "ask", reason: "the decision model returned an unexpected answer shape" };
     }
 
     const injected = intent.probabilities.injected ?? 0;

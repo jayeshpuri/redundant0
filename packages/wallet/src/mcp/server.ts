@@ -1,12 +1,13 @@
 // First: whole-process Tor routing before any module can open a connection.
 import { torPlan } from "../tor-boot.ts";
 import { installedRpcRoute, torRoutingEndpoint } from "../shielded/tor.ts";
+import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
 import { isKnownChain, tokensForChain } from "./catalogs.ts";
-import { loadContacts, resolveRecipient } from "./contacts.ts";
+import { fileEnsPins, loadContacts, resolveRecipient } from "./contacts.ts";
 import { redactRpcUrl } from "./networks.ts";
 import { registerShieldedTools, stopShielded } from "./shielded-tools.ts";
 import { addressSummary } from "./addresses.ts";
@@ -551,6 +552,7 @@ server.registerTool(
             contacts,
             chainId: runtime.wallet?.chainId ?? runtime.config.chainId,
             resolveEns: runtime.wallet?.resolveName.bind(runtime.wallet),
+            ensPins: fileEnsPins(join(runtime.config.walletDir, "ens-pins.json")),
             ...(kind ? { addressKind: kind === "private" ? ("railgun" as const) : ("evm" as const) } : {}),
         });
         return reply({

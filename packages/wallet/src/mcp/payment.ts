@@ -1,7 +1,8 @@
+import { join } from "node:path";
 import { formatEther } from "ethers";
 
 import { serializedApproval } from "./approval.ts";
-import { ContactBookError, loadContacts, resolveRecipient } from "./contacts.ts";
+import { ContactBookError, fileEnsPins, loadContacts, resolveRecipient, warningValue } from "./contacts.ts";
 import { drafts, newDraft, serializeDraft, type Draft } from "./draft.ts";
 import { canApprove, canBroadcast } from "./lifecycle.ts";
 import { evaluatePolicy, type EvaluationContext, type PaymentProposal, type PolicyDecision } from "./policy.schema.ts";
@@ -197,6 +198,7 @@ export async function handlePreparePayment(args: {
         contacts,
         chainId,
         resolveEns: wallet.resolveName.bind(wallet),
+        ensPins: fileEnsPins(join(runtime.config.walletDir, "ens-pins.json")),
         allowNames: false,
         allowRailgun: false,
         addressKind: "evm",
@@ -219,14 +221,24 @@ export async function handlePreparePayment(args: {
 
     if (resolution.needsClarification || !resolution.address) {
         // A 0zk is not ambiguous, just the wrong route: deny and name the right tool.
-        draft.status = resolution.warnings.includes("railgun_address_needs_shield_or_private_transfer")
-            ? "denied"
-            : "needs_clarification";
-        draft.message = resolution.warnings.includes("railgun_address_needs_shield_or_private_transfer")
-            ? "That is a private 0zk address, which a public transfer cannot pay. From public funds use `shield` with this 0zk as the recipient; from shielded funds use `private_transfer`."
-            : resolution.warnings.includes("recipient_must_be_address_or_ens")
-              ? "Recipient must be a 0x address or an ENS name. Contact names are handled by the contact book, not the wallet."
-              : "Recipient is ambiguous or unknown; ask the user to choose.";
+        // A saved ENS contact that now resolves elsewhere is refused outright: retrying cannot fix it.
+        const ensChanged = resolution.warnings.includes("contact_ens_changed");
+        const pinsUnreadable = resolution.warnings.includes("ens_pins_unreadable");
+        draft.status =
+            resolution.warnings.includes("railgun_address_needs_shield_or_private_transfer") ||
+            ensChanged ||
+            pinsUnreadable
+                ? "denied"
+                : "needs_clarification";
+        draft.message = ensChanged
+            ? `The saved contact ${resolution.contactName}'s ENS name now resolves to ${warningValue(resolution.warnings, "ens_now")}, not ${warningValue(resolution.warnings, "ens_pinned")} as when it was first used. Nothing was prepared: the network's answer may be false, or the name changed hands. Tell the user; if the change is expected, they re-save the contact in /contacts.`
+            : pinsUnreadable
+              ? "The wallet's ENS pin file could not be read, so a saved ENS contact cannot be checked. Nothing was prepared; tell the user."
+              : resolution.warnings.includes("railgun_address_needs_shield_or_private_transfer")
+                ? "That is a private 0zk address, which a public transfer cannot pay. From public funds use `shield` with this 0zk as the recipient; from shielded funds use `private_transfer`."
+                : resolution.warnings.includes("recipient_must_be_address_or_ens")
+                  ? "Recipient must be a 0x address or an ENS name. Contact names are handled by the contact book, not the wallet."
+                  : "Recipient is ambiguous or unknown; ask the user to choose.";
         drafts.set(draft.id, draft);
         safeAudit({
             ...auditBase(draft.id),

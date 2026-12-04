@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAddress, getAddress } from "ethers";
 
 export interface Contact {
@@ -41,6 +41,60 @@ export interface ResolveOptions {
      * user and offers same-named contacts of the right kind.
      */
     addressKind?: "evm" | "railgun";
+    /**
+     * Where the first resolution of each saved ENS contact is pinned. With pins,
+     * a contact whose name later resolves elsewhere (a lying RPC, or a name that
+     * changed hands) is refused instead of paid.
+     */
+    ensPins?: EnsPins;
+}
+
+/** The value of a `prefix:value` warning (`ens_pinned:0x…`), or "unknown". */
+export function warningValue(warnings: string[], prefix: string): string {
+    return warnings.find((warning) => warning.startsWith(`${prefix}:`))?.slice(prefix.length + 1) ?? "unknown";
+}
+
+/** First resolution of each saved ENS contact, keyed by `ensPinKey`. */
+export interface EnsPins {
+    get(key: string): string | undefined;
+    set(key: string, address: string): void;
+}
+
+/**
+ * The pin belongs to one saved version of the contact: editing or re-saving it
+ * in /contacts changes `updatedAt`, so the next resolution is pinned afresh.
+ */
+export function ensPinKey(contact: Contact, chain: string): string {
+    return [contact.id, contact.address.trim().toLowerCase(), chain, contact.updatedAt].join("|");
+}
+
+/**
+ * Pins kept in a 0600 JSON file in the wallet directory, which the sandbox
+ * hard-denies to the model. An unreadable pin file fails closed: `get` throws
+ * and the resolution stops instead of trusting the RPC.
+ */
+export function fileEnsPins(file: string): EnsPins {
+    const read = (): Record<string, string> => {
+        if (!existsSync(file)) return {};
+        const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new ContactBookError(`ENS pin file ${file} is not a JSON object`);
+        }
+        return parsed as Record<string, string>;
+    };
+    return {
+        get: (key) => {
+            const value = read()[key];
+            return typeof value === "string" ? value : undefined;
+        },
+        set: (key, address) => {
+            const pins = { ...read(), [key]: address };
+            const temp = `${file}.${process.pid}.tmp`;
+            writeFileSync(temp, `${JSON.stringify(pins, null, 2)}\n`, { mode: 0o600 });
+            chmodSync(temp, 0o600);
+            renameSync(temp, file);
+        },
+    };
 }
 
 export class ContactBookError extends Error {
@@ -95,7 +149,7 @@ export async function resolveRecipient(input: string, options: ResolveOptions): 
             return notFound(value, [wrongKindWarning(options.addressKind!)]);
         }
         if (contact && onChain(contact, chain)) {
-            return fromContact(value, contact, "contact_selector", [], options.resolveEns);
+            return fromContact(value, contact, "contact_selector", [], options);
         }
         return notFound(value, [contact ? "contact_chain_mismatch" : "contact_selector_not_found"]);
     }
@@ -105,7 +159,7 @@ export async function resolveRecipient(input: string, options: ResolveOptions): 
     );
     const uniqueNames = uniqueByAddress(nameMatches);
     if (uniqueNames.length === 1) {
-        return fromContact(value, uniqueNames[0]!, "contact_name", nameWarnings(uniqueNames[0]!), options.resolveEns);
+        return fromContact(value, uniqueNames[0]!, "contact_name", nameWarnings(uniqueNames[0]!), options);
     }
     if (uniqueNames.length > 1) return ambiguous(value, uniqueNames);
 
@@ -118,13 +172,7 @@ export async function resolveRecipient(input: string, options: ResolveOptions): 
         ),
     );
     if (aliasMatches.length === 1) {
-        return fromContact(
-            value,
-            aliasMatches[0]!,
-            "contact_alias",
-            nameWarnings(aliasMatches[0]!),
-            options.resolveEns,
-        );
+        return fromContact(value, aliasMatches[0]!, "contact_alias", nameWarnings(aliasMatches[0]!), options);
     }
     if (aliasMatches.length > 1) return ambiguous(value, aliasMatches);
 
@@ -171,11 +219,11 @@ export async function resolveRecipient(input: string, options: ResolveOptions): 
                 (entry) => onChain(entry, chain) && normalizeLabel(entry.address) === normalizeLabel(value),
             );
             if (savedByName) {
-                return fromContact(value, savedByName, "ens", nameWarnings(savedByName), options.resolveEns);
+                return fromContact(value, savedByName, "ens", nameWarnings(savedByName), options);
             }
             const contact = findContactByAddress(options.contacts, address, chain);
             if (contact) {
-                return fromContact(value, contact, "ens", nameWarnings(contact), options.resolveEns);
+                return fromContact(value, contact, "ens", nameWarnings(contact), options);
             }
             return rawResolution(value, address, options.contacts, chain, ["ens_unconfirmed"], "ens");
         }
@@ -186,7 +234,7 @@ export async function resolveRecipient(input: string, options: ResolveOptions): 
         const address = getAddress(value);
         const contact = findContactByAddress(options.contacts, address, chain);
         if (contact) {
-            return fromContact(value, contact, "raw_address", nameWarnings(contact), options.resolveEns);
+            return fromContact(value, contact, "raw_address", nameWarnings(contact), options);
         }
         return rawResolution(value, address, options.contacts, chain, []);
     }
@@ -213,10 +261,12 @@ async function fromContact(
     contact: Contact,
     source: ResolutionSource,
     warnings: string[],
-    resolveEns: ((name: string) => Promise<string | null>) | undefined,
+    options: ResolveOptions,
 ): Promise<RecipientResolution> {
+    const { resolveEns, ensPins } = options;
     let address = contact.address;
     let ensResolved = false;
+    const extra: string[] = [];
     if (ENS_RE.test(address)) {
         if (!resolveEns) return notFound(input, ["contact_ens_unresolved"]);
         try {
@@ -229,6 +279,30 @@ async function fromContact(
         } catch {
             return notFound(input, ["contact_ens_unresolved"]);
         }
+        if (ensPins) {
+            const key = ensPinKey(contact, `eip155:${options.chainId}`);
+            let pinned: string | undefined;
+            try {
+                pinned = ensPins.get(key);
+            } catch {
+                return notFound(input, ["ens_pins_unreadable"]);
+            }
+            if (pinned && pinned.toLowerCase() !== address.toLowerCase()) {
+                // Never pay the new address: the RPC may be lying. The user re-saves the contact to accept a change.
+                return {
+                    ...notFound(input, ["contact_ens_changed", `ens_pinned:${pinned}`, `ens_now:${address}`]),
+                    contactName: contact.name,
+                };
+            }
+            if (!pinned) {
+                try {
+                    ensPins.set(key, address);
+                } catch {
+                    return notFound(input, ["ens_pins_unreadable"]);
+                }
+                extra.push("ens_pinned_first_use");
+            }
+        }
     }
     return {
         input,
@@ -236,7 +310,7 @@ async function fromContact(
         address: safeChecksum(address),
         contactName: contact.name,
         candidates: [],
-        warnings: ensResolved ? [...warnings, "ens_resolved_contact"] : warnings,
+        warnings: ensResolved ? [...warnings, "ens_resolved_contact", ...extra] : warnings,
         // The user confirmed the name, but the signed address is resolved fresh.
         // Always show the resolved address before paying, even inside a session.
         requiresWindow: ensResolved,

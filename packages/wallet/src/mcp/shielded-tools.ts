@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { serializedApproval } from "./approval.ts";
 import type { ApprovalMode } from "./config.ts";
-import { loadContacts, resolveRecipient } from "./contacts.ts";
+import { fileEnsPins, loadContacts, resolveRecipient } from "./contacts.ts";
 import { runtime as mcpRuntime } from "./state.ts";
 import { askPasswordViaPi, withPassword } from "./unlock.ts";
 import { loadConfig, wakuPeerNotice, type SignerConfig } from "../shielded/config.ts";
@@ -531,6 +531,7 @@ async function submitDraft(
                 contacts,
                 chainId: shielded.cfg.chainId,
                 resolveEns: mcpRuntime.wallet?.resolveName.bind(mcpRuntime.wallet),
+                ensPins: fileEnsPins(join(mcpRuntime.config.walletDir, "ens-pins.json")),
                 allowNames: true,
                 allowRailgun: action !== "unshield",
                 // unshield pays a public 0x; shield-to-someone and private_transfer pay a 0zk.

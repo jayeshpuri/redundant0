@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
-import { hasConfusableCharacters, resolveRecipient, type Contact } from "../../src/mcp/contacts.ts";
+import {
+    fileEnsPins,
+    hasConfusableCharacters,
+    resolveRecipient,
+    type Contact,
+    type EnsPins,
+} from "../../src/mcp/contacts.ts";
 
 const ALICE = "0x" + "11".repeat(20);
 const BOB = "0x" + "22".repeat(20);
@@ -81,6 +90,76 @@ test("saved ENS contacts are resolved before payment", async () => {
     assert.equal(direct.address, ALICE);
     assert.equal(direct.requiresWindow, true);
     assert.ok(direct.warnings.includes("ens_resolved_contact"));
+});
+
+function memoryPins(): EnsPins & { map: Map<string, string> } {
+    const map = new Map<string, string>();
+    return { map, get: (key) => map.get(key), set: (key, address) => void map.set(key, address) };
+}
+
+test("ENS pins: the first resolution is pinned, a different later answer is refused, re-saving re-pins", async () => {
+    const pins = memoryPins();
+    const saved = contact({ address: "alice.eth" });
+    const pay = (answer: string, entry = saved) =>
+        resolveRecipient("Alice", {
+            contacts: [entry],
+            chainId: 11155111,
+            resolveEns: async () => answer,
+            ensPins: pins,
+        });
+    const first = await pay(ALICE);
+    assert.equal(first.address, ALICE);
+    assert.ok(first.warnings.includes("ens_pinned_first_use"));
+    const again = await pay(ALICE);
+    assert.equal(again.address, ALICE);
+    assert.ok(!again.warnings.includes("ens_pinned_first_use"), "pinned once");
+    const lied = await pay(UNKNOWN);
+    assert.equal(lied.address, undefined);
+    assert.equal(lied.needsClarification, true);
+    assert.deepEqual(lied.warnings, ["contact_ens_changed", `ens_pinned:${ALICE}`, `ens_now:${UNKNOWN}`]);
+    assert.equal(lied.contactName, "Alice");
+    // The same lie through the ENS name itself.
+    const direct = await resolveRecipient("alice.eth", {
+        contacts: [saved],
+        chainId: 11155111,
+        resolveEns: async () => UNKNOWN,
+        ensPins: pins,
+    });
+    assert.ok(direct.warnings.includes("contact_ens_changed"));
+    // The user re-saves the contact (updatedAt changes): the new answer is accepted and pinned.
+    const resaved = await pay(UNKNOWN, contact({ address: "alice.eth", updatedAt: "2026-12-04T00:00:00.000Z" }));
+    assert.equal(resaved.address, UNKNOWN);
+    assert.ok(resaved.warnings.includes("ens_pinned_first_use"));
+    // Without a pin store (older callers), behaviour is unchanged.
+    const unpinned = await resolveRecipient("Alice", {
+        contacts: [saved],
+        chainId: 11155111,
+        resolveEns: async () => UNKNOWN,
+    });
+    assert.equal(unpinned.address, UNKNOWN);
+});
+
+test("ENS pins on disk: persist across instances at 0600, and an unreadable file fails closed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ens-pins-"));
+    try {
+        const file = join(dir, "ens-pins.json");
+        const saved = contact({ address: "alice.eth" });
+        const options = (answer: string) => ({
+            contacts: [saved],
+            chainId: 11155111,
+            resolveEns: async () => answer,
+            ensPins: fileEnsPins(file),
+        });
+        assert.equal((await resolveRecipient("Alice", options(ALICE))).address, ALICE);
+        const later = await resolveRecipient("Alice", options(UNKNOWN));
+        assert.ok(later.warnings.includes("contact_ens_changed"), "a new process reads the same pin");
+        writeFileSync(file, "[not json");
+        const broken = await resolveRecipient("Alice", options(ALICE));
+        assert.equal(broken.address, undefined);
+        assert.deepEqual(broken.warnings, ["ens_pins_unreadable"]);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 test("a contact on another chain is not treated as confirmed here", async () => {

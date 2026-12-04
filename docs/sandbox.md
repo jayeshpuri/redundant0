@@ -86,6 +86,11 @@ project files or model output. On Windows it is
   `~/.docker/config.json`, `~/.config/gh/hosts.yml`, `~/.netrc`, `~/.npmrc`,
   `~/.pypirc`, plus `.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`,
   `id_ed25519`, `id_ecdsa`, `credentials` and similar patterns.
+- Whoever starts Pi can add hard denies with `SANDBOX_DENY_PATHS` (absolute
+  paths separated by `:`; `;` on Windows). They behave like the built-in list:
+  no prompt, no config can lift them, and a repository cannot set them. The
+  E2E harness uses this to hide the repo checkout, `/tmp/claude-*` scratch
+  copies and other test homes from test sessions (`tests/src/methods/sessions.ts`).
 - Host environment variables are **not** forwarded. On Linux and macOS
   sandboxed commands get a minimal environment (`PATH`, `HOME=/tmp/agents/home`,
   `TMPDIR=/tmp/agents`, XDG vars, `LANG`) plus any `environment` entries from

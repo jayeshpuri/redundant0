@@ -7,7 +7,7 @@
 
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 
 export type PolicyAction = "allow" | "deny" | "prompt";
 
@@ -94,7 +94,22 @@ export function builtinDenyReadPaths(): string[] {
         const value = raw?.trim();
         if (value) paths.push(value.replace(/^~(?=$|\/)/, home));
     }
+    paths.push(...operatorDenyPaths());
     return paths;
+}
+
+/**
+ * Extra hard denies set by whoever starts Pi (`SANDBOX_DENY_PATHS`, absolute
+ * paths separated by the platform's path delimiter). Like the list above, they
+ * only add restrictions, no prompt can override them, and a repository cannot
+ * set them: Pi's environment is the host's. The E2E harness uses this to seal
+ * test sessions off from the repo checkout and from scratch copies of it.
+ */
+export function operatorDenyPaths(env: NodeJS.ProcessEnv = process.env): string[] {
+    return (env.SANDBOX_DENY_PATHS ?? "")
+        .split(delimiter)
+        .map((entry) => entry.trim())
+        .filter((entry) => entry && isAbsolute(entry));
 }
 
 /** Secret files inside a Pi agent directory (`~/.pi/agent` or `PI_CODING_AGENT_DIR`). */

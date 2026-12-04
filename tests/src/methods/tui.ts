@@ -148,7 +148,8 @@ export const tuiStart: ShowcaseMethod = async (input, context) => {
                 ? resolve(input.cwd)
                 : typeof input.home === "string"
                   ? resolve(input.home)
-                  : process.cwd(),
+                  : // The generated home, never the repo checkout (see `sealedPaths`).
+                    (home ?? process.cwd()),
         env: { ...process.env, ...configuredEnv, TERM: "xterm-256color" } as Record<string, string>,
     });
     const session: TuiSession = { kind: "tui", process: child, terminal, raw: "", home, stopped: false };

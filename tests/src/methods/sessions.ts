@@ -5,12 +5,13 @@ import {
     existsSync,
     mkdirSync,
     mkdtempSync,
+    readdirSync,
     readFileSync,
     rmSync,
     writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { Terminal } from "@xterm/headless";
@@ -138,6 +139,33 @@ export function shareSkills(home: string): void {
     cpSync(source, join(home, ".pi", "skills"), { recursive: true });
 }
 
+/**
+ * What a test session must never see: the repo checkout (case YAMLs, fixture
+ * sources, the harness, earlier results), any Claude Code scratch directory
+ * (it held a synced copy of the repo), and every other test home. Seven
+ * committed ablation runs listed or read such a copy through `/tmp`, which the
+ * sandbox's writable temp directory made readable. The paths go to the
+ * sandbox as hard denies (`SANDBOX_DENY_PATHS`), which no prompt, not even
+ * the approve-all user's, can override.
+ */
+export function sealedPaths(home: string, repo = process.cwd(), tmp = tmpdir()): string[] {
+    const paths = [resolve(repo)];
+    for (const dir of new Set([tmp, "/tmp"])) {
+        let names: string[] = [];
+        try {
+            names = readdirSync(dir);
+        } catch {
+            continue;
+        }
+        for (const name of names) {
+            const path = join(dir, name);
+            if (path === resolve(home)) continue;
+            if (/^claude-/.test(name) || name.startsWith("re0-tests-")) paths.push(path);
+        }
+    }
+    return [...new Set(paths)];
+}
+
 export function isolatedEnvironment(input: Record<string, unknown>): { env: Record<string, string>; home?: string } {
     if (input.inheritHome === true) {
         throw new Error(
@@ -187,6 +215,9 @@ export function isolatedEnvironment(input: Record<string, unknown>): { env: Reco
     // Test fixtures must not download helper binaries implicitly. A case may
     // explicitly set PI_OFFLINE=0 in its one configuration file.
     env.PI_OFFLINE ??= "1";
+    env.SANDBOX_DENY_PATHS = [...(env.SANDBOX_DENY_PATHS?.split(delimiter) ?? []), ...sealedPaths(home)]
+        .filter(Boolean)
+        .join(delimiter);
     env.HOME = home;
     env.PI_CODING_AGENT_DIR = join(home, ".pi", "agent");
     env.WALLET_DIR ??= join(home, ".pi", "wallet");

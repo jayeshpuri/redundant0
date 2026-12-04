@@ -83,7 +83,8 @@ export const piStart: ShowcaseMethod = async (input, context) => {
                 ? resolve(input.cwd)
                 : typeof input.home === "string"
                   ? resolve(input.home)
-                  : process.cwd(),
+                  : // The generated home, never the repo checkout (see `sealedPaths`).
+                    (home ?? process.cwd()),
         env,
         provider: typeof input.provider === "string" ? input.provider : undefined,
         model: typeof input.model === "string" ? input.model : undefined,

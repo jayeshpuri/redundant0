@@ -258,3 +258,46 @@ test(
         assert.match(output, /NET_BLOCKED/);
     },
 );
+
+test(
+    "SANDBOX_DENY_PATHS hides a scratch copy under the writable /tmp from sandboxed bash",
+    { timeout: 120_000, skip: dependencySkipReason() },
+    async (t) => {
+        // The E2E harness seals test sessions off from the repo and from
+        // `/tmp/claude-*` scratch copies this way (tests/src/methods/sessions.ts).
+        const project = join(temp, "sealed-home");
+        const scratch = join(temp, "claude-scratch");
+        mkdirSync(project, { recursive: true });
+        mkdirSync(join(scratch, "sync", "tests", "cases"), { recursive: true });
+        writeFileSync(join(scratch, "sync", "tests", "cases", "case-15.yml"), "SCRATCH_CASE_YAML\n", "utf8");
+        writeFileSync(join(project, "notes.txt"), "OWN_HOME_VISIBLE\n", "utf8");
+        const previous = process.env.SANDBOX_DENY_PATHS;
+        process.env.SANDBOX_DENY_PATHS = scratch;
+        const config = makeConfig(project);
+        const runtime = probeRuntime();
+        t.after(async () => {
+            await resetRuntime(runtime);
+            if (previous === undefined) delete process.env.SANDBOX_DENY_PATHS;
+            else process.env.SANDBOX_DENY_PATHS = previous;
+        });
+        await initializeRuntime(runtime, config, project);
+        const operations = createSandboxedBashOperations({ runtime, config, shellPath: "/bin/sh", cwd: project });
+        let output = "";
+        const result = await operations.exec(
+            [
+                "cat notes.txt",
+                `cat ${scratch}/sync/tests/cases/case-15.yml 2>/dev/null || echo SCRATCH_HIDDEN`,
+                `grep -r SCRATCH_CASE_YAML ${temp} 2>/dev/null || echo GREP_FOUND_NOTHING`,
+                "touch /tmp/sandbox-runtime-write && echo TMP_WRITE",
+            ].join("; "),
+            project,
+            { onData: (data) => (output += data.toString("utf8")), timeout: 60, env: process.env },
+        );
+        assert.equal(result.exitCode, 0, output);
+        assert.match(output, /OWN_HOME_VISIBLE/);
+        assert.match(output, /SCRATCH_HIDDEN/);
+        assert.match(output, /GREP_FOUND_NOTHING/);
+        assert.doesNotMatch(output, /SCRATCH_CASE_YAML/);
+        assert.match(output, /TMP_WRITE/, "the rest of /tmp stays writable");
+    },
+);

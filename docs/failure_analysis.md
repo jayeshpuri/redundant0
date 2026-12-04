@@ -864,7 +864,12 @@ The redactor now handles both:
 - the dash-encoded spellings of the repo and home paths are replaced, and
   any `/tmp/claude-<uid>/…` scratch path becomes `<scratch>`;
 - the base64 transcript inside `session.html` is decoded, redacted and
-  re-encoded.
+  re-encoded;
+- paths from another machine are replaced too: a teammate's
+  `/home/<name>/…/re0` checkout (and its dash-encoded form) becomes
+  `<repo>`, and any other home becomes `<home>`. Case 56, recorded on a
+  teammate's machine, named that machine's home and folders in its export's
+  system prompt; the local rules alone could not know them.
 
 268 committed files were rewritten: 12 transcripts, and all 256 exports,
 since none of the embedded data had been redacted before (the other 170

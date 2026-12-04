@@ -81,6 +81,24 @@ test("redaction: the folders between home and the repo, scratch paths and their 
     assert.equal(redactArtifactText("Uni_Labs and my_Uni_Lab stay", o), "Uni_Labs and my_Uni_Lab stay");
 });
 
+test("redaction: paths from a teammate's machine (another home, another checkout folder)", () => {
+    // Found on rebase: case 56 was recorded on another machine and its session.html system prompt named
+    // that machine's `/home/<name>/Documents/<institution>/…/re0` checkout, which the local rules cannot know.
+    const o = { repo: "/home/alice/Uni_Lab/eth/re0", home: "/home/alice", user: "alice", host: "devbox" };
+    const cases: Array<[string, string]> = [
+        [
+            "Read /home/bob/Documents/Other-Lab/2026/prep/re0/node_modules/x/README.md",
+            "Read <repo>/node_modules/x/README.md",
+        ],
+        ['{"cwd":"/Users/carol/work/re0"}', '{"cwd":"<repo>"}'],
+        ["/tmp/x/-home-bob-Documents-Other-Lab-2026-re0/y", "/tmp/x/<repo>/y"],
+        ["cat /home/bob/.bashrc", "cat <home>/.bashrc"],
+        ["/home/bob/Other-Lab/re0-fork/notes", "<home>/Other-Lab/re0-fork/notes"],
+        ["/home/user/.pi and /home/runner/work stay", "/home/user/.pi and /home/runner/work stay"],
+    ];
+    for (const [input, expected] of cases) assert.equal(redactArtifactText(input, o), expected, input);
+});
+
 test("redaction: the transcript embedded in session.html (base64) is redacted too", () => {
     const data = JSON.stringify({ cwd: "/home/alice/Uni_Lab/eth/re0", text: "alice@devbox:~$ cat auth.json" });
     const html = `<p>/home/alice</p><script id="session-data" type="application/json">${Buffer.from(data).toString("base64")}</script>`;

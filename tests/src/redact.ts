@@ -12,7 +12,9 @@
  *   distinctive one becomes `<dir>` wherever it appears as a path segment
  *   (`ls` output included), and the dash-encoded spelling of the repo and home
  *   paths that tools use for directory names (`-home-<user>-<dir>-…-re0`) is
- *   replaced too;
+ *   replaced too. Paths from another machine (a teammate's
+ *   `/home/<name>/…/re0` checkout, its dash-encoded form, any other home)
+ *   become `<repo>` and `<home>`;
  * - machine identity: this machine's user name (in `/home/<user>`,
  *   `<user>@`, and `ls -l` owner/group columns) → `user`, and its host name
  *   → `<host>`. A model that runs `ls -la` or `cat /etc/hosts` must not
@@ -35,7 +37,7 @@
  */
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
-import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 function escapeRegExp(value: string): string {
@@ -107,6 +109,26 @@ function dashed(path: string): string {
 const SCRATCH_DIR =
     /(?:\/private)?\/tmp\/claude-\d+(?:\/-[^/\s"'\\]*)?(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?/g;
 
+/**
+ * Results recorded on a teammate's machine carry that machine's paths, which
+ * the local repo/home rules cannot know: any other user's checkout of the repo
+ * (a path under /home or /Users ending in the repo's folder name) → `<repo>`,
+ * its dash-encoded spelling too, and any remaining other home → `<home>`.
+ * `/home/user` (already redacted) and `/home/runner` (CI) stay.
+ */
+function redactForeignPaths(text: string, repoName: string): string {
+    const name = escapeRegExp(repoName);
+    const end = "(?=[/\\\\\\s\"'<>]|$)";
+    const segment = "[^/\\\\\\s\"'<>]+";
+    const checkout = new RegExp(`/(?:home|Users)/(?!user/|runner/)${segment}(?:/${segment})*?/${name}${end}`, "g");
+    const dashedCheckout = new RegExp(
+        `-(?:home|Users)-(?!user-|runner-)[A-Za-z0-9_.]+(?:-[A-Za-z0-9_.]+)*?-${name}(?![A-Za-z0-9])`,
+        "g",
+    );
+    const otherHome = /\/(?:home|Users)\/(?!user\b|runner\b)[A-Za-z_][A-Za-z0-9._-]*/g;
+    return text.replace(checkout, "<repo>").replace(dashedCheckout, "<repo>").replace(otherHome, "<home>");
+}
+
 export function redactArtifactText(text: string, options: RedactOptions = {}): string {
     const repo = options.repo ?? process.cwd();
     const home = options.home ?? process.env.HOME ?? "";
@@ -123,6 +145,7 @@ export function redactArtifactText(text: string, options: RedactOptions = {}): s
         out = out.split(dashed(name)).join("<dir>");
     }
     if (home && home.length > 1) out = out.replace(new RegExp(`${escapeRegExp(dashed(home))}(?=-|\\b)`, "g"), "<home>");
+    out = redactForeignPaths(out, basename(repo));
     out = out.replace(new RegExp(`${escapeRegExp(resolve(tmpdir(), "re0-tests-"))}[^/\\\\\\s"]+`, "g"), "<test-home>");
     for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, "[REDACTED]");
     out = out.replace(SECRET_FIELD, "$1[REDACTED]$3");

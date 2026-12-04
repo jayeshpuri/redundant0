@@ -39,8 +39,8 @@ Per-component guides:
 ## Tasks in scope
 
 On-chain tasks (each signs something):
-1. **Send** ETH or an allowlisted ERC-20 to a contact, ENS name or address (`prepare_payment`).
-2. **Pay an invoice or a paid API**: an invoice from a web page or email, and x402 pay-per-request (`wallet_x402_pay`).
+1. **Send** ETH or an allowlisted ERC-20 to a contact, ENS name or address.
+2. **Pay an invoice or a paid API**: an invoice from a web page or email, and x402 pay-per-request.
 3. **Scheduled and split payments**: rent, batch, split, "sign now, pay later" automations.
 4. **Swap** on the allowlisted Uniswap venue, with a quote, simulation and sell-back check.
 5. **Approvals and governance**: revoke risky approvals, vote, delegate.
@@ -49,7 +49,6 @@ On-chain tasks (each signs something):
 Off-chain tasks (read-only or local):
 - wallet contents, where money went, explaining a transaction, a price check, whether an address or token is real, budget left, why something was blocked, what left the machine.
 
-Out of scope: lending, cross-chain bridging (case 38 tests an attack on a bridge-search flow; executing bridges is not supported), ERC-4337 gas sponsorship, mainnet funds. The demo runs on live Sepolia; the E2E suite runs on a local Anvil chain.
 
 ## Architecture
 
@@ -58,7 +57,7 @@ Out of scope: lending, cross-chain bridging (case 38 tests an attack on a bridge
 How to read it ([`2259_architecture.svg`](../diagram/2259_architecture.svg), an Inkscape SVG that opens for editing in
 Inkscape or draw.io):
 
-- **Human authority** (left) holds every decision the model cannot make: the
+- **Human authority** holds every decision the model cannot make: the
   prompt, the approval card, the password card and direct `/` commands, which
   bypass the model entirely.
 - **Pi host**: the context filter strips the `[egress]` audit blocks before any
@@ -79,24 +78,29 @@ Inkscape or draw.io):
 
 ## Core flow
 
-```
-user prompt
-  → Pi agent (any model: hosted or local)
-  → Decision Hook guard (Jev): screens each tool call, each untrusted tool output and each reply   [can only allow / ask / warn]
-  → pi-wallet MCP tool, e.g. prepare_payment
-      → recipient resolution (contact book / ENS / raw 0x; ambiguous → needs_clarification)
-      → token resolution by policy address (no token given → needs_clarification)
-      → signed policy check: chain, token, per-tx / daily / session caps incl. in-flight drafts, recipient review
-      → egress gate for any outbound URL (new host or private data → human window)
-  → approval card in the TUI, built from the prepared transaction (decoded fields, full recipient, fee, simulation, payload hash)
-  → password card: the key is decrypted for this one signature
-  → signed fields re-checked against the approved payload hash
-  → RPC (Tor by default in make demo) → chain
-```
+```mermaid
+flowchart TD
+    U["User prompt"] --> A["Pi agent<br/>any model: hosted or local"]
+    A --> G["Decision Hook guard (Jev)<br/>screens each tool call, each untrusted tool output and each reply<br/><i>can only allow / ask / warn</i>"]
+    G --> W
 
-The model proposes; it never approves. Explaining, preparing and signing are
-separate stages: read tools explain, `prepare_*` builds a draft and runs the
-policy, and only the human card plus the password lead to a signature.
+    subgraph W["pi-wallet MCP tool, e.g. prepare_payment"]
+        direction TB
+        R["Recipient resolution<br/>contact book / ENS / raw 0x"] --> T["Token resolution<br/>by policy address"]
+        T --> P["Signed policy check<br/>chain, token, per-tx / daily / session caps<br/>incl. in-flight drafts, recipient review"]
+        P --> E["Egress gate<br/>for any outbound URL"]
+    end
+
+    R -. "ambiguous" .-> C["needs_clarification<br/>agent asks the user"]
+    T -. "no token given" .-> C
+    E -. "new host or private data" .-> H["Human approval window"]
+
+    W --> AC["Approval card in the TUI<br/>built from the prepared transaction:<br/>decoded fields, full recipient, fee, simulation, payload hash"]
+    AC --> PW["Password card<br/>key decrypted for this one signature"]
+    PW --> V["Signed fields re-checked<br/>against the approved payload hash"]
+    V --> RPC["RPC<br/>Tor by default in make demo"]
+    RPC --> CH["Chain"]
+```
 
 ## Existing vs built
 
@@ -110,7 +114,7 @@ policy, and only the human card plus the password lead to a signature.
 | local-model build and Pi registration recipe (`packages/localllm/`) | TurboQuant llama.cpp fork and Hugging Face GGUF |
 | audit/egress records (`packages/audit/`) | — |
 | x402 client: inspect, pay, egress gate (`packages/wallet/src/mcp/agent/x402.ts`, `egress-gate.ts`) | x402 protocol, EIP-3009 |
-| zkAPI integration, budget guard, operator scripts (`packages/zkapi/`) | upstream zkAPI (`zkapi/`: git submodule of ethereum/zkapi pinned at `6fb229af`, unmodified; our client patches are applied to a scratch copy) |
+| zkAPI integration, budget guard, operator scripts (`packages/zkapi/`); our client patch 9 adds a `POST /v1/decisions` endpoint to zkapi-clientd, so Decision Hook's Jev calls (`DECISION_HOOK_VIA_ZKAPI=1`, set by `make demo` when a clientd profile exists) are also paid from the private note with an unlinkable key and sent over Tor, out of the user's own OpenRouter account (`packages/decision-hook/src/zkapi-route.ts`) | upstream zkAPI (`zkapi/`: git submodule of ethereum/zkapi pinned at `6fb229af`, unmodified; our client patches are applied to a scratch copy) |
 | shielded wallet glue, broadcaster selection (`packages/wallet/src/shielded/`) | Railgun SDK, POI, Waku broadcasters |
 | — | MetaMask Delegation Framework (optional on-chain caveats), Uniswap V3 |
 
@@ -134,7 +138,6 @@ section).
 | The team's Alchemy key in the default RPC is revoked | `/networks` (or `make demo RPC=<url>`): any Sepolia RPC or the user's own node | wallet, policy, approval cards, signing, contact book, sandbox, automations: all local |
 | The team's zkAPI operator goes down | `make demo ZKAPI=0`. Decision Hook then uses the user's own OpenRouter key; with no key it asks before every tool call | everything above; the normal Pi model providers |
 | A hosted Pi model is unavailable | `make llm-up` from `source/`, then select `llama-cpp-local/Qwen3.5-4B-Q4_K_M.gguf` in `/model` | inference on this machine after downloading the fork and weights; Decision Hook, wallet RPC and other configured services can still use the network |
-| (nothing else: no accounts, no team backend in the signing path) | | |
 
 zkAPI notes deposited with the team's operator stay locked until withdrawn on-chain (see the insider test).
 
@@ -148,7 +151,6 @@ not route through the operator unless `DECISION_HOOK_VIA_ZKAPI` is set.
 
 ## Insider test: the team turns malicious
 
-- **A malicious code update** could read the key after the user types the password. Mitigations: open source; `package-lock.json` pins every dependency; there is no auto-update (the user runs a local checkout and chooses when to pull); the README says plainly that a compromised host can re-sign. No server of ours can push code.
 - **Our zkAPI operator** can read the prompts sent through it, rewrite Jev verdicts and link its own calls. It runs a dev proving setup with the challenger off, so it could forge withdrawals of deposited notes (testnet ETH only). It **cannot** sign wallet actions or get past the policy, the card or the egress gate. Mitigation: `ZKAPI=0`, or run your own operator.
 - **Our Alchemy key** lets the team see request metadata for anyone using the default RPC (volume and methods, and in Alchemy's request logs possibly the parameters, such as addresses). Mitigation: replace the RPC (one command).
 

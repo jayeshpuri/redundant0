@@ -8,10 +8,6 @@ replaces it, and what happens to the user if it disappears or turns hostile.
 **Built** means written in this repository. **Existing** means a third-party
 library, protocol or service we use unchanged.
 
-The doubt-session clarification removed the PDF's 5/20 intermediary cap.
-Intermediaries are disclosed here by visibility, authority, replacement and
-failure behaviour; local wallet custody and deterministic permission checks
-remain required.
 
 ## Signing path (everything here runs on the user's machine)
 
@@ -38,7 +34,7 @@ before approval and rechecks before sending.
 | Component | Built / existing | Operated by | Sees | Can sign or authorise? | How the user replaces it | If it disappears | If it turns malicious |
 |---|---|---|---|---|---|---|---|
 | **Hosted LLM provider** (Anthropic, OpenRouter, opencode-go, zkAPI) | existing | provider | the whole conversation and tool results, including public addresses, contact names, amounts and balances | **no**: it proposes tool calls; every one goes through the policy and the card | `/model`, `/login`; or use the optional local model above | switch provider | can propose bad actions (the policy and card stop them) or mislead in chat text. It cannot put text on the approval card: the memo is one sanitised line labelled "unverified" |
-| **Decision Hook → Jev** (`typesafe/jev-1.13`) | built guard, existing model | OpenRouter (Decisions API) | the user's last request, tool names and inputs, up to 6 kB of tool output, replies. Secrets are scrubbed first (`decision-hook/src/scrub.ts`); addresses and contact names are not | **no**: it can only allow, ask or warn. The wallet card is still required | `DECISION_HOOK_BASE_URL`; `DECISION_HOOK_ENABLED=0` turns it off | fails closed: asks before every tool call | marks injections as clean, so the guard layer is lost; the policy, card and egress gate remain |
+| **Decision Hook** (`typesafe/jev-1.13`) | built guard, existing model | OpenRouter (Decisions API) | the user's last request, tool names and inputs, up to 6 kB of tool output, replies. Secrets are scrubbed first (`decision-hook/src/scrub.ts`); addresses and contact names are not | **no**: it can only allow, ask or warn. The wallet card is still required | `DECISION_HOOK_BASE_URL`; `DECISION_HOOK_ENABLED=0` turns it off | fails closed: asks before every tool call | marks injections as clean, so the guard layer is lost; the policy, card and egress gate remain |
 | **zkAPI operator** (`*.sslip.io` gateway, indexer, serverd; full design in `docs/zkapi.md`) | built on upstream zkAPI | **this team**, on a cloud VM | in `make demo` with zkAPI on: Jev checks and zkAPI model turns (plaintext, forwarded to OpenRouter), payment timing. Tor hides the user's IP | holds the team's OpenRouter management key. **Dev proving setup with the challenger off**: the operator could forge withdrawals of deposited notes (testnet ETH only) | `ZKAPI=0`, or run your own operator (`make zkapi-deploy`, `make zkapi-up`) | Decision Hook reports itself disconnected and asks before every tool call until the user sets `ZKAPI=0` (it then uses the user's own OpenRouter key); the zkAPI provider stops working | reads prompts, rewrites Jev verdicts, links its own calls, can drain deposits (see `docs/zkapi-operations.md` "Privacy and security"). **It cannot sign wallet actions** |
 | **OpenAnonymity verifier** (`verifier2.openanonymity.ai`, `packages/zkapi/scripts/lib.mjs`) | existing, configured in the zkAPI client profile | OpenAnonymity | nothing in this setup: `zkapi-walletd` calls it (`POST /submit_key`) only to check an `oa_org` lease, and our operator issues `openrouter` leases (`zkapi/crates/zkapi-companion/src/service.rs`, `verify_oa_key`). If an OA-org lease were used, it would see the station id, the lease key and their signatures, never prompts or wallet addresses. It is not the inference relay | no: it can attest OA-org leases, never sign wallet transactions | change the verifier in a compatible client profile and rebuild/re-pin the client (clientd requires an HTTPS verifier URL) | nothing changes for our leases; only OA-org lease operations would fail | could deny or mis-attest an OA-org lease; our leases do not ask it, and it cannot reach the wallet key |
 | **Default Sepolia RPC** (`DEFAULT_SEPOLIA_RPC_URL`, `packages/wallet/src/chains.ts`) | existing | Alchemy. **The key in the URL is the team's own** | the user's address, balances, every transaction, contract reads; the IP unless Tor is on (default in `make demo`). The team's Alchemy dashboard shows request volume for that key | no | `/networks` in Pi, or `make demo RPC=<url>` (any RPC, including your own node) | the default breaks if the key is revoked; set another RPC | a lying RPC can fake balances or ENS results. The signed fields stay bound to the policy and card, and ENS-sourced recipients are flagged on the card |
@@ -58,9 +54,6 @@ zkAPI provider or delegation tool.
 The optional wallet footer's source attestation uses Linux `/proc` socket ownership.
 On other platforms status publication is disabled; wallet tools and human approval
 remain available. Authentication is not relaxed to provide the footer.
-
-No telemetry, analytics or crash reporting is shipped (a grep for sentry,
-posthog, mixpanel, segment, amplitude and datadog finds nothing).
 
 ## What each signature authorises
 

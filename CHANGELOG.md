@@ -2,6 +2,24 @@
 
 This file records notable changes to the standalone repository.
 
+## 2026-12-04
+
+- Egress (P7b): an allowed host can no longer receive the address book in short
+  pieces. Both the wallet's x402 gate and Decision Hook give each host a quiet
+  budget of 256 distinct characters (repeats are free; a window resets it),
+  and single-case letter runs of 16+ count as encoded. `failure_analysis.md` §8.
+- Saved ENS contacts are pinned on first use (`~/.pi/wallet/ens-pins.json`);
+  a later different resolution is refused before any card. New offline
+  tests for tool poisoning and a lying RPC (`channels.test.ts`). §17.
+- Sandbox: `SANDBOX_DENY_PATHS` adds hard denies from the host environment. The
+  E2E harness uses it to seal test sessions off from the repo, scratch copies
+  and other test homes, and sessions start in their own home. §15 discloses
+  the runs that reached test material (all failed; no result changed).
+- Artifact redaction now covers the folders between `$HOME` and the repo, the
+  dash-encoded and `/tmp/claude-*` scratch paths, and the base64 transcript
+  inside `session.html`; committed results were re-scrubbed and the hygiene
+  test checks all of it. §16.
+
 ## 2026-11-29
 
 - zkAPI (`packages/zkapi/`): private, unlinkable paid AI calls through our own zkAPI

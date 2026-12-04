@@ -137,6 +137,20 @@ ERC-4626 earn, x402 payments, EIP-7702 smart accounts with atomic batching, and
 MetaMask Delegation Framework permissions. From a terminal:
 `pi-wallet agent list`.
 
+Spend caps use durable charges written before a transaction is broadcast, an
+x402 authorization is sent, or a signed delegation is released. An ambiguous
+failure may still consume budget: a failed response does not prove no funds
+moved. A live delegation counts its worst-case spend across period resets,
+through expiry plus the rolling window. Legacy grants without accounting
+metadata are treated as unknown exposure in Guard mode for up to the old maximum
+grant lifetime (366 days from creation) plus the rolling window.
+
+Do not delete or truncate a ledger to recover budget. If a crash leaves a spend
+ledger `.lock` directory, stop all wallet processes, back up and verify or restore
+the affected ledger, then remove only the stale lock directory before restarting.
+An unreadable or malformed ledger blocks the actions that depend on it in both
+Guard and Beast modes.
+
 ## Shielded environment
 
 | Variable | Default | Meaning |

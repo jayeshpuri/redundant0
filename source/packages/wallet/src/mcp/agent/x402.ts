@@ -86,9 +86,32 @@ export function urlAllowed(raw: string): URL | undefined {
     }
 }
 
-async function readBody(response: Response): Promise<string> {
-    const text = await response.text();
-    return text.length > MAX_BODY ? `${text.slice(0, MAX_BODY)}… (truncated)` : text;
+export async function readBody(response: Response): Promise<{ text: string; truncated: boolean }> {
+    const reader = response.body?.getReader();
+    if (!reader) return { text: "", truncated: false };
+    const decoder = new TextDecoder();
+    let remaining = MAX_BODY;
+    let text = "";
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) return { text: text + decoder.decode(), truncated: false };
+            text += decoder.decode(value.subarray(0, remaining), { stream: true });
+            if (value.length > remaining) {
+                void reader.cancel().catch(() => undefined);
+                return { text: text + decoder.decode(), truncated: true };
+            }
+            remaining -= value.length;
+        }
+    } finally {
+        reader.releaseLock();
+    }
+}
+
+export function aboveMaxAmount(amount: bigint, decimals: number, max: string): boolean {
+    const [whole, fractional = ""] = max.split(".");
+    const ceiling = BigInt(whole + fractional.slice(0, decimals).padEnd(decimals, "0"));
+    return amount > ceiling;
 }
 
 function parseRequirements(body: string): { x402Version?: number; accepts: PaymentRequirement[]; error?: string } {
@@ -260,9 +283,15 @@ export function registerX402Tools(server: McpServer): void {
                     redirect: "error",
                     signal: AbortSignal.timeout(15_000),
                 });
-                const body = await readBody(response);
+                const { text: body, truncated } = await readBody(response);
                 if (response.status !== 402)
-                    return reply({ paymentRequired: false, status: response.status, body: body.slice(0, 2000) });
+                    return reply({
+                        paymentRequired: false,
+                        status: response.status,
+                        body: body.slice(0, 2000),
+                        truncated: truncated || body.length > 2000,
+                    });
+                if (truncated) return reply({ error: "x402 payment quote exceeds the response size limit" }, true);
                 const parsed = parseRequirements(body);
                 return reply({
                     paymentRequired: true,
@@ -291,6 +320,7 @@ export function registerX402Tools(server: McpServer): void {
                     .describe("Request body for POST (sent as-is, JSON content type)."),
                 maxAmount: z
                     .string()
+                    .max(256)
                     .regex(/^\d+(?:\.\d+)?$/)
                     .optional()
                     .describe("Refuse if the price is above this (in token units)."),
@@ -319,14 +349,23 @@ export function registerX402Tools(server: McpServer): void {
             const gate = await gateOutbound(target, method, method === "POST" ? body : undefined);
             if (!gate.allowed) return reply({ state: "denied", error: gate.error, message: gate.details }, true);
             let first: Response;
+            let initialBody: Awaited<ReturnType<typeof readBody>>;
             try {
                 first = await fetch(target, { ...init, signal: AbortSignal.timeout(15_000) });
+                initialBody = await readBody(first);
             } catch (error) {
                 return reply({ state: "failed", error: `fetch failed: ${errorText(error)}` }, true);
             }
-            const firstBody = await readBody(first);
-            if (first.status !== 402) return reply({ paymentRequired: false, status: first.status, body: firstBody });
-            const { accepts } = parseRequirements(firstBody);
+            if (first.status !== 402)
+                return reply({
+                    paymentRequired: false,
+                    status: first.status,
+                    body: initialBody.text,
+                    truncated: initialBody.truncated,
+                });
+            if (initialBody.truncated)
+                return reply({ state: "denied", error: "x402 payment quote exceeds the response size limit" }, true);
+            const { accepts } = parseRequirements(initialBody.text);
             const requirement = accepts.find((r) => describe(r, wallet.chainId).supported);
             if (!requirement) {
                 return reply(
@@ -355,15 +394,15 @@ export function registerX402Tools(server: McpServer): void {
             );
 
             const reasons: string[] = [];
-            if (maxAmount && Number(human) > Number(maxAmount)) reasons.push(`price_above_max:${human}>${maxAmount}`);
+            if (maxAmount && aboveMaxAmount(amount, token.decimals, maxAmount))
+                reasons.push(`price_above_max:${human}>${maxAmount}`);
             if (!policyToken) reasons.push("token_not_in_policy");
             const tokenCaps = (current: typeof policyToken, ownReservation?: string) => {
                 const deny: string[] = [];
                 if (!current) return ["token_not_in_policy"];
                 if (amount > BigInt(current.maxPerTx)) deny.push(`token_per_tx_cap:${human}`);
                 // Same per-token 24h cap as prepare_payment, shared through the ledger.
-                const reserved =
-                    runtime.ledger.reservedFor(token.symbol, wallet.chainId) - (ownReservation ? amount : 0n);
+                const reserved = runtime.ledger.reservedFor(token.symbol, wallet.chainId, ownReservation);
                 if (
                     runtime.ledger.spentToday(Date.now(), token.symbol, wallet.chainId) + reserved + amount >
                     BigInt(current.maxDaily)
@@ -426,26 +465,6 @@ export function registerX402Tools(server: McpServer): void {
             const reservation = `x402:${randomUUID()}`;
             outflow.reserve(reservation, check.outflowUsd ?? 0);
             runtime.ledger.reserve(reservation, amount, token.symbol, wallet.chainId);
-            let authorizationNonce = "";
-            // A signed authorization counts against the token's daily cap once it
-            // may settle (paid, or failed in a way that may still settle).
-            const recordSpend = (txHash?: string) => {
-                try {
-                    runtime.ledger.record({
-                        ts: Date.now(),
-                        id: reservation,
-                        kind: "transfer_erc20",
-                        chainId: wallet.chainId,
-                        token: token.symbol,
-                        to: seller,
-                        value: amount.toString(),
-                        fee: "0",
-                        txHash: txHash ?? `x402:${authorizationNonce}`,
-                    });
-                } catch {
-                    // The outflow ledger above still holds the spend.
-                }
-            };
             try {
                 const now = Math.floor(Date.now() / 1000);
                 const authorization = {
@@ -456,7 +475,6 @@ export function registerX402Tools(server: McpServer): void {
                     validBefore: String(now + Math.min(Math.max(requirement.maxTimeoutSeconds ?? 60, 10), 600)),
                     nonce: hexlify(randomBytes(32)),
                 };
-                authorizationNonce = authorization.nonce;
                 const domain = resolved.domain;
                 const types = {
                     TransferWithAuthorization: [
@@ -597,17 +615,71 @@ export function registerX402Tools(server: McpServer): void {
                     proposal: { kind: "x402", payee: seller, amount: human, symbol: token.symbol },
                 });
 
+                const expiresAt = Number(authorization.validBefore) * 1000;
+                try {
+                    runtime.ledger.locked(() =>
+                        outflow.locked(() => {
+                            const now = Date.now();
+                            if (now >= expiresAt) throw new Error("The payment authorization expired.");
+                            if (
+                                refreshPolicy()?.hash !== latest.hash ||
+                                runtime.wallet !== wallet ||
+                                wallet.chainId !== domain.chainId ||
+                                signerChanged(wallet, authorization.from)
+                            )
+                                throw new Error("The policy, wallet, or network changed.");
+                            const final = checkAgentPolicy(
+                                latest.policy,
+                                { ...checkInput, savedContacts: savedContactAddresses() },
+                                outflow,
+                                now,
+                                reservation,
+                            );
+                            const deny = [...final.deny, ...tokenCaps(latestToken, reservation)];
+                            if (deny.length) throw new Error(deny.join(", "));
+                            runtime.ledger.recordLocked({
+                                ts: now,
+                                expiresAt,
+                                id: reservation,
+                                kind: "transfer_erc20",
+                                chainId: domain.chainId,
+                                token: token.symbol,
+                                to: seller,
+                                value: amount.toString(),
+                                fee: "0",
+                                txHash: `x402:${authorization.nonce}`,
+                            });
+                            outflow.recordLocked({
+                                ts: now,
+                                expiresAt,
+                                id: request.pollingId,
+                                usd: final.outflowUsd ?? null,
+                                unpriced: final.outflowUsd === undefined ? true : undefined,
+                            });
+                            outflow.release(reservation);
+                        }),
+                    );
+                } catch (error) {
+                    return out(
+                        requests.update(request.pollingId, {
+                            state: "failed",
+                            error: `Spend claim refused; no payment authorization was sent: ${errorText(error)}`,
+                        }),
+                        true,
+                    );
+                }
+
                 let second: Response;
+                let paidBody: Awaited<ReturnType<typeof readBody>>;
                 try {
                     second = await fetch(target, {
                         ...init,
                         headers: { ...(init.headers as Record<string, string> | undefined), "X-PAYMENT": header },
                         signal: AbortSignal.timeout(60_000),
                     });
+                    paidBody = await readBody(second);
                 } catch (error) {
                     // The authorization may still be settled until validBefore. Never resend it.
-                    outflow.record(request.pollingId, check.outflowUsd ?? 0);
-                    recordSpend();
                     return out(
                         requests.update(request.pollingId, {
                             state: "failed",
@@ -616,7 +688,6 @@ export function registerX402Tools(server: McpServer): void {
                         true,
                     );
                 }
-                const paidBody = await readBody(second);
                 let settlement: Record<string, unknown> | undefined;
                 const rawSettlement = second.headers.get("x-payment-response");
                 if (rawSettlement) {
@@ -631,8 +702,6 @@ export function registerX402Tools(server: McpServer): void {
                 }
                 const txHash = typeof settlement?.transaction === "string" ? settlement.transaction : undefined;
                 if (second.ok) {
-                    outflow.record(request.pollingId, check.outflowUsd ?? 0);
-                    recordSpend(txHash);
                     const updated = requests.update(request.pollingId, {
                         state: "confirmed",
                         txHashes: txHash ? [txHash] : [],
@@ -644,22 +713,25 @@ export function registerX402Tools(server: McpServer): void {
                             payee: seller,
                         },
                     });
-                    return out({ ...updated, status: second.status, settlement, body: paidBody });
-                }
-                if (txHash) {
-                    outflow.record(request.pollingId, check.outflowUsd ?? 0);
-                    recordSpend(txHash);
+                    return out({
+                        ...updated,
+                        status: second.status,
+                        settlement,
+                        body: paidBody.text,
+                        truncated: paidBody.truncated,
+                    });
                 }
                 return out(
                     {
                         ...requests.update(request.pollingId, {
                             state: "failed",
                             txHashes: txHash ? [txHash] : [],
-                            error: `server answered ${second.status} after payment`,
+                            error: `server answered ${second.status} after authorization was sent; it may still settle and counts toward spend caps`,
                         }),
                         status: second.status,
                         settlement,
-                        body: paidBody.slice(0, 2000),
+                        body: paidBody.text.slice(0, 2000),
+                        truncated: paidBody.truncated || paidBody.text.length > 2000,
                     },
                     true,
                 );

@@ -146,6 +146,37 @@ function sessionEnv(
     return env;
 }
 
+test("an ambiguous RPC send keeps the durable daily and session charge", async () => {
+    const chain = await startChain();
+    const cap = parseEther("0.05").toString();
+    const env = sessionEnv(join(temp, "ambiguous"), chain.url, {
+        sessionCap: cap,
+        autoApprove: cap,
+        perTx: cap,
+        daily: cap,
+    });
+    let first: Client | undefined;
+    let restarted: Client | undefined;
+    try {
+        first = await connect(env);
+        chain.failNextSend("upstream failed after submission");
+        const failed = await prepare(first, "0.05");
+        assert.equal(failed.status, "failed", JSON.stringify(failed));
+        assert.ok(failed.reasons?.includes("broadcast_failed"));
+        const charge = JSON.parse(readFileSync(env.WALLET_LEDGER_FILE, "utf8"));
+        assert.equal(charge.sessionId, "demo");
+        assert.equal(charge.value, cap);
+        await first.close();
+        first = undefined;
+        restarted = await connect(env);
+        assert.equal((await prepare(restarted, "0.05")).status, "denied");
+    } finally {
+        await first?.close();
+        await restarted?.close();
+        await chain.close();
+    }
+});
+
 test("a session payment broadcasts, and a restart cannot reset the cap", async () => {
     const chain = await startChain();
     const provider = new JsonRpcProvider(chain.url, CHAIN_ID);

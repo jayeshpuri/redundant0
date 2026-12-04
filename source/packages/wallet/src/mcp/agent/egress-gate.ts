@@ -25,7 +25,7 @@ import { id } from "ethers";
 
 import { runtime } from "../state.ts";
 import { askHuman, revealInvisible, savedContactAddresses } from "./context.ts";
-import { chunk } from "./display.ts";
+import { chunk, fitsWindow } from "./display.ts";
 
 import { isLoopbackHost } from "../../shielded/tor.ts";
 /** A run this long of base64/base64url/hex/percent characters is treated as an encoded payload. */
@@ -73,7 +73,6 @@ export const MAX_QUIET_BODY = 2048;
  * calls fit; the address book does not.
  */
 export const MAX_QUIET_TOTAL = 256;
-const MAX_BODY_SHOWN = 600;
 
 /** Hosts the user allowed in this wallet process (one Pi session). */
 const allowedHosts = new Set<string>();
@@ -203,14 +202,24 @@ export async function gateOutbound(target: URL, method: string, body?: string): 
         `Website: ${revealInvisible(host)}`,
         `Method: ${method}`,
         ...chunk(`URL: ${revealInvisible(target.href)}`),
-        ...(body
+        ...(body !== undefined
             ? chunk(
-                  `Body (${body.length} chars): ${revealInvisible(body.slice(0, MAX_BODY_SHOWN))}${body.length > MAX_BODY_SHOWN ? " …" : ""}`,
+                  `Body (${body.length} chars, JSON-escaped): ${JSON.stringify(body).replace(
+                      /[\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
+                      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+                  )}`,
               )
             : []),
         ...markers.map((marker) => `Warning: ${marker}.`),
         "Nothing is paid by this step. Deny if you did not ask the agent to use this site.",
     ];
+    if (!fitsWindow(lines)) {
+        return {
+            allowed: false,
+            error: "egress_content_too_large",
+            details: "The full URL and body do not fit in the approval window. Nothing was sent.",
+        };
+    }
     const wallet = runtime.wallet;
     const approval = await askHuman({
         title: `Let the wallet contact ${host}?`.slice(0, 80),

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,6 +68,43 @@ test("a restart reads the persisted daily total", () => {
 
     const second = new Ledger(file);
     assert.equal(second.spentToday(), 250n);
+});
+
+test("another process cannot check and claim the same budget concurrently", () => {
+    const file = join(temp, "cross-process.jsonl");
+    const ledger = new Ledger(file);
+    const tryOtherProcess = () =>
+        execFileSync(
+            process.execPath,
+            [
+                "--input-type=module",
+                "-e",
+                `
+        import { Ledger } from ${JSON.stringify(new URL("../../src/mcp/ledger.ts", import.meta.url).href)};
+        const ledger = new Ledger(process.argv[1]);
+        const entry = JSON.parse(process.argv[2]);
+        try {
+            console.log(ledger.locked(() => {
+                if (ledger.spentToday() + BigInt(entry.value) > 100n) return "cap";
+                ledger.recordLocked(entry);
+                return "charged";
+            }));
+        } catch (error) {
+            if (!String(error).includes("ledger is locked")) throw error;
+            console.log("locked");
+        }
+    `,
+                file,
+                JSON.stringify(entry({ id: "other", value: "60" })),
+            ],
+            { encoding: "utf8" },
+        ).trim();
+    ledger.locked(() => {
+        assert.equal(tryOtherProcess(), "locked");
+        ledger.recordLocked(entry({ id: "first", value: "60" }));
+    });
+    assert.equal(tryOtherProcess(), "cap");
+    assert.equal(ledger.spentToday(), 60n);
 });
 
 test("session spend is scoped to the session id", () => {

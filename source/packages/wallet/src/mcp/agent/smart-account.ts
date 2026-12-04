@@ -13,8 +13,6 @@
  *
  * The framework addresses come from the signed policy (`agent.delegation`).
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -22,7 +20,6 @@ import {
     TypedDataEncoder,
     ZeroAddress,
     formatEther,
-    formatUnits,
     getAddress,
     isHexString,
     parseEther,
@@ -37,12 +34,12 @@ import {
     accounts,
     askHuman,
     chunk,
+    delegationFile,
     errorText,
     executeCalls,
     findToken,
     MAX_WINDOW_LINE,
     outflow,
-    priceOf,
     ready,
     reply,
     requests,
@@ -66,7 +63,8 @@ import {
     type Delegation,
     type PermissionSpec,
 } from "./delegation.ts";
-import { agentPolicy, grantWindowExposure, type OutflowItem } from "./policy-agent.ts";
+import { loadDelegations, MAX_GRANT_HOURS, saveDelegation } from "./delegation-store.ts";
+import { agentPolicy, grantWindowExposure, usdValue, type OutflowItem } from "./policy-agent.ts";
 import { assessCall } from "./threat.ts";
 
 /**
@@ -86,39 +84,6 @@ async function delegatedToAfter(
         now = await wallet.delegatedImplementation();
     }
     return now;
-}
-
-interface StoredDelegation {
-    hash: string;
-    chainId: number;
-    createdAt: number;
-    summary: string;
-    delegation: ReturnType<typeof serializeDelegation>;
-}
-
-function storeFile(): string {
-    return process.env.WALLET_DELEGATIONS_FILE ?? join(runtime.config.walletDir, "delegations.jsonl");
-}
-
-function loadDelegations(): StoredDelegation[] {
-    const file = storeFile();
-    if (!existsSync(file)) return [];
-    return readFileSync(file, "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .flatMap((line) => {
-            try {
-                return [JSON.parse(line) as StoredDelegation];
-            } catch {
-                return [];
-            }
-        });
-}
-
-function saveDelegation(entry: StoredDelegation) {
-    const file = storeFile();
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
 }
 
 export function delegationHash(d: Delegation): string {
@@ -275,11 +240,7 @@ export function registerSmartAccountTools(server: McpServer): void {
                     .max(10)
                     .optional()
                     .describe("Selectors (0x12345678) or signatures like 'transfer(address,uint256)'."),
-                expiresInHours: z
-                    .number()
-                    .positive()
-                    .max(24 * 366)
-                    .optional(),
+                expiresInHours: z.number().positive().max(MAX_GRANT_HOURS).optional(),
                 maxCalls: z.number().int().positive().max(1_000_000).optional(),
                 intent: z.string().max(200).optional(),
             },
@@ -339,33 +300,43 @@ export function registerSmartAccountTools(server: McpServer): void {
             // expire: a never-expiring spending key is refused even in beast mode.
             // Re-run after approval against the policy and prices of that moment.
             const periodic = permission.type.endsWith("periodic");
+            const expiresAt = (spec.validUntil ?? 0) * 1000;
+            const startsAt = chainNow * 1000;
             const assess = (current: typeof agent, exceptReservation?: string) => {
                 const findings: string[] = [];
                 const known = new Set(
                     [...current.allowlists.addresses, ...savedContactAddresses()].map((a) => a.toLowerCase()),
                 );
                 if (!known.has(delegate.toLowerCase())) findings.push(`delegate_not_allowlisted:${delegate}`);
-                const price = priceOf(symbol);
-                const usd = price === undefined ? undefined : Number(formatUnits(amount, decimals)) * price;
+                const usd = usdValue({ symbol, amount, decimals }, current.prices);
                 const exposureUsd =
                     usd === undefined
                         ? undefined
                         : grantWindowExposure({
                               periodic,
                               amount: usd,
-                              periodHours: permission.periodHours ?? 24,
+                              periodHours: spec.periodSeconds! / 3600,
                               windowHours: current.outflow.windowHours,
-                              expiresInHours,
+                              expiresInHours: (expiresAt - startsAt) / 3600_000,
                           });
-                const usedUsd = outflow.windowUsd(current.outflow.windowHours, Date.now(), exceptReservation);
+                let usedUsd = Infinity;
+                let unreadable = false;
+                try {
+                    usedUsd = outflow.windowUsd(current.outflow.windowHours, Date.now(), exceptReservation);
+                } catch {
+                    unreadable = true;
+                }
                 const remainingUsd = Math.max(0, Number(current.outflow.limitUsd) - usedUsd);
+                if (!Number.isFinite(usedUsd)) findings.push("outflow_exposure_unknown");
                 if (exposureUsd === undefined) findings.push(`unpriced_grant:${symbol}`);
                 else if (exposureUsd > remainingUsd)
                     findings.push(
                         `grant_above_remaining_outflow:${exposureUsd.toFixed(2)}>${remainingUsd.toFixed(2)}USD/${current.outflow.windowHours}h`,
                     );
                 const deny = current.mode === "guard" ? [...findings] : [];
-                if (!expiresInHours) deny.push("no_expiry");
+                if (unreadable) deny.push("outflow_ledger_unreadable");
+                if (!expiresInHours || expiresAt <= startsAt) deny.push("no_expiry");
+                else if (expiresAt <= Date.now()) deny.push("grant_expired");
                 const warnings = current.mode === "beast" ? findings.map((f) => `beast_mode:${f}`) : [];
                 return { usd, exposureUsd, usedUsd, deny, warnings };
             };
@@ -413,7 +384,7 @@ export function registerSmartAccountTools(server: McpServer): void {
                         ...(allowedTargets?.length ? [`Only to: ${allowedTargets.join(", ")}`] : []),
                         ...(allowedMethods?.length ? [`Only functions: ${allowedMethods.join(", ")}`] : []),
                         expiresInHours
-                            ? `Expires: ${new Date(Date.now() + expiresInHours * 3600_000).toISOString()}`
+                            ? `Expires: ${new Date(expiresAt).toISOString()}`
                             : "Expires: never (revoke with wallet_delegation_revoke)",
                         ...(maxCalls ? [`At most ${maxCalls} redemption(s)`] : []),
                         usd !== undefined ? `Worth up to $${usd.toFixed(2)}${periodText}` : "Unpriced",
@@ -513,14 +484,44 @@ export function registerSmartAccountTools(server: McpServer): void {
                         true,
                     );
                 }
-                outflow.record(request.pollingId, exposureUsd ?? 0);
-                saveDelegation({
-                    hash,
-                    chainId: wallet.chainId,
-                    createdAt: Date.now(),
-                    summary,
-                    delegation: serializeDelegation(delegation),
-                });
+                try {
+                    outflow.locked(() => {
+                        if (
+                            refreshPolicy()?.hash !== latest.hash ||
+                            runtime.wallet !== wallet ||
+                            wallet.chainId !== cfg.chainId ||
+                            signerChanged(wallet, delegator)
+                        )
+                            throw new Error("Policy, wallet, or network changed.");
+                        const final = assess(latestAgent, reservation);
+                        if (final.deny.length) throw new Error(final.deny.join(", "));
+                        const now = Date.now();
+                        outflow.recordLocked({
+                            ts: now,
+                            id: request.pollingId,
+                            usd: final.usd ?? null,
+                            unpriced: final.usd === undefined ? true : undefined,
+                            grant: { startsAt, expiresAt, periodMs: periodic ? spec.periodSeconds! * 1000 : undefined },
+                        });
+                        saveDelegation(delegationFile, {
+                            hash,
+                            chainId: wallet.chainId,
+                            createdAt: now,
+                            summary,
+                            delegation: serializeDelegation(delegation),
+                            charge: { id: request.pollingId, expiresAt },
+                        });
+                        outflow.release(reservation);
+                    });
+                } catch (error) {
+                    return reply(
+                        requests.update(request.pollingId, {
+                            state: "failed",
+                            error: `Spend claim refused; no grant was released: ${errorText(error)}`,
+                        }),
+                        true,
+                    );
+                }
                 safeAudit({
                     ...auditBase(request.pollingId),
                     event: "agent_signed",
@@ -556,7 +557,7 @@ export function registerSmartAccountTools(server: McpServer): void {
             if ("error" in fw) return reply({ error: fw.error }, true);
             const manager = new Contract(fw.cfg.delegationManager, DELEGATION_MANAGER, fw.wallet.readProvider());
             const out = [];
-            for (const entry of loadDelegations().filter((d) => d.chainId === fw.wallet.chainId)) {
+            for (const entry of loadDelegations(delegationFile).filter((d) => d.chainId === fw.wallet.chainId)) {
                 const disabled = (await manager.disabledDelegations(entry.hash).catch(() => undefined)) as
                     boolean | undefined;
                 out.push({
@@ -581,7 +582,7 @@ export function registerSmartAccountTools(server: McpServer): void {
         async ({ hash, intent }) => {
             const fw = framework();
             if ("error" in fw) return reply({ state: "denied", error: fw.error }, true);
-            const entry = loadDelegations().find((d) => d.hash.toLowerCase() === hash.toLowerCase());
+            const entry = loadDelegations(delegationFile).find((d) => d.hash.toLowerCase() === hash.toLowerCase());
             if (!entry)
                 return reply({ state: "denied", error: "unknown delegation hash (see wallet_delegations)" }, true);
             const delegation = parseDelegation(entry.delegation);

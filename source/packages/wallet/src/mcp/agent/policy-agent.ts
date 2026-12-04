@@ -11,10 +11,9 @@
  * - beast: the same findings become warnings shown in the approval window.
  * - Every money-moving or signing action still opens the approval window.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
 import { formatUnits, getAddress } from "ethers";
 
+import { appendLedgerRow, readLedgerLines, withLedgerLock } from "../ledger-file.ts";
 import type { AgentPolicy, Policy } from "../policy.schema.ts";
 
 export const DEFAULT_AGENT_POLICY: AgentPolicy = {
@@ -80,11 +79,52 @@ export function usdValue(item: OutflowItem, prices: Record<string, string>): num
     const priced = item.valueAs ?? item;
     const price = prices[priced.symbol.toUpperCase()] ?? prices[priced.symbol];
     if (price === undefined) return undefined;
-    return Number(formatUnits(priced.amount, priced.decimals)) * Number(price);
+    const usd = Number(formatUnits(priced.amount, priced.decimals)) * Number(price);
+    return Number.isFinite(usd) && usd >= 0 ? usd : undefined;
+}
+
+export interface GrantExposure {
+    expiresAt: number;
+    /** All timings are the actual signed caveat times, in milliseconds. */
+    startsAt: number;
+    periodMs?: number;
+}
+
+interface OutflowEntry {
+    ts: number;
+    usd: number | null;
+    unpriced?: true;
+    id: string;
+    expiresAt?: number;
+    grant?: GrantExposure;
+}
+
+const timestamp = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+function isOutflowEntry(value: unknown): value is OutflowEntry {
+    if (!value || typeof value !== "object") return false;
+    const { ts, usd, unpriced, id, expiresAt, grant } = value as Partial<OutflowEntry>;
+    return (
+        timestamp(ts) &&
+        typeof id === "string" &&
+        id.length > 0 &&
+        (usd === null
+            ? unpriced === true
+            : typeof usd === "number" && Number.isFinite(usd) && usd >= 0 && unpriced === undefined) &&
+        (expiresAt === undefined || timestamp(expiresAt)) &&
+        (grant === undefined ||
+            (!!grant &&
+                timestamp(grant.startsAt) &&
+                timestamp(grant.expiresAt) &&
+                grant.expiresAt > grant.startsAt &&
+                (grant.periodMs === undefined || (timestamp(grant.periodMs) && grant.periodMs > 0))))
+    );
 }
 
 export class OutflowLedger {
     private readonly file: string;
+    private readonly hasLegacyExposure?: (since: number, ids: ReadonlySet<string>) => boolean;
     /**
      * In-flight outflow, keyed by request id: reserved synchronously right after
      * the policy check passes and released on failure (or turned into a record on
@@ -92,8 +132,9 @@ export class OutflowLedger {
      */
     private readonly reserved = new Map<string, { ts: number; usd: number }>();
 
-    constructor(file: string) {
+    constructor(file: string, hasLegacyExposure?: (since: number, ids: ReadonlySet<string>) => boolean) {
         this.file = file;
+        this.hasLegacyExposure = hasLegacyExposure;
     }
 
     reserve(id: string, usd: number, now = Date.now()): void {
@@ -110,36 +151,58 @@ export class OutflowLedger {
         return sum;
     }
 
-    entries(): Array<{ ts: number; usd: number; id: string }> {
-        if (!existsSync(this.file)) return [];
-        return readFileSync(this.file, "utf8")
-            .split("\n")
-            .filter(Boolean)
-            .flatMap((line) => {
-                try {
-                    const parsed = JSON.parse(line) as { ts: number; usd: number; id: string };
-                    return typeof parsed.ts === "number" && typeof parsed.usd === "number" ? [parsed] : [];
-                } catch {
-                    return [];
-                }
-            });
+    entries(): OutflowEntry[] {
+        const ids = new Set<string>();
+        return readLedgerLines(this.file).map((line, index) => {
+            let parsed: unknown;
+            try {
+                parsed = JSON.parse(line);
+            } catch {
+                throw new Error(`Invalid outflow ledger JSON at row ${index + 1}; refusing to spend.`);
+            }
+            if (!isOutflowEntry(parsed) || ids.has(parsed.id))
+                throw new Error(`Invalid outflow ledger row ${index + 1}; refusing to spend.`);
+            ids.add(parsed.id);
+            return parsed;
+        });
     }
 
     /** Recorded outflow in the window plus every in-flight reservation (except `exceptId`). */
     windowUsd(windowHours: number, now = Date.now(), exceptId?: string): number {
         const since = now - windowHours * 3600_000;
-        return (
-            this.entries()
-                .filter((entry) => entry.ts >= since)
-                .reduce((sum, entry) => sum + entry.usd, 0) + this.reservedUsd(exceptId)
-        );
+        let used = this.reservedUsd(exceptId);
+        const entries = this.entries();
+        for (const entry of entries) {
+            if ((entry.grant?.expiresAt ?? entry.expiresAt ?? entry.ts) < since) continue;
+            if (entry.usd === null) used = Infinity;
+            else if (entry.grant?.periodMs) {
+                used += grantWindowExposure({
+                    periodic: true,
+                    amount: entry.usd,
+                    periodHours: entry.grant.periodMs / 3600_000,
+                    windowHours,
+                    expiresInHours: (entry.grant.expiresAt - entry.grant.startsAt) / 3600_000,
+                });
+            } else used += entry.usd;
+        }
+        return this.hasLegacyExposure?.(since, new Set(entries.filter((entry) => entry.grant).map((entry) => entry.id)))
+            ? Infinity
+            : used;
     }
 
     record(id: string, usd: number, now = Date.now()): void {
-        this.reserved.delete(id);
-        if (!(usd > 0)) return;
-        mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-        appendFileSync(this.file, `${JSON.stringify({ ts: now, usd, id })}\n`, { mode: 0o600 });
+        this.locked(() => this.recordLocked({ id, usd, ts: now }));
+    }
+
+    locked<T>(run: () => T): T {
+        return withLedgerLock(this.file, run);
+    }
+
+    recordLocked(entry: OutflowEntry): void {
+        if (!isOutflowEntry(entry)) throw new Error("Invalid outflow charge.");
+        if (this.entries().some((row) => row.id === entry.id)) throw new Error("Duplicate outflow charge.");
+        appendLedgerRow(this.file, entry);
+        this.reserved.delete(entry.id);
     }
 }
 
@@ -199,9 +262,17 @@ export function checkAgentPolicy(
         }
         outflowUsd += usd;
     }
-    const windowUsd = ledger.windowUsd(agent.outflow.windowHours, now, ownReservation);
+    let windowUsd: number;
+    try {
+        windowUsd = ledger.windowUsd(agent.outflow.windowHours, now, ownReservation);
+    } catch {
+        windowUsd = Infinity;
+        deny.push("outflow_ledger_unreadable");
+    }
     const limitUsd = Number(agent.outflow.limitUsd);
-    if (outflowUsd !== undefined && outflowUsd > 0 && windowUsd + outflowUsd > limitUsd) {
+    if (!Number.isFinite(windowUsd) && input.outflows.some((item) => item.amount > 0)) {
+        findings.push("outflow_exposure_unknown");
+    } else if (outflowUsd !== undefined && outflowUsd > 0 && windowUsd + outflowUsd > limitUsd) {
         findings.push(
             `outflow_limit:${(windowUsd + outflowUsd).toFixed(2)}>${limitUsd.toFixed(2)}USD/${agent.outflow.windowHours}h`,
         );
@@ -221,8 +292,8 @@ export function checkAgentPolicy(
 
 /**
  * Worst-case amount a delegate can move inside one rolling outflow window:
- * the total for an allowance, or one cap per period that starts inside the
- * window (bounded by the expiry) for a periodic grant.
+ * the total for an allowance, or one cap per period the window can touch,
+ * including the partial period before its first reset, bounded by expiry.
  */
 export function grantWindowExposure(input: {
     periodic: boolean;
@@ -232,6 +303,7 @@ export function grantWindowExposure(input: {
     expiresInHours?: number;
 }): number {
     if (!input.periodic) return input.amount;
-    const horizon = Math.min(input.windowHours, input.expiresInHours ?? Infinity);
-    return input.amount * Math.max(1, Math.ceil(horizon / input.periodHours));
+    const periodsInGrant = Math.ceil((input.expiresInHours ?? Infinity) / input.periodHours);
+    const periodsInWindow = Math.ceil(input.windowHours / input.periodHours) + 1;
+    return input.amount * Math.max(0, Math.min(periodsInGrant, periodsInWindow));
 }

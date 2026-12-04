@@ -46,26 +46,23 @@ export function evaluationContext(
     prepared: PreparedPayment,
     resolution: RecipientResolution,
     sessionId: string | undefined,
-    excludeOwnReservation: boolean,
+    ownReservation?: string,
 ): Parameters<typeof evaluatePolicy>[2] {
     const policy = runtime.policy!.policy;
     const session = sessionId ? policy.sessions.find((entry) => entry.id === sessionId) : undefined;
-    const reserved = runtime.ledger.reservedFor(prepared.tokenSymbol, prepared.chainId);
+    const reserved = runtime.ledger.reservedFor(prepared.tokenSymbol, prepared.chainId, ownReservation);
     const sessionReserved = session
-        ? runtime.ledger.reservedForSession(session.id, prepared.tokenSymbol, prepared.chainId)
+        ? runtime.ledger.reservedForSession(session.id, prepared.tokenSymbol, prepared.chainId, ownReservation)
         : 0n;
-    const adjust = (value: bigint): bigint =>
-        excludeOwnReservation && value >= prepared.value ? value - prepared.value : value;
-
     return {
         chainId: prepared.chainId,
         feeWei: prepared.feeWei,
         spentTodayWei: runtime.ledger.spentToday(Date.now(), prepared.tokenSymbol, prepared.chainId),
-        reservedWei: adjust(reserved),
+        reservedWei: reserved,
         sessionSpentWei: session
             ? runtime.ledger.sessionSpent(session.id, session.startsAt, prepared.tokenSymbol, prepared.chainId)
             : 0n,
-        sessionReservedWei: adjust(sessionReserved),
+        sessionReservedWei: sessionReserved,
         now: Date.now(),
     };
 }

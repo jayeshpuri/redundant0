@@ -603,8 +603,8 @@ export class NormalWallet {
      * then broadcast. The equality check is the TOCTOU kill: any drift aborts
      * before the transaction can reach the chain.
      */
-    async sendApproved(prepared: PreparedPayment): Promise<string> {
-        return this.exclusive(() => this.sendApprovedNow(prepared));
+    async sendApproved(prepared: PreparedPayment, beforeBroadcast?: (hash: string) => void): Promise<string> {
+        return this.exclusive(() => this.sendApprovedNow(prepared, beforeBroadcast));
     }
 
     /**
@@ -620,7 +620,10 @@ export class NormalWallet {
         return result;
     }
 
-    private async sendApprovedNow(prepared: PreparedPayment): Promise<string> {
+    private async sendApprovedNow(
+        prepared: PreparedPayment,
+        beforeBroadcast?: (hash: string) => void,
+    ): Promise<string> {
         if (prepared.chainId !== this.active.chainId) {
             throw new SignedFieldMismatchError("chainId");
         }
@@ -682,6 +685,7 @@ export class NormalWallet {
                 throw new SignedFieldMismatchError("from");
             }
 
+            beforeBroadcast?.(parsed.hash!);
             const response = await this.traceRpc("rpc:broadcast", () => provider.broadcastTransaction(signed));
             this.nextNonce = nonce + 1;
             return response.hash;

@@ -7,9 +7,40 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { hideSeller, sellerRef } from "../../src/mcp/agent/x402.ts";
+import { aboveMaxAmount, hideSeller, readBody, sellerRef } from "../../src/mcp/agent/x402.ts";
 
 const SELLER = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
+
+test("x402 compares the price exactly in base units", () => {
+    assert.equal(aboveMaxAmount(1_000_000_000_000_000_001n, 18, "1"), true);
+    assert.equal(aboveMaxAmount(1_000_000_000_000_000_001n, 18, "1.000000000000000001"), false);
+    assert.equal(aboveMaxAmount(1001n, 3, "1.0009"), true);
+    assert.equal(aboveMaxAmount(1000n, 3, "1.0009"), false);
+});
+
+test("x402 stops reading a large response at the byte bound and cancels the stream", async () => {
+    const chunk = new TextEncoder().encode("é".repeat(4096));
+    let cancelled = false;
+    let pulls = 0;
+    const stream = new ReadableStream({
+        pull(controller) {
+            pulls++;
+            controller.enqueue(chunk);
+        },
+        cancel() {
+            cancelled = true;
+        },
+    });
+    const result = await readBody(new Response(stream));
+    assert.equal(result.truncated, true);
+    assert.equal(result.text.length, 8192);
+    assert.ok(pulls < 6);
+    assert.equal(cancelled, true);
+    assert.deepEqual(await readBody(new Response("x".repeat(16_384))), {
+        text: "x".repeat(16_384),
+        truncated: false,
+    });
+});
 
 test("sellerRef: stable, case-insensitive, never the address itself", () => {
     const ref = sellerRef(SELLER);

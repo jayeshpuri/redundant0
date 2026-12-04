@@ -5,7 +5,7 @@
  * outflow -> simulate -> one approval window covering every call (refused if
  * it cannot be shown in full) -> in the agent send queue: re-check policy,
  * account and caps -> send each (signer and signed fields re-checked by
- * NormalWallet.sendApproved) -> wait for receipts -> record outflow, audit and
+ * NormalWallet.sendApproved, with a durable outflow charge before broadcast) -> wait for receipts -> audit and
  * the persisted request. Fails closed at every step.
  */
 import { randomUUID } from "node:crypto";
@@ -21,6 +21,7 @@ import { paymentIntentHash, withinApprovedFees } from "../wallet.ts";
 import { AccountStore } from "./accounts.ts";
 import { decodeCalldata, type DecodedCall } from "./decode.ts";
 import { batchCalldata } from "./delegation.ts";
+import { hasUnknownDelegationExposure } from "./delegation-store.ts";
 import { agentPolicy, checkAgentPolicy, OutflowLedger, usdValue, type OutflowItem } from "./policy-agent.ts";
 import { livePriceTable } from "./prices.ts";
 import { RequestStore, type AgentRequest, type RequestKind } from "./requests.ts";
@@ -31,8 +32,11 @@ import { assessCall, type ThreatResult } from "./threat.ts";
 export const requests = new RequestStore(
     process.env.WALLET_REQUESTS_FILE ?? join(runtime.config.walletDir, "requests.jsonl"),
 );
+export const delegationFile =
+    process.env.WALLET_DELEGATIONS_FILE ?? join(runtime.config.walletDir, "delegations.jsonl");
 export const outflow = new OutflowLedger(
     process.env.WALLET_OUTFLOW_FILE ?? join(runtime.config.walletDir, "outflow.jsonl"),
+    (since, ids) => hasUnknownDelegationExposure(delegationFile, since, ids),
 );
 export const accounts = new AccountStore(runtime.config);
 
@@ -635,15 +639,15 @@ async function sendApprovedCalls(
             ...new Set([...(checkInput.extraFindings ?? []), ...(options.sendTimeFindings?.(fresh.prices) ?? [])]),
         ],
     };
-    // From here to the reservation update below there is no await, so a
-    // concurrent action sees this one's re-priced outflow.
-    const recheck = checkAgentPolicy(
-        { ...latest.policy, agent: { ...latestAgent, prices: fresh.prices } },
-        sendInput,
-        outflow,
-        Date.now(),
-        reservation,
-    );
+    const assess = () =>
+        checkAgentPolicy(
+            { ...latest.policy, agent: { ...latestAgent, prices: fresh.prices } },
+            sendInput,
+            outflow,
+            Date.now(),
+            reservation,
+        );
+    const recheck = assess();
     const sendDeny = [...governanceFindings(options, state.decoded, chainId, latestAgent), ...recheck.deny];
     for (const call of options.calls) {
         if (call.value > BigInt(latest.policy.perTxCapWei))
@@ -670,11 +674,6 @@ async function sendApprovedCalls(
     outflow.reserve(reservation, recheck.outflowUsd ?? 0);
 
     const hashes: string[] = [];
-    // True once any call was mined successfully or may still be mined (timeout):
-    // from then on value may have moved, so the outflow must stay counted even
-    // if a later call fails (the finally in executeAgentCalls releases only the
-    // reservation, never a recorded outflow).
-    let committed = false;
     for (const [index, call] of sendCalls.entries()) {
         try {
             let tx = prepared[index]!;
@@ -692,7 +691,27 @@ async function sendApprovedCalls(
                 if (!sameIntent) throw new Error("dependent call changed after approval");
                 if (withinApprovedFees(fresh, tx, feeCap)) tx = fresh;
             }
-            const hash = await wallet.sendApproved(tx);
+            const hash = await wallet.sendApproved(
+                tx,
+                index === 0
+                    ? () =>
+                          outflow.locked(() => {
+                              if (refreshPolicy()?.hash !== latest.hash || runtime.wallet !== wallet)
+                                  throw new Error("Policy or wallet changed before broadcast; nothing was sent.");
+                              const final = assess();
+                              if (final.deny.length)
+                                  throw new Error(`Send-time policy refused: ${final.deny.join(", ")}`);
+                              if (sendInput.outflows.some((item) => item.amount > 0n))
+                                  outflow.recordLocked({
+                                      id: request.pollingId,
+                                      ts: Date.now(),
+                                      usd: final.outflowUsd ?? null,
+                                      unpriced: final.outflowUsd === undefined ? true : undefined,
+                                  });
+                              outflow.release(reservation);
+                          })
+                    : undefined,
+            );
             hashes.push(hash);
             requests.update(request.pollingId, { state: "submitted", txHashes: [...hashes] });
             safeAudit({
@@ -702,14 +721,12 @@ async function sendApprovedCalls(
                 signedCheck: "match",
             });
             const receipt = await wallet.waitForReceipt(hash, runtime.config.approvalTimeoutMs);
-            if (receipt.status !== "reverted") committed = true;
             if (receipt.status === "reverted")
                 throw new Error(`call ${index + 1} reverted in block ${receipt.blockNumber}`);
             if (receipt.status === "timeout" && index < sendCalls.length - 1)
                 throw new Error(`call ${index + 1} not mined in time; later calls were not sent`);
         } catch (error) {
             safeAudit({ ...auditBase(request.pollingId), event: "failure", error: errorText(error) });
-            if (committed && recheck.outflowUsd) outflow.record(request.pollingId, recheck.outflowUsd);
             return {
                 request: requests.update(request.pollingId, {
                     state: "failed",
@@ -720,9 +737,6 @@ async function sendApprovedCalls(
             };
         }
     }
-    // Record the value checked at send time, not the (possibly stale) approval-time one.
-    if (recheck.outflowUsd) outflow.record(request.pollingId, recheck.outflowUsd);
-    outflow.release(reservation);
     return {
         request: requests.update(request.pollingId, {
             state: "confirmed",

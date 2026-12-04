@@ -1,6 +1,6 @@
 /** Unit tests for the agent-wallet building blocks (no chain). */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -328,14 +328,79 @@ test("dependent calls: a re-estimated tx is used only within every approved fee 
     assert.equal(withinApprovedFees(approved, approved, 999_999n), false, "above the signed fee cap");
 });
 
-test("delegation grants: worst-case window exposure counts every period that starts in the window", () => {
+test("delegation grants: worst-case window exposure includes the period before a reset", () => {
     assert.equal(grantWindowExposure({ periodic: false, amount: 100, periodHours: 1, windowHours: 24 }), 100);
-    assert.equal(grantWindowExposure({ periodic: true, amount: 10, periodHours: 1, windowHours: 24 }), 240);
+    assert.equal(grantWindowExposure({ periodic: true, amount: 10, periodHours: 1, windowHours: 24 }), 250);
     assert.equal(
         grantWindowExposure({ periodic: true, amount: 10, periodHours: 1, windowHours: 24, expiresInHours: 3 }),
         30,
     );
-    assert.equal(grantWindowExposure({ periodic: true, amount: 10, periodHours: 48, windowHours: 24 }), 10);
+    assert.equal(grantWindowExposure({ periodic: true, amount: 100, periodHours: 24, windowHours: 24 }), 200);
+    assert.equal(grantWindowExposure({ periodic: true, amount: 10, periodHours: 48, windowHours: 24 }), 20);
+});
+
+test("outflow damage is a hard denial, even in beast mode", () => {
+    const file = join(temp, "damaged-outflow.jsonl");
+    const ledger = new OutflowLedger(file);
+    const p = policy({
+        mode: "beast",
+        allowlists: { addresses: [], tokenRecipients: [] },
+        outflow: { windowHours: 24, limitUsd: "100" },
+        prices: { ETH: "100" },
+    });
+    for (const row of [
+        '{"ts":123,"usd":100',
+        '{"ts":123,"usd":100}\n',
+        '{"ts":123,"usd":-100,"id":"x"}\n',
+        '{"ts":123,"usd":null,"id":"x"}\n',
+    ]) {
+        writeFileSync(file, row);
+        assert.throws(() => ledger.windowUsd(24), /ledger/i);
+        const result = checkAgentPolicy(
+            p,
+            {
+                chainId: 84532,
+                targets: [],
+                tokenRecipients: [],
+                tokens: [],
+                outflows: [{ symbol: "ETH", amount: parseEther("0.01"), decimals: 18 }],
+                savedContacts: [],
+            },
+            ledger,
+        );
+        assert.ok(result.deny.includes("outflow_ledger_unreadable"));
+    }
+});
+
+test("a durable grant counts on restart through expiry plus the current rolling window", () => {
+    const file = join(temp, "grant-outflow.jsonl");
+    const h = 3600_000;
+    const startsAt = 100 * h;
+    const expiresAt = startsAt + 72 * h;
+    const first = new OutflowLedger(file);
+    first.locked(() =>
+        first.recordLocked({
+            id: "grant",
+            ts: startsAt,
+            usd: 100,
+            grant: { startsAt, expiresAt, periodMs: 24 * h },
+        }),
+    );
+    const restarted = new OutflowLedger(file);
+    assert.equal(restarted.windowUsd(24, startsAt + 50 * h), 200);
+    assert.equal(restarted.windowUsd(48, expiresAt + 24 * h), 300);
+    assert.equal(restarted.windowUsd(24, expiresAt + 24 * h + 1), 0);
+    restarted.locked(() =>
+        restarted.recordLocked({
+            id: "unpriced-grant",
+            ts: startsAt,
+            usd: null,
+            unpriced: true,
+            grant: { startsAt, expiresAt },
+        }),
+    );
+    assert.equal(first.windowUsd(24, expiresAt), Infinity);
+    assert.equal(first.windowUsd(24, expiresAt + 24 * h + 1), 0);
 });
 
 test("approval window: long lines wrap instead of being cut; overflow is detected; hidden unicode is shown", () => {

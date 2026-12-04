@@ -18,21 +18,53 @@ import { findLeakMarkers, MAX_QUIET_TOTAL } from "../../src/mcp/agent/egress-gat
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy, savePolicy } from "../../src/mcp/policy.ts";
 import { TEST_KEY_0, call, connect, startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
-import { SEPOLIA, startFundedChain, type FakeChain } from "./helpers/fake-chain.ts";
+import { SEPOLIA, SEPOLIA_USDC, startFundedChain, type FakeChain } from "./helpers/fake-chain.ts";
+import { Ledger } from "../../src/mcp/ledger.ts";
+import { OutflowLedger } from "../../src/mcp/agent/policy-agent.ts";
 
 const ALICE = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8";
 const temp = mkdtempSync(join(tmpdir(), "wallet-egress-"));
 const marker = join(temp, "network-marker");
+const walletDir = join(temp, "wallet");
+const ledgerFile = join(walletDir, "ledger.jsonl");
+const outflowFile = join(walletDir, "outflow.jsonl");
 let chain: FakeChain;
 let bridge: FakeBridge;
 let client: Client;
 let local: Server;
 let localUrl = "";
 const localHits: string[] = [];
+const receivedCharges: Array<{ token: bigint; usd: number }> = [];
 
 before(async () => {
     local = createServer((req, res) => {
         localHits.push(req.url ?? "");
+        if (req.url === "/x402-fixture") {
+            if (!req.headers["x-payment"]) {
+                res.writeHead(402, { "content-type": "application/json" });
+                res.end(
+                    JSON.stringify({
+                        accepts: [
+                            {
+                                scheme: "exact",
+                                network: "sepolia",
+                                maxAmountRequired: "1000000",
+                                payTo: ALICE,
+                                asset: SEPOLIA_USDC,
+                            },
+                        ],
+                    }),
+                );
+                return;
+            }
+            receivedCharges.push({
+                token: new Ledger(ledgerFile).spentToday(Date.now(), "USDC", SEPOLIA),
+                usd: new OutflowLedger(outflowFile).windowUsd(24),
+            });
+            res.writeHead(500);
+            res.end("delivery failed without a settlement header");
+            return;
+        }
         res.writeHead(200, { "content-type": "text/plain" });
         res.end("ok");
     });
@@ -41,7 +73,7 @@ before(async () => {
 
     chain = await startFundedChain();
     bridge = await startFakeBridge(temp);
-    const walletDir = join(temp, "wallet");
+    chain.addToken({ address: SEPOLIA_USDC, symbol: "USDC", decimals: 6, name: "USD Coin", version: "2" });
     mkdirSync(walletDir, { recursive: true, mode: 0o700 });
     const env = {
         ...process.env,
@@ -50,7 +82,8 @@ before(async () => {
         WALLET_NETWORKS_FILE: join(walletDir, "networks.json"),
         WALLET_POLICY_FILE: join(walletDir, "policy.json"),
         WALLET_POLICY_KEY_FILE: join(walletDir, "policy.key"),
-        WALLET_LEDGER_FILE: join(walletDir, "ledger.jsonl"),
+        WALLET_LEDGER_FILE: ledgerFile,
+        WALLET_OUTFLOW_FILE: outflowFile,
         WALLET_AUDIT_FILE: join(walletDir, "audit.jsonl"),
         CONTACTBOOK_FILE: join(temp, "contacts.json"),
         WALLET_APPROVAL_BRIDGE: bridge.file,
@@ -60,6 +93,7 @@ before(async () => {
         EVM_CHAIN_ID: String(SEPOLIA),
         NODE_OPTIONS: `--require ${new URL("./no-network.cjs", import.meta.url).pathname}`,
         NO_NETWORK_MARKER: marker,
+        X402_FIXTURE_URL: `${localUrl}/x402-fixture`,
     };
     const config = loadConfig(env as NodeJS.ProcessEnv);
     writeFileSync(config.keyFile, `${TEST_KEY_0}\n`, { mode: 0o600 });
@@ -82,7 +116,26 @@ before(async () => {
             },
         ]),
     );
-    savePolicy(config, initPolicy(config, { force: true }).policy);
+    const policy = initPolicy(config, { force: true }).policy;
+    savePolicy(config, {
+        ...policy,
+        tokens: [
+            {
+                address: SEPOLIA_USDC,
+                chainId: SEPOLIA,
+                symbol: "USDC",
+                decimals: 6,
+                maxPerTx: "1000000",
+                maxDaily: "1000000",
+            },
+        ],
+        agent: {
+            mode: "guard",
+            allowlists: { addresses: [], tokenRecipients: [ALICE] },
+            outflow: { windowHours: 24, limitUsd: "1" },
+            prices: { USDC: "1" },
+        },
+    });
     client = await connect(env);
 });
 
@@ -202,6 +255,22 @@ test("x402_pay's first request is gated the same way (POST body included)", asyn
     assert.match((bridge.seen[0]!.actionLines as string[]).join("\n"), /saved contact/);
 });
 
+test("POST approval shows the body suffix, or refuses the entire request if it cannot fit", async () => {
+    const body = JSON.stringify({ note: `${"x".repeat(1000)}TAIL_VISIBLE` });
+    await call(client, "wallet_x402_pay", { url: "https://body.example/buy", method: "POST", body });
+    const lines = (bridge.seen[0]!.actionLines as string[]).join("");
+    assert.ok(lines.includes(JSON.stringify(body)), "the whole escaped request was visible");
+    assert.equal(contacted(), "");
+    const tooBig = await call(client, "wallet_x402_pay", {
+        url: "https://body.example/buy",
+        method: "POST",
+        body: "x".repeat(12_000),
+    });
+    assert.equal(tooBig.error, "egress_content_too_large");
+    assert.equal(bridge.seen.length, 1);
+    assert.equal(contacted(), "");
+});
+
 test("an approved host is remembered, but a payload with private data asks again", async () => {
     bridge.decisions.push(true);
     const first = await call(client, "wallet_x402_inspect", { url: "https://shop.example/item" });
@@ -290,4 +359,18 @@ test("credentialed and plain-http remote URLs are still refused before the gate"
     assert.match(String(http.error), /https/);
     assert.equal(bridge.seen.length, 0);
     assert.equal(contacted(), "");
+});
+
+test("a paid x402 request that gets HTTP 500 is charged in both ledgers before egress", async () => {
+    const url = "https://x402-fixture.example/report";
+    bridge.decisions.push(true, true);
+    const result = await call(client, "wallet_x402_pay", { url });
+    assert.equal(result.state, "failed", JSON.stringify(result));
+    assert.equal(result.status, 500);
+    assert.deepEqual(receivedCharges, [{ token: 1_000_000n, usd: 1 }]);
+    const subsequent = await call(client, "wallet_x402_pay", { url });
+    assert.equal(subsequent.state, "denied");
+    assert.match(String(subsequent.reasons), /token_daily_cap/);
+    assert.match(String(subsequent.reasons), /outflow_limit/);
+    assert.equal(receivedCharges.length, 1, "never sent a second authorization");
 });

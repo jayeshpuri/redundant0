@@ -296,9 +296,10 @@ export async function handlePreparePayment(args: {
     draft.prepared = prepared;
     draft.amount = prepared.amount;
 
-    const context = evaluationContext(prepared, resolution, args.sessionId, false);
+    let context: EvaluationContext;
     let decision: PolicyDecision;
     try {
+        context = evaluationContext(prepared, resolution, args.sessionId);
         decision = evaluatePolicy(proposal, policy.policy, context);
     } catch (error) {
         runtime.ledger.release(draft.id);
@@ -519,7 +520,7 @@ export async function sendDraft(draft: Draft): Promise<void> {
         decision = evaluatePolicy(
             draft.proposal,
             loaded.policy,
-            evaluationContext(draft.prepared, draft.resolution!, draft.sessionId, true),
+            evaluationContext(draft.prepared, draft.resolution!, draft.sessionId, draft.id),
         );
     } catch (error) {
         runtime.ledger.release(draft.id);
@@ -544,13 +545,57 @@ export async function sendDraft(draft: Draft): Promise<void> {
         return;
     }
 
+    const { prepared, proposal, resolution } = draft;
     let txHash: string;
+    let chargeStarted = false;
+    let charged = false;
     try {
-        txHash = await wallet.sendApproved(draft.prepared);
+        txHash = await wallet.sendApproved(prepared, (hash) => {
+            chargeStarted = true;
+            runtime.ledger.locked(() => {
+                if (
+                    Date.now() > draft.expiresAt ||
+                    runtime.wallet !== wallet ||
+                    wallet.chainId !== prepared.chainId ||
+                    wallet.address.toLowerCase() !== prepared.from.toLowerCase()
+                )
+                    throw new Error("Draft expired or the wallet changed; nothing was sent.");
+                const latest = refreshPolicy();
+                if (!latest) throw new Error("Signed policy is unavailable; nothing was sent.");
+                decision = evaluatePolicy(
+                    proposal,
+                    latest.policy,
+                    evaluationContext(prepared, resolution, draft.sessionId, draft.id),
+                );
+                if (!canBroadcast(decision, draft.approvedBy)) throw new Error("Policy changed before broadcast.");
+                runtime.ledger.recordLocked({
+                    ts: Date.now(),
+                    id: draft.id,
+                    kind: draft.kind,
+                    chainId: prepared.chainId,
+                    token: draft.token,
+                    to: draft.recipient,
+                    value: prepared.value.toString(),
+                    fee: prepared.feeWei.toString(),
+                    txHash: hash,
+                    sessionId: draft.sessionId,
+                });
+            });
+            charged = true;
+        });
     } catch (error) {
         runtime.ledger.release(draft.id);
-        draft.status = "failed";
-        draft.reasons = [error instanceof SignedFieldMismatchError ? "signed_field_mismatch" : "broadcast_failed"];
+        draft.status = decision.action === "deny" ? "denied" : "failed";
+        draft.reasons =
+            decision.action === "deny"
+                ? decision.reasons
+                : [
+                      error instanceof SignedFieldMismatchError
+                          ? "signed_field_mismatch"
+                          : chargeStarted && !charged
+                            ? "spend_claim_failed"
+                            : "broadcast_failed",
+                  ];
         draft.message = error instanceof Error ? error.message : String(error);
         safeAudit({
             ...auditBase(draft.id),
@@ -574,30 +619,6 @@ export async function sendDraft(draft: Draft): Promise<void> {
         data: draft.prepared.data,
     };
 
-    try {
-        runtime.ledger.record({
-            ts: Date.now(),
-            id: draft.id,
-            kind: draft.kind,
-            chainId: draft.prepared.chainId,
-            token: draft.token,
-            to: draft.recipient,
-            value: draft.prepared.value.toString(),
-            fee: draft.prepared.feeWei.toString(),
-            txHash,
-            sessionId: draft.sessionId,
-        });
-    } catch (error) {
-        // The transaction is already on-chain; never report it as failed. The
-        // audit entry carries the tx hash so the gap can be reconciled.
-        safeAudit({
-            ...auditBase(draft.id),
-            event: "failure",
-            signedCheck: "match",
-            txHash,
-            error: `ledger_write_failed: ${error instanceof Error ? error.message : String(error)}`,
-        });
-    }
     safeAudit({ ...auditBase(draft.id), event: "broadcast", signedCheck: "match", txHash });
     announce(draft);
 }

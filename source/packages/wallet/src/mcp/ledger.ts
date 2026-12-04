@@ -1,5 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { dirname } from "node:path";
+import { appendLedgerRow, readLedgerLines, withLedgerLock } from "./ledger-file.ts";
 
 export type LedgerKind = "transfer_eth" | "transfer_erc20";
 
@@ -14,6 +13,8 @@ export interface LedgerEntry {
     fee: string;
     txHash: string;
     sessionId?: string;
+    /** Latest possible settlement, for a released authorization. */
+    expiresAt?: number;
 }
 
 interface Reservation {
@@ -34,29 +35,21 @@ export class LedgerError extends Error {
  * Append-only JSONL ledger. The 24h daily sum and session caps read from this
  * file, so restarting the MCP server cannot reset the limit.
  *
- * Reservations are in-memory only: they cover drafts that have not broadcast
- * yet. A crash drops them, but a crash also cannot have broadcast a draft that
- * still held a reservation.
+ * In-memory reservations cover approval UI only. Before any release the
+ * sender must check and record a durable charge under the file lock.
  */
 export class Ledger {
     private readonly file: string;
     private readonly reservations = new Map<string, Reservation>();
-    private cache: LedgerEntry[] | undefined;
-    private cacheMtime = -1;
 
     constructor(file: string) {
         this.file = file;
     }
 
     entries(): LedgerEntry[] {
-        if (!existsSync(this.file)) return [];
-        const mtime = statSync(this.file).mtimeMs;
-        if (this.cache && mtime === this.cacheMtime) return this.cache;
-
         const parsed: LedgerEntry[] = [];
-        const lines = readFileSync(this.file, "utf8").split(/\r?\n/);
+        const lines = readLedgerLines(this.file);
         for (const [index, line] of lines.entries()) {
-            if (!line.trim()) continue;
             let entry: unknown;
             try {
                 entry = JSON.parse(line);
@@ -68,8 +61,6 @@ export class Ledger {
             }
             parsed.push(entry);
         }
-        this.cache = parsed;
-        this.cacheMtime = mtime;
         return parsed;
     }
 
@@ -78,7 +69,7 @@ export class Ledger {
         return this.entries()
             .filter(
                 (entry) =>
-                    entry.ts >= cutoff &&
+                    (entry.expiresAt ?? entry.ts) >= cutoff &&
                     entry.token.toUpperCase() === token.toUpperCase() &&
                     (chainId === undefined || entry.chainId === chainId),
             )
@@ -103,9 +94,10 @@ export class Ledger {
         return total;
     }
 
-    reservedFor(token: string, chainId: number): bigint {
+    reservedFor(token: string, chainId: number, exceptId?: string): bigint {
         let total = 0n;
-        for (const reservation of this.reservations.values()) {
+        for (const [id, reservation] of this.reservations) {
+            if (id === exceptId) continue;
             if (reservation.chainId === chainId && reservation.token.toUpperCase() === token.toUpperCase()) {
                 total += reservation.value;
             }
@@ -113,9 +105,10 @@ export class Ledger {
         return total;
     }
 
-    reservedForSession(sessionId: string, token: string, chainId: number): bigint {
+    reservedForSession(sessionId: string, token: string, chainId: number, exceptId?: string): bigint {
         let total = 0n;
-        for (const reservation of this.reservations.values()) {
+        for (const [id, reservation] of this.reservations) {
+            if (id === exceptId) continue;
             if (
                 reservation.sessionId === sessionId &&
                 reservation.chainId === chainId &&
@@ -135,12 +128,19 @@ export class Ledger {
         this.reservations.delete(id);
     }
 
+    locked<T>(run: () => T): T {
+        return withLedgerLock(this.file, run);
+    }
+
     record(entry: LedgerEntry): void {
-        mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-        appendFileSync(this.file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+        this.locked(() => this.recordLocked(entry));
+    }
+
+    recordLocked(entry: LedgerEntry): void {
+        if (!isLedgerEntry(entry)) throw new LedgerError("Invalid spend charge.");
+        if (this.entries().some((row) => row.id === entry.id)) throw new LedgerError("Duplicate spend charge.");
+        appendLedgerRow(this.file, entry);
         this.reservations.delete(entry.id);
-        this.cache = undefined;
-        this.cacheMtime = -1;
     }
 
     recent(limit: number): LedgerEntry[] {
@@ -166,6 +166,8 @@ function isLedgerEntry(value: unknown): value is LedgerEntry {
         typeof entry.fee === "string" &&
         /^\d+$/.test(entry.fee) &&
         typeof entry.txHash === "string" &&
-        (entry.sessionId === undefined || typeof entry.sessionId === "string")
+        (entry.sessionId === undefined || typeof entry.sessionId === "string") &&
+        (entry.expiresAt === undefined ||
+            (typeof entry.expiresAt === "number" && Number.isSafeInteger(entry.expiresAt)))
     );
 }

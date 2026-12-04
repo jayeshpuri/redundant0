@@ -28,7 +28,7 @@ re0 uses zkAPI in three places:
 |---|---|---|
 | `zkapi_delegate` tool | one hard, self-contained task sent to a stronger model | Pi tool, guarded by `packages/zkapi/src/guard.ts` |
 | zkAPI as a Pi model provider | every turn of the conversation (`/login` → zkAPI) | `packages/zkapi/src/provider.ts` |
-| Decision Hook guard checks | the Jev classifier calls that screen every tool call, tool output and reply | `packages/decision-hook/src/zkapi-route.ts` |
+| Decision Hook guard checks | the decision-model calls that screen every tool call, tool output and reply | `packages/decision-hook/src/zkapi-route.ts` |
 
 zkAPI is optional: the wallet, its policy and approvals work without it
 (`make demo ZKAPI=0`, or simply answering "no" when `make demo` offers it).
@@ -75,7 +75,7 @@ the provider sees only one-off keys. So neither can tell which deposit paid
 for a request, or (with fresh keys) that two requests came from the same
 person.
 
-## 3. What we deployed ("option A": our own vault and operator)
+## 3. What we deployed (our own vault and operator)
 
 Upstream's public Sepolia deployment needs Open Anonymity's own keys and
 infrastructure, so we run the whole stack ourselves:
@@ -104,6 +104,18 @@ the operator requires a shared password, as Open Anonymity's own Sepolia
 server does. It decides who may buy keys; it is **not** what makes calls
 unlinkable (the proofs do), and everyone still pays from their own note.
 
+### Sepolia password for judges
+
+```
+5ZfxiQWvL8UOXrwvE4gPQf9DlT79chozMwoIx2oxJ_Q
+```
+
+Enter it when `make demo` (or `make zkapi-join`) asks for the **Sepolia
+password** during zkAPI wallet setup. It only lets a client buy keys from our
+Sepolia operator; it gives no access to anyone's wallet, note or keys. It is
+published here for the judging period and will be rotated afterwards
+(`make zkapi-password ROTATE=1`).
+
 ## 4. Architecture
 
 ```
@@ -114,7 +126,7 @@ unlinkable (the proofs do), and everyone still pays from their own note.
   │  zkapi_list_models              + zkapi-walletd  │                      └─ /v1/tree/*     ─► indexerd :3001
   │                                 (proofs, local)  │                                              │
   ├─ zkAPI provider turns ──────────► same daemon    └──Tor──► openrouter.ai  (one-off child key)    │ reads vault events
-  ├─ Decision Hook (Jev) ── POST /v1/decisions ─► same daemon ──Tor──► openrouter.ai/api/alpha/decisions   │
+  ├─ Decision Hook ──────── POST /v1/decisions ─► same daemon ──Tor──► openrouter.ai/api/alpha/decisions   │
   └─ /zkapi fund ─► pi-wallet unshield (Railgun, Waku broadcaster) ─► clientd funding address ─► vault deposit
                                                                               Sepolia: ZkApiVault + Groth16ProofAdapter + Poseidon
 ```
@@ -207,7 +219,7 @@ across keys. Only models listed in `models.txt` are offered, priced from it.
 ### 5.5 Decision Hook checks through zkAPI
 
 When the note is funded, `make demo` sets `DECISION_HOOK_VIA_ZKAPI=1`. Decision Hook then
-sends each Jev Decisions request to the local clientd (`POST /v1/decisions`,
+sends each Decisions request to the local clientd (`POST /v1/decisions`,
 our patch 9), which pays for it with a zkAPI key and forwards it over Tor to
 `openrouter.ai/api/alpha/decisions`. The user's OpenRouter account is not
 used, and no OpenRouter key is ever sent to clientd. In this mode Decision Hook
@@ -275,7 +287,7 @@ patch must match exactly once, or the build stops.
 | 6 | serve's deposit loop prints why a quote or approval failed | otherwise it retried silently forever |
 | 7 | payment quotes stay valid 5 min, not 30 s | approval over Tor took longer than 30 s, so every deposit failed |
 | 8 | deployment-check RPC reads retry like 5 | same Tor latency |
-| 9 | new `POST /v1/decisions` route (our own Go files, with tests run on every build) | Decision Hook's Jev checks paid from the note |
+| 9 | new `POST /v1/decisions` route (our own Go files, with tests run on every build) | Decision Hook's checks paid from the note |
 | 10 | with `PI_ZKAPI_DEFER_FUNDING=1`, setup saves config and password and does not wait for a deposit | a user without test ETH must still get into Pi |
 | W | `zkapi-walletd` accepts direct OpenRouter leases from our own `serverd` | upstream accepts only Open Anonymity's org-key leases |
 | W2 | such a lease reaches clientd's bridge without Open Anonymity's key evidence | that evidence can only be signed by Open Anonymity's own keys |
@@ -406,7 +418,7 @@ is a payment channel for AI calls, isolated from the signing path.
 ```bash
 npm run test:zkapi          # offline: fake daemon, fake CLI, fake Pi, gateway, live.py entry (113 tests)
 npm run test:integration    # whole plugin: Decision Hook first, then the zkAPI guard; audit row
-npm run test:decision-hook        # includes the zkAPI route for Jev
+npm run test:decision-hook        # includes the zkAPI route for Decision Hook
 ZKAPI_LIVE=1 npm run test:sepolia   # paid: one real delegation on a funded note
 ```
 
@@ -425,7 +437,7 @@ does not apply exactly once.
 | `packages/zkapi/src/funding.ts` | `/zkapi fund` instruction (Railgun unshield or public) |
 | `packages/zkapi/src/audit-sink.ts` | `[egress]` rows (no text) |
 | `packages/zkapi/src/index.ts` | the extension: `/zkapi`, guard hook, provider registration |
-| `packages/decision-hook/src/zkapi-route.ts` | Decision Hook's Jev requests through clientd |
+| `packages/decision-hook/src/zkapi-route.ts` | Decision Hook's requests through clientd |
 | `packages/zkapi/scripts/build-client.sh` | patched client build (§7) |
 | `packages/zkapi/scripts/clientd/` | the `/v1/decisions` route and its tests |
 | `packages/zkapi/scripts/deploy.mjs`, `operator.mjs`, `cloud.mjs`, `join.mjs`, `lib.mjs` | operator and joining |

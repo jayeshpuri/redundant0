@@ -33,6 +33,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
+import { argumentChoices } from "../../../command-completions.ts";
 import { requestPermission } from "../../contactbook/src/index.ts";
 import { getSandboxShellRunner } from "../../sandbox/src/shell-runner.ts";
 import { loadContacts, resolveRecipient } from "../../wallet/src/mcp/contacts.ts";
@@ -331,6 +332,13 @@ const COMMAND_VERBS: Record<string, string> = {
     fulfill: "mark a condition met",
 };
 
+const ACTION_KIND_LABELS = {
+    prompt: "Message the agent when the trigger fires; does not pre-approve spending",
+    shell: "Run a sandboxed shell command",
+    code: "Run a Code Mode script",
+    payment: "Schedule a wallet payment with human approval",
+} satisfies Record<Action["type"], string>;
+
 /** Which records each id-taking subcommand can act on, so the menu only offers useful ids. */
 const ID_VERBS: Record<string, (record: Automation) => boolean> = {
     show: () => true,
@@ -351,14 +359,32 @@ export function automationCompletions(
     records: Automation[],
 ): Array<{ value: string; label: string; description?: string }> | null {
     const typed = prefix.trimStart();
-    if (!/\s/.test(typed)) {
-        const items = Object.entries(COMMAND_VERBS)
-            .filter(([verb]) => verb.startsWith(typed))
-            .map(([verb, description]) => ({ value: `${verb} `, label: verb, description }));
-        return items.length ? items : null;
-    }
+    if (!/\s/.test(typed)) return argumentChoices(typed, COMMAND_VERBS, "", " ");
     const words = typed.split(/\s+/);
     const [verb = "", idPrefix = "", ...extra] = words;
+    if (verb === "create" && !extra.length) {
+        return argumentChoices(idPrefix, { ...ACTION_KIND_LABELS, "{": "Create from a JSON object" }, "create ");
+    }
+    if (verb === "emit" && extra.length <= 1) {
+        const triggers = records.flatMap(({ status, trigger }) =>
+            status === "active" && trigger.type === "event" ? [trigger] : [],
+        );
+        if (!extra.length) {
+            return argumentChoices(
+                idPrefix,
+                Object.fromEntries(triggers.map(({ server }) => [server, "Server with an active event trigger"])),
+                "emit ",
+                " ",
+            );
+        }
+        return argumentChoices(
+            extra[0]!,
+            Object.fromEntries(
+                triggers.filter(({ server }) => server === idPrefix).map(({ event }) => [event, "Configured event"]),
+            ),
+            `emit ${idPrefix} `,
+        );
+    }
     const accepts = ID_VERBS[verb];
     if (!accepts || extra.length) return null;
     const items = records
@@ -391,6 +417,18 @@ interface DraftInput {
     now?: number;
 }
 
+function validateExpiry(
+    expires: string,
+    zone: string,
+    now: number,
+    due: number | null,
+): { at: string } | { error: string } {
+    const parsed = parseExpiry(expires, zone, now);
+    if (parsed === null) return { error: `expiry "${expires}" is not a future time or a duration like "7 days"` };
+    if (due !== null && parsed <= due) return { error: "the automation would expire before its first run" };
+    return { at: new Date(parsed).toISOString() };
+}
+
 /**
  * Build and fully validate a new automation before any card is shown, so a
  * human never approves something that is then rejected.
@@ -408,11 +446,9 @@ export function draftAutomation(input: DraftInput): { draft: Draft } | { error: 
 
     let expires: string | undefined;
     if (input.expires) {
-        const parsed = parseExpiry(input.expires, zone, now);
-        if (parsed === null)
-            return { error: `expiry "${input.expires}" is not a future time or a duration like "7 days"` };
-        if (due !== null && parsed <= due) return { error: "the automation would expire before its first run" };
-        expires = new Date(parsed).toISOString();
+        const result = validateExpiry(input.expires, zone, now, due);
+        if ("error" in result) return result;
+        expires = result.at;
     }
 
     const action = input.action;
@@ -1322,88 +1358,146 @@ export default function automations(pi: ExtensionAPI): void {
         ctx.ui.notify(`Created ${record.id} · ${record.name}`, "info");
     }
 
-    async function guidedCreate(ctx: ExtensionCommandContext): Promise<void> {
-        const zone = defaultTimeZone();
-        const name = (await ctx.ui.input("Automation name", "e.g. pay invoice when CI is green"))?.trim();
-        if (!name) return;
-        const triggerKind = await ctx.ui.select("Trigger", ["at", "every", "cron", "event", "condition"]);
-        if (!triggerKind) return;
-        let trigger: Trigger | null = null;
-        if (triggerKind === "at") {
-            const at = await ctx.ui.input(`Time (${zone})`, "2026-12-01T09:00 or 'in 20 minutes'");
-            if (at) trigger = parseTrigger({ type: "at", at });
-        } else if (triggerKind === "every") {
-            const every = await ctx.ui.input("Interval (at least 1 minute)", "90 seconds / 2 hours");
-            if (every) trigger = parseTrigger({ type: "every", every });
-        } else if (triggerKind === "cron") {
-            const cron = await ctx.ui.input("Cron", "0 9 * * 1-5");
-            if (cron) {
+    async function guidedTrigger(ctx: ExtensionCommandContext, zone: string): Promise<Trigger | undefined> {
+        const kind = await ctx.ui.select("When should the automation run?", [
+            "at",
+            "every",
+            "cron",
+            "event",
+            "condition",
+        ]);
+        if (!kind) return;
+        let retryHint: string | undefined;
+        for (;;) {
+            let trigger: Trigger | null;
+            const input = (title: string, example: string) =>
+                ctx.ui.input(`${title} — ${retryHint ?? `e.g. ${example}`}`, example);
+            if (kind === "at") {
+                const at = await input(`Time (${zone})`, "in 2 minutes or YYYY-MM-DDTHH:mm");
+                if (at === undefined) return;
+                trigger = parseTrigger({ type: "at", at });
+            } else if (kind === "every") {
+                const every = await input("Interval (at least 1 minute)", "90 seconds / 2 hours");
+                if (every === undefined) return;
+                trigger = parseTrigger({ type: "every", every });
+            } else if (kind === "cron") {
+                const cron = await input("Cron", "0 9 * * 1-5");
+                if (cron === undefined) return;
                 const tz = (await ctx.ui.input(`Time zone (blank = ${zone})`, zone))?.trim();
+                if (tz === undefined) return;
                 trigger = parseTrigger({ type: "cron", cron, ...(tz ? { tz } : {}) });
+            } else if (kind === "event") {
+                const server = await input("MCP server", "pi-wallet");
+                if (server === undefined) return;
+                const event = await ctx.ui.input("Event name", "payment_received");
+                if (event === undefined) return;
+                trigger = parseTrigger({ type: "event", server, event });
+            } else {
+                const statement = await input("Condition the agent will verify", "invoice marked paid in the ERP");
+                if (statement === undefined) return;
+                trigger = parseTrigger({ type: "condition", statement });
             }
-        } else if (triggerKind === "event") {
-            const server = await ctx.ui.input("MCP server", "pi-wallet");
-            const event = await ctx.ui.input("Event name", "payment_received");
-            if (server && event) trigger = parseTrigger({ type: "event", server, event });
-        } else {
-            const statement = await ctx.ui.input("Condition the agent will verify", "invoice marked paid in the ERP");
-            if (statement) trigger = parseTrigger({ type: "condition", statement });
+            if (trigger) {
+                const problem = triggerProblem(trigger, "tz" in trigger ? (trigger.tz ?? zone) : zone);
+                if (!problem) return trigger;
+                retryHint = problem;
+            } else {
+                retryHint = "Required trigger details are empty or invalid.";
+            }
         }
-        if (!trigger) {
-            ctx.ui.notify("Invalid trigger.", "error");
-            return;
-        }
+    }
 
-        const actionKind = await ctx.ui.select("Action", ["prompt", "shell", "code", "payment"]);
+    async function guidedCreate(ctx: ExtensionCommandContext, preset?: Action["type"]): Promise<void> {
+        const zone = defaultTimeZone();
+        const name = printable(await ctx.ui.input("Automation name", "e.g. remind me to check balances"), 120).trim();
+        if (!name) return;
+        const trigger = await guidedTrigger(ctx, zone);
+        if (!trigger) return;
+
+        const options = Object.entries(ACTION_KIND_LABELS).map(([id, label]) => `${id} — ${label}`);
+        const actionKind = preset ?? (await ctx.ui.select("Action", options))?.split(" ", 1)[0];
         if (!actionKind) return;
         let action: Action | null = null;
         let condition: string | undefined;
         let lifetime: string | undefined;
         let maxUses: number | undefined;
         if (actionKind === "prompt") {
-            const prompt = await ctx.ui.editor("Message for the agent", "");
-            if (prompt) action = parseAction({ type: "prompt", prompt });
+            const prompt = await ctx.ui.editor(
+                "Message for the agent when the trigger fires (time is set separately)",
+                "",
+            );
+            if (prompt === undefined) return;
+            action = parseAction({ type: "prompt", prompt });
         } else if (actionKind === "shell") {
             const command = await ctx.ui.input("Shell command (run with sh -c)", "echo done");
-            if (command) action = parseAction({ type: "shell", command });
+            if (command === undefined) return;
+            action = parseAction({ type: "shell", command });
         } else if (actionKind === "code") {
             const code = await ctx.ui.editor("Code Mode script", "text('hello');");
-            if (code) action = parseAction({ type: "code", code });
+            if (code === undefined) return;
+            action = parseAction({ type: "code", code });
         } else {
             const to = await ctx.ui.input("Recipient", "0x… / saved contact name");
+            if (to === undefined) return;
             const amount = await ctx.ui.input("Max amount", "25");
+            if (amount === undefined) return;
             const token = await ctx.ui.input("Token", "USDC");
+            if (token === undefined) return;
             const memo = await ctx.ui.input("Memo (optional)", "invoice 42");
-            if (!to || !amount) return;
+            if (memo === undefined) return;
+            action = parseAction({
+                type: "payment",
+                to,
+                amount: amount.trim(),
+                ...(token.trim() ? { token } : {}),
+                ...(memo.trim() ? { memo } : {}),
+            });
+            if (!action) {
+                ctx.ui.notify("Invalid payment action: enter a recipient and a positive amount, e.g. 25.", "error");
+                return;
+            }
             if (trigger.type === "condition") {
                 condition = (await ctx.ui.input("Condition to verify before paying", "CI build turns green"))?.trim();
                 if (!condition) return;
             }
-            lifetime =
-                (await ctx.ui.input("Authorization lifetime (blank = 24 hours)", "24 hours"))?.trim() || undefined;
+            const lifetimeInput = await ctx.ui.input("Authorization lifetime (blank = 24 hours)", "24 hours");
+            if (lifetimeInput === undefined) return;
+            lifetime = lifetimeInput.trim() || undefined;
             if (isRecurring(trigger)) {
                 const uses = (await ctx.ui.input("How many payments at most (blank = 1)", "1"))?.trim();
+                if (uses === undefined) return;
                 maxUses = uses ? Number(uses) : undefined;
             }
-            action = parseAction({
-                type: "payment",
-                to,
-                amount,
-                ...(token ? { token } : {}),
-                ...(memo ? { memo } : {}),
-            });
         }
         if (!action) {
-            ctx.ui.notify("Invalid action.", "error");
+            ctx.ui.notify(
+                `Invalid ${actionKind} action: the input is empty, too long, or contains control characters.`,
+                "error",
+            );
             return;
         }
 
-        const expires = (await ctx.ui.input("Automation expiry (optional, e.g. '7 days')", ""))?.trim();
+        const triggerZone = "tz" in trigger ? (trigger.tz ?? zone) : zone;
+        const expiryTitle = "Automation expiry (blank = none, e.g. 7 days)";
+        let expiryTitleWithHint = expiryTitle;
+        let expires: string;
+        let now: number;
+        for (;;) {
+            const value = await ctx.ui.input(expiryTitleWithHint, "7 days");
+            if (value === undefined) return;
+            expires = value.trim();
+            now = Date.now();
+            if (!expires) break;
+            const result = validateExpiry(expires, triggerZone, now, nextDue(trigger, now, triggerZone));
+            if (!("error" in result)) break;
+            expiryTitleWithHint = `${expiryTitle} — ${result.error}`;
+        }
         const drafted = draftAutomation({
             name,
             trigger,
             action,
             createdBy: "human",
+            now,
             ...(expires ? { expires } : {}),
             ...(condition ? { condition } : {}),
             ...(lifetime ? { lifetime } : {}),
@@ -1446,7 +1540,7 @@ export default function automations(pi: ExtensionAPI): void {
                 ctx.ui.notify(
                     "/automations                       list\n" +
                         "/automations show <id>              full record (MAC redacted)\n" +
-                        "/automations create                 guided setup\n" +
+                        "/automations create [prompt|shell|code|payment]  guided setup\n" +
                         "/automations create <json>          JSON setup; a condition payment needs 'condition'\n" +
                         "                                    payment/shell shows a card covering every run\n" +
                         "                                    (the agent can also create jobs with automation_create)\n" +
@@ -1462,8 +1556,14 @@ export default function automations(pi: ExtensionAPI): void {
             }
             if (action === "create") {
                 const remainder = (args ?? "").trim().slice("create".length).trim();
-                if (remainder.startsWith("{")) await createFromArgs(remainder, ctx);
-                else await guidedCreate(ctx);
+                // Accept the single-quoted form used in older examples, as well as raw JSON.
+                const json = remainder.startsWith("'{") && remainder.endsWith("'") ? remainder.slice(1, -1) : remainder;
+                if (json.startsWith("{")) await createFromArgs(json, ctx);
+                else if (!remainder || Object.hasOwn(ACTION_KIND_LABELS, remainder)) {
+                    await guidedCreate(ctx, (remainder || undefined) as Action["type"] | undefined);
+                } else {
+                    ctx.ui.notify("Usage: /automations create [prompt|shell|code|payment|<json>]", "error");
+                }
                 return;
             }
             if (action === "show") {

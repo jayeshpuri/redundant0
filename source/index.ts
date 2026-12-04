@@ -17,6 +17,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // First: map pre-rename OPTIMUS_* settings to DECISION_HOOK_* before any package reads them.
 import "./packages/decision-hook/src/legacy-env.ts";
+import { completeRe0ArgumentsOnTab } from "./command-completions.ts";
+import { Re0CommandEditor } from "./command-editor.ts";
 import contactbook from "./packages/contactbook/src/index.ts";
 import audit from "./packages/audit/index.ts";
 import notifications from "./packages/notifications/src/index.ts";
@@ -52,4 +54,11 @@ export default function piIntegration(pi: ExtensionAPI): void {
     // Registered last: it emits wallet-bound prompts and can be driven by the
     // agent through codemode tools, so every other extension is already in place.
     automations(pi);
+    pi.on("session_start", (_event, ctx) => {
+        if (!ctx.hasUI) return;
+        ctx.ui.addAutocompleteProvider?.(completeRe0ArgumentsOnTab);
+        if (!ctx.ui.getEditorComponent?.()) {
+            ctx.ui.setEditorComponent?.((tui, theme, keybindings) => new Re0CommandEditor(tui, theme, keybindings));
+        }
+    });
 }

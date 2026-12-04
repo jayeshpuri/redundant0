@@ -59,6 +59,45 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
     return JSON.parse(response.content?.[0]?.text ?? "{}") as Record<string, unknown>;
 }
 
+test("the demo can start the wallet MCP offline and pick up a verified RPC edit", async () => {
+    const unavailable = await startChain(CHAIN_A);
+    const replacement = await startChain(CHAIN_A);
+    const dir = mkdtempSync(join(temp, "defer-rpc-"));
+    const networksFile = join(dir, "networks.json");
+    const client = await connect({
+        WALLET_DIR: dir,
+        WALLET_PRIVATE_KEY: OWNER_KEY,
+        EVM_RPC_URL: unavailable.url,
+        EVM_CHAIN_ID: String(CHAIN_A),
+        WALLET_NETWORKS_FILE: networksFile,
+        WALLET_DEFER_RPC: "1",
+        WALLET_TOR: "0",
+        WALLET_SIGNER_ENABLED: "0",
+    });
+    try {
+        const offline = await call(client, "wallet_status", {});
+        assert.equal(offline.configured, true);
+        assert.equal(offline.connected, false);
+        assert.match(String(offline.error), /unavailable at demo startup/);
+        assert.deepEqual(unavailable.methods, [], "the server does not retry the failed startup endpoint");
+
+        writeFileSync(
+            networksFile,
+            JSON.stringify({
+                activeChainId: CHAIN_A,
+                networks: [{ name: "Sepolia", chainId: CHAIN_A, rpcUrl: replacement.url, nativeSymbol: "ETH" }],
+            }),
+        );
+        const online = await call(client, "wallet_status", {});
+        assert.equal(online.connected, true);
+        assert.ok(replacement.methods.includes("eth_chainId"), "the replacement RPC is still chain-verified");
+    } finally {
+        await client.close();
+        await stopChain(unavailable);
+        await stopChain(replacement);
+    }
+});
+
 test("network switching: policy-allowed chains pay, unknown/denied chains do not", async () => {
     const chainA = await startChain(CHAIN_A);
     const chainB = await startChain(CHAIN_B);

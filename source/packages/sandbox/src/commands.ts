@@ -4,6 +4,7 @@
 
 import { Key } from "@earendil-works/pi-tui";
 
+import { argumentChoices } from "../../../command-completions.ts";
 import type { Lifecycle } from "./lifecycle.ts";
 import type { Permissions } from "./permissions.ts";
 import { canonicalizePath } from "./policy.ts";
@@ -70,6 +71,8 @@ export function registerCommands(state: SandboxState, lifecycle: Lifecycle, perm
 
     state.pi.registerCommand("sandbox-allow", {
         description: "Prompt to allow a domain, read path, or write path",
+        getArgumentCompletions: (prefix) =>
+            argumentChoices(prefix, { domain: "Domain", read: "Read path", write: "Write path" }, "", " "),
         async handler(args, ctx) {
             const [kind, ...rest] = args.trim().split(/\s+/);
             const targetArg = rest.join(" ");

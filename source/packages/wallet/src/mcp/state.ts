@@ -26,7 +26,11 @@ try {
     if (!address) {
         runtime.startupError = "No wallet key or account yet. Run `make demo` (or `pi-wallet init`) to create one.";
     } else {
-        runtime.wallet = await NormalWallet.connect(config, { address, unlock: keyUnlocker(config) });
+        runtime.wallet = await NormalWallet.connect(
+            config,
+            { address, unlock: keyUnlocker(config) },
+            { deferConfiguredRpc: process.env.WALLET_DEFER_RPC === "1" },
+        );
     }
 } catch (error) {
     runtime.startupError = error instanceof Error ? error.message : String(error);

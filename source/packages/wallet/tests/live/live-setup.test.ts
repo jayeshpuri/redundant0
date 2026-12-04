@@ -105,6 +105,85 @@ except live.DemoError as error:
     assert.doesNotMatch(value, /v2\/key/);
 });
 
+test("startup continues over Tor when the RPC is unavailable, without balance probes or Railgun", () => {
+    const { value, stderr } = py(
+        walletDir(),
+        `
+import contextlib, io
+rpc = "https://rpc.example/v2/private-rpc-key"
+calls = []
+live.tor_up = lambda socks: True
+live.PROJECT_MCP = p["wallet"] / "mcp.json"
+def fail(url, body, socks):
+    calls.append([json.loads(body)["method"], socks])
+    raise TimeoutError("timed out reaching " + url)
+live.post_via_tor = fail
+def wallet(values, phrase, paths):
+    assert values["WALLET_SIGNER_ENABLED"] == "0"
+    assert values["WALLET_TOR"] == "1"
+    return {"address": "0x" + "aa" * 20}, "dummy-password"
+live.ensure_wallet = wallet
+sys.argv = ["live.py", "setup", "--wallet-dir", str(p["wallet"]), "--rpc", rpc]
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    live.main()
+print(json.dumps({
+    "banner": out.getvalue(),
+    "calls": calls,
+    "rpc": live.networks_rpc(p),
+    "env": live.read_env(p["env"]),
+    "mcp": json.loads(live.PROJECT_MCP.read_text())["mcpServers"]["pi-wallet"]["env"],
+    "policy": p["policy"].is_file(),
+}))
+`,
+    );
+    assert.match(stderr, /warning: RPC https:\/\/rpc\.example\/… did not answer eth_chainId through Tor: TimeoutError/);
+    assert.match(stderr, /Continuing to Pi/);
+    assert.doesNotMatch(stderr + value.banner, /private-rpc-key/);
+    assert.match(value.banner, /Balance:\s+\? ETH, \? USDC/);
+    assert.doesNotMatch(value.banner, /Fund the wallet/);
+    assert.deepEqual(value.calls, [["eth_chainId", "127.0.0.1:9050"]]);
+    assert.equal(value.env.WALLET_SIGNER_ENABLED, "0");
+    assert.equal(value.mcp.WALLET_SIGNER_ENABLED, "0");
+    assert.equal(value.mcp.WALLET_DEFER_RPC, "1");
+    assert.equal(value.mcp.WALLET_TOR, "1");
+    assert.equal(value.env.EVM_RPC_URL, value.rpc);
+    assert.equal(value.policy, true);
+});
+
+test("the RPC preflight treats broken responses as unavailable but still rejects a confirmed wrong chain", () => {
+    const { value } = py(
+        walletDir(),
+        `
+rpc = "https://rpc.example/v2/private-rpc-key"
+def response(url, body, socks):
+    return replies.pop(0)
+live.post_via_tor = response
+cases = [
+    [b'{"error":{"message":"private-rpc-key"}}'],
+    [b'{"result": "not hex"}'],
+    [b'{"result": "0xaa36a7"}', b'{"result": null}'],
+    [b'{"result": "0x1"}'],
+]
+out = []
+for replies in cases:
+    try:
+        live.check_rpc(rpc, "127.0.0.1:9050")
+        out.append(None)
+    except live.DemoError as error:
+        out.append([type(error).__name__, str(error)])
+print(json.dumps(out))
+`,
+    );
+    assert.deepEqual(
+        value.map(([kind]: [string, string]) => kind),
+        ["RpcUnavailable", "RpcUnavailable", "RpcUnavailable", "DemoError"],
+    );
+    assert.match(value[2][1], /eth_blockNumber/);
+    assert.match(value[3][1], /is chain 1, not Sepolia/);
+    assert.doesNotMatch(JSON.stringify(value), /private-rpc-key/);
+});
+
 test("RPC resolution: RPC= wins, then the networks.json Sepolia entry (/networks), then the default", () => {
     const dir = walletDir();
     let { value } = py(dir, "print(json.dumps(live.resolve_rpc(p, None)))");
@@ -215,6 +294,7 @@ print(json.dumps({"direct": values, "tor": tor}))
     );
     assert.match(text, /^export WALLET_TOR=0$/m, "direct mode is explicit");
     assert.match(text, /^unset .*WALLET_TOR_SOCKS .*SANDBOX_TOR_SOCKS_ENDPOINT/m, "direct mode clears Tor endpoints");
+    assert.match(text, /^unset .*WALLET_DEFER_RPC/m, "a healthy setup clears a prior launch's deferral");
     assert.equal(statSync(join(dir, "env.sh")).mode & 0o777, 0o600);
 });
 

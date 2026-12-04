@@ -24,6 +24,7 @@ import { join } from "node:path";
 
 import type { ExtensionAPI, ExtensionContext, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 
+import { argumentChoices } from "../../../command-completions.ts";
 import { recordZkapiEgress } from "./audit-sink.ts";
 import { SessionBudget, usd } from "./budget.ts";
 import {
@@ -554,15 +555,30 @@ export function createZkapi(pi: ExtensionAPI, deps: ZkapiDeps = {}): void {
     pi.registerCommand("zkapi", {
         description: "zkAPI private paid AI calls: status, use, fund, withdraw, models, budget",
         getArgumentCompletions: (prefix) => {
-            // Pi passes the whole argument text and replaces it with the chosen value. Once a verb
-            // is followed by a space we have nothing more to offer, so the menu must not reopen.
             const typed = prefix.trimStart();
-            if (/\s/.test(typed)) return null;
-            const verbs = ["status", "use", "fund", "withdraw", "models", "budget", "help"];
-            const items = verbs
-                .filter((verb) => verb.startsWith(typed))
-                .map((verb) => ({ value: `${verb} `, label: verb }));
-            return items.length ? items : null;
+            const match = /^use\s+(\S*)$/.exec(typed);
+            if (match) {
+                const models = providerModels(config, profileOrUndefined()?.defaultModel);
+                return argumentChoices(
+                    match[1]!,
+                    Object.fromEntries(models.map(({ id }) => [id, "Use this model for the session"])),
+                    "use ",
+                );
+            }
+            return argumentChoices(
+                typed,
+                {
+                    status: "Show note and client status",
+                    use: "Switch to a zkAPI model",
+                    fund: "Fund the zkAPI note",
+                    withdraw: "Withdraw from the note",
+                    models: "List models and prices",
+                    budget: "Show or set the session budget",
+                    help: "Show command usage",
+                },
+                "",
+                " ",
+            );
         },
         handler: async (args, ctx) => {
             config = loadConfig(env);

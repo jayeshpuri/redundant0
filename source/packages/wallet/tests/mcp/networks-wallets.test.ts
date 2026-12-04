@@ -109,13 +109,16 @@ function makeTuiCtx({ keys }: Keyed, inputs: string[] = []) {
     return { ctx, notes, inputDefaults, inputTitles, rendered, customOptions };
 }
 
-function createHarness(): Map<string, { description: string; handler: (args: string, ctx: unknown) => Promise<void> }> {
-    const commands = new Map<string, { description: string; handler: (args: string, ctx: unknown) => Promise<void> }>();
+type TestCommand = {
+    description: string;
+    getArgumentCompletions?: (prefix: string) => Array<{ value: string; label: string; description: string }> | null;
+    handler: (args: string, ctx: unknown) => Promise<void>;
+};
+
+function createHarness(): Map<string, TestCommand> {
+    const commands = new Map<string, TestCommand>();
     networksWalletsCommands({
-        registerCommand(
-            name: string,
-            definition: { description: string; handler: (args: string, ctx: unknown) => Promise<void> },
-        ) {
+        registerCommand(name: string, definition: TestCommand) {
             commands.set(name, definition);
         },
         registerTool() {},
@@ -208,6 +211,22 @@ test("/networks: a denied approval changes nothing", async () => {
 
     const file = JSON.parse(readFileSync(join(dir, "networks.json"), "utf8")) as { activeChainId: number };
     assert.equal(file.activeChainId, SEPOLIA.chainId, "denied switch left the file untouched");
+    assert.ok(notes.some((note) => note.message.includes("Network unchanged")));
+});
+
+test("/networks: a completed chain ID uses the same approval as the picker", async () => {
+    const dir = setWalletEnv("completed-switch");
+    writeNetworks(dir, [SEPOLIA, BASE_SEPOLIA], SEPOLIA.chainId);
+    const command = createHarness().get("networks")!;
+    const matches = command.getArgumentCompletions?.("switch 845");
+    assert.deepEqual(
+        matches?.map(({ value, description }) => [value, description]),
+        [["switch 84532", "Base Sepolia"]],
+    );
+    const { ctx, notes } = makeTuiCtx({ keys: [[CANCEL]] });
+    await command.handler(matches![0]!.value, ctx);
+    const file = JSON.parse(readFileSync(join(dir, "networks.json"), "utf8")) as { activeChainId: number };
+    assert.equal(file.activeChainId, SEPOLIA.chainId);
     assert.ok(notes.some((note) => note.message.includes("Network unchanged")));
 });
 

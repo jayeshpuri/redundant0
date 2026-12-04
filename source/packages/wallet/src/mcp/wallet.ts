@@ -199,11 +199,17 @@ export class NormalWallet {
     static async connect(
         config: WalletMcpConfig,
         account: { address: string; unlock: KeyUnlocker },
+        { deferConfiguredRpc = false }: { deferConfiguredRpc?: boolean } = {},
     ): Promise<NormalWallet> {
         const file = loadNetworks(config);
         const active = file.networks.find((network) => network.chainId === file.activeChainId) ?? file.networks[0]!;
         const instance = new NormalWallet(config, account, file.networks, active);
         instance.lastSeenDiskChain = file.activeChainId;
+        if (deferConfiguredRpc && active.chainId === config.chainId && active.rpcUrl === config.rpcUrl) {
+            instance.connectionError =
+                "The configured RPC was unavailable at demo startup. Change it with /networks or retry the connection.";
+            return instance;
+        }
         try {
             await instance.switchNetwork(active.chainId);
         } catch (error) {

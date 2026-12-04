@@ -12,6 +12,8 @@ Older layouts (~/.pi/wallet-sepolia, ~/.pi/wallet-signer-sepolia,
 
 The RPC is DEFAULT_SEPOLIA_RPC_URL unless you change it: RPC=<url> on `make
 demo`, or /networks in Pi ("edit RPC"), which this setup keeps on later runs.
+If the endpoint does not answer the startup check, Pi still opens; balance
+lookups and Railgun setup are skipped for that launch.
 Private sends (private transfer, unshield, private swap) go through a Railgun
 broadcaster found over Waku by default, so your 0x is not on them; Waku peers
 see your IP address (Waku cannot go through Tor). BROADCAST=public_wallet on
@@ -279,7 +281,11 @@ def socks_connect(socks: str, host: str, port: int, timeout: float) -> socket.so
         raise
 
 
-def post_via_tor(url: str, body: bytes, socks: str, timeout: float = 60) -> bytes:
+class RpcUnavailable(DemoError):
+    """The configured endpoint could not supply data, rather than reporting the wrong chain."""
+
+
+def post_via_tor(url: str, body: bytes, socks: str, timeout: float = 15) -> bytes:
     """POST `body` to `url` through Tor. Fails closed: never falls back to a direct connection."""
     parsed = urllib.parse.urlparse(url)
     host = parsed.hostname or ""
@@ -318,31 +324,50 @@ def rpc_call(url: str, method: str, params: list | None = None, socks: str | Non
             )
             with urllib.request.urlopen(request, timeout=15) as response:
                 data = json.loads(response.read().decode())
-    except (urllib.error.URLError, OSError, http.client.HTTPException, json.JSONDecodeError, DemoError) as error:
+    except (OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeError, DemoError) as error:
         via = " through Tor" if socks and not is_loopback(url) else ""
+        # Provider errors can echo credential-bearing URL paths, queries or headers.
+        if isinstance(error, urllib.error.HTTPError):
+            detail = f"HTTP {error.code}"
+        elif isinstance(error, DemoError):
+            detail = str(error)  # Locally generated in the Tor transport; never a response body.
+        else:
+            detail = type(error.reason if isinstance(error, urllib.error.URLError) else error).__name__
         hint = ""
-        if via and str(error) in ("HTTP 401", "HTTP 403"):
+        if via and detail in ("HTTP 401", "HTTP 403"):
             # Providers block some Tor exit nodes, and Tor reuses a circuit (one exit) for ~10 minutes.
             hint = (
                 ". The RPC provider is refusing the Tor exit node in use. Restart Tor for new circuits "
                 "(Linux: sudo systemctl restart tor; macOS: brew services restart tor) and run make demo again, "
                 "or pick another RPC with RPC=<url> or /networks in Pi"
             )
-        raise DemoError(f"RPC {redact(url)} did not answer {method}{via}: {error}{hint}") from error
+        raise RpcUnavailable(f"RPC {redact(url)} did not answer {method}{via}: {detail}{hint}") from error
     if not isinstance(data, dict) or "result" not in data:
-        raise DemoError(f"RPC {redact(url)} returned an error for {method}: {data.get('error') if isinstance(data, dict) else data}")
+        raise RpcUnavailable(f"RPC {redact(url)} did not return a result for {method}")
     return data["result"]
 
 
+def rpc_quantity(url: str, method: str, socks: str | None = None) -> int:
+    value = rpc_call(url, method, socks=socks)
+    if not isinstance(value, str) or not re.fullmatch(r"0x[0-9a-fA-F]+", value):
+        raise RpcUnavailable(f"RPC {redact(url)} returned an invalid result for {method}")
+    return int(value, 16)
+
+
 def check_rpc(url: str, socks: str | None = None) -> None:
-    parsed = urllib.parse.urlparse(url)
+    try:
+        parsed = urllib.parse.urlparse(url)
+        if not parsed.hostname or parsed.port == 0 or any(char.isspace() for char in url):
+            raise ValueError()
+    except ValueError as error:
+        raise DemoError("the RPC URL is invalid; supply an HTTPS URL or a loopback HTTP URL") from error
     local = parsed.hostname in ("127.0.0.1", "localhost", "::1")
     if parsed.scheme not in ("https", "http") or (parsed.scheme == "http" and not local):
         raise DemoError("the RPC URL must be https:// (or http://127.0.0.1 for your own node)")
-    chain = int(str(rpc_call(url, "eth_chainId", socks=socks)), 16)
+    chain = rpc_quantity(url, "eth_chainId", socks)
     if chain != CHAIN_ID:
         raise DemoError(f"RPC {redact(url)} is chain {chain}, not Sepolia ({CHAIN_ID})")
-    block = int(str(rpc_call(url, "eth_blockNumber", socks=socks)), 16)
+    block = rpc_quantity(url, "eth_blockNumber", socks)
     log(f"RPC OK: {redact(url)} is Sepolia at block {block}{' (through Tor)' if socks else ''}")
 
 
@@ -641,6 +666,7 @@ STALE_VARS = (
 OPTIONAL_VARS = (
     "WALLET_SIGNER_TOR_BREAKGLASS", "WALLET_SIGNER_TOR_MODE", "WALLET_SIGNER_TOR_SOCKS",
     "WALLET_TOR", "WALLET_TOR_SOCKS", "SANDBOX_TOR_SOCKS_ENDPOINT", "WALLET_SIGNER_WAKU_DIRECT",
+    "WALLET_DEFER_RPC",
 )
 
 
@@ -923,7 +949,15 @@ def cmd_setup(args: argparse.Namespace) -> None:
             "`bash packages/wallet/scripts/tor.sh up`)."
         )
     socks = args.tor_socks if tor else None
-    check_rpc(rpc, socks)
+    rpc_available = True
+    try:
+        check_rpc(rpc, socks)
+    except RpcUnavailable as error:
+        rpc_available = False
+        warn(
+            f"{error}. Continuing to Pi without the startup balance check or Railgun. "
+            "Fix the RPC with /networks in Pi and rerun make demo to re-enable Railgun."
+        )
 
     # Only the default layout has older siblings to fold in; a custom --wallet-dir is left alone.
     if args.migrate and p["wallet"] == Path.home() / ".pi" / "wallet":
@@ -946,6 +980,12 @@ def cmd_setup(args: argparse.Namespace) -> None:
         atomic_write(p["contacts"], "[]\n", 0o600)
 
     values = env_values(p, rpc, tor, args.tor_socks, args.broadcast)
+    if not rpc_available:
+        # First-time Railgun setup and its backend need the RPC. Keep Tor and
+        # wallet policy unchanged; public wallet actions verify the chain at runtime.
+        values["WALLET_SIGNER_ENABLED"] = "0"
+        # The MCP starts disconnected instead of blocking Pi on the same probe.
+        values["WALLET_DEFER_RPC"] = "1"
     write_env(p, values)
     wallet, password = ensure_wallet(values, args.wallet_phrase, p)
     del password
@@ -965,12 +1005,15 @@ def cmd_setup(args: argparse.Namespace) -> None:
     write_mcp(values, zkapi_entry)
 
     address = wallet.get("signing") or wallet.get("address", "")
-    eth, usdc = balances(rpc, address, socks) if address else (None, None)
+    eth, usdc = balances(rpc, address, socks) if rpc_available and address else (None, None)
     log("")
     log(f"=== Sepolia wallet ({'Tor ON' if tor else 'no Tor'}) ===")
-    log(f"RPC:      {redact(rpc)} (chain {CHAIN_ID}; from {source}; change it with /networks in Pi)")
+    rpc_status = f"chain {CHAIN_ID}" if rpc_available else "startup check unavailable"
+    log(f"RPC:      {redact(rpc)} ({rpc_status}; from {source}; change it with /networks in Pi)")
     log(f"Tor:      {'on, ' + args.tor_socks if tor else 'off (your choice; /tor on in Pi or make demo TOR=1 turns it on)'}")
-    if not tor:
+    if not rpc_available:
+        log("Broadcast: none (Railgun disabled for this launch)")
+    elif not tor:
         log("Broadcast: none (private Railgun sends are off without Tor)")
     elif args.broadcast == "waku":
         log("Broadcast: waku (a Railgun broadcaster sends private transfers, unshields and swaps: your 0x is not on")
@@ -999,12 +1042,12 @@ def cmd_setup(args: argparse.Namespace) -> None:
             log("          (the zkapi MCP server is not added until the client is configured)")
     log(f"Pi MCP:   {PROJECT_MCP}")
     log(f"Env:      {p['env']}")
-    if address and (not eth or not usdc):
+    if address and (eth == 0 or usdc == 0):
         log("")
         log("Fund the wallet (test funds):")
-        if not eth:
+        if eth == 0:
             log(f"  ETH:  a Sepolia faucet, e.g. https://cloud.google.com/application/web3/faucet/ethereum/sepolia -> {address}")
-        if not usdc:
+        if usdc == 0:
             log(f"  USDC: https://faucet.circle.com (Ethereum Sepolia) -> {address}")
     log("")
     log("Optional: npx tsx packages/wallet/scripts/live/deploy.ts (vault + 7702 Delegation Framework, asks first)")

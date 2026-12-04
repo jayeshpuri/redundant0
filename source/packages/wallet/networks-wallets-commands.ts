@@ -22,6 +22,7 @@
 import { copyToClipboard, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
+import { argumentChoices } from "../../command-completions.ts";
 import { requestPermission, type ContactHost } from "../contactbook/src/index.ts";
 import { AccountStore, MIN_PASSWORD_LENGTH, accountPaths, verifyWalletPassword } from "./src/mcp/agent/accounts.ts";
 import { askMaskedInput, askPassword } from "./password-prompt.ts";
@@ -301,11 +302,37 @@ async function storeWithUserPassword(
     return undefined;
 }
 
+const WALLET_ACTIONS = {
+    list: "List accounts",
+    create: "Create a new account (next recovery-phrase index)",
+    import: "Import the seed phrase/key",
+    export: "Export the seed phrase/key",
+    select: "Select the signing account",
+    remove: "Remove an account",
+    status: "Show address and balances (live wallet server)",
+    help: "Wallet help",
+};
+const NETWORK_ACTIONS = { switch: "Switch to a configured chain", add: "Add or edit a network" };
+
 export default function networksWalletsCommands(pi: ExtensionAPI): void {
     pi.registerCommand("networks", {
         description:
             "Switch the public wallet between networks, or add/edit any RPC (Sepolia, other testnets, mainnets, custom)",
-        handler: async (_args, ctx) => {
+        getArgumentCompletions: (prefix) => {
+            const typed = prefix.trimStart();
+            const match = /^switch\s+(\d*)$/.exec(typed);
+            if (match) {
+                try {
+                    const { networks } = loadNetworks(loadConfig());
+                    const choices = Object.fromEntries(networks.map(({ chainId, name }) => [chainId, name]));
+                    return argumentChoices(match[1]!, choices, "switch ");
+                } catch {
+                    return null;
+                }
+            }
+            return argumentChoices(typed, NETWORK_ACTIONS, "", " ");
+        },
+        handler: async (args, ctx) => {
             const uiCtx = ctx as unknown as ContactHost;
             if (!uiCtx.hasUI || uiCtx.mode !== "tui") {
                 uiCtx.ui.notify(
@@ -316,6 +343,12 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
             }
             try {
                 const config = loadConfig();
+                let request = args.trim();
+                const switchTo = /^switch\s+(\d+)$/.exec(request);
+                if (request && request !== "add" && !switchTo) {
+                    uiCtx.ui.notify("Usage: /networks [add|switch <chain-id>]", "warning");
+                    return;
+                }
                 // One loop: after adding a network the picker reopens with it listed,
                 // so switching to it is one Enter away.
                 for (;;) {
@@ -325,11 +358,23 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
                         const mainnet = isMainnetChain(network.chainId) ? " ⚠MAINNET" : "";
                         return `${active}${network.name} (chain ${network.chainId})${mainnet}`;
                     });
-                    const choice = await pick(uiCtx, "Switch to which network? (Esc keeps the current one)", [
-                        ...lines,
-                        "＋ Add or edit a network…",
-                    ]);
+                    const requestedIndex = switchTo
+                        ? file.networks.findIndex(({ chainId }) => chainId === Number(switchTo[1]))
+                        : undefined;
+                    if (requestedIndex === -1) {
+                        uiCtx.ui.notify(`Chain ${switchTo![1]} is not configured.`, "warning");
+                        return;
+                    }
+                    const choice =
+                        requestedIndex ??
+                        (request === "add"
+                            ? file.networks.length
+                            : await pick(uiCtx, "Switch to which network? (Esc keeps the current one)", [
+                                  ...lines,
+                                  "＋ Add or edit a network…",
+                              ]));
                     if (choice === undefined) return;
+                    request = ""; // After a direct add, return to the usual network picker.
 
                     if (choice < file.networks.length) {
                         const target = file.networks[choice]!;
@@ -586,6 +631,8 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
 
     pi.registerCommand("tor", {
         description: "Show, enable, or disable Tor for wallet, sandbox, and Pi's own LLM/Jev traffic",
+        getArgumentCompletions: (prefix) =>
+            argumentChoices(prefix, { status: "Show current status", on: "Enable Tor", off: "Disable Tor" }),
         handler: async (rawArgs, ctx) => {
             const uiCtx = ctx as unknown as ContactHost;
             if (!uiCtx.hasUI || uiCtx.mode !== "tui") {
@@ -681,7 +728,8 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
 
     pi.registerCommand("wallets", {
         description: "Manage the wallet's accounts: create, import/export (phrase/key), select, remove",
-        handler: async (_args, ctx) => {
+        getArgumentCompletions: (prefix) => argumentChoices(prefix, WALLET_ACTIONS),
+        handler: async (args, ctx) => {
             const uiCtx = ctx as unknown as ContactHost;
             if (!uiCtx.hasUI || uiCtx.mode !== "tui") {
                 uiCtx.ui.notify(
@@ -692,16 +740,15 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
             }
             try {
                 const config = loadConfig();
-                const action = await pick(uiCtx, "What do you want to do with your wallets?", [
-                    "List accounts",
-                    "Create a new account (next recovery-phrase index)",
-                    "Import the seed phrase/key",
-                    "Export the seed phrase/key",
-                    "Select the signing account",
-                    "Remove an account",
-                    "Show address and balances (live wallet server)",
-                    "Wallet help",
-                ]);
+                const verb = args.trim();
+                const verbs = Object.keys(WALLET_ACTIONS);
+                const action = verb
+                    ? verbs.indexOf(verb)
+                    : await pick(uiCtx, "What do you want to do with your wallets?", Object.values(WALLET_ACTIONS));
+                if (action === -1) {
+                    uiCtx.ui.notify(`Usage: /wallets [${verbs.join("|")}]`, "warning");
+                    return;
+                }
                 if (action === undefined) return;
                 if (action === 7) {
                     const topic = await pick(uiCtx, "Wallet help", ["Overview", ...TOPICS.map(({ title }) => title)]);

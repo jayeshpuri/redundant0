@@ -32,7 +32,8 @@ payment and shell still show theirs.
 /automations                         list all automations
 /automations help                    all subcommands
 /automations create                  guided setup
-/automations create '{"name":"daily","trigger":{"type":"cron","cron":"0 9 * * 1-5"},"action":{"type":"prompt","prompt":"post the standup summary"}}'
+/automations create prompt           guided setup with the action preselected
+/automations create {"name":"daily","trigger":{"type":"cron","cron":"0 9 * * 1-5"},"action":{"type":"prompt","prompt":"post the standup summary"}}
 /automations show <id>               full record (MAC redacted)
 /automations pause <id>
 /automations resume <id>
@@ -42,9 +43,12 @@ payment and shell still show theirs.
 /automations fulfill <id> [reason]   mark a condition met (human path)
 ```
 
-Tab completion offers the subcommands, then only the ids each verb can act
-on: `pause` → active, `resume` → paused, `run` → not done, `fulfill` → active
-condition automations, `show`/`delete` → all.
+Tab completion offers subcommands, action types after `create`, and configured
+servers and events after `emit`. It offers only the IDs each verb can act on:
+`pause` → active, `resume` → paused, `run` → not done, `fulfill` → active
+condition automations, `show`/`delete` → all. In guided setup, put `in 2 minutes`
+in the time field and the actual instruction in the prompt field. A blank expiry
+means no expiry; Esc cancels setup.
 
 Inside `codemode` the same surface is available as eight tools
 (Pi flattens OpenCode's namespace):

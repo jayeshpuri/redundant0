@@ -365,7 +365,7 @@ export function triggerProblem(trigger: Trigger, tz: string | undefined, now: nu
             if (parsed === null) {
                 return (
                     `time "${trigger.at}" is not understood; use "in 20 minutes", a wall-clock time like ` +
-                    `2026-12-01T09:00 (in ${tz ?? "UTC"}), or ISO with an offset like 2026-12-01T09:00:00Z`
+                    `YYYY-MM-DDTHH:mm (in ${tz ?? "UTC"}), or an ISO timestamp with a UTC offset`
                 );
             }
             if (parsed <= now) return `time ${new Date(parsed).toISOString()} is in the past`;

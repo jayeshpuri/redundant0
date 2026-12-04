@@ -87,6 +87,10 @@ keep an offline backup. Later runs offer to continue (Enter), switch the signing
 account, add an account, or import a different wallet. Fund the address from
 a Sepolia faucet (ETH) and faucet.circle.com (USDC). The default RPC is built in;
 change it with `/networks` in Pi or `make demo RPC=<url>`.
+If the RPC is unreachable during startup, `make demo` warns and still opens Pi.
+Startup balances are unknown and Railgun is disabled for that launch. Fix the
+RPC and rerun `make demo` to restore Railgun. An endpoint that reports a
+different chain is still rejected.
 
 A private key cannot create a shielded wallet; that needs a recovery phrase.
 See [`docs/wallet.md`](docs/wallet.md) for setup details, and run
@@ -109,6 +113,10 @@ disables shielded operations instead of sending them directly, and Pi's own
 traffic goes direct again.
 Sepolia is the default network; the public wallet
 also supports other testnet and mainnet RPCs, subject to the signed policy.
+Press Tab after an argument-taking slash command to see its options without
+typing a space first. For example, `/networks switch` suggests configured chain
+IDs and `/automations create` suggests action types. Commands like `/contacts` take no
+arguments and open their picker directly.
 
 ## 3. First approved action
 

@@ -39,6 +39,7 @@ import type {
     ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
 
+import { argumentChoices } from "../../../command-completions.ts";
 import { resolveApiKey } from "./auth.ts";
 import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
 import { codemodeIsPureComputation, codemodeUsesOnlyKnownWalletTools } from "./codemode.ts";
@@ -485,20 +486,36 @@ export default function decisionHook(pi: ExtensionAPI): void {
         ctx.ui.notify("Decision Hook is off for this session.", "warning");
     }
 
+    const actions = () => ({
+        status: "View status",
+        connect: "Connect or retry OpenRouter",
+        reset: "Clear session review flag",
+        model: "Choose decision model",
+        toggle: state.off ? "Turn back on" : "Turn off for this session",
+    });
     pi.registerCommand("decision-hook", {
         description: "View guard status, connect OpenRouter, choose the model, turn it off, or clear the review flag",
-        handler: async (_args, ctx) => {
+        getArgumentCompletions: (prefix) => argumentChoices(prefix, actions()),
+        handler: async (args, ctx) => {
             if (!ctx.hasUI) return;
-            const status = "View status";
-            const connect = "Connect or retry OpenRouter";
-            const reset = "Clear session review flag";
-            const model = "Choose decision model";
-            const power = state.off ? "Turn back on" : "Turn off for this session";
-            const action = await ctx.ui.select("Decision Hook", [status, connect, reset, model, power]);
+            const entries = Object.entries(actions());
+            const verb = args.trim();
+            const picked =
+                verb ||
+                (await ctx.ui.select(
+                    "Decision Hook",
+                    entries.map(([, label]) => label),
+                ));
+            if (!picked) return;
+            const action = entries.find(([id, label]) => (verb ? id : label) === picked)?.[0];
+            if (!action) {
+                ctx.ui.notify(`Usage: /decision-hook [${entries.map(([id]) => id).join("|")}]`, "warning");
+                return;
+            }
 
-            if (action === model) return chooseModel(ctx);
-            if (action === power) return toggleOff(ctx);
-            if (action === connect) {
+            if (action === "model") return chooseModel(ctx);
+            if (action === "toggle") return toggleOff(ctx);
+            if (action === "connect") {
                 state.declinedConnect = false;
                 state.apiKey = undefined;
                 const key = await resolveApiKey(ctx, state);
@@ -506,13 +523,12 @@ export default function decisionHook(pi: ExtensionAPI): void {
                 if (!key) ctx.ui.notify("Decision Hook: still not connected.", "warning");
                 return;
             }
-            if (action === reset) {
+            if (action === "reset") {
                 clearTaint(state);
                 updateStatus(ctx);
                 ctx.ui.notify("Decision Hook: session review flag cleared.", "info");
                 return;
             }
-            if (action !== status) return;
             const lines = [
                 state.off ? "guard: OFF for this session" : "guard: on",
                 `model: ${decisionModel()}`,

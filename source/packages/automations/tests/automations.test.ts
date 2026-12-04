@@ -3,6 +3,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { CombinedAutocompleteProvider, KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+import { completeRe0ArgumentsOnTab } from "../../../command-completions.ts";
+import { Re0CommandEditor } from "../../../command-editor.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "re0-automations-ext-"));
 process.env.AUTOMATIONS_DIR = dir;
@@ -29,7 +33,13 @@ interface CommandDefinition {
 }
 interface Harness {
     pi: unknown;
-    ctx: unknown;
+    ctx: {
+        ui: {
+            select: (title: string, options: string[]) => Promise<string | undefined>;
+            input: (title: string, placeholder?: string) => Promise<string | undefined>;
+            editor: (title: string, prefill?: string) => Promise<string | undefined>;
+        };
+    };
     commands: Map<string, CommandDefinition>;
     tools: Map<string, { name: string; execute: (...args: unknown[]) => Promise<unknown> }>;
     sent: Array<{ content: string; options?: unknown }>;
@@ -101,10 +111,10 @@ function createHarness(initialApprove = true): Harness {
             async select(_title: string, options: string[]) {
                 return options[0];
             },
-            async input() {
+            async input(_title: string, _placeholder?: string): Promise<string | undefined> {
                 return undefined;
             },
-            async editor() {
+            async editor(_title: string, _prefill?: string): Promise<string | undefined> {
                 return undefined;
             },
             async custom(
@@ -268,9 +278,18 @@ test("/automations argument completions: verbs first, then ids for the verbs tha
     );
     assert.equal(command.getArgumentCompletions("nope"), null);
 
-    // Verbs that take no id, and unknown verbs with a space, suggest nothing.
+    // List takes no arguments; create suggests action types and a JSON entry point.
     assert.equal(command.getArgumentCompletions("list "), null);
-    assert.equal(command.getArgumentCompletions("create "), null);
+    assert.deepEqual(
+        command.getArgumentCompletions("create ")?.map(({ value }) => value),
+        ["create prompt", "create shell", "create code", "create payment", "create {"],
+    );
+    assert.deepEqual(
+        command.getArgumentCompletions("create pa")?.map(({ value }) => value),
+        ["create payment"],
+    );
+    assert.equal(command.getArgumentCompletions("create prompt"), null);
+    assert.equal(command.getArgumentCompletions('create {"name":'), null);
 
     // No automations yet: id suggestions return null rather than an empty menu.
     assert.equal(command.getArgumentCompletions("pause "), null);
@@ -315,6 +334,170 @@ test("/automations argument completions: verbs first, then ids for the verbs tha
         command.getArgumentCompletions("resume ")?.map((item) => item.value),
         [`resume ${id}`],
     );
+});
+
+test("/automations create validates the time before the action and lets you correct the expiry", async () => {
+    const harness = await start();
+    const { ui } = harness.ctx;
+    const command = harness.commands.get("automations")!;
+    const fields: string[] = [];
+    const values = ["Balance reminder", "not a time", "in 2 minutes", "1 minute", "1 day"];
+    ui.input = async (title) => {
+        fields.push(title);
+        assert.ok(values.length, `unexpected input: ${title}`);
+        return values.shift();
+    };
+    ui.editor = async (title) => {
+        fields.push(title);
+        return "Check the wallet balance.";
+    };
+    ui.select = async (_title, options) => {
+        assert.equal(options[0], "at", "an action specified on the command line skips the action picker");
+        return "at";
+    };
+    await command.handler("create prompt", harness.ctx);
+    assert.match(fields[1]!, /in 2 minutes/);
+    assert.match(fields[2]!, /not understood/);
+    assert.match(fields[3]!, /Message for the agent/);
+    assert.match(fields[5]!, /expire before its first run/);
+    const [record] = raw().records;
+    assert.ok(record);
+    assert.equal(Date.parse(record.expires!) - Date.parse(record.nextDueAt!), 86_400_000 - 120_000);
+    assert.deepEqual(record.action, { type: "prompt", prompt: "Check the wallet balance." });
+});
+
+test("Pi's explicit Tab opens /automations argument completion even if its menu was closed", async () => {
+    const { commands } = await start();
+    const base = new CombinedAutocompleteProvider([{ name: "automations", ...commands.get("automations") }], dir);
+    const provider = completeRe0ArgumentsOnTab(base);
+    const options = { force: true, signal: new AbortController().signal };
+    const empty = ["/automations create "];
+    assert.ok(provider.shouldTriggerFileCompletion?.(empty, 0, empty[0]!.length));
+    assert.ok((await provider.getSuggestions(empty, 0, empty[0]!.length, options))?.items.length);
+
+    const lines = ["/automations create pr"];
+    const col = lines[0]!.length;
+    const menu = await provider.getSuggestions(lines, 0, col, options);
+    assert.ok(menu);
+    assert.deepEqual(
+        menu.items.map(({ label }) => label),
+        ["prompt"],
+    );
+    const completed = provider.applyCompletion(lines, 0, col, menu.items[0]!, menu.prefix);
+    assert.deepEqual(completed.lines, ["/automations create prompt"]);
+
+    writeFileSync(join(dir, "allowed-path.txt"), "");
+    const read = ["/sandbox-allow read ./allowed-"];
+    const paths = await provider.getSuggestions(read, 0, read[0]!.length, options);
+    assert.equal(paths?.items[0]?.label, "allowed-path.txt", "Tab still completes paths after a free-form argument");
+});
+
+test("one Tab opens arguments on a bare command and drills down when completing a subcommand", async () => {
+    const { commands } = await start();
+    const base = new CombinedAutocompleteProvider([{ name: "automations", ...commands.get("automations") }], dir);
+    const editor = new Re0CommandEditor(
+        { requestRender() {} } as never,
+        { borderColor: (text: string) => text, selectList: {} } as never,
+        new KeybindingsManager(TUI_KEYBINDINGS) as never,
+    );
+    editor.setAutocompleteProvider(completeRe0ArgumentsOnTab(base));
+    editor.onSubmit = () => assert.fail("Tab should not execute a slash command");
+
+    editor.setText("/automations");
+    editor.handleInput("\t");
+    await setImmediate();
+    assert.equal(editor.getText(), "/automations ");
+    assert.ok(editor.isShowingAutocomplete(), "one Tab opens the subcommands even if the name menu was closed");
+
+    editor.setText("/automations creat");
+    editor.handleInput("e");
+    await setImmediate();
+    assert.ok(editor.isShowingAutocomplete(), "before Tab the editor is showing the `create` completion");
+    editor.handleInput("\t");
+    await setImmediate();
+    assert.equal(editor.getText(), "/automations create ");
+    assert.ok(editor.isShowingAutocomplete(), "one Tab moves straight from the subcommand to the action menu");
+    editor.handleInput("\t");
+    assert.equal(editor.getText(), "/automations create prompt");
+
+    editor.setText("/automations create");
+    editor.handleInput("\t");
+    await setImmediate();
+    assert.equal(editor.getText(), "/automations create ");
+    assert.ok(editor.isShowingAutocomplete(), "Tab works after pasting or dismissing the subcommand menu too");
+});
+
+test("cancelling the guided action or expiry creates nothing and does not show an error", async () => {
+    const harness = await start();
+    const { ui } = harness.ctx;
+    const command = harness.commands.get("automations")!;
+    ui.input = async (title) => {
+        if (title.startsWith("Automation name")) return "Reminder";
+        if (title.startsWith("Time")) return "in 2 minutes";
+        assert.match(title, /^Automation expiry/);
+        return undefined;
+    };
+    await command.handler("create", harness.ctx); // Cancel the prompt editor.
+    ui.editor = async () => "Check the wallet balance.";
+    await command.handler("create prompt", harness.ctx); // Cancel the optional expiry.
+    assert.equal(
+        harness.notes.some(({ type }) => type === "error"),
+        false,
+    );
+    assert.equal(stored().records.length, 0);
+    assert.deepEqual(harness.cards, []);
+});
+
+test("/automations create accepts raw JSON and older single-quoted examples", async () => {
+    const harness = await start();
+    const command = harness.commands.get("automations")!;
+    const json = JSON.stringify({
+        name: "JSON reminder",
+        trigger: { type: "at", at: "in 2 minutes" },
+        action: { type: "prompt", prompt: "Check balances." },
+    });
+    harness.ctx.ui.input = async () => assert.fail("JSON should not open the guided setup");
+    await command.handler(`create ${json}`, harness.ctx);
+    await command.handler(`create '${json}'`, harness.ctx);
+    await command.handler("create typo", harness.ctx);
+    assert.equal(raw().records.length, 2);
+    assert.match(harness.notes.at(-1)!.message, /^Usage: \/automations create/);
+});
+
+test("guided payment completion still requires human approval before saving", async () => {
+    const harness = await start(false);
+    const command = harness.commands.get("automations")!;
+    const values = ["Invoice reminder", "in 2 minutes", "0x" + "11".repeat(20), "25", "USDC", "", "", ""];
+    harness.ctx.ui.input = async (title) => {
+        assert.ok(values.length, `unexpected input: ${title}`);
+        return values.shift();
+    };
+    await command.handler("create payment", harness.ctx);
+    assert.equal(values.length, 0);
+    assert.match(harness.cards[0]!, /Approve payment/);
+    assert.match(harness.cards[0]!, /Authorization expires/);
+    assert.equal(stored().records.length, 0);
+});
+
+test("/automations emit completes configured active servers and events", async () => {
+    const harness = await start();
+    const complete = harness.commands.get("automations")!.getArgumentCompletions!;
+    const created = await callTool(harness, "automation_create", {
+        name: "Invoice notice",
+        trigger: { type: "event", server: "pi-wallet", event: "invoice_due" },
+        action: { type: "prompt", prompt: "Check the invoice." },
+    });
+    assert.deepEqual(
+        complete("emit pi")?.map(({ value }) => value),
+        ["emit pi-wallet "],
+    );
+    assert.deepEqual(
+        complete("emit pi-wallet inv")?.map(({ value }) => value),
+        ["emit pi-wallet invoice_due"],
+    );
+    assert.equal(complete("emit other "), null);
+    await callTool(harness, "automation_pause", { id: idOf(created) });
+    assert.equal(complete("emit "), null);
 });
 
 test("an agent-created payment needs a condition and a human popup", async () => {

@@ -38,6 +38,9 @@ const { default: piIntegration } = await import("../../source/index.ts");
 after(() => rmSync(home, { recursive: true, force: true }));
 
 type Handler = (event: any, ctx: any) => unknown;
+type Command = {
+    getArgumentCompletions?: (prefix: string) => Array<{ value: string }> | null;
+};
 
 /** OpenRouter Decisions mock: answers by question set, records every body. */
 const bodies: string[] = [];
@@ -77,15 +80,16 @@ after(() => {
 
 function createPi() {
     const handlers = new Map<string, Handler[]>();
-    const commands = new Set<string>();
+    const commands = new Map<string, Command>();
+    const autocompleteWrappers: unknown[] = [];
     const sent: Array<{ customType?: string; content?: unknown }> = [];
     const pi = new Proxy(
         {
             on(name: string, handler: Handler) {
                 handlers.set(name, [...(handlers.get(name) ?? []), handler]);
             },
-            registerCommand(name: string) {
-                commands.add(name);
+            registerCommand(name: string, command: Command) {
+                commands.set(name, command);
             },
             sendMessage(message: { customType?: string; content?: unknown }) {
                 sent.push(message);
@@ -109,6 +113,7 @@ function createPi() {
             {
                 notify: (message: string) => notes.push(message),
                 setStatus: () => {},
+                addAutocompleteProvider: (factory: unknown) => autocompleteWrappers.push(factory),
                 confirm: async () => false,
                 select: async (_title: string, options: string[]) =>
                     options.find((o) => /abort|deny/i.test(o)) ?? options[0],
@@ -130,7 +135,7 @@ function createPi() {
         }
         return name === "input" ? { text: event.text } : last;
     }
-    return { pi, handlers, commands, sent, notes, emit, ctx };
+    return { pi, handlers, commands, autocompleteWrappers, sent, notes, emit, ctx };
 }
 
 const WALLET = "0x" + "ab".repeat(20);
@@ -157,6 +162,34 @@ const userRun = (prompt: string) => ({
     prompt,
     systemPrompt: "",
     systemPromptOptions: { promptGuidelines: [], selectedTools: [] },
+});
+
+test("argument-taking re0 slash commands offer matches without running the command", async () => {
+    const { commands, autocompleteWrappers } = await startSession();
+    assert.equal(autocompleteWrappers.length, 1, "explicit Tab uses the same argument completions");
+    const examples = [
+        ["automations", "create pr", "create prompt"],
+        ["decision-hook", "sta", "status"],
+        ["networks", "sw", "switch "],
+        ["policy", "pa", "path"],
+        ["sandbox-allow", "do", "domain "],
+        ["tor", "of", "off"],
+        ["wallets", "li", "list"],
+        ["zkapi", "mod", "models "],
+    ] as const;
+    for (const [name, prefix, expected] of examples) {
+        const completion = commands.get(name)?.getArgumentCompletions;
+        assert.ok(completion, `missing completion for /${name}`);
+        assert.deepEqual(
+            completion(prefix)?.map(({ value }) => value),
+            [expected],
+        );
+        assert.equal(completion("no-such-argument"), null);
+    }
+    for (const name of ["contacts", "notify-test", "permission-test", "sandbox", "sandbox-enable", "sandbox-disable"]) {
+        assert.ok(commands.has(name), `missing /${name}`);
+        assert.equal(commands.get(name)?.getArgumentCompletions, undefined, `/${name} takes no arguments`);
+    }
 });
 
 test("every extension registers on the one plugin, in the documented order", async () => {

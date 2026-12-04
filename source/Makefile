@@ -107,7 +107,7 @@ demo: setup
 	@ZKAPI="$(ZKAPI)" TOR="$(TOR)" DEMO_WALLET_DIR="$(DEMO_WALLET_DIR)" $(WITH_NODE) bash packages/wallet/scripts/ensure-tor.sh
 	$(if $(filter 1,$(ZKAPI)),@if $(TOR_OFF); then echo "zkAPI: skipped (Tor is off and zkAPI only works over Tor; /tor on in Pi or make demo TOR=1)"; else $(ZKAPI_NODE) packages/zkapi/scripts/join.mjs --ask || echo "zkAPI: setup did not finish (see above); the demo continues without it. make zkapi-join retries."; fi)
 	$(if $(filter 1,$(ZKAPI)),@if ! $(TOR_OFF); then { test -f "$(ZKAPI_HOME)/operator/trusted.json" || test -f "$(ZKAPI_HOME)/operator/remote.json"; } && $(ZKAPI_NODE) packages/zkapi/scripts/operator.mjs up $(ZKAPI_RPC) $(ZKAPI_INDEXER_RPC) || echo "zkAPI: operator not deployed or not started (make zkapi-deploy, make zkapi-status); the demo continues without it"; fi)
-	$(DEMO_SETUP)
+	@$(DEMO_SETUP)
 	$(call START_PI,$(MODEL_FLAG))
 
 # Local TurboQuant llama.cpp server; see packages/localllm/README.md.

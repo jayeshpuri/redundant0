@@ -9,6 +9,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readFileSync } from "node:fs";
 
+import { argumentChoices } from "./command-completions.ts";
 import { requestPermission } from "./packages/contactbook/src/index.ts";
 import { editPolicy } from "./policy-editor.ts";
 import { confirmAndSignPolicy } from "./policy-ui.ts";
@@ -18,6 +19,13 @@ import { PolicySchema } from "./packages/wallet/src/mcp/policy.schema.ts";
 
 export default function policyCommand(pi: ExtensionAPI): void {
     pi.registerCommand("policy", {
+        getArgumentCompletions: (prefix) =>
+            argumentChoices(prefix, {
+                show: "Show signed policy",
+                edit: "Edit policy",
+                sign: "Sign policy",
+                path: "Show policy path",
+            }),
         description: "Show, edit, or re-sign the wallet policy (~/.pi/wallet/policy.json)",
         handler: async (args, ctx) => {
             if (!ctx.hasUI) return;

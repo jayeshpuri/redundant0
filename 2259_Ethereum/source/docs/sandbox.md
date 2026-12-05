@@ -128,11 +128,32 @@ not repeated. Grants made for the session are shown under `Session grants` in
 - The network namespace is removed entirely; egress can only go through the
   proxy's Unix socket.
 - Unix socket access is restricted by the runtime's seccomp filter.
-- Ubuntu 24.04+ enables an AppArmor restriction on unprivileged user
-  namespaces. If bubblewrap is installed but cannot create namespaces, run
-  `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` or grant the
-  container namespace privileges. The extension includes this hint in the
-  dependency prompt.
+
+On Ubuntu 24.04, check that the installed `bwrap` can create a user namespace:
+
+```bash
+bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc true
+```
+
+If this fails with `Permission denied` and the kernel log shows AppArmor
+denying `bwrap`, ask your administrator to allow user namespaces for Ubuntu's
+packaged `/usr/bin/bwrap`. If it does not already have an AppArmor profile,
+the following gives that executable permission without disabling the
+system-wide restriction:
+
+```bash
+sudo tee /etc/apparmor.d/re0-bwrap >/dev/null <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+profile re0-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/re0-bwrap
+```
+
+Run the probe again as your regular user. In a container, the host must also
+allow the required namespaces and mounts.
 
 ### macOS
 

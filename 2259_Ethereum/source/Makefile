@@ -1,5 +1,6 @@
 PYTHON ?= python3
-PI ?= pi
+# Use the Pi version installed by setup unless the caller selects another one.
+PI ?= $(CURDIR)/node_modules/.bin/pi
 NPM ?= npm
 # Pi model for the demo. Empty = Pi's own default (whatever
 # provider you are logged in to; set it in Pi with /model). To pin one, pass
@@ -60,9 +61,10 @@ STAMP := node_modules/.install-stamp
 setup: $(STAMP)
 
 $(STAMP): package.json $(wildcard package-lock.json)
-	@command -v $(NPM) >/dev/null 2>&1 || { echo "error: '$(NPM)' was not found on PATH; install Node 22.18+"; exit 1; }
-	@if [ -f package-lock.json ]; then $(NPM) ci; else $(NPM) install; fi
-	@node packages/wallet/scripts/check-env.mjs --deps
+	@$(WITH_NODE) sh -c 'command -v "$$1" >/dev/null 2>&1 || { \
+		echo "error: $$1 was not found on PATH; install Node.js with npm." >&2; exit 1; }; \
+		if [ -f package-lock.json ]; then exec "$$1" ci --include=dev; else exec "$$1" install --include=dev; fi' sh "$(NPM)"
+	@$(WITH_NODE) node packages/wallet/scripts/check-env.mjs --deps
 	@touch $(STAMP)
 
 # with-node22.sh: Node 22.18+ (via nvm if needed) and Foundry on PATH, for the
@@ -94,13 +96,12 @@ DECISION_HOOK_ZKAPI_ENV = $(if $(filter 1,$(ZKAPI)),$(if $(filter 1,$(DECISION_H
 # works where the user's files are, and never sees the code, tests or results
 # as its project. The plugin and its skills are loaded by absolute path; the
 # zkAPI MCP server comes from PI_ZKAPI_MCP in env.sh (packages/zkapi/src/mcp-server.ts).
-PI_BIN = $(if $(findstring /,$(PI)),$(abspath $(PI)),$(PI))
+PI_BIN = $(if $(filter /%,$(PI)),$(PI),$(if $(findstring /,$(PI)),$(CURDIR)/$(PI),$(PI)))
 define START_PI
 	@set -a; . "$(DEMO_ENV)"; set +a; $(DECISION_HOOK_ZKAPI_ENV) \
 		cd "$$HOME" && $(WITH_NODE) sh -c 'command -v "$$0" >/dev/null 2>&1 || { \
-			echo "error: $$0 was not found on PATH."; \
-			echo "Install Pi from https://pi.dev/, then rerun make demo (or set PI=/path/to/pi)."; \
-			exit 1; }; exec "$$0" "$$@"' $(PI_BIN) $(PI_FLAGS) $(1) -e "$(CURDIR)/index.ts" --skill "$(CURDIR)/.pi/skills"
+			echo "error: cannot run Pi at $$0; rerun make setup after removing node_modules/.install-stamp, or set PI=/path/to/pi." >&2; \
+			exit 1; }; exec "$$0" "$$@"' "$(PI_BIN)" $(PI_FLAGS) $(1) -e "$(CURDIR)/index.ts" --skill "$(CURDIR)/.pi/skills"
 endef
 
 # Live Sepolia: wallet + real Railgun ZK + signed policy and Pi.

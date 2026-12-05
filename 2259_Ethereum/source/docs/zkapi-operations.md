@@ -90,7 +90,21 @@ and only until they answer (a "no" is remembered in
 without asking, `ZKAPI_JOIN=0` never asks, `make zkapi-join` does the setup
 on its own.
 
-Needs Node 22.18+, Go, Rust (cargo), Tor on 127.0.0.1:9050 and a little Sepolia ETH.
+Start with the [demo prerequisites](../README.md#install-prerequisites).
+Building the zkAPI client also needs [Go 1.25 or newer](https://go.dev/dl/)
+and [rustup](https://rustup.rs/) with `cargo` on `PATH` (it selects the
+toolchain pinned in `zkapi/rust-toolchain.toml`). Install CMake, pkg-config
+and the OpenSSL development libraries:
+
+```bash
+# Ubuntu
+sudo apt install cmake pkg-config libssl-dev
+# macOS
+brew install cmake pkg-config openssl@3
+```
+
+Tor must be listening on `127.0.0.1:9050`. The operator password is required to
+join; Sepolia test ETH is needed to fund the note before making paid requests.
 
 ### When something is wrong
 

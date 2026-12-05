@@ -398,6 +398,27 @@ test("Pi MCP entry: legacy pi-wallet is removed, other servers and an invalid fi
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(mcp, "utf8")).mcpServers), []);
 });
 
+test("make demo installs with the selected Node and starts the locked Pi from home unless overridden", () => {
+    const cwd = join(LIVE, "../../../..");
+    const env = { ...process.env };
+    delete env.PI;
+    const dryRun = (...args: string[]) => {
+        const result = spawnSync("make", ["-Bn", "demo", "ZKAPI=0", ...args], {
+            cwd,
+            encoding: "utf8",
+            env,
+        });
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout;
+    };
+    const normal = dryRun();
+    assert.match(normal, /with-node22\.sh" sh -c '[\s\S]*?ci --include=dev/);
+    assert.ok(normal.includes('cd "$HOME"'));
+    assert.ok(normal.includes(`"${join(cwd, "node_modules/.bin/pi")}"`));
+    assert.ok(dryRun("PI=./another pi").includes(`"${cwd}/./another pi"`));
+    assert.ok(dryRun("PI=pi-custom").includes('"pi-custom"'));
+});
+
 /** A fake ~/.pi with `files` (path -> content) under it; returns its path. */
 function piHome(files: Record<string, string>): string {
     const home = walletDir();

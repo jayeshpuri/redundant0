@@ -37,28 +37,71 @@ for installing, testing and running the project.
 
 ## Run the demo
 
-Install GNU Make, Bash, Python 3, Node 22.18+ with npm (`.nvmrc`), and
-[Pi](https://pi.dev/) on your `PATH`. On Linux, install `bubblewrap` and
-`socat` for the sandbox. For optional zkAPI setup, also install Go 1.25+ and
-Rust/Cargo, and have Tor listening on port 9050. Foundry (`forge`, `anvil`) is
-for the relevant test suites, not the basic demo launch.
+### Install prerequisites
 
-From the submission directory:
+**Ubuntu 24.04:**
+
+```bash
+sudo apt update
+sudo apt install git curl ca-certificates python3 build-essential bubblewrap socat
+```
+
+Install Node.js with npm using [nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
+or the [official Node.js downloads](https://nodejs.org/en/download). Use the
+latest **22.x** release (at least **22.22.2** for the locked dependencies);
+Ubuntu 24.04's `apt install nodejs` is too old. With nvm, run
+`nvm install 22 && nvm use 22` (`source/.nvmrc` also selects Node 22).
+`build-essential` provides GNU Make and the compiler for native npm modules.
+`bubblewrap` and `socat` are for the Linux sandbox; see the
+[sandbox platform notes](docs/sandbox.md#linux) if Ubuntu's AppArmor policy
+blocks it from creating a user namespace.
+
+**macOS:** Install the Xcode Command Line Tools (`xcode-select --install`) for
+Git, Make and the native compiler, then install Node and Python 3 with
+[Homebrew](https://brew.sh/):
+
+```bash
+brew install node@22 python
+export PATH="$(brew --prefix node@22)/bin:$PATH"
+```
+
+Alternatively, use nvm for Node as above. macOS already provides Bash and
+the Seatbelt sandbox (`sandbox-exec`); it does not need `bubblewrap` or `socat`.
+
+Pi can download its search tools on demand. If GitHub downloads are blocked,
+install them with `sudo apt install ripgrep fd-find` on Ubuntu or
+`brew install ripgrep fd` on macOS.
+
+**Optional features:** Install Tor for privacy, Railgun and zkAPI
+(`sudo apt install tor` on Ubuntu, `brew install tor` on macOS). To join
+the team's zkAPI operator, also install the
+[zkAPI client build prerequisites](docs/zkapi-operations.md#someone-else-teammate-judge).
+Foundry (`forge`, `anvil`) is used by the relevant tests and contract
+development, not by the demo launcher.
+
+### Start Pi
+
+In an interactive terminal, from the submission directory:
 
 ```bash
 cd source
 make demo
 ```
 
-`make demo` is the supported launcher. It installs npm dependencies, sets up
-the local wallet, policy and wallet MCP connection, then opens Pi in your home
-directory (`~`), not in this repository; the plugin and its skills are loaded
-from here by absolute path. It reuses
-running Tor or prompts to set it up or proceed without it. In Pi, use
+`make demo` is the supported launcher. It installs the locked npm dependencies
+(including [Pi](https://pi.dev/); no global install needed), so the first run
+needs internet access. It sets up the local wallet, policy and wallet MCP
+connection, then opens Pi in your home directory (`~`), loading the plugin and
+skills from this repository. It reuses running Tor or prompts to set it up or
+proceed without it. In Pi, use
 `/login` and `/model` to select an inference provider. The hosted Decision
 Hook uses an OpenRouter credential unless you configure another endpoint or
 use the funded zkAPI route; without a credential it asks before tool calls.
 The demo uses live **Sepolia** and test funds only.
+
+For a first-launch check, create a disposable wallet, then enter `/wallets list`
+in Pi. It should show the new signing account without a model login or any
+test ETH. Choose to continue without Tor only if you want a public-only check.
 
 ### Demo flags
 
@@ -81,11 +124,13 @@ spaces.
 | `ZKAPI_KEY_REUSE=<seconds>` | `300` | Set the key reuse window when configuring a zkAPI client (0–300 seconds). `0` obtains a fresh key per chat request. This does not reconfigure an existing client. |
 | `DECISION_HOOK_ZKAPI=0` or `DECISION_HOOK_ZKAPI=1` | `1` | `0` keeps Decision Hook off the zkAPI route without disabling zkAPI chat or delegation. `1` permits the route when Tor is on and the client is configured and funded. `OPTIMUS_ZKAPI` is a legacy alias. |
 | `INDEXER_RPC=<url>` | Operator's configured RPC | Override the indexer's RPC when starting a locally configured zkAPI operator. Not needed for the core wallet or to join the team's operator. |
-| `PI=<command>`, `PYTHON=<command>`, `NPM=<command>` | `pi`, `python3`, `npm` | Override the executable used for Pi, the wallet setup script, or dependency installation. Have `node` and `python3` on `PATH` for the launcher checks as well. |
+| `PI=<command>`, `PYTHON=<command>`, `NPM=<command>` | `node_modules/.bin/pi`, `python3`, `npm` | Override the executable used for Pi, the wallet setup script, or dependency installation. Have `node` and `python3` on `PATH` for the launcher checks as well. |
 
 For a first run without the team's zkAPI operator, use `make demo ZKAPI=0`.
 For basic public Ethereum tasks without Tor, use `make demo ZKAPI=0 TOR=0`;
 this saves the Tor-off preference. Use `make demo TOR=1` to turn it back on.
+If your network blocks Tor, the launcher will not switch to direct traffic
+on its own. Use a network that allows Tor, or explicitly choose the public-only mode.
 See the [Decision Hook guide](docs/decision-hook.md) for runtime overrides
 such as `DECISION_HOOK_ENABLED=0` or a local endpoint, the
 [local inference guide](packages/localllm/README.md) for model setup, and the

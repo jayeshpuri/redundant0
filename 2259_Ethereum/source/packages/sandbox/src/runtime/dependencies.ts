@@ -75,9 +75,9 @@ function platformHint(errors: string[]): string | undefined {
     if (/private \/proc|unprivileged|namespace|apparmor|userns/i.test(text)) {
         return (
             "If bubblewrap is installed but cannot create namespaces, this is usually the " +
-            "Ubuntu 24.04+ AppArmor restriction. Run: " +
-            "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 " +
-            "(or grant the container namespace privileges)."
+            "Ubuntu 24.04+ AppArmor restriction. See docs/sandbox.md (Linux) for a " +
+            "profile that grants user namespaces to /usr/bin/bwrap without changing " +
+            "the system-wide setting. Containers may also need namespace privileges."
         );
     }
     return undefined;

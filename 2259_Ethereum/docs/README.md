@@ -179,8 +179,8 @@ showcase and ablations. Failures are kept next to the passes.
 
 ## Running it
 
-From the submission directory, with Node 22.18+, npm, GNU Make, Bash,
-Python 3, and [Pi](https://pi.dev/) on your `PATH`:
+Follow the [Ubuntu or macOS setup instructions](../source/README.md#install-prerequisites),
+then run this from the submission directory:
 
 ```bash
 cd source

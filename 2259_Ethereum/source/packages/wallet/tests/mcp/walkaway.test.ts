@@ -90,7 +90,12 @@ test("walkaway: with every team host unreachable, a human-approved payment compl
         "the team's default RPC is in the blocked set",
     );
     assert.ok(
-        hosts.some((host) => host.endsWith("sslip.io")),
+        hosts.includes(
+            new URL(
+                JSON.parse(readFileSync(new URL("../../../zkapi/deployments/sepolia-pi.json", import.meta.url), "utf8"))
+                    .protocol_server_url,
+            ).hostname,
+        ),
         "the team's zkAPI gateway is in the blocked set",
     );
 

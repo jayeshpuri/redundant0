@@ -21,7 +21,8 @@ type Cloud = {
     sshTarget(raw: string): { user?: string; host: string };
     sslipHost(ip: string): string;
     checkDomain(domain: string): string;
-    caddyfile(host: string): string;
+    caddyfile(host: string, aliases?: string[]): string;
+    sslipAliases(host: string, ip: string): string[];
     indexerUnit(facts: { vault: string; deployBlock: number; indexerRpc: string }): string;
     serverUnit(facts: { vault: string; requestChargeCap: string }): string;
     installScript(): string;
@@ -66,6 +67,14 @@ test("Caddy serves OA's routes on the hostname, 1 MB bodies, everything else 404
     assert.match(file, /handle \/indexer\/health \{\n\t\trewrite \* \/health/);
     assert.match(file, /max_size 1MB/);
     assert.match(file, /handle \{\n\t\trespond 404/);
+});
+
+test("a custom domain keeps the sslip.io name as an alias, so earlier clients keep working", () => {
+    assert.deepEqual(cloud.sslipAliases("zkapi.example.org", "203.0.113.7"), ["203-0-113-7.sslip.io"]);
+    assert.deepEqual(cloud.sslipAliases("203-0-113-7.sslip.io", "203.0.113.7"), []);
+    assert.deepEqual(cloud.sslipAliases("zkapi.example.org", "10.0.0.5"), []);
+    const file = cloud.caddyfile("zkapi.example.org", ["203-0-113-7.sslip.io"]);
+    assert.match(file, /^zkapi\.example\.org, 203-0-113-7\.sslip\.io \{$/m);
 });
 
 test("the systemd units bind to loopback and never carry a secret", () => {

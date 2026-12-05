@@ -35,7 +35,7 @@ The same list, in the terminal: `pi-wallet help zkapi` (or `npx pi-wallet help z
 | Proof adapter (Groth16) | `0xe7D25f649B2AF0C8CD1A6450A0f6173Afc545f98` |
 | Poseidon (OA's, reused) | `0xaf1E931fd4a5755AA7aca654530bEAEEc882079B` |
 | Deployed at block | 12,242,233 (finalized), deployment `zkapi-native-eth-sepolia-pi-20261130` |
-| Operator | Civo VM `civo@212.2.253.80`, Ubuntu 24.04: `https://212-2-253-80.sslip.io` (Caddy + systemd `zkapi-server`, `zkapi-indexer`) |
+| Operator | Civo VM `civo@zkapi.team-2259.xyz`, Ubuntu 24.04: `https://zkapi.team-2259.xyz` (Caddy + systemd `zkapi-server`, `zkapi-indexer`) |
 | Access | shared testnet password required (ask the owner) |
 | Public client profile | `packages/zkapi/deployments/sepolia-pi.json` (no secrets) |
 | Proof setup | `dev` (single-party, test only) |
@@ -68,10 +68,10 @@ Tor), then ~10 s for 5 minutes. Decision Hook checks go through zkAPI too
 ### Owner tasks
 
 ```bash
-make zkapi-cloud HOST=civo@212.2.253.80   # update the VM (binaries, config; it keeps its data)
+make zkapi-cloud HOST=civo@zkapi.team-2259.xyz DOMAIN=zkapi.team-2259.xyz   # update the VM (binaries, config; it keeps its data)
 make zkapi-password-show                  # the password, to give teammates/judges privately
 make zkapi-password ROTATE=1              # new password, then make zkapi-cloud ... again
-ssh civo@212.2.253.80 'sudo journalctl -u zkapi-server -n 50'   # server log on the VM
+ssh civo@zkapi.team-2259.xyz 'sudo journalctl -u zkapi-server -n 50'   # server log on the VM
 ```
 
 Keep the OpenRouter credit at $5–10: it is the most anyone can spend.
@@ -97,7 +97,7 @@ Needs Node 22.18+, Go, Rust (cargo), Tor on 127.0.0.1:9050 and a little Sepolia 
 | symptom | fix |
 |---|---|
 | `companion_request_failed` | `make zkapi-status`: is the operator reachable? `make zkapi-cloud-status` for the VM |
-| `/health` unreachable directly, 200 "through Tor" | normal on networks that block sslip.io (office firewall); the client uses Tor |
+| `/health` unreachable directly, 200 "through Tor" | normal on networks that block the operator's address (office firewall); the client uses Tor |
 | `zkAPI guard: … budget` | `/zkapi budget <usd>`; a model without a price in `models.txt` counts as $1 |
 | a call waits ~5 min, then times out | the previous key is still settling; retry once after a minute |
 | what did the client do? | `~/.pi/wallet/zkapi/operator/logs/clientd.log` |
@@ -411,7 +411,8 @@ Cloud VM (public IP)                          each user's machine
 
 A VM has a public IP, so no tunnel is needed anywhere. Caddy gets a free
 certificate for `<ip-with-dashes>.sslip.io` (sslip.io resolves that name to
-the IP), so no domain is needed either (`DOMAIN=` uses your own).
+the IP), so no domain is needed either. `DOMAIN=` uses your own (an A record
+to the VM's IP); ours is `zkapi.team-2259.xyz`.
 
 **1. Create a VM** (any provider; a free tier is enough: 1 vCPU, 1 GB):
 Ubuntu **24.04** x86_64 (the binaries built on this laptop run there as they

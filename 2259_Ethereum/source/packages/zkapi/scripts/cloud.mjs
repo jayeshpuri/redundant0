@@ -90,11 +90,27 @@ export function checkDomain(domain) {
     return domain.toLowerCase();
 }
 
-/** Caddy: HTTPS for `host`, OA's nginx routes (operator.mjs gateway), 1 MiB bodies. */
-export function caddyfile(host) {
+/**
+ * With a custom domain, the VM keeps answering on its sslip.io name too, so
+ * clients set up before the domain existed keep working.
+ */
+export function sslipAliases(host, ip) {
+    try {
+        const sslip = sslipHost(ip);
+        return sslip === host ? [] : [sslip];
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * Caddy: HTTPS for `host` (and any `aliases`, each with its own certificate),
+ * OA's nginx routes (operator.mjs gateway), 1 MiB bodies.
+ */
+export function caddyfile(host, aliases = []) {
     return `# zkAPI operator (packages/zkapi/scripts/cloud.mjs). OA's nginx routes:
 # /health, /v1/attestation, /v2/* → serverd; /v1/tree/* → indexer; the rest 404.
-${host} {
+${[host, ...aliases].join(", ")} {
 \trequest_body {
 \t\tmax_size 1MB
 \t}
@@ -261,7 +277,7 @@ function copyPrivate(from, to) {
 }
 
 /** Everything the VM needs, in a private temp directory. */
-function writeBundle(dir, { publicUrl, host }) {
+function writeBundle(dir, { publicUrl, host, aliases }) {
     const facts = deploymentFacts();
     const rpcUrl = resolveRpc(undefined);
     const indexerRpc = resolveIndexerRpc({}, rpcUrl);
@@ -293,7 +309,7 @@ function writeBundle(dir, { publicUrl, host }) {
     if (existsSync(P.indexerDir)) cpSync(P.indexerDir, join(dir, "state", "indexer"), { recursive: true });
     writeFileSync(join(dir, "etc", "zkapi-indexer.service"), indexerUnit({ ...facts, indexerRpc }));
     writeFileSync(join(dir, "etc", "zkapi-server.service"), serverUnit({ ...facts, password }));
-    writeFileSync(join(dir, "etc", "Caddyfile"), caddyfile(host));
+    writeFileSync(join(dir, "etc", "Caddyfile"), caddyfile(host, aliases));
     writeFileSync(join(dir, "install.sh"), installScript(), { mode: 0o700 });
     return { rpcUrl, indexerRpc, publicUrl };
 }
@@ -342,7 +358,7 @@ async function resolveHost(args) {
     let ip = target.host;
     if (!isIP(ip)) ip = (await lookup(target.host, { family: 4 })).address;
     const host = args.domain ? checkDomain(args.domain) : sslipHost(ip);
-    return { target: String(args.host), ip, host, publicUrl: `https://${host}` };
+    return { target: String(args.host), ip, host, aliases: sslipAliases(host, ip), publicUrl: `https://${host}` };
 }
 
 async function deploy(args) {
@@ -458,7 +474,7 @@ async function files(args) {
     if (!args.out) fail("usage: cloud.mjs files --host … [--domain …] --out DIR");
     const where = await resolveHost(args);
     mkdirSync(args.out, { recursive: true, mode: 0o700 });
-    writeFileSync(join(args.out, "Caddyfile"), caddyfile(where.host));
+    writeFileSync(join(args.out, "Caddyfile"), caddyfile(where.host, where.aliases));
     const facts = deploymentFacts();
     const indexerRpc = resolveIndexerRpc({}, resolveRpc(undefined));
     writeFileSync(join(args.out, "zkapi-indexer.service"), indexerUnit({ ...facts, indexerRpc }));

@@ -88,7 +88,7 @@ infrastructure, so we run the whole stack ourselves:
 | Poseidon library (Open Anonymity's, reused) | `0xaf1E931fd4a5755AA7aca654530bEAEEc882079B` |
 | Deployment | `zkapi-native-eth-sepolia-pi-20261130`, block 12,242,233 (finalised) |
 | Price feed | Chainlink ETH/USD on Sepolia, max age 4,500 s |
-| Operator | Ubuntu 24.04 VM, `https://212-2-253-80.sslip.io` (Caddy + systemd `zkapi-server`, `zkapi-indexer`) |
+| Operator | Ubuntu 24.04 VM, `https://zkapi.team-2259.xyz` (Caddy + systemd `zkapi-server`, `zkapi-indexer`) |
 | Provider | OpenRouter, paid in real dollars from the operator's management key |
 | Proving setup | `dev` (single party; test deployment only) |
 | Per-request charge cap | 1,000,000 micro-USD ($1) |
@@ -121,7 +121,7 @@ published here for the judging period and will be rotated afterwards
 ```
  user's machine                                                          operator VM (ours)
  ─────────────────────────────────────────────────────────────           ─────────────────────────────
- Pi ──MCP──► zkapi-clientd mcp ──► zkapi-clientd serve ──Tor──► https://212-2-253-80.sslip.io (Caddy)
+ Pi ──MCP──► zkapi-clientd mcp ──► zkapi-clientd serve ──Tor──► https://zkapi.team-2259.xyz (Caddy)
   │  zkapi_delegate                 127.0.0.1:8787   │                      ├─ /health /v2/*  ─► serverd :3000 ─► OpenRouter /api/v1/keys
   │  zkapi_list_models              + zkapi-walletd  │                      └─ /v1/tree/*     ─► indexerd :3001
   │                                 (proofs, local)  │                                              │
@@ -316,7 +316,8 @@ Operator details that matter for safety:
 - The local gateway mirrors upstream's nginx routes (`/health`,
   `/v1/attestation`, `/v2/*` to serverd, `/v1/tree/*` to the indexer,
   everything else 404), with 1 MiB bodies and a POST rate limit. On the VM,
-  Caddy serves HTTPS with a Let's Encrypt certificate for `<ip>.sslip.io`.
+  Caddy serves HTTPS with a Let's Encrypt certificate for the operator's
+  domain, `zkapi.team-2259.xyz`.
 - Secrets reach `forge`, `zkapi signing-keys` and `serverd` through their
   environment, never the command line.
 

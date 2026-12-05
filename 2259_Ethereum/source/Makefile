@@ -55,7 +55,7 @@ DEMO_ENV = $(DEMO_WALLET_DIR)/env.sh
 # clone (or a dependency bump) never needs a manual `npm install`.
 STAMP := node_modules/.install-stamp
 
-.PHONY: setup demo llm-build llm-download llm-up llm-down llm-status zkapi-build zkapi-deploy zkapi-up zkapi-down zkapi-status zkapi-client-config zkapi-tunnel zkapi-cloud zkapi-cloud-status zkapi-join zkapi-password zkapi-password-show
+.PHONY: setup demo llm-build llm-download llm-up llm-down llm-status kev-up kev-down kev-status zkapi-build zkapi-deploy zkapi-up zkapi-down zkapi-status zkapi-client-config zkapi-tunnel zkapi-cloud zkapi-cloud-status zkapi-join zkapi-password zkapi-password-show
 
 setup: $(STAMP)
 
@@ -128,6 +128,16 @@ llm-down:
 	$(LLM_CMD) down
 llm-status:
 	$(LLM_CMD) status
+
+KEV_PORT ?= 8009
+KEV_HOME ?= $(LLM_HOME)/kev-1.0
+KEV_CMD = KEV_PORT="$(KEV_PORT)" KEV_HOME="$(KEV_HOME)" $(WITH_NODE) node packages/localllm/kev.mjs
+kev-up:
+	$(KEV_CMD) up
+kev-down:
+	$(KEV_CMD) down
+kev-status:
+	$(KEV_CMD) status
 
 # ---------------------------------------------------------------- zkAPI
 # Our own zkAPI vault + operator on Sepolia (docs/zkapi-operations.md). State and

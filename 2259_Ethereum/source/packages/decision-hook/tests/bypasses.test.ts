@@ -603,6 +603,62 @@ test("/decision-hook: the decision model can be switched for the session, valida
     }
 });
 
+test("/decision-hook: endpoint is validated, isolated from the startup key, and resettable", async (t) => {
+    const { customDecisionsUrl, resetSessionDecisionsUrl } = await import("../src/config.ts");
+    const originalFetch = globalThis.fetch;
+    const startup = process.env.DECISION_HOOK_BASE_URL;
+    const key = process.env.DECISION_HOOK_API_KEY;
+    process.env.DECISION_HOOK_BASE_URL = "https://startup.example/v1/systemone";
+    process.env.DECISION_HOOK_API_KEY = "startup-key";
+    t.after(() => {
+        resetSessionDecisionsUrl();
+        globalThis.fetch = originalFetch;
+        if (startup === undefined) delete process.env.DECISION_HOOK_BASE_URL;
+        else process.env.DECISION_HOOK_BASE_URL = startup;
+        if (key === undefined) delete process.env.DECISION_HOOK_API_KEY;
+        else process.env.DECISION_HOOK_API_KEY = key;
+    });
+    const { pi, emit, notes, ctx, commands } = fakePi();
+    decisionHook(pi as never);
+    await emit("session_start", {});
+    const { handler } = commands.get("decision-hook")!;
+    const requests: { url: string; key: string | null; model: string }[] = [];
+    globalThis.fetch = async (input, init) => {
+        requests.push({
+            url: String(input),
+            key: new Headers(init?.headers).get("authorization"),
+            model: JSON.parse(String(init?.body)).model,
+        });
+        return Response.json({ answers: { injected: { type: "noul", noul: 0 } } });
+    };
+    const screen = () =>
+        emit("tool_result", {
+            toolName: "mcp__other__fetch_page",
+            input: {},
+            content: [{ type: "text", text: "ok" }],
+        });
+
+    await handler("endpoint http://127.0.0.1:8009", ctx);
+    await handler("model kev-latest", ctx);
+    await handler("endpoint http://remote.example", ctx);
+    assert.match(notes.at(-1)!, /requires HTTPS.*Endpoint unchanged/);
+    await handler("status", ctx);
+    assert.match(notes.at(-1)!, /127\.0\.0\.1:8009\/v1\/systemone \(no cloud fallback\)/);
+    await screen();
+    assert.deepEqual(requests.at(-1), { url: "http://127.0.0.1:8009/v1/systemone", key: null, model: "kev-latest" });
+
+    await handler("endpoint reset", ctx);
+    await screen();
+    assert.equal(requests.at(-1)?.url, "https://startup.example/v1/systemone");
+    assert.equal(requests.at(-1)?.key, "Bearer startup-key");
+
+    (ctx as MenuCtx).ui.input = async () => "https://self-hosted.example/custom";
+    await menu(ctx, handler)(/Set or reset decision endpoint/);
+    assert.equal(customDecisionsUrl(), "https://self-hosted.example/custom");
+    await emit("session_start", {});
+    assert.equal(customDecisionsUrl(), "https://startup.example/v1/systemone");
+});
+
 test("/decision-hook: turning the guard off needs a confirm, stops screening until on or a new session", async () => {
     const { onDecision } = await import("../src/state.ts");
     const control: string[] = [];

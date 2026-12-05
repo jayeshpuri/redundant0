@@ -1,5 +1,8 @@
 # Local TurboQuant llama.cpp for Pi
 
+The llama.cpp server runs Pi's main model. For a local Decision Hook model,
+see [Run Kev locally](#run-kev-locally).
+
 Run from `source/`:
 
 ```sh
@@ -41,4 +44,38 @@ then choose `llama-cpp-local/<GGUF filename>`, or launch with
 selects it for the demo. `llm-down` stops only the managed process; the Pi
 entry remains, but requests require the server to be up. Inspect startup
 errors in `~/.pi/llm/server.log`. Local inference has no cloud model fee,
-but running the rest of the demo may still use network services.
+ but running the rest of the demo may still use network services.
+
+## Run Kev locally
+
+[Kev](https://github.com/jaredpalmer/kev) is a decision model that can run on
+your own machine. Install `git`, `uv`, and Python 3.12 or 3.13. From `source/`:
+
+```sh
+make kev-up       # starts in the background; first run downloads dependencies and weights
+make kev-status   # wait until this reports ready before launching Pi
+pi
+# When finished: make kev-down
+```
+
+In Pi, run `/decision-hook endpoint http://127.0.0.1:8009` and
+`/decision-hook model kev-latest`. `/decision-hook endpoint reset` restores the
+startup route. To select Kev at startup instead, export
+`DECISION_HOOK_BASE_URL=http://127.0.0.1:8009/v1/systemone` and
+`DECISION_HOOK_MODEL=kev-latest` before launching Pi.
+
+The wrapper pins Kev 1.0 and defaults to Kev-0.8B. Set `KEV_RUN` to a different
+checkpoint (for example `jaredpalmer/kev-4b@v1.0`) or `KEV_DEVICE=cpu` to
+override accelerator selection. `KEV_HOME` defaults to `~/.pi/llm/kev-1.0`
+and contains the checkout and `server.log`. If you change `KEV_HOME` or
+`KEV_PORT`, use the same settings for all lifecycle commands. For a foreground
+server, run `bash packages/localllm/kev.sh` instead.
+
+Kev binds to loopback and accepts unauthenticated requests by default. To
+require authentication, set `KEV_API_KEY` at server start and set
+`DECISION_HOOK_API_KEY` to the same value alongside `DECISION_HOOK_BASE_URL`
+when launching Pi. No OpenRouter key
+is used on this route. Decision Hook does not fall back to the cloud if Kev
+is unavailable. Kev only changes the decision model; use `make llm-up` or a
+self-hosted Pi provider to move the main model off the cloud too. Kev was
+not part of the committed E2E evaluation.

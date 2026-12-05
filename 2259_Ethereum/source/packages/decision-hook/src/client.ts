@@ -9,16 +9,41 @@
 
 import { z } from "zod";
 
-import { BASE_URL, TIMEOUT_MS, ZKAPI_TIMEOUT_MS, decisionModel } from "./config.ts";
+import {
+    OPENROUTER_DECISIONS_URL,
+    TIMEOUT_MS,
+    ZKAPI_TIMEOUT_MS,
+    customDecisionsApiKey,
+    customDecisionsUrl,
+    decisionModel,
+    parseDecisionsUrl,
+} from "./config.ts";
 import { scrubSecrets } from "./scrub.ts";
 import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
 
-/** Where one Jev request goes: OpenRouter directly, or the local zkapi-clientd. */
-function decisionsTarget(): { url: string; timeoutMs: number; dest: string } {
-    if (!viaZkapi()) return { url: BASE_URL, timeoutMs: TIMEOUT_MS, dest: "openrouter/jev" };
+function decisionsTarget(apiKey: string | undefined): { url: string; timeoutMs: number; dest: string; key?: string } {
+    const custom = customDecisionsUrl();
+    if (custom) {
+        let url: URL;
+        try {
+            url = parseDecisionsUrl(custom);
+        } catch (error) {
+            throw new DecisionHookApiError((error as Error).message);
+        }
+        return {
+            url: url.href,
+            timeoutMs: TIMEOUT_MS,
+            dest: `custom decisions (${url.origin})`,
+            key: customDecisionsApiKey(url),
+        };
+    }
+    if (!viaZkapi()) {
+        if (!apiKey) throw new DecisionHookApiError("No OpenRouter API key is available");
+        return { url: OPENROUTER_DECISIONS_URL, timeoutMs: TIMEOUT_MS, dest: "openrouter/jev", key: apiKey };
+    }
     const route = zkapiDecisions();
     if (!route.ok) throw new DecisionHookApiError(`Decision Hook via zkAPI: ${route.reason}`);
-    return { url: route.url, timeoutMs: ZKAPI_TIMEOUT_MS, dest: "zkapi/jev (Tor)" };
+    return { url: route.url, timeoutMs: ZKAPI_TIMEOUT_MS, dest: "zkapi/jev (Tor)", key: route.credential };
 }
 
 export interface NoulQuestion {
@@ -126,10 +151,10 @@ function emitEgress(record: DecisionHookEgressRecord): void {
  * timeout, or an answer whose shape or probabilities don't validate, so a
  * broken check can never be mistaken for an allow.
  *
- * `apiKey` is resolved by the caller — normally via
+ * The OpenRouter `apiKey` is resolved by the caller — normally via
  * `ctx.modelRegistry.getApiKeyForProvider("openrouter")` or the interactive
- * connect flow in `auth.ts`, so this function has no opinion on where it
- * came from.
+ * connect flow in `auth.ts`. Custom and zkAPI routes use their own
+ * credentials, never this OpenRouter key.
  */
 export async function askDecisionHook(
     state: unknown,
@@ -137,12 +162,7 @@ export async function askDecisionHook(
     apiKey: string | undefined,
     signal?: AbortSignal,
 ): Promise<Record<string, Answer>> {
-    if (!apiKey) {
-        throw new DecisionHookApiError(
-            viaZkapi() ? "zkapi-clientd is not set up for Decision Hook" : "No OpenRouter API key is available",
-        );
-    }
-    const target = decisionsTarget();
+    const target = decisionsTarget(apiKey);
 
     const controller = new AbortController();
     // Distinguish our own deadline from a caller cancellation (a denied review,
@@ -164,7 +184,7 @@ export async function askDecisionHook(
         res = await fetch(target.url, {
             method: "POST",
             headers: {
-                Authorization: `Bearer ${apiKey}`,
+                ...(target.key ? { Authorization: `Bearer ${target.key}` } : {}),
                 "Content-Type": "application/json",
             },
             body,

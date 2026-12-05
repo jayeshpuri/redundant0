@@ -70,12 +70,12 @@ Bob"), and the call's amount, token and chain also appear in the request.
   under `.pi/skills/`. A path that merely contains `.pi/` or `AGENTS.md` is
   screened like any other.
 
-## Privacy: what goes to OpenRouter, and how to turn it off
+## Privacy: what goes to the decision model
 
 Decision Hook is the only part of the plugin that sends conversation text to a
-third party besides your model provider. Each Decisions call sends, to
-OpenRouter (`DECISION_HOOK_BASE_URL`, default
-`https://openrouter.ai/api/alpha/decisions`), which forwards to the selected decision model:
+third party besides your model provider when using the hosted decision route.
+By default it goes to OpenRouter, which forwards each Decisions call to the
+selected model. The same request fields go to a configured custom endpoint:
 
 | Check | What is sent |
 | --- | --- |
@@ -95,10 +95,31 @@ To opt out: `DECISION_HOOK_ENABLED=0` (e.g. `make demo DECISION_HOOK_ENABLED=0`)
 disables Decision Hook entirely (no request is ever made); **Turn off for this
 session** in `/decision-hook` does the same mid-session until you turn it back
 on or start a new session; `DECISION_HOOK_SCREEN_TOOL_OUTPUTS=0` / `DECISION_HOOK_SCREEN_REPLIES=0`
-turn off individual checks, and `DECISION_HOOK_BASE_URL` can point at any
-endpoint that speaks the same Decisions API. There is no bundled local
-classifier: with Decision Hook off, the wallet's signed policy and human approval
-still gate every payment, and Sandbox still sandboxes tools.
+turn off individual checks. With Decision Hook off, the wallet's signed policy
+and human approval still gate every payment, and Sandbox still sandboxes tools.
+
+### Local or self-hosted decisions
+
+[Kev can run locally](../source/packages/localllm/README.md#run-kev-locally)
+with `make kev-up`, `make kev-status`, and `make kev-down`. Inside Pi, run
+`/decision-hook endpoint http://127.0.0.1:8009` and
+`/decision-hook model kev-latest`, or use the `/decision-hook` menu.
+`/decision-hook status` shows the active route;
+`/decision-hook endpoint reset` restores the startup route. The endpoint
+and model overrides last only for the current session.
+
+To configure Kev at startup, set
+`DECISION_HOOK_BASE_URL=http://127.0.0.1:8009/v1/systemone` and
+`DECISION_HOOK_MODEL=kev-latest` before launching Pi. For another Decisions API
+server, use its full endpoint and model ID. An origin or `/v1` base URL is
+expanded to `/v1/systemone`. Use HTTPS for non-loopback endpoints. If the
+server needs a bearer token, set `DECISION_HOOK_API_KEY` alongside its
+startup `DECISION_HOOK_BASE_URL`. That token won't follow a command to a
+different endpoint.
+
+The custom endpoint takes precedence over OpenRouter and zkAPI, does not receive
+their credentials, and has no cloud fallback. A failed check still follows the
+guard's normal fail-closed behavior. This setting does not change Pi's main model.
 
 Limitation: Decision Hook judges text, it cannot fact-check the outside world, and prompt injection is not solved by a
 single classifier. Keep untrusted code in a container regardless.
@@ -143,7 +164,8 @@ The command is `/decision-hook` and the decision log is
 | `OPENROUTER_API_KEY` | — | Optional. Skips the interactive connect prompt if already set. |
 | `DECISION_HOOK_ENABLED` | `1` | Set to `0` to disable the whole extension. |
 | `DECISION_HOOK_MODEL` | `typesafe/jev-1.13` | Decisions model id at startup (`/decision-hook` → **Choose decision model** changes it for one session). |
-| `DECISION_HOOK_BASE_URL` | `https://openrouter.ai/api/alpha/decisions` | Decisions API endpoint. |
+| `DECISION_HOOK_BASE_URL` | unset | Custom Decisions endpoint or System One base URL. When unset, the configured OpenRouter or zkAPI route is used. |
+| `DECISION_HOOK_API_KEY` | unset | Optional bearer token for the custom endpoint only. |
 | `DECISION_HOOK_TIMEOUT_MS` | `45000` | Per-request timeout. Raised from 20s for headroom on normal decision-model latency. A caller cancellation is reported separately as "Decisions request aborted", not as a timeout. |
 | `DECISION_HOOK_MAX_CONTEXT_ROUNDS` | `2` | Extra Decisions calls when the model asks for more context. |
 | `DECISION_HOOK_RECENT_MESSAGES` | `6` | Messages in the short window sent on round 1. |

@@ -40,7 +40,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 import { argumentChoices } from "../../../command-completions.ts";
-import { resolveApiKey } from "./auth.ts";
+import { CUSTOM_DECISIONS_READY, resolveApiKey } from "./auth.ts";
 import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
 import { codemodeIsPureComputation, codemodeUsesOnlyKnownWalletTools } from "./codemode.ts";
 import { resolveContactName } from "./contacts.ts";
@@ -59,11 +59,15 @@ import {
     SKIP_TOOL_RESULT,
     TAINT_ON_INJECTION,
     TRUSTED_PATHS,
+    customDecisionsUrl,
     decisionModel,
     isDecisionModelId,
     normalizeToolName,
+    parseDecisionsUrl,
     resetDecisionModel,
+    resetSessionDecisionsUrl,
     setDecisionModel,
+    setSessionDecisionsUrl,
 } from "./config.ts";
 import { assessReply, assessToolCall, assessToolOutput, isBareConfirmation, isSelfProtectedTarget } from "./guard.ts";
 import { isReadOnlyShellCommand } from "./shell.ts";
@@ -148,26 +152,35 @@ export default function decisionHook(pi: ExtensionAPI): void {
                     ? "Decision Hook disconnected"
                     : unavailable
                       ? "Decision Hook unavailable"
-                      : viaZkapi()
-                        ? "Decision Hook ✓ (zkAPI)"
-                        : "Decision Hook ✓",
+                      : customDecisionsUrl()
+                        ? "Decision Hook ✓ (custom endpoint)"
+                        : viaZkapi()
+                          ? "Decision Hook ✓ (zkAPI)"
+                          : "Decision Hook ✓",
         );
     }
 
-    pi.on("session_start", async (_event, ctx) => {
-        resetState(state);
-        resetDecisionModel();
-        resetEgressBudget();
-        lastUserMessage = undefined;
-        lastRequest = undefined;
-        // Check-only: never prompts here, so a new session doesn't open with a dialog.
-        if (viaZkapi()) {
+    /** Check only; commands and session startup don't prompt for a cloud key. */
+    async function preloadCredential(ctx: ExtensionContext): Promise<void> {
+        if (customDecisionsUrl()) {
+            state.apiKey = CUSTOM_DECISIONS_READY;
+        } else if (viaZkapi()) {
             const route = zkapiDecisions();
             if (route.ok) state.apiKey = route.credential;
         } else {
             const configured = await ctx.modelRegistry.getApiKeyForProvider("openrouter").catch(() => undefined);
             if (configured) state.apiKey = configured;
         }
+    }
+
+    pi.on("session_start", async (_event, ctx) => {
+        resetState(state);
+        resetDecisionModel();
+        resetSessionDecisionsUrl();
+        resetEgressBudget();
+        lastUserMessage = undefined;
+        lastRequest = undefined;
+        await preloadCredential(ctx);
         updateStatus(ctx);
     });
 
@@ -439,17 +452,28 @@ export default function decisionHook(pi: ExtensionAPI): void {
         void logDecision({ timestamp: new Date().toISOString(), stage: "control", subject, outcome, reason });
     }
 
-    async function chooseModel(ctx: ExtensionContext): Promise<void> {
+    async function chooseModel(ctx: ExtensionContext, argument?: string): Promise<void> {
         const current = decisionModel();
-        const other = "Other model id…";
-        const label = (id: string) =>
-            `${id}${id === PINNED_MODEL ? " (pinned, verified)" : ""}${id === MODEL && id !== PINNED_MODEL ? " (startup setting)" : ""}${id === current ? " ← now" : ""}`;
-        const ids = [...new Set([PINNED_MODEL, "typesafe/jev-latest", MODEL, current])];
-        const picked = await ctx.ui.select(`Decision model (now ${current})`, [...ids.map(label), other]);
-        if (!picked) return;
-        let id = ids.find((candidate) => label(candidate) === picked);
-        if (picked === other)
-            id = (await ctx.ui.input("Decisions model id", "vendor/model, e.g. typesafe/jev-1.13"))?.trim();
+        let id = argument;
+        if (!id) {
+            const other = "Other model id…";
+            const label = (id: string) =>
+                `${id}${id === PINNED_MODEL ? " (pinned, verified)" : ""}${id === MODEL && id !== PINNED_MODEL ? " (startup setting)" : ""}${id === current ? " ← now" : ""}`;
+            const ids = [
+                ...new Set([
+                    PINNED_MODEL,
+                    "typesafe/jev-latest",
+                    ...(customDecisionsUrl() ? ["kev-latest"] : []),
+                    MODEL,
+                    current,
+                ]),
+            ];
+            const picked = await ctx.ui.select(`Decision model (now ${current})`, [...ids.map(label), other]);
+            if (!picked) return;
+            id = ids.find((candidate) => label(candidate) === picked);
+            if (picked === other)
+                id = (await ctx.ui.input("Decisions model id", "vendor/model, e.g. typesafe/jev-1.13"))?.trim();
+        }
         if (!id || id === current) return;
         if (!isDecisionModelId(id)) {
             ctx.ui.notify(`Decision Hook: "${id.slice(0, 80)}" is not a model id; still using ${current}.`, "warning");
@@ -461,6 +485,43 @@ export default function decisionHook(pi: ExtensionAPI): void {
         ctx.ui.notify(
             `Decision Hook now asks ${id} for this session. It must be a Decisions API model; ` +
                 "if it answers with errors, every tool call asks you until you switch back.",
+            "info",
+        );
+    }
+
+    function endpointLabel(raw: string): string {
+        try {
+            const url = parseDecisionsUrl(raw);
+            return `${url.origin}${url.pathname}`;
+        } catch {
+            return "invalid custom endpoint";
+        }
+    }
+
+    async function chooseEndpoint(ctx: ExtensionContext, argument?: string): Promise<void> {
+        const input =
+            argument ?? (await ctx.ui.input("Decision endpoint URL (or reset)", "http://127.0.0.1:8009/v1/systemone"));
+        const value = input?.trim();
+        if (!value) return;
+        const reset = value === "reset";
+        try {
+            if (reset) resetSessionDecisionsUrl();
+            else setSessionDecisionsUrl(value);
+        } catch (error) {
+            ctx.ui.notify(`Decision Hook: ${(error as Error).message}. Endpoint unchanged.`, "warning");
+            return;
+        }
+        state.apiKey = undefined;
+        state.declinedConnect = false;
+        await preloadCredential(ctx);
+        updateStatus(ctx);
+        const custom = customDecisionsUrl();
+        const destination = custom ? endpointLabel(custom) : viaZkapi() ? "zkAPI" : "OpenRouter";
+        logControl("endpoint", reset ? "reset" : "changed", `${destination} (this session)`);
+        ctx.ui.notify(
+            reset
+                ? `Decision Hook startup endpoint restored: ${destination}.`
+                : `Decision Hook will send checks to ${destination} for this session (no cloud fallback). Current model: ${decisionModel()}.`,
             "info",
         );
     }
@@ -488,16 +549,20 @@ export default function decisionHook(pi: ExtensionAPI): void {
 
     const actions = () => ({
         status: "View status",
-        connect: "Connect or retry OpenRouter",
+        connect: customDecisionsUrl() ? "Reload custom endpoint configuration" : "Connect or retry OpenRouter",
         reset: "Clear session review flag",
         model: "Choose decision model",
+        endpoint: "Set or reset decision endpoint",
         toggle: state.off ? "Turn back on" : "Turn off for this session",
     });
     pi.registerCommand("decision-hook", {
-        description: "View guard status, connect OpenRouter, choose the model, turn it off, or clear the review flag",
+        description: "View guard status, set the decision endpoint or model, or manage the guard",
         getArgumentCompletions: (prefix) => argumentChoices(prefix, actions()),
         handler: async (args, ctx) => {
             if (!ctx.hasUI) return;
+            const withArgument = /^(endpoint|model)\s+([\s\S]+)$/.exec(args.trim());
+            if (withArgument?.[1] === "endpoint") return chooseEndpoint(ctx, withArgument[2]);
+            if (withArgument?.[1] === "model") return chooseModel(ctx, withArgument[2]);
             const entries = Object.entries(actions());
             const verb = args.trim();
             const picked =
@@ -514,6 +579,7 @@ export default function decisionHook(pi: ExtensionAPI): void {
             }
 
             if (action === "model") return chooseModel(ctx);
+            if (action === "endpoint") return chooseEndpoint(ctx);
             if (action === "toggle") return toggleOff(ctx);
             if (action === "connect") {
                 state.declinedConnect = false;
@@ -529,12 +595,15 @@ export default function decisionHook(pi: ExtensionAPI): void {
                 ctx.ui.notify("Decision Hook: session review flag cleared.", "info");
                 return;
             }
+            const custom = customDecisionsUrl();
             const lines = [
                 state.off ? "guard: OFF for this session" : "guard: on",
                 `model: ${decisionModel()}`,
-                viaZkapi()
-                    ? `route: zkAPI (local zkapi-clientd, paid from the note, Tor): ${state.apiKey ? "ready" : "not set up"}`
-                    : `openrouter: ${state.apiKey ? "connected" : "not connected"}`,
+                custom
+                    ? `route: ${endpointLabel(custom)} (no cloud fallback)`
+                    : viaZkapi()
+                      ? `route: zkAPI (local zkapi-clientd, paid from the note, Tor): ${state.apiKey ? "ready" : "not set up"}`
+                      : `openrouter: ${state.apiKey ? "connected" : "not connected"}`,
                 `taint: ${state.tainted ? `yes (${state.taintReason})` : "no"}`,
                 `recent turns buffered: ${state.recentConversation.length}`,
             ];

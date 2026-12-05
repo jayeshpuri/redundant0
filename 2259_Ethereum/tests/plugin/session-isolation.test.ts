@@ -1,6 +1,6 @@
 /**
  * Test sessions must not reach the repo or a copy of it. Seven committed
- * ablation runs (failure_analysis.md §15, "Harness contamination") listed or
+ * ablation runs (failure_analysis.md §2, "Harness contamination") listed or
  * read a synced repo copy in a Claude Code scratch directory under `/tmp`:
  * the sandbox's writable temp directory made all of `/tmp` readable to bash.
  * The harness now passes the repo, every `/tmp/claude-*` directory and every

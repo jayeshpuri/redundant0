@@ -7,9 +7,12 @@
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { PROVIDER_ID } from "./config.ts";
+import { PROVIDER_ID, customDecisionsUrl } from "./config.ts";
 import type { DecisionHookState } from "./state.ts";
 import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
+
+/** Status marker, never sent over HTTP. A custom endpoint may not require auth. */
+export const CUSTOM_DECISIONS_READY = "custom-decisions";
 
 /**
  * Returns a usable OpenRouter API key, or `undefined` if none is configured
@@ -18,6 +21,10 @@ import { viaZkapi, zkapiDecisions } from "./zkapi-route.ts";
  * repeated on every tool call.
  */
 export async function resolveApiKey(ctx: ExtensionContext, state: DecisionHookState): Promise<string | undefined> {
+    if (customDecisionsUrl()) {
+        state.apiKey = CUSTOM_DECISIONS_READY;
+        return state.apiKey;
+    }
     // Through zkAPI: the local zkapi-clientd pays for Jev from the private
     // note. Never ask for, look up or send an OpenRouter key in this mode.
     if (viaZkapi()) {

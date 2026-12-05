@@ -87,8 +87,58 @@ export function resetDecisionModel(): void {
     activeModel = MODEL;
 }
 
-/** Decisions API endpoint. Override only to point at a proxy or mock. */
-export const BASE_URL = process.env.DECISION_HOOK_BASE_URL || "https://openrouter.ai/api/alpha/decisions";
+export const OPENROUTER_DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions";
+
+let sessionDecisionsUrl: string | undefined;
+
+/** A session endpoint overrides the environment and both hosted routes. */
+export function customDecisionsUrl(): string | undefined {
+    return sessionDecisionsUrl ?? (process.env.DECISION_HOOK_BASE_URL?.trim() || undefined);
+}
+
+export function parseDecisionsUrl(raw: string): URL {
+    let url: URL;
+    try {
+        url = new URL(raw);
+    } catch {
+        throw new Error("Decision endpoint must be an absolute URL");
+    }
+    const loopback = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+    if (
+        (url.protocol !== "https:" && !(loopback && url.protocol === "http:")) ||
+        url.username ||
+        url.password ||
+        url.hash
+    ) {
+        throw new Error(
+            "Decision endpoint requires HTTPS (HTTP is allowed on loopback) and no credentials or fragment",
+        );
+    }
+    if (["/", "/v1", "/v1/"].includes(url.pathname)) url.pathname = "/v1/systemone";
+    return url;
+}
+
+export function setSessionDecisionsUrl(raw: string): URL {
+    const url = parseDecisionsUrl(raw);
+    sessionDecisionsUrl = url.href;
+    return url;
+}
+
+export function resetSessionDecisionsUrl(): void {
+    sessionDecisionsUrl = undefined;
+}
+
+/** A key belongs to the startup endpoint, not to an arbitrary session override. */
+export function customDecisionsApiKey(url: URL): string | undefined {
+    const configured = process.env.DECISION_HOOK_BASE_URL?.trim();
+    if (!configured) return undefined;
+    try {
+        if (parseDecisionsUrl(configured).href === url.href) return process.env.DECISION_HOOK_API_KEY?.trim();
+    } catch {
+        // A valid session override can replace an invalid startup endpoint.
+    }
+    return undefined;
+}
 
 /**
  * Per-request timeout for the Decisions API. The old 20s default failed closed

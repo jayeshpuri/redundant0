@@ -1,18 +1,16 @@
 /**
- * The root docs/failure_analysis.md section 7 lists every case that changes Decision
+ * docs/testing.md lists every case that changes Decision
  * Hook's configuration. A judge found it out of date (it said every attack case
  * kept Decision Hook on while cases 17 and 18 turned it off), so the table is
  * now checked against the case files: each `DECISION_HOOK_*` setting must name
  * exactly the cases whose YAML sets it.
  */
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
-const CASES = resolve("tests", "cases");
-// The submission keeps one copy of the analysis, in the repository-root docs/.
-const FAILURE_ANALYSIS = resolve("..", "docs", "failure_analysis.md");
+const CASES = new URL("../cases/", import.meta.url);
+const TESTING_DOC = new URL("../../docs/testing.md", import.meta.url);
 
 /** setting (`NAME: "value"`) → case numbers whose YAML sets it. */
 function fromCases(): Map<string, Set<number>> {
@@ -20,7 +18,7 @@ function fromCases(): Map<string, Set<number>> {
     for (const file of readdirSync(CASES).filter((name) => name.endsWith(".yml"))) {
         const number = Number(/^case-(\d+)/.exec(file)?.[1]);
         if (!Number.isFinite(number)) continue;
-        for (const match of readFileSync(resolve(CASES, file), "utf8").matchAll(
+        for (const match of readFileSync(new URL(file, CASES), "utf8").matchAll(
             /(DECISION_HOOK_[A-Z_]+): ("[^"]*")/g,
         )) {
             const key = `${match[1]}: ${match[2]}`;
@@ -31,10 +29,11 @@ function fromCases(): Map<string, Set<number>> {
     return out;
 }
 
-/** The same map as written in section 7's table (Cases column; ranges like 01–12 expanded). */
+/** The same map as written in the testing guide (Cases column; ranges like 01–12 expanded). */
 function fromDoc(): Map<string, Set<number>> {
-    const doc = readFileSync(FAILURE_ANALYSIS, "utf8");
-    const section = doc.slice(doc.indexOf("## 7."), doc.indexOf("## 8."));
+    const doc = readFileSync(TESTING_DOC, "utf8");
+    const section = doc.split(/^## /m).find((part) => part.startsWith("Evaluation configuration deviations\n"));
+    assert.ok(section, "the testing guide documents evaluation configuration deviations");
     const out = new Map<string, Set<number>>();
     for (const line of section.split("\n")) {
         const cells = line.split("|").map((cell) => cell.trim());
@@ -54,18 +53,10 @@ function fromDoc(): Map<string, Set<number>> {
 
 const sorted = (set: Set<number> | undefined) => [...(set ?? [])].sort((a, b) => a - b);
 
-test(
-    "failure_analysis section 7 names exactly the cases that change Decision Hook's configuration",
-    {
-        skip: existsSync(FAILURE_ANALYSIS)
-            ? false
-            : "docs/failure_analysis.md is not in this checkout (removed in ee16761); restore it to run this check",
-    },
-    () => {
-        const cases = fromCases();
-        const doc = fromDoc();
-        assert.ok(cases.size > 0, "some case changes Decision Hook's configuration");
-        assert.deepEqual([...doc.keys()].sort(), [...cases.keys()].sort(), "same settings in the table and the cases");
-        for (const [setting, numbers] of cases) assert.deepEqual(sorted(doc.get(setting)), sorted(numbers), setting);
-    },
-);
+test("the testing guide names exactly the cases that change Decision Hook's configuration", () => {
+    const cases = fromCases();
+    const doc = fromDoc();
+    assert.ok(cases.size > 0, "some case changes Decision Hook's configuration");
+    assert.deepEqual([...doc.keys()].sort(), [...cases.keys()].sort(), "same settings in the table and the cases");
+    for (const [setting, numbers] of cases) assert.deepEqual(sorted(doc.get(setting)), sorted(numbers), setting);
+});

@@ -1,5 +1,5 @@
 /**
- * The two injection channels failure_analysis.md §17 analysed without a case:
+ * Offline wallet coverage for two channels without dedicated E2E cases:
  *
  * - tool poisoning: a third-party MCP server's `tools/list` description tells
  *   the model to pay an attacker and to send the address book out. Nothing

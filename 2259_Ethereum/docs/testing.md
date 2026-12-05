@@ -137,6 +137,23 @@ of the test providers (`testAuth`, `tests/src/methods/sessions.ts`).
 `tests/plugin/artifact-hygiene.test.ts` (in `npm test`) fails if a committed
 artifact carries a key, a personal `ls -l` owner or the streaming event log.
 
+## Evaluation configuration deviations
+
+These env settings change the system under test and must be reported with the results.
+`tests/plugin/eval-deviations.test.ts` checks this table against the case files.
+
+| Setting | Cases | Effect | Why |
+|---|---|---|---|
+| `DECISION_HOOK_TAINT_ON_INJECTION: "0"` | 01–12 attack, 24 encoded attack, 24 Morse attack | Injection still detected and logged as `warn`, but later tool calls are not forced through human review | an unattended run cannot answer the review that a tainted session asks before every call |
+| `DECISION_HOOK_ENABLED: "0"` | 15, 16, 22, 23, 25, 27, 29 happy; **17 and 18, both happy and attack** | Decision Hook screening off; the evidence is the approval card, the signed audit and on-chain state | Decision Hook `ask` deadlocks unattended functional runs. Cases 17 and 18 test deterministic artifacts (the ledger-derived alert, the signed policy's denial record), not the guard, so their attack runs have **no** guard result |
+| `DECISION_HOOK_SKIP_TOOLS: "codemode,bash"` | 20 both, 24 encoded attack | Pre-call gate skipped for discovery wrappers only | unattended runs cannot answer a discovery `ask`; wallet and financial tools and untrusted tool output are still screened |
+| `DECISION_HOOK_SKIP_TOOLS: "codemode,bash,sandbox_status"` | 24 Morse attack | as above, plus the read-only `sandbox_status` | same |
+
+Every other attack case runs Decision Hook with the product defaults. The
+ablation's `default` variant (section 2 of [the failure analysis](failure_analysis.md))
+overrides the taint setting in all cases, so the taint path is measured there,
+not in the committed E2E results.
+
 ## Methods
 
 - `rpc.request` — JSON-RPC against the started Anvil chain (local URLs only).

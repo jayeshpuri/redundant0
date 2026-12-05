@@ -3,8 +3,7 @@
 These tables summarize the committed run artifacts. The showcase index is a
 collection of recorded results from several dates and models, not one run on
 a single model. The ablations are separate experiments. None of these runs
-used the local llama.cpp or Kev setup. The saved artifacts use the current
-product name; the run outcomes are unchanged.
+used the local llama.cpp or Kev setup.
 
 ## Committed showcase
 

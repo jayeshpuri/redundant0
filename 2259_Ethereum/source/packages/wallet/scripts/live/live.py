@@ -616,6 +616,7 @@ def env_values(p: dict[str, Path], rpc: str, tor: bool, socks: str, broadcast: s
         "EVM_RPC_URL": rpc,
         "EVM_CHAIN_ID": str(CHAIN_ID),
         "WALLET_APPROVAL_MODE": "auto",
+        "WALLET_PI_MANAGED": "1",
         "WALLET_NOTIFICATIONS": "0",
         "EGRESS_ENABLED": "1",
         "EGRESS_LOG_FILE": str(p["egress"]),
@@ -748,14 +749,8 @@ def zkapi_summary(zkapi_home: Path, balance: str | None = None) -> str:
     return f"{note}; session budget ${budget} (/zkapi budget); fund with /zkapi fund <eth>"
 
 
-def write_mcp(values: dict[str, str], zkapi: dict | None = None) -> None:
-    """Point Pi's project MCP entry `pi-wallet` at the Sepolia wallet; add or remove the `zkapi` entry."""
-    entry = {
-        "command": "node",
-        "args": [str(ROOT / "packages" / "wallet" / "src" / "mcp" / "server.ts")],
-        "timeout": 180,
-        "env": values,
-    }
+def write_mcp(zkapi: dict | None = None) -> None:
+    """Remove the old wallet entry now that the extension launches it; manage the zkAPI entry."""
     servers: dict = {}
     if PROJECT_MCP.exists():
         try:
@@ -764,7 +759,7 @@ def write_mcp(values: dict[str, str], zkapi: dict | None = None) -> None:
                 servers = dict(existing["mcpServers"])
         except json.JSONDecodeError:
             backup(PROJECT_MCP, "invalid-mcp")
-    servers["pi-wallet"] = entry
+    servers.pop("pi-wallet", None)
     if zkapi is not None:
         servers["zkapi"] = zkapi
     else:
@@ -1021,7 +1016,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     zkapi_balance = zkapi_note_balance(zkapi_home) if zkapi_entry else None
     values["ZKAPI_NOTE_FUNDED"] = "1" if zkapi_balance is not None and float(zkapi_balance) > 0 else "0"
     write_env(p, values)
-    write_mcp(values, zkapi_entry)
+    write_mcp(zkapi_entry)
 
     address = wallet.get("signing") or wallet.get("address", "")
     eth, usdc = balances(working_rpc, address, socks) if rpc_available and address else (None, None)
@@ -1059,7 +1054,8 @@ def cmd_setup(args: argparse.Namespace) -> None:
         log(f"zkAPI:    {zkapi_summary(zkapi_home, zkapi_balance)}")
         if zkapi_entry is None:
             log("          (the zkapi MCP server is not added until the client is configured)")
-    log(f"Pi MCP:   {PROJECT_MCP}")
+    log("Pi wallet: the extension starts it with a private password connection")
+    log(f"Other Pi MCP servers: {PROJECT_MCP}")
     log(f"Env:      {p['env']}")
     if address and (eth == 0 or usdc == 0):
         log("")

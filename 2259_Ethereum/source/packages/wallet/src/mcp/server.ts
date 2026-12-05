@@ -18,6 +18,7 @@ import type { NormalWallet } from "./wallet.ts";
 import { drafts, handlePreparePayment, settleDraft, serializeDraft } from "./payment.ts";
 import { auditBase, maybeMask, policySummary, refreshPolicy, runtime, safeAudit } from "./state.ts";
 import { startTuiStatus } from "./tui-status.ts";
+import { setPrivateWalletConnection } from "./private-channel.ts";
 
 function reply(value: unknown, isError = false) {
     return {
@@ -733,6 +734,7 @@ console.error(
 );
 
 const transport = new StdioServerTransport();
+setPrivateWalletConnection(server.server);
 const stopTuiStatus = startTuiStatus();
 // Stop the Railgun engine cleanly (LevelDB, Waku) when the host disconnects.
 let closing = false;

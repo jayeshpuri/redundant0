@@ -13,6 +13,7 @@ import type { WalletSnapshot, WalletStatusSource } from "../../src/bridge.ts";
 import { AccountStore } from "../../src/mcp/agent/accounts.ts";
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy, loadPolicy, savePolicy } from "../../src/mcp/policy.ts";
+import type { ApprovalHandlers } from "../../src/mcp/private-channel.ts";
 import { TEST_ADDR_0, TEST_KEY_0, call, connect } from "./helpers/harness.ts";
 import { SEPOLIA, startFundedChain } from "./helpers/fake-chain.ts";
 
@@ -24,6 +25,7 @@ interface Bridge {
     postUpdate: (body: unknown) => Promise<Response>;
     handlers: Map<string, (...args: unknown[]) => unknown>;
     source: () => WalletStatusSource | undefined;
+    approvals: ApprovalHandlers;
 }
 
 interface ApprovalCard {
@@ -75,30 +77,32 @@ async function withBridge(
         },
     };
     let source: WalletStatusSource | undefined;
-    walletApprovalBridge(pi as never, (next) => {
+    const approvals = walletApprovalBridge(pi as never, (next) => {
         source = next;
     });
 
     try {
         await handlers.get("session_start")!({}, ctx);
-        const info = JSON.parse(readFileSync(file, "utf8")) as { url: string; token: string };
-        const request = (path: string) => (body: unknown) =>
-            fetch(`${info.url}${path}`, {
-                method: "POST",
-                headers: {
-                    authorization: `Bearer ${info.token}`,
-                    "content-type": "application/json",
-                },
-                body: JSON.stringify(body),
-            });
+        const signal = new AbortController().signal;
+        const request = (handle: (body: unknown, signal: AbortSignal) => Promise<object>) => async (body: unknown) => {
+            try {
+                const result = await handle(body, signal);
+                return Response.json(
+                    "allowed" in result ? { ...result, reason: result.allowed ? "approved" : "denied" } : result,
+                );
+            } catch (error) {
+                return Response.json({ error: String(error) }, { status: 400 });
+            }
+        };
         await run({
             file,
             dir,
             handlers,
             source: () => source,
             prompts: () => prompts,
-            post: request("/approve"),
-            postUpdate: request("/policy-update"),
+            post: request(approvals.approve),
+            postUpdate: request(approvals.updatePolicy),
+            approvals,
         });
     } finally {
         await handlers.get("session_shutdown")?.();
@@ -114,7 +118,7 @@ test(
     "wallet display reads authenticated balances even when the model is denied",
     { skip: process.platform !== "linux" },
     async () => {
-        await withBridge(async ({ file, source }) => {
+        await withBridge(async ({ file, source, approvals }) => {
             const chain = await startFundedChain();
             try {
                 const dir = dirname(file);
@@ -135,7 +139,7 @@ test(
                 const config = loadConfig(env);
                 const { policy } = initPolicy(config, { force: true });
                 savePolicy(config, { ...policy, disclosure: { ...policy.disclosure, showBalanceToModel: false } });
-                const client = await connect(env);
+                const client = await connect(env, approvals);
                 try {
                     const info = JSON.parse(readFileSync(file, "utf8")) as { url: string; token: string };
                     const register = (authorization: string, body: string) =>
@@ -206,7 +210,7 @@ test(
     "status answers inside the footer's 5 s window when the RPC never answers balance reads",
     { skip: process.platform !== "linux" },
     async () => {
-        await withBridge(async ({ file, source }) => {
+        await withBridge(async ({ file, source, approvals }) => {
             const chain = await startFundedChain();
             // Forward everything to the fake chain except eth_getBalance, which never
             // answers: a throttled or stalled RPC (ethers retrying HTTP 429, a slow Tor
@@ -244,7 +248,7 @@ test(
                     EVM_RPC_URL: `http://127.0.0.1:${port}`,
                 };
                 initPolicy(loadConfig(env), { force: true });
-                const client = await connect(env);
+                const client = await connect(env, approvals);
                 try {
                     for (let i = 0; !source() && i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 100));
                     const statusSource = source();
@@ -614,7 +618,28 @@ test("declining the policy update leaves the signed policy untouched", async () 
     );
 });
 
-test("the policy-update endpoint refuses malformed, unknown-chain and unauthenticated requests", async () => {
+test("disconnecting while a policy card is open cannot sign a late approval", async () => {
+    const pending = new AbortController();
+    await withBridge(
+        async ({ approvals, prompts }) => {
+            const config = loadConfig();
+            initPolicy(config, { force: true });
+            const original = loadPolicy(config).hash;
+            const result = await approvals.updatePolicy(policyUpdateRequest(), pending.signal);
+            assert.equal(result.applied, false);
+            assert.equal(prompts(), 1);
+            assert.equal(loadPolicy(config).hash, original);
+        },
+        (card) => {
+            cardText(card);
+            card.handleInput("\t");
+            pending.abort();
+            card.handleInput("\r");
+        },
+    );
+});
+
+test("policy updates refuse malformed and unknown-chain requests and cannot be requested over HTTP", async () => {
     await withBridge(async ({ file, postUpdate, prompts }) => {
         const config = loadConfig();
         initPolicy(config, { force: true });
@@ -637,10 +662,10 @@ test("the policy-update endpoint refuses malformed, unknown-chain and unauthenti
         const info = JSON.parse(readFileSync(file, "utf8")) as { url: string; token: string };
         const unauthenticated = await fetch(`${info.url}/policy-update`, {
             method: "POST",
-            headers: { authorization: "Bearer wrong", "content-type": "application/json" },
+            headers: { authorization: `Bearer ${info.token}`, "content-type": "application/json" },
             body: JSON.stringify(policyUpdateRequest()),
         });
-        assert.equal(unauthenticated.status, 401);
+        assert.equal(unauthenticated.status, 404);
         assert.equal(prompts(), 0);
         assert.equal(loadPolicy(config).hash, before);
     });

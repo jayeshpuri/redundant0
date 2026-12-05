@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 import { Keystore } from "../../src/shielded/keystore.ts";
 import { PolicyEngine } from "../../src/shielded/policy.ts";
@@ -12,7 +12,7 @@ import { Signer } from "../../src/shielded/signer.ts";
 import { Store } from "../../src/shielded/store.ts";
 import { MockBackend } from "../../src/shielded/wallet/mock.ts";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
+import { startFakeBridge, walletTestClient, type FakeBridge } from "./helpers/harness.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "shielded-mcp-"));
 // Never fall through to the default ~/.pi bridge: that is a live Pi session's popup.
@@ -43,7 +43,7 @@ async function connect(env: Record<string, string> = {}): Promise<Client> {
         },
         stderr: "pipe",
     });
-    const client = new Client({ name: "shielded-mcp-test", version: "0.1.0" });
+    const client = walletTestClient("shielded-mcp-test", bridge);
     await client.connect(transport);
     return client;
 }

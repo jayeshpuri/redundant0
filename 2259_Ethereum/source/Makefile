@@ -68,7 +68,7 @@ $(STAMP): package.json $(wildcard package-lock.json)
 # with-node22.sh: Node 22.18+ (via nvm if needed) and Foundry on PATH, for the
 # setup and for Pi, so the wallet MCP server Pi spawns gets the right node too.
 WITH_NODE = bash "$(CURDIR)/packages/wallet/scripts/with-node22.sh"
-# live.py: env, networks, wallet (first run), signed policy, Pi MCP entry.
+# live.py: env, networks, wallet (first run), signed policy, zkAPI MCP entry.
 DEMO_SETUP = $(WITH_NODE) $(PYTHON) packages/wallet/scripts/live/live.py setup --wallet-dir "$(DEMO_WALLET_DIR)" \
 	$(if $(strip $(RPC)),--rpc "$(RPC)") $(if $(strip $(WALLET_PHRASE)),--wallet-phrase "$(WALLET_PHRASE)") \
 	$(if $(strip $(BROADCAST)),--broadcast "$(BROADCAST)") \

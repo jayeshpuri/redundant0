@@ -144,7 +144,7 @@ test(
     },
 );
 
-test("approval goes to Pi's bridge and returns the modal decision", async () => {
+test("approval does not trust a localhost server even if it returns allowed", async () => {
     const temp = mkdtempSync(join(tmpdir(), "pi-approval-"));
     const token = "bridge-token";
     let seen = false;
@@ -187,9 +187,9 @@ test("approval goes to Pi's bridge and returns the modal decision", async () => 
             timeoutMs: 5_000,
         };
         const result = await requestApproval(request);
-        assert.equal(result.allowed, true);
-        assert.equal(result.reason, "approved");
-        assert.equal(seen, true);
+        assert.equal(result.allowed, false);
+        assert.equal(result.reason, "window_error");
+        assert.equal(seen, false);
     } finally {
         if (previous === undefined) delete process.env.WALLET_APPROVAL_BRIDGE;
         else process.env.WALLET_APPROVAL_BRIDGE = previous;

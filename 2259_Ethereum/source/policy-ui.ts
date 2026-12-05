@@ -27,6 +27,7 @@ export interface PolicyConfirmOptions {
 export async function confirmAndSignPolicy(
     ctx: PermissionHost,
     options: PolicyConfirmOptions,
+    signal?: AbortSignal,
 ): Promise<PolicyUpdateResult> {
     if (ctx?.mode !== "tui" || !ctx.hasUI) {
         return { applied: false, reason: "No interactive UI to confirm the policy." };
@@ -57,20 +58,24 @@ export async function confirmAndSignPolicy(
     const lines = diffPolicyValues(options.current, options.next);
     if (lines.length === 0) return { applied: false, reason: "no_change" };
 
-    const allowed = await requestPermission(ctx, {
-        title: options.title,
-        description: options.description,
-        details: [
-            ...(options.context ?? []),
-            ...(options.context?.length ? [""] : []),
-            "Policy changes:",
-            ...lines,
-            "",
-            "A fresh MAC is written automatically when you allow.",
-            "The model cannot approve this. Deny on Esc or close.",
-        ].join("\n"),
-    });
-    if (!allowed) return { applied: false, reason: "declined" };
+    const allowed = await requestPermission(
+        ctx,
+        {
+            title: options.title,
+            description: options.description,
+            details: [
+                ...(options.context ?? []),
+                ...(options.context?.length ? [""] : []),
+                "Policy changes:",
+                ...lines,
+                "",
+                "A fresh MAC is written automatically when you allow.",
+                "The model cannot approve this. Deny on Esc or close.",
+            ].join("\n"),
+        },
+        signal,
+    );
+    if (!allowed || signal?.aborted) return { applied: false, reason: "declined" };
 
     try {
         const saved = savePolicy(options.config, options.next);

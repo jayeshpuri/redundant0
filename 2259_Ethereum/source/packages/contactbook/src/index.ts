@@ -441,15 +441,23 @@ export interface PermissionRequest {
  * Fail closed on Esc, errors, or non-TUI sessions.
  * IMPORTANT: caller must actually enforce the returned decision.
  */
-export async function requestPermission(ctx: PermissionHost, request: PermissionRequest): Promise<boolean> {
-    if (ctx.mode !== "tui" || !ctx.hasUI) return false;
+export async function requestPermission(
+    ctx: PermissionHost,
+    request: PermissionRequest,
+    signal?: AbortSignal,
+): Promise<boolean> {
+    if (ctx.mode !== "tui" || !ctx.hasUI || signal?.aborted) return false;
 
     const printable = (value: string, max = 1000) => value.replace(/[\x00-\x08\x0b-\x1f\x7f\x1b]/g, " ").slice(0, max);
     ping();
 
+    let abort: (() => void) | undefined;
     try {
         const answer = await ctx.ui.custom(
             (tui, _theme, keybindings, done) => {
+                abort = () => done(false);
+                signal?.addEventListener("abort", abort, { once: true });
+                if (signal?.aborted) queueMicrotask(abort);
                 // Always start with Deny selected.
                 let allowSelected = false;
                 let page = 0;
@@ -668,6 +676,7 @@ export async function requestPermission(ctx: PermissionHost, request: Permission
                         return lines;
                     },
                     handleInput(data: string): void {
+                        if (signal?.aborted) return;
                         if (data === "\x1b" || keybindings.matches(data, "tui.select.cancel")) {
                             done(false);
                         } else if (data === "\r" || keybindings.matches(data, "tui.select.confirm")) {
@@ -698,10 +707,12 @@ export async function requestPermission(ctx: PermissionHost, request: Permission
                 overlayOptions: { anchor: "center", width: "92%", minWidth: 60, margin: 2 },
             },
         );
-        return answer === true;
+        return answer === true && !signal?.aborted;
     } catch (error) {
         ctx.ui.notify(`Permission prompt failed: ${String(error)}`, "error");
         return false;
+    } finally {
+        if (abort) signal?.removeEventListener("abort", abort);
     }
 }
 

@@ -145,7 +145,7 @@ print(json.dumps({
     "calls": calls,
     "rpc": live.networks_rpc(p),
     "env": live.read_env(p["env"]),
-    "mcp": json.loads(live.PROJECT_MCP.read_text())["mcpServers"]["pi-wallet"]["env"],
+    "mcp": json.loads(live.PROJECT_MCP.read_text())["mcpServers"],
     "policy": p["policy"].is_file(),
 }))
 `,
@@ -157,9 +157,10 @@ print(json.dumps({
     assert.doesNotMatch(value.banner, /Fund the wallet/);
     assert.deepEqual(value.calls, [["eth_chainId", "127.0.0.1:9050"]]);
     assert.equal(value.env.WALLET_SIGNER_ENABLED, "0");
-    assert.equal(value.mcp.WALLET_SIGNER_ENABLED, "0");
-    assert.equal(value.mcp.WALLET_DEFER_RPC, "1");
-    assert.equal(value.mcp.WALLET_TOR, "1");
+    assert.equal(value.env.WALLET_PI_MANAGED, "1");
+    assert.equal(value.env.WALLET_DEFER_RPC, "1");
+    assert.equal(value.env.WALLET_TOR, "1");
+    assert.equal(value.mcp["pi-wallet"], undefined);
     assert.equal(value.env.EVM_RPC_URL, value.rpc);
     assert.equal(value.policy, true);
 });
@@ -381,25 +382,20 @@ print(json.dumps(out))
     );
 });
 
-test("Pi MCP entry: pi-wallet is replaced, other servers and an invalid file are handled", () => {
+test("Pi MCP entry: legacy pi-wallet is removed, other servers and an invalid file are handled", () => {
     const dir = walletDir();
     const mcp = join(dir, "mcp.json");
     writeFileSync(mcp, JSON.stringify({ mcpServers: { other: { command: "x" }, "pi-wallet": { command: "old" } } }));
-    py(
-        dir,
-        `live.PROJECT_MCP = Path(${JSON.stringify(mcp)}); live.write_mcp({"EVM_CHAIN_ID": "11155111"}); print("null")`,
-    );
+    py(dir, `live.PROJECT_MCP = Path(${JSON.stringify(mcp)}); live.write_mcp(); print("null")`);
     const written = JSON.parse(readFileSync(mcp, "utf8")).mcpServers;
     assert.deepEqual(written.other, { command: "x" });
-    assert.equal(written["pi-wallet"].command, "node");
-    assert.match(written["pi-wallet"].args[0], /wallet\/src\/mcp\/server\.ts$/);
-    assert.equal(written["pi-wallet"].env.EVM_CHAIN_ID, "11155111");
+    assert.equal(written["pi-wallet"], undefined);
     assert.equal(statSync(mcp).mode & 0o777, 0o600);
 
     writeFileSync(mcp, "{not json");
-    const { stderr } = py(dir, `live.PROJECT_MCP = Path(${JSON.stringify(mcp)}); live.write_mcp({}); print("null")`);
+    const { stderr } = py(dir, `live.PROJECT_MCP = Path(${JSON.stringify(mcp)}); live.write_mcp(); print("null")`);
     assert.match(stderr, /backed up .*mcp\.json/);
-    assert.deepEqual(Object.keys(JSON.parse(readFileSync(mcp, "utf8")).mcpServers), ["pi-wallet"]);
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(mcp, "utf8")).mcpServers), []);
 });
 
 /** A fake ~/.pi with `files` (path -> content) under it; returns its path. */

@@ -5,12 +5,11 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { JsonRpcProvider, getAddress, parseEther } from "ethers";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy } from "../../src/mcp/policy.ts";
-import { startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
+import { connect as connectWallet, startFakeBridge, type FakeBridge } from "./helpers/harness.ts";
 import { startFundedChain, type FakeChain } from "./helpers/fake-chain.ts";
 
 const CHAIN_A = 11155111;
@@ -41,15 +40,7 @@ after(async () => {
 });
 
 async function connect(env: Record<string, string>): Promise<Client> {
-    const transport = new StdioClientTransport({
-        command: process.execPath,
-        args: [new URL("../../src/mcp/server.ts", import.meta.url).pathname],
-        env: { WALLET_APPROVAL_BRIDGE: denyBridge.file, ...env },
-        stderr: "pipe",
-    });
-    const client = new Client({ name: "wallet-networks-test", version: "0.1.0" });
-    await client.connect(transport);
-    return client;
+    return connectWallet({ WALLET_APPROVAL_BRIDGE: denyBridge.file, ...env });
 }
 
 async function call(client: Client, name: string, args: Record<string, unknown>) {

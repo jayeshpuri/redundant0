@@ -1,10 +1,6 @@
 /**
- * Pi-side approval bridge. The MCP server cannot reach Pi's TUI directly, so it
- * writes a request to a local token-protected socket. This extension shows the
- * same modal Deny/Allow prompt used by /policy and never returns a link or key.
- * POST /password shows the masked wallet-password card when the wallet signs
- * and returns what the user typed to the wallet process only (the password
- * the user chose; it is never stored, and the model never sees this card).
+ * Pi-side wallet UI. Approvals, changes to policy and passwords share a queue
+ * and use the wallet child's stdin/stdout. HTTP is only for status registration.
  */
 import { randomBytes } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -35,7 +31,10 @@ import {
     type PolicyUpdateResult,
 } from "./src/mcp/policy-update.ts";
 import { loadPolicy, PolicyError } from "./src/mcp/policy.ts";
-import { askPassword, validPasswordCard, type PasswordCard } from "./password-prompt.ts";
+import { askPassword } from "./password-prompt.ts";
+import { startPiWallet } from "./pi-wallet-client.ts";
+import type { PasswordCard } from "./src/password-channel.ts";
+import type { ApprovalHandlers } from "./src/mcp/private-channel.ts";
 
 const MAX_BODY = 32_768;
 /**
@@ -47,8 +46,9 @@ const MIN_PROMPT_GAP_MS = 3_000;
 export default function walletApprovalBridge(
     pi: ExtensionAPI,
     onStatusSource?: (source: WalletStatusSource) => void,
-): void {
+): ApprovalHandlers {
     let server: Server | undefined;
+    let wallet: ReturnType<typeof startPiWallet> | undefined;
     let bridgeFile: string | undefined;
     let uiContext!: PermissionHost;
     let queue: Promise<unknown> = Promise.resolve();
@@ -64,29 +64,36 @@ export default function walletApprovalBridge(
         }
     };
 
-    const ask = (request: ApprovalRequest): Promise<boolean> => {
+    const ask = (request: ApprovalRequest, signal: AbortSignal): Promise<boolean> => {
+        const ctx = uiContext;
         // Back-to-back requests (e.g. "send 20 USDC to Alice" then "shield 100 USDC")
         // wait out the gap instead of being rejected, so a quick click on the first
         // prompt cannot silently decline the second one.
         const result = queue.then(async () => {
+            if (signal.aborted) return false;
             const wait = lastPromptAt + MIN_PROMPT_GAP_MS - Date.now();
             if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+            if (signal.aborted) return false;
             lastPromptAt = Date.now();
-            return requestPermission(uiContext, {
-                title: titleFor(request),
-                description: descriptionFor(request),
-                details: detailsFor(request),
-                payment:
-                    request.kind === "agent_action"
-                        ? undefined
-                        : {
-                              amount: `${request.amount} ${printable(request.tokenSymbol, 16)}`,
-                              recipient: printable(request.contactName, 120),
-                              address: printable(request.recipient, 200),
-                              checkAddress: Boolean(request.recipientSource),
-                          },
-                approvalReasons: request.policyReasons.map(approvalReason),
-            });
+            return requestPermission(
+                ctx,
+                {
+                    title: titleFor(request),
+                    description: descriptionFor(request),
+                    details: detailsFor(request),
+                    payment:
+                        request.kind === "agent_action"
+                            ? undefined
+                            : {
+                                  amount: `${request.amount} ${printable(request.tokenSymbol, 16)}`,
+                                  recipient: printable(request.contactName, 120),
+                                  address: printable(request.recipient, 200),
+                                  checkAddress: Boolean(request.recipientSource),
+                              },
+                    approvalReasons: request.policyReasons.map(approvalReason),
+                },
+                signal,
+            );
         });
         queue = result.then(
             () => undefined,
@@ -97,12 +104,15 @@ export default function walletApprovalBridge(
 
     // A policy-update card shares the queue: it can never overlap an approval
     // or a password card, and one keypress cannot answer two prompts.
-    const askUpdate = (request: PolicyUpdateRequest): Promise<PolicyUpdateResult> => {
+    const askUpdate = (request: PolicyUpdateRequest, signal: AbortSignal): Promise<PolicyUpdateResult> => {
+        const ctx = uiContext;
         const result = queue.then(async () => {
+            if (signal.aborted) return { applied: false };
             const wait = lastPromptAt + MIN_PROMPT_GAP_MS - Date.now();
             if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+            if (signal.aborted) return { applied: false };
             lastPromptAt = Date.now();
-            return signPolicyUpdate(uiContext, request);
+            return signPolicyUpdate(ctx, request, signal);
         });
         queue = result.then(
             () => undefined,
@@ -111,12 +121,27 @@ export default function walletApprovalBridge(
         return result;
     };
 
+    const approvals: ApprovalHandlers = {
+        async approve(body, signal) {
+            if (!validApprovalRequest(body)) throw new Error("Invalid approval request");
+            const allowed = await ask(body, signal);
+            return { allowed: allowed && !signal.aborted };
+        },
+        async updatePolicy(body, signal) {
+            if (!validPolicyUpdateRequest(body)) throw new Error("Invalid policy update request");
+            return askUpdate(body, signal);
+        },
+    };
+
     // Same queue as approvals: a password card never overlaps an approval card.
-    const askPass = (card: PasswordCard): Promise<string | undefined> => {
+    const askPass = (card: PasswordCard, signal: AbortSignal): Promise<string | undefined> => {
+        const ctx = uiContext;
         const result = queue.then(async () => {
+            if (signal.aborted) return undefined;
             const wait = lastPromptAt + MIN_PROMPT_GAP_MS - Date.now();
             if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-            const password = await askPassword(uiContext, card);
+            if (signal.aborted) return undefined;
+            const password = await askPassword(ctx, card, signal);
             lastPromptAt = Date.now();
             return password;
         });
@@ -128,6 +153,8 @@ export default function walletApprovalBridge(
     };
 
     pi.on("session_start", async (_event, ctx) => {
+        await wallet?.close();
+        wallet = undefined;
         uiContext = ctx;
         close();
 
@@ -136,7 +163,7 @@ export default function walletApprovalBridge(
         mkdirSync(dirname(bridgeFile), { recursive: true, mode: 0o700 });
 
         server = createServer((req, res) => {
-            void handle(req, res, token, ask, onStatusSource, askPass, askUpdate);
+            void handle(req, res, token, onStatusSource);
         });
         await new Promise<void>((resolve, reject) => {
             server!.once("error", reject);
@@ -152,21 +179,32 @@ export default function walletApprovalBridge(
             }),
             { mode: 0o600 },
         );
+        if (process.env.WALLET_PI_MANAGED === "1") {
+            const child = startPiWallet(pi, askPass, approvals);
+            wallet = child;
+            try {
+                await child.ready;
+            } catch {
+                await child.close();
+                if (wallet === child) wallet = undefined;
+                ctx.ui.notify("Could not start the Pi wallet. No wallet password prompt is available.", "error");
+            }
+        }
     });
 
     pi.on("session_shutdown", async () => {
         close();
+        await wallet?.close();
+        wallet = undefined;
     });
+    return approvals;
 }
 
 async function handle(
     req: IncomingMessage,
     res: ServerResponse,
     token: string,
-    ask: (request: ApprovalRequest) => Promise<boolean>,
     registerStatusSource?: (source: WalletStatusSource) => void,
-    askPass?: (card: PasswordCard) => Promise<string | undefined>,
-    askUpdate?: (request: PolicyUpdateRequest) => Promise<PolicyUpdateResult>,
 ): Promise<void> {
     const send = (status: number, body: unknown) => {
         res.writeHead(status, {
@@ -177,13 +215,7 @@ async function handle(
         res.end(JSON.stringify(body));
     };
 
-    if (
-        req.method !== "POST" ||
-        (req.url !== "/approve" &&
-            req.url !== "/wallet-status-source" &&
-            req.url !== "/password" &&
-            req.url !== "/policy-update")
-    ) {
+    if (req.method !== "POST" || req.url !== "/wallet-status-source") {
         return send(404, { error: "not found" });
     }
     if (!isLocalBridgeRequest(req)) {
@@ -206,66 +238,14 @@ async function handle(
         return send(400, { error: "unreadable body" });
     }
 
-    if (req.url === "/wallet-status-source") {
-        if (!registerStatusSource) return send(404, { error: "not found" });
-        const match = /^(\d{1,10}) (\d{1,5}) ([a-f0-9]{64})$/.exec(body);
-        const pid = Number(match?.[1]);
-        const port = Number(match?.[2]);
-        if (!match || port < 1 || port > 65535) return send(400, { error: "invalid status source" });
-        if (!isWalletStatusSource(req, pid, port)) return send(403, { error: "untrusted status source" });
-        registerStatusSource({ port, token: match[3] });
-        return send(200, { ok: true });
-    }
-
-    if (req.url === "/password") {
-        if (!askPass) return send(404, { error: "not found" });
-        let card: PasswordCard;
-        try {
-            card = JSON.parse(body) as PasswordCard;
-        } catch {
-            return send(400, { error: "invalid JSON" });
-        }
-        if (!validPasswordCard(card)) return send(400, { error: "invalid password request" });
-        try {
-            const password = await askPass({ title: card.title, lines: card.lines, error: card.error });
-            return send(200, password === undefined ? { cancelled: true } : { password });
-        } catch (error) {
-            return send(500, { error: error instanceof Error ? error.message : String(error) });
-        }
-    }
-
-    if (req.url === "/policy-update") {
-        if (!askUpdate) return send(404, { error: "not found" });
-        let update: PolicyUpdateRequest;
-        try {
-            update = JSON.parse(body) as PolicyUpdateRequest;
-            if (!validPolicyUpdateRequest(update)) return send(400, { error: "invalid policy update request" });
-        } catch {
-            return send(400, { error: "invalid JSON" });
-        }
-        try {
-            const result = await askUpdate(update);
-            return send(200, result);
-        } catch (error) {
-            return send(500, { error: error instanceof Error ? error.message : String(error) });
-        }
-    }
-
-    let request: ApprovalRequest;
-    try {
-        request = JSON.parse(body) as ApprovalRequest;
-        if (!valid(request)) return send(400, { error: "invalid approval request" });
-    } catch {
-        return send(400, { error: "invalid JSON" });
-    }
-
-    try {
-        const allowed = await ask(request);
-        send(200, { allowed, reason: allowed ? "approved" : "denied" });
-    } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        send(500, { error: message });
-    }
+    if (!registerStatusSource) return send(404, { error: "not found" });
+    const match = /^(\d{1,10}) (\d{1,5}) ([a-f0-9]{64})$/.exec(body);
+    const pid = Number(match?.[1]);
+    const port = Number(match?.[2]);
+    if (!match || port < 1 || port > 65535) return send(400, { error: "invalid status source" });
+    if (!isWalletStatusSource(req, pid, port)) return send(403, { error: "untrusted status source" });
+    registerStatusSource({ port, token: match[3] });
+    send(200, { ok: true });
 }
 
 /**
@@ -274,7 +254,11 @@ async function handle(
  * and sign only if the human allows. Unknown chains are refused here: the
  * policy loader would reject them on the next payment anyway.
  */
-export async function signPolicyUpdate(ctx: PermissionHost, request: PolicyUpdateRequest): Promise<PolicyUpdateResult> {
+export async function signPolicyUpdate(
+    ctx: PermissionHost,
+    request: PolicyUpdateRequest,
+    signal?: AbortSignal,
+): Promise<PolicyUpdateResult> {
     const ui = ctx?.ui;
     if (!ctx || ctx.mode !== "tui" || !ctx.hasUI) {
         return { applied: false, reason: "No interactive UI to confirm the policy." };
@@ -301,19 +285,23 @@ export async function signPolicyUpdate(ctx: PermissionHost, request: PolicyUpdat
     }
     if (!next.changed) return { applied: false, reason: "no_change" };
 
-    const result = await confirmAndSignPolicy(ctx, {
-        config,
-        current: current.policy,
-        next: next.policy,
-        title: "Update the signed wallet policy?",
-        description: "Allow this action by widening your policy?",
-        context: [
-            `Request: ${printable(request.action.amount, 48)} ${printable(request.action.tokenSymbol, 16)} to ${printable(request.action.recipient, 200)}`,
-            `Network: ${printable(request.action.networkName, 80)} (eip155:${request.action.chainId})`,
-            `Why blocked: ${request.reasons.map((reason) => approvalReason(reason)).join("; ")}`,
-            `Signed policy: ${current.hash.slice(0, 16)}…`,
-        ],
-    });
+    const result = await confirmAndSignPolicy(
+        ctx,
+        {
+            config,
+            current: current.policy,
+            next: next.policy,
+            title: "Update the signed wallet policy?",
+            description: "Allow this action by widening your policy?",
+            context: [
+                `Request: ${printable(request.action.amount, 48)} ${printable(request.action.tokenSymbol, 16)} to ${printable(request.action.recipient, 200)}`,
+                `Network: ${printable(request.action.networkName, 80)} (eip155:${request.action.chainId})`,
+                `Why blocked: ${request.reasons.map((reason) => approvalReason(reason)).join("; ")}`,
+                `Signed policy: ${current.hash.slice(0, 16)}…`,
+            ],
+        },
+        signal,
+    );
     if (result.applied) {
         ui?.notify?.(`Policy updated and signed · ${result.hash?.slice(0, 16)}…`, "info");
     } else if (result.reason === "declined") {

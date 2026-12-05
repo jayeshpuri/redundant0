@@ -73,16 +73,16 @@ test("write_mcp adds zkapi with ZKAPI=1 and removes it on a plain run, keeping o
     const mcp = join(home, "mcp.json");
     writeFileSync(mcp, JSON.stringify({ mcpServers: { other: { command: "x" } } }));
     py(
-        `live.PROJECT_MCP = Path(${JSON.stringify(mcp)}); live.write_mcp({}, live.zkapi_mcp_entry(Path(${JSON.stringify(home)}))); print("null")`,
+        `live.PROJECT_MCP = Path(${JSON.stringify(mcp)}); live.write_mcp(live.zkapi_mcp_entry(Path(${JSON.stringify(home)}))); print("null")`,
     );
     let servers = JSON.parse(readFileSync(mcp, "utf8")).mcpServers;
-    assert.deepEqual(Object.keys(servers).sort(), ["other", "pi-wallet", "zkapi"]);
+    assert.deepEqual(Object.keys(servers).sort(), ["other", "zkapi"]);
     assert.deepEqual(servers.zkapi.args.at(-1), "mcp");
     assert.equal(servers.zkapi.env, undefined, "no wallet env reaches the zkapi adapter");
 
-    py(`live.PROJECT_MCP = Path(${JSON.stringify(mcp)}); live.write_mcp({}); print("null")`);
+    py(`live.PROJECT_MCP = Path(${JSON.stringify(mcp)}); live.write_mcp(); print("null")`);
     servers = JSON.parse(readFileSync(mcp, "utf8")).mcpServers;
-    assert.deepEqual(Object.keys(servers).sort(), ["other", "pi-wallet"]);
+    assert.deepEqual(Object.keys(servers).sort(), ["other"]);
 });
 
 test("the banner line reports the note balance, or what is missing; an empty note is not a dead end", () => {

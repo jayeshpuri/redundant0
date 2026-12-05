@@ -7,14 +7,7 @@ import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 import type { PermissionHost } from "../contactbook/src/index.ts";
-
-export interface PasswordCard {
-    title: string;
-    /** What the password is for, one fact per line. */
-    lines: string[];
-    /** Shown in red above the input, e.g. after a wrong attempt. */
-    error?: string;
-}
+import { passwordCardSchema, type PasswordCard } from "./src/password-channel.ts";
 
 const MAX_PASSWORD = 1024;
 
@@ -36,12 +29,23 @@ function printable(value: string, max: number): string {
  * Show a masked card and resolve to the typed secret, or undefined on Esc,
  * Ctrl+C or no interactive UI.
  */
-export async function askMaskedInput(ctx: PermissionHost, card: MaskedInputCard): Promise<string | undefined> {
-    if (ctx?.mode !== "tui" || !ctx?.hasUI) return undefined;
+export async function askMaskedInput(
+    ctx: PermissionHost,
+    card: MaskedInputCard,
+    signal?: AbortSignal,
+): Promise<string | undefined> {
+    if (ctx?.mode !== "tui" || !ctx?.hasUI || signal?.aborted) return undefined;
     const maxLength = Math.max(1, Math.min(card.maxLength ?? MAX_PASSWORD, 4096));
-    const answer = await ctx.ui.custom(
+    let abort: (() => void) | undefined;
+    const prompt = ctx.ui.custom(
         (tui, theme, keybindings, done) => {
             let value = "";
+            abort = () => {
+                value = "";
+                done(undefined);
+            };
+            signal?.addEventListener("abort", abort, { once: true });
+            if (signal?.aborted) queueMicrotask(abort);
             const fg = (token: ThemeColor, text: string) =>
                 typeof theme?.fg === "function" ? theme.fg(token, text) : text;
             const bold = (text: string) => (typeof theme?.bold === "function" ? theme.bold(text) : text);
@@ -91,6 +95,7 @@ export async function askMaskedInput(ctx: PermissionHost, card: MaskedInputCard)
                     return out;
                 },
                 handleInput(data: string): void {
+                    if (signal?.aborted) return;
                     if (data === "\x1b" || data === "\x03" || keybindings.matches(data, "tui.select.cancel"))
                         return done(undefined);
                     if (data === "\r" || data === "\n") return done(value);
@@ -111,32 +116,33 @@ export async function askMaskedInput(ctx: PermissionHost, card: MaskedInputCard)
         },
         { overlay: true, overlayOptions: { anchor: "center", width: "80%", minWidth: 50, margin: 2 } },
     );
+    const answer = await prompt.finally(() => {
+        if (abort) signal?.removeEventListener("abort", abort);
+    });
     return typeof answer === "string" ? answer : undefined;
 }
 
 /**
- * Show the password variant used by the approval bridge and /wallets.
+ * Show the password variant used by the wallet child and /wallets.
  */
-export async function askPassword(ctx: PermissionHost, card: PasswordCard): Promise<string | undefined> {
-    return askMaskedInput(ctx, {
-        ...card,
-        label: "Password",
-        secretName: "password",
-        maxLength: MAX_PASSWORD,
-    });
+export async function askPassword(
+    ctx: PermissionHost,
+    card: PasswordCard,
+    signal?: AbortSignal,
+): Promise<string | undefined> {
+    return askMaskedInput(
+        ctx,
+        {
+            ...card,
+            label: "Password",
+            secretName: "password",
+            maxLength: MAX_PASSWORD,
+        },
+        signal,
+    );
 }
 
-/** Validation for the bridge's POST /password body. Exported for tests. */
+/** Validation for password request cards. */
 export function validPasswordCard(value: unknown): value is PasswordCard {
-    if (!value || typeof value !== "object") return false;
-    const v = value as Partial<PasswordCard>;
-    return (
-        typeof v.title === "string" &&
-        v.title.length > 0 &&
-        v.title.length <= 80 &&
-        Array.isArray(v.lines) &&
-        v.lines.length <= 10 &&
-        v.lines.every((line) => typeof line === "string" && line.length <= 300) &&
-        (v.error === undefined || (typeof v.error === "string" && v.error.length <= 200))
-    );
+    return passwordCardSchema.safeParse(value).success;
 }

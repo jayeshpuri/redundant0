@@ -195,6 +195,15 @@ export function isolatedEnvironment(input: Record<string, unknown>): { env: Reco
         throw new Error("env must be an object of string values");
     }
     const env: Record<string, string> = {};
+    const walletFixture = join(home, ".pi", "agent", "wallet-fixture-env.json");
+    if (existsSync(walletFixture)) {
+        const settings = JSON.parse(readFileSync(walletFixture, "utf8")) as Record<string, unknown>;
+        for (const [key, value] of Object.entries(settings)) {
+            if (typeof value === "string" && /^(WALLET_|CONTACTBOOK_FILE$|EVM_|EGRESS_|DECISION_HOOK_LOG_FILE$)/.test(key)) {
+                env[key] = value;
+            }
+        }
+    }
     for (const [key, value] of Object.entries((configured ?? {}) as Record<string, unknown>)) {
         if (typeof value !== "string") throw new Error(`env.${key} must be a string`);
         env[key] = value;

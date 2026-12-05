@@ -18,7 +18,6 @@
  *
  * Every signature and transaction opens the approval window.
  */
-import { existsSync } from "node:fs";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
     Contract,
@@ -34,7 +33,7 @@ import {
 } from "ethers";
 import { z } from "zod";
 
-import { approvalBridgeFile } from "../../bridge.ts";
+import { APPROVE, privateWalletConnection } from "../private-channel.ts";
 import { loadNetworks } from "../networks.ts";
 import { drafts, serializeDraft } from "../payment.ts";
 import { savePolicy } from "../policy.ts";
@@ -140,15 +139,16 @@ export function registerAgentTools(server: McpServer): void {
                     agentPolicy(policy?.policy).mode +
                     (policy?.policy.agent ? "" : " (default; no agent section in policy)"),
             });
+            const piApproval = Boolean(privateWalletConnection(APPROVE));
             checks.push({
                 check: "approval_bridge",
-                ok: runtime.config.approvalMode === "tty" || existsSync(approvalBridgeFile()),
+                ok: runtime.config.approvalMode === "tty" || piApproval,
                 detail:
                     runtime.config.approvalMode === "tty"
                         ? "tty mode"
-                        : existsSync(approvalBridgeFile())
-                          ? "Pi bridge present"
-                          : "no Pi bridge: approvals fall back to /dev/tty",
+                        : piApproval
+                          ? "Private connection to Pi"
+                          : "No private connection to Pi: approvals unavailable",
             });
             checks.push({
                 check: "hd_keystore",

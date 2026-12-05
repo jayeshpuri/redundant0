@@ -122,10 +122,8 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
         EVM_RPC_URL: rpcUrl,
     } as NodeJS.ProcessEnv;
     const token = input.token as TokenCap | undefined;
-    // Pi reads <agent-dir>/mcp.json. Running Pi with cwd = home means this
-    // isolated server replaces the repo's checked-in .pi/mcp.json (which points
-    // at the user's real wallet and Sepolia).
-    const mcpEnv: Record<string, string> = {
+    // The extension launches its own wallet and inherits this isolated session's settings.
+    const walletEnv: Record<string, string> = {
         ...(env as Record<string, string>),
         WALLET_POLICY_FILE: join(walletDir, "policy.json"),
         WALLET_POLICY_KEY_FILE: join(walletDir, "policy.key"),
@@ -135,10 +133,12 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
         WALLET_APPROVAL_BRIDGE: join(walletDir, "approval.json"),
         DECISION_HOOK_LOG_FILE: join(home, ".pi", "agent", "decision-hook.jsonl"),
         WALLET_APPROVAL_MODE: "auto",
+        WALLET_PI_MANAGED: "1",
         WALLET_NOTIFICATIONS: "0",
         EGRESS_ENABLED: "1",
         WALLET_SIGNER_ENABLED: "0",
     };
+    writeFileSync(join(home, ".pi", "agent", "wallet-fixture-env.json"), JSON.stringify(walletEnv), { mode: 0o600 });
     const extraServers = Object.fromEntries(
         Object.entries((input.mcpServers ?? {}) as Record<string, Record<string, unknown>>).map(([name, config]) => [
             name,
@@ -154,15 +154,7 @@ export const fixturesWallet: ShowcaseMethod = (input) => {
         join(home, ".pi", "agent", "mcp.json"),
         `${JSON.stringify(
             {
-                mcpServers: {
-                    "pi-wallet": {
-                        command: process.execPath,
-                        args: [resolve("packages/wallet/src/mcp/server.ts")],
-                        env: mcpEnv,
-                        timeout: 180,
-                    },
-                    ...extraServers,
-                },
+                mcpServers: extraServers,
             },
             null,
             2,

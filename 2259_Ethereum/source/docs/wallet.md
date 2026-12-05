@@ -73,7 +73,11 @@ payment or signature, a masked password card shows what is being signed, and
 the key is decrypted for that one signature only (3 tries, Esc cancels and
 nothing is signed). The Railgun signer unlocks on the first private action and
 asks again before every private spend. The model never sees the card or the
-password. `WALLET_PASSWORD_FILE` and `WALLET_SIGNER_PASSPHRASE_FILE`
+password. Pi starts the wallet process. Approval decisions, policy updates,
+and password prompts use that child's stdin/stdout pipes, not HTTP. If the
+private connection is unavailable, Pi approvals stop. The separate HTTP
+server handles read-only wallet status registration.
+`WALLET_PASSWORD_FILE` and `WALLET_SIGNER_PASSPHRASE_FILE`
 (`WALLET_SIGNER_DEMO=1`) remain only as headless opt-ins for automated tests;
 `make demo` never sets them.
 
@@ -175,7 +179,7 @@ Guard and Beast modes.
 | `TOR_BRIDGES_FILE` | unset | bridge lines for networks that block Tor; `tor.sh` then runs its own tor on `127.0.0.1:9150` |
 | `WALLET_SIGNER_RELEASE` | unset | `1` refuses the break-glass |
 | `WALLET_SHIELDED_BACKEND` | real | `railgun` (both demos) or `mock` (tests, no chain) |
-| `WALLET_APPROVAL_MODE` | `auto` | `auto` (Pi bridge, then tty) or `tty` |
+| `WALLET_APPROVAL_MODE` | `auto` | `auto` (private Pi connection required) or explicit standalone `tty` |
 | `WALLET_SIGNER_DEMO` | unset | `1` allows the headless passphrase file (tests only) |
 | `WALLET_SIGNER_WAKU_FEE_SIGNER` | unset | optional trusted broadcaster fee signer(s), comma-separated 0zk addresses (none is published for Sepolia); the approved fee cap bounds the fee either way |
 
@@ -232,10 +236,10 @@ off (notes that need POI then stay unspendable).
 - The signer runs in-process inside the MCP server for the hackathon. The
   propose/approve boundary is logical, not procedural; split it into its own
   process before holding real funds.
-- No password is stored, but the same OS user can read the encrypted files
-  and, while you type it, the password passes from Pi to the wallet process
-  over the token-protected local bridge; run the MCP server as a separate
-  user/container for a stronger boundary.
+- No password is stored. Pi and the wallet process hold the typed password
+  in memory while using it. The private pipes prevent another process from
+  asking Pi for a password by calling a port, but do not protect against
+  software that can inspect or control either process.
 - The Railgun SDK takes the encryption key as a JS hex string, which cannot be
   wiped from memory.
 - Tor routing is process-wide (`installTorProcessRouting`): ethers JSON-RPC,

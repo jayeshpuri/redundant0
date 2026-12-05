@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { approvalBridgeFile, type ApprovalBridgeInfo } from "../bridge.ts";
 import type { ApprovalMode } from "./config.ts";
+import { APPROVE, approvalReply, privateWalletConnection } from "./private-channel.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TTY_PATH = join(HERE, "tty-approval.mjs");
@@ -138,67 +137,22 @@ function runApprovalChild(script: string, request: ApprovalRequest): Promise<App
     });
 }
 
-async function requestViaPi(request: ApprovalRequest): Promise<ApprovalResult | undefined> {
-    const file = approvalBridgeFile();
-    if (!existsSync(file)) return undefined;
-
-    let bridge: ApprovalBridgeInfo;
-    try {
-        bridge = JSON.parse(readFileSync(file, "utf8")) as ApprovalBridgeInfo;
-        if (!bridge.url || !bridge.token) throw new Error("missing url/token");
-    } catch (error) {
-        return {
-            allowed: false,
-            reason: "window_error",
-            details: `Pi approval bridge is unreadable: ${error instanceof Error ? error.message : String(error)}`,
-        };
-    }
-
-    try {
-        const response = await fetch(`${bridge.url}/approve`, {
-            method: "POST",
-            headers: {
-                authorization: `Bearer ${bridge.token}`,
-                "content-type": "application/json",
-            },
-            body: JSON.stringify(request),
-            signal: AbortSignal.timeout(request.timeoutMs),
-        });
-        if (!response.ok) {
-            const body = (await response.json().catch(() => ({}))) as { error?: string };
-            return {
-                allowed: false,
-                reason: "window_error",
-                details: `Pi approval bridge returned ${response.status}${body.error ? `: ${body.error}` : ""}`,
-            };
-        }
-        const body = (await response.json()) as { allowed?: unknown; reason?: string };
-        if (typeof body.allowed !== "boolean") {
-            return {
-                allowed: false,
-                reason: "invalid_response",
-                details: "Pi approval bridge did not return a decision",
-            };
-        }
-        return {
-            allowed: body.allowed,
-            reason: body.allowed ? "approved" : "denied",
-        };
-    } catch (error) {
-        return {
-            allowed: false,
-            reason: "window_error",
-            details: `Pi approval bridge failed: ${error instanceof Error ? error.message : String(error)}`,
-        };
-    }
-}
-
 export async function requestApproval(request: ApprovalRequest): Promise<ApprovalResult> {
-    if (request.approvalMode !== "tty") {
-        const viaPi = await requestViaPi(request);
-        if (viaPi) return viaPi;
+    if (request.approvalMode === "tty") return runApprovalChild(TTY_PATH, request);
+    const connection = privateWalletConnection(APPROVE);
+    if (!connection) {
+        return { allowed: false, reason: "window_error", details: "No private approval connection to Pi." };
     }
-    return runApprovalChild(TTY_PATH, request);
+    try {
+        const { allowed } = await connection.request(
+            { method: APPROVE, params: { ...request } },
+            approvalReply,
+            { timeout: request.timeoutMs },
+        );
+        return { allowed, reason: allowed ? "approved" : "denied" };
+    } catch {
+        return { allowed: false, reason: "window_error", details: "Pi approval failed or timed out." };
+    }
 }
 
 let approvalQueue: Promise<unknown> = Promise.resolve();

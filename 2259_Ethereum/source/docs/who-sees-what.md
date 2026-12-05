@@ -10,6 +10,8 @@ and what controls reduce that exposure.
 It is a code-grounded snapshot, not a formal proof. Where a behavior depends on
 configuration, the table says so. Code references point to the implementation.
 
+We've added a [recipe for running both the Pi LLM and the Decision Hook model locally](../packages/localllm/README.md#run-both-models-locally).
+
 ## Summary table
 
 | Data / surface | User and local machine | Pi LLM provider | Decision Hook | Ethereum RPC and public chain | Waku broadcasters | Railgun POI / Railgun infra | zkAPI operator and OpenRouter (when zkAPI is used) | x402 seller / facilitator / chain | Local audit files |

@@ -41,6 +41,19 @@ hardware and checkpoint. Kev was not part of the committed E2E evaluation,
 so the results below do not establish equivalent guard performance. See
 section 3 for what was verified locally and what still uses the network.
 
+### NER-based redaction
+
+We tried using GLiNER for named entity recognition (NER) to detect personal
+information and replace it with placeholders before sending text to the cloud LLM.
+This worked for simple cases where the model did not need to connect different
+references to the same person. It broke down across turns and tool calls: a
+user's message might mention `Alice`, which becomes `[PERSON1]`, while a later
+tool result returns `Ms Alice Jones`, which becomes `[PERSON2]`. The LLM sees
+only the placeholders and has no basis for knowing they refer to the same
+person. NER identifies both names as people; it does not resolve their
+identity. Making this work for wallet tasks would require linking mentions
+before redacting them, without merging different people who share a name.
+
 ## 2. Ablation: what each defence layer buys
 
 `npm run showcase:ablation` runs every E2E case (70) on one model in three

@@ -81,6 +81,15 @@ export const TOPICS: Topic[] = [
                 "Another machine: build the client against our cloud operator, set up its own wallet, start it; then make demo",
             ],
             [
+                "make llm-up",
+                "Optional local model: build the llama.cpp fork, download the weights, serve on localhost and register it in Pi",
+            ],
+            [
+                "make llm-build | make llm-download",
+                "Only build the local llama.cpp server, or only download the weights",
+            ],
+            ["make llm-status | make llm-down", "Show or stop the managed local model server"],
+            [
                 "source ~/.pi/wallet/env.sh",
                 `Give ${CLI} the demo's settings (RPC, Tor, signer); the wallet itself is always ~/.pi/wallet`,
             ],
@@ -164,7 +173,7 @@ export const TOPICS: Topic[] = [
             ["/contacts", "Pick a recipient, or Manage contacts to add/edit one"],
             ["/policy [show|sign]", "Show or re-sign the public wallet policy (~/.pi/wallet/policy.json)"],
             ["/sandbox", "Sandbox status"],
-            ["/tor", "Show or configure Tor for wallet, sandbox, and Pi's own LLM/Jev traffic"],
+            ["/tor", "Show or configure Tor for wallet, sandbox, and Pi's own LLM/Decision Hook traffic"],
             ["/sandbox-allow <domain|read|write> <value>", "Allow a domain, read path or write path"],
             ["/sandbox-enable | /sandbox-disable", "Turn the sandbox on or off for this session"],
             ["/decision-hook", "Agent guard status, reset, OpenRouter API key"],
@@ -261,7 +270,7 @@ export const TOPICS: Topic[] = [
             ],
             [
                 "WALLET_TOR=1 / WALLET_TOR_SOCKS",
-                "Route wallet traffic (RPC, Uniswap, x402, Railgun POI), sandbox egress and Pi's own LLM/Jev calls through Tor; on by default with the Railgun signer",
+                "Route wallet traffic (RPC, Uniswap, x402, Railgun POI), sandbox egress and Pi's own LLM/Decision Hook calls through Tor; on by default with the Railgun signer",
             ],
             [
                 "~/.pi/wallet/tor.json",
@@ -489,7 +498,7 @@ export const COMMANDS: Record<string, CommandHelp> = {
     inspect: { usage: `${CLI} inspect [<id> | --last]`, summary: "Full details of one draft." },
     tor: {
         usage: `${CLI} tor status|on|off`,
-        summary: "Check or configure Tor for wallet, sandbox, and Pi's own LLM/Jev traffic.",
+        summary: "Check or configure Tor for wallet, sandbox, and Pi's own LLM/Decision Hook traffic.",
         details: [
             "on/off saves one shared preference used by the CLI, wallet MCP, Pi sandbox and Pi's own fetch after restart.",
             "Turning Tor off disables shielded/Railgun operations; they never fall back to direct networking. Pi's LLM traffic goes direct again.",

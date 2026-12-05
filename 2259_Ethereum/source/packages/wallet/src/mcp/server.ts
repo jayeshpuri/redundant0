@@ -1,6 +1,6 @@
 // First: whole-process Tor routing before any module can open a connection.
 import { torPlan } from "../tor-boot.ts";
-import { installedRpcRoute, torRoutingEndpoint } from "../shielded/tor.ts";
+import { processTorExitState, torRoutingEndpoint, verifyProcessTorExit } from "../shielded/tor.ts";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -28,16 +28,24 @@ function reply(value: unknown, isError = false) {
 
 function transportSummary() {
     const endpoint = torRoutingEndpoint();
-    return endpoint
-        ? {
-              tor: installedRpcRoute() === "tor",
-              exit: installedRpcRoute() === "tor" ? "verified" : "unverified",
-              socks: endpoint,
-              reason: torPlan.enabled ? torPlan.reason : "Railgun signer started Tor",
-              loopback: "direct",
-          }
-        : { tor: false, reason: torPlan.reason };
+    if (!endpoint) return { tor: false, reason: torPlan.reason };
+    // Routing is installed at boot, so every non-local request already goes
+    // through this SOCKS proxy; only a failed exit check means it is not Tor.
+    const exit = processTorExitState();
+    if (exit.state !== "verified" && exit.state !== "failed") void verifyProcessTorExit();
+    return {
+        tor: exit.state !== "failed",
+        exit: exit.state === "unchecked" ? "checking" : exit.state,
+        ...(exit.detail ? { exitDetail: exit.detail } : {}),
+        socks: endpoint,
+        reason: torPlan.enabled ? torPlan.reason : "Railgun signer started Tor",
+        loopback: "direct",
+    };
 }
+
+// Confirm the Tor exit in the background so the first status read already
+// knows; private sends re-verify the route before they sign either way.
+if (torRoutingEndpoint()) void verifyProcessTorExit();
 
 const server = new McpServer({ name: "pi-wallet", version: "0.2.0" });
 

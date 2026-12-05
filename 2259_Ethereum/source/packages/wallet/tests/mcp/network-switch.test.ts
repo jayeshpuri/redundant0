@@ -78,8 +78,12 @@ test("the demo can start the wallet MCP offline and pick up a verified RPC edit"
         const offline = await call(client, "wallet_status", {});
         assert.equal(offline.configured, true);
         assert.equal(offline.connected, false);
-        assert.match(String(offline.error), /unavailable at demo startup/);
-        assert.deepEqual(unavailable.methods, [], "the server does not retry the failed startup endpoint");
+        assert.match(String(offline.error), /unavailable at startup; reconnecting in the background/);
+        assert.deepEqual(
+            unavailable.methods,
+            [],
+            "startup does not block on the endpoint that failed setup's check (it is retried later, in the background)",
+        );
 
         writeFileSync(
             networksFile,

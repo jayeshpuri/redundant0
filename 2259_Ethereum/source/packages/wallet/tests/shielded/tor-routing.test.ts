@@ -15,6 +15,8 @@ import {
     installTorProcessRouting,
     isLoopbackHost,
     processTorPlan,
+    processTorExitState,
+    verifyProcessTorExit,
     torRoutingEndpoint,
     uninstallDirectEgressTap,
     uninstallTorProcessRouting,
@@ -205,6 +207,45 @@ test("a connected SOCKS endpoint needs its own exit proof before signing", async
             new Promise<void>((r) => origin.server.close(() => r())),
             new Promise<void>((r) => proxy.server.close(() => r())),
         ]);
+    }
+});
+
+test("boot routing is reported as Tor once the background exit check confirms it, and not after a failed check", async () => {
+    assert.equal(
+        await verifyProcessTorExit(async () => ({ tor: true, detail: "unused" })),
+        false,
+        "no routing, no Tor",
+    );
+    assert.equal(processTorExitState().state, "unchecked");
+    try {
+        installTorProcessRouting("127.0.0.1:9");
+        assert.equal(installedRpcRoute(), "socks", "boot routing starts unverified");
+        let calls = 0;
+        const confirm = async (endpoint: string) => {
+            calls += 1;
+            assert.equal(endpoint, "127.0.0.1:9");
+            return { tor: true, detail: "fixture exit confirmed" };
+        };
+        const pending = verifyProcessTorExit(confirm);
+        assert.equal(processTorExitState().state, "checking");
+        assert.equal(await verifyProcessTorExit(confirm), true, "a concurrent read shares the same check");
+        assert.equal(await pending, true);
+        assert.equal(calls, 1);
+        assert.equal(processTorExitState().state, "verified");
+        assert.equal(installedRpcRoute(), "tor");
+    } finally {
+        uninstallTorProcessRouting();
+    }
+    try {
+        installTorProcessRouting("127.0.0.1:9");
+        assert.equal(
+            await verifyProcessTorExit(async () => ({ tor: false, detail: "fixture: not a Tor exit" })),
+            false,
+        );
+        assert.deepEqual(processTorExitState(), { state: "failed", detail: "fixture: not a Tor exit" });
+        assert.equal(installedRpcRoute(), "socks");
+    } finally {
+        uninstallTorProcessRouting();
     }
 });
 

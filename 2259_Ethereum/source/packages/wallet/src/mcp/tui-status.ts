@@ -15,13 +15,20 @@ import { shieldedStatusForTui, torConnectedForTui } from "./shielded-tools.ts";
 import { runtime } from "./state.ts";
 
 const ERC20_BALANCE = ["function balanceOf(address) view returns (uint256)"];
+/** Per balance read, kept under the footer's fetch timeouts (5 s status, 20 s details). */
+export const STATUS_READ_TIMEOUT_MS = 3_500;
+export const STATUS_DETAILS_READ_TIMEOUT_MS = 15_000;
 
 async function snapshot(details: boolean): Promise<WalletSnapshot> {
     const wallet = runtime.wallet;
     // Slash commands update wallets.json/networks.json in Pi's process, not this
     // MCP process. Adopt those already-approved changes before building the
     // snapshot so an immediate footer refresh does not return stale memory.
-    if (wallet) await wallet.syncFromDisk();
+    // Adopting a /networks change verifies the new RPC, which can take seconds
+    // over Tor: let it finish in the background rather than miss the footer's
+    // 5 s window (the account check below catches a switch mid-refresh).
+    if (wallet)
+        await Promise.race([wallet.syncFromDisk(), new Promise((resolve) => setTimeout(resolve, 1_500).unref())]);
     const account = wallet
         ? {
               address: wallet.address,
@@ -35,11 +42,22 @@ async function snapshot(details: boolean): Promise<WalletSnapshot> {
         const primary = tokens.find((token) => token.inPolicy) ?? tokens.find((token) => token.symbol === "USDC");
         const visible = details ? tokens : primary ? [primary] : [];
         const provider = wallet.connected ? wallet.readProvider() : undefined;
+        // The footer gives /status 5 s (/details 20 s). A slow Tor circuit or a
+        // throttled RPC (ethers keeps retrying HTTP 429) must not make the whole
+        // snapshot miss that window: the footer would then show "Wallet
+        // unavailable" instead of the account with a stale balance.
+        const readTimeoutMs = details ? STATUS_DETAILS_READ_TIMEOUT_MS : STATUS_READ_TIMEOUT_MS;
         const amount = async (read: () => Promise<bigint>, decimals: number) => {
+            let timer: ReturnType<typeof setTimeout> | undefined;
             try {
-                return formatUnits(await read(), decimals);
+                const timeout = new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => reject(new Error("balance read timed out")), readTimeoutMs);
+                });
+                return formatUnits(await Promise.race([read(), timeout]), decimals);
             } catch {
                 return null;
+            } finally {
+                clearTimeout(timer);
             }
         };
         return Promise.all([

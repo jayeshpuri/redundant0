@@ -602,6 +602,48 @@ export async function verifySigningRoute(
     return status;
 }
 
+let processExitCheck: { routing: TorRouting; promise: Promise<boolean>; failed?: string } | undefined;
+
+/**
+ * Confirm, once, that the whole-process route really leaves through a Tor
+ * exit. Boot installs routing before any network client exists but does not
+ * probe the exit (that would block startup), so until this runs the route is
+ * "socks" and status reads would wrongly report Tor as off. A signing path
+ * still re-verifies with verifySigningRoute; this only settles the status.
+ */
+export function verifyProcessTorExit(exitCheck: typeof checkTorExit = checkTorExit): Promise<boolean> {
+    const installed = routing;
+    if (!installed) return Promise.resolve(false);
+    if (installed.verified) return Promise.resolve(true);
+    if (processExitCheck?.routing === installed && !processExitCheck.failed) return processExitCheck.promise;
+    const check: { routing: TorRouting; promise: Promise<boolean>; failed?: string } = {
+        routing: installed,
+        promise: Promise.resolve(false),
+    };
+    check.promise = exitCheck(installed.endpoint).then(
+        (result) => {
+            if (routing !== installed) return false;
+            if (result.tor) installed.verified = true;
+            else check.failed = result.detail;
+            return result.tor;
+        },
+        (error: unknown) => {
+            check.failed = error instanceof Error ? error.message : String(error);
+            return false;
+        },
+    );
+    processExitCheck = check;
+    return check.promise;
+}
+
+/** "verified", "checking" (verifyProcessTorExit pending), "failed" (exit not confirmed), or "unchecked". */
+export function processTorExitState(): { state: "verified" | "checking" | "failed" | "unchecked"; detail?: string } {
+    if (!routing) return { state: "unchecked" };
+    if (routing.verified) return { state: "verified" };
+    if (processExitCheck?.routing !== routing) return { state: "unchecked" };
+    return processExitCheck.failed ? { state: "failed", detail: processExitCheck.failed } : { state: "checking" };
+}
+
 /** The SOCKS endpoint the whole process is routed through, if routing is on. */
 export function torRoutingEndpoint(): string | undefined {
     return routing?.endpoint;

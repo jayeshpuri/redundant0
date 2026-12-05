@@ -679,8 +679,9 @@ export class RailgunBackend implements WalletBackend {
         }
         progress(1);
 
+        // A private 0zk transfer targets the Railgun proxy, so validate it as
+        // the broadcaster will: with the quote's relay-adapt flag (false here).
         if (viaBroadcaster && quote) await this.assertPoiValid(w, populated, quote.useRelayAdapt);
-        if (viaBroadcaster && quote) await this.assertPoiValid(w, populated, true);
         const effect = decodeRailgunEffect(populated.transaction, this.contracts, bound, feeRecipient?.amount ?? 0n);
         if (viaBroadcaster) effect.gasWei = 0n; // the broadcaster pays gas
         const broadcaster: BroadcasterPayload | undefined =

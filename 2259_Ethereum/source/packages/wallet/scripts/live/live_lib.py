@@ -24,6 +24,21 @@ PROJECT_MCP = ROOT / ".pi" / "mcp.json"
 SEPOLIA_CHAIN_ID = 11155111
 # Mirrors DEFAULT_SEPOLIA_RPC_URL in packages/wallet/src/chains.ts.
 DEFAULT_SEPOLIA_RPC_URL = "https://eth-sepolia.g.alchemy.com/v2/alch_cI158Zx-1iDa-86liS-xT"
+# Earlier team defaults that no longer serve requests (the Alchemy key hit its monthly
+# capacity). A networks.json saved with one of these is moved to the current default.
+RETIRED_SEPOLIA_RPC_URLS = frozenset({"https://eth-sepolia.g.alchemy.com/v2/qNkPWtpPRHTWTmsFdCvbQ"})
+# Mirrors FALLBACK_SEPOLIA_RPC_URL in packages/wallet/src/chains.ts: the team endpoints back each other up.
+FALLBACK_SEPOLIA_RPC_URL = "https://eth-sepolia.g.alchemy.com/v2/4YqhqXNGh2CODm5OqsS9L"
+TEAM_SEPOLIA_RPC_URLS = (DEFAULT_SEPOLIA_RPC_URL, FALLBACK_SEPOLIA_RPC_URL)
+
+
+def rpc_candidates(rpc: str) -> list[str]:
+    """Mirrors rpcCandidates in chains.ts: a team endpoint fails over to the other team
+    endpoints; a user's own RPC is used alone (falling back to ours would send their
+    address to a provider they did not choose)."""
+    rpc = rpc.strip()
+    urls = [rpc, *TEAM_SEPOLIA_RPC_URLS] if rpc in TEAM_SEPOLIA_RPC_URLS or rpc in RETIRED_SEPOLIA_RPC_URLS else [rpc]
+    return list(dict.fromkeys(url for url in urls if url and url not in RETIRED_SEPOLIA_RPC_URLS))
 # Sepolia tokens Railgun and the wallet catalogs already pin (packages/wallet/src/shielded/tokens.ts,
 # packages/wallet/src/mcp/catalogs.ts).
 SEPOLIA_USDC = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"

@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { DEFAULT_SEPOLIA_RPC_URL } from "../../src/chains.ts";
+import { DEFAULT_SEPOLIA_RPC_URL, FALLBACK_SEPOLIA_RPC_URL, rpcCandidates } from "../../src/chains.ts";
 import { loadConfig } from "../../src/mcp/config.ts";
 import { loadNetworks } from "../../src/mcp/networks.ts";
 
@@ -85,6 +85,19 @@ test("the Python default RPC is the same Sepolia endpoint as the TypeScript defa
     const { value } = py(walletDir(), "print(json.dumps(live_lib.DEFAULT_SEPOLIA_RPC_URL))");
     assert.equal(value, DEFAULT_SEPOLIA_RPC_URL);
     assert.match(DEFAULT_SEPOLIA_RPC_URL, /^https:\/\/eth-sepolia\.g\.alchemy\.com\/v2\//);
+});
+
+test("the Python fallback list matches the TypeScript one: team endpoints back each other up, a user RPC does not", () => {
+    const cases = [DEFAULT_SEPOLIA_RPC_URL, FALLBACK_SEPOLIA_RPC_URL, "https://my-node.example/rpc"];
+    const { value } = py(
+        walletDir(),
+        `print(json.dumps([live_lib.FALLBACK_SEPOLIA_RPC_URL, [live_lib.rpc_candidates(u) for u in ${JSON.stringify(cases)}]]))`,
+    );
+    assert.equal(value[0], FALLBACK_SEPOLIA_RPC_URL);
+    assert.deepEqual(
+        value[1],
+        cases.map((url) => rpcCandidates(11155111, url, {})),
+    );
 });
 
 test("an RPC refusing the Tor exit (HTTP 403) gets an error that says to restart Tor, with the URL key redacted", () => {
@@ -200,6 +213,25 @@ test("RPC resolution: RPC= wins, then the networks.json Sepolia entry (/networks
     );
     ({ value } = py(dir, "print(json.dumps(live.resolve_rpc(p, None)))"));
     assert.equal(value[0], "https://my-node.example/sepolia", "a /networks edit is what the next make demo uses");
+
+    // A saved copy of a retired team default is replaced by the current default, not kept.
+    writeFileSync(
+        join(dir, "networks.json"),
+        JSON.stringify({
+            activeChainId: 11155111,
+            networks: [
+                {
+                    name: "Sepolia",
+                    chainId: 11155111,
+                    rpcUrl: "https://eth-sepolia.g.alchemy.com/v2/qNkPWtpPRHTWTmsFdCvbQ",
+                    nativeSymbol: "ETH",
+                },
+            ],
+        }),
+    );
+    ({ value } = py(dir, "print(json.dumps(live.resolve_rpc(p, None)))"));
+    assert.equal(value[0], DEFAULT_SEPOLIA_RPC_URL, "a retired default saved in networks.json is upgraded");
+    assert.match(value[1], /^default/);
 
     ({ value } = py(dir, "print(json.dumps(live.resolve_rpc(p, '  https://explicit.example/rpc ')))"));
     assert.deepEqual(value, ["https://explicit.example/rpc", "RPC="]);

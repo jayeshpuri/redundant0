@@ -113,8 +113,7 @@ def live_paths(wallet_dir: Path, signer_dir: Path) -> dict[str, Path]:
         "egress": wallet_dir / "egress.jsonl",
         # Hash of the policy this script last generated (see write_policy).
         "policy_generated": wallet_dir / "policy.generated.sha256",
-        # Written by deploy.ts (vault, Delegation Framework); x402.ts writes
-        # one x402-<endpoint>.json per running seller (see x402_states).
+        # Written by deploy.ts (vault and Delegation Framework).
         "deployments": wallet_dir / "deployments.json",
         # Legacy plaintext phrase file written by older versions only.
         "recovery": wallet_dir / "RECOVERY-PHRASE.txt",

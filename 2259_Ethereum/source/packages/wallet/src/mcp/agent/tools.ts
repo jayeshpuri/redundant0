@@ -55,12 +55,13 @@ import {
     ready,
     reply,
     requests,
+    resolveOutflows,
     revealInvisible,
     savedContactAddresses,
     signerChanged,
     windowLines,
 } from "./context.ts";
-import { decodeCalldata, decodeTypedData, primaryTypeOf, type TypedDataPayload } from "./decode.ts";
+import { callEffects, decodeCalldata, decodeTypedData, signedPrimaryType, type TypedDataPayload } from "./decode.ts";
 import { agentPolicy, DEFAULT_AGENT_POLICY } from "./policy-agent.ts";
 import type { RequestKind } from "./requests.ts";
 import { assessTypedData } from "./threat.ts";
@@ -678,6 +679,25 @@ export function registerAgentTools(server: McpServer): void {
                     true,
                 );
             }
+            // ethers signs the root struct it derives from `types`, whatever `primaryType`
+            // says: refuse a mislabelled or ambiguous payload before anything is shown.
+            const signed = signedPrimaryType(payload);
+            if ("error" in signed) {
+                const request = requests.create({
+                    kind: "sign_typed_data",
+                    chainId: wallet.chainId,
+                    account: wallet.address,
+                    intent,
+                    summary: "Sign typed data (refused: primary type)",
+                    reasons: ["malicious:typed_data_primary_type_mismatch"],
+                    warnings: [],
+                    state: "denied",
+                    error: signed.error,
+                });
+                safeAudit({ ...auditBase(request.pollingId), event: "agent_denied", error: signed.error });
+                return reply(request, true);
+            }
+            const primaryType = signed.primaryType;
             const decoded = decodeTypedData(payload);
             const agent = agentPolicy(policy.policy);
             const allow = new Set(
@@ -720,7 +740,7 @@ export function registerAgentTools(server: McpServer): void {
             const lines = [
                 ...(intent ? [`Intent (from the agent): ${intent}`] : []),
                 decoded.summary,
-                `Primary type: ${primaryTypeOf(payload)}`,
+                `Primary type (the struct that is signed): ${primaryType}`,
                 ...chunk(`Domain (complete): ${revealInvisible(JSON.stringify(payload.domain))}`, 280),
                 ...chunk(`Message (complete): ${revealInvisible(JSON.stringify(payload.message))}`, 280),
                 `Signer: ${signer}`,
@@ -740,7 +760,7 @@ export function registerAgentTools(server: McpServer): void {
                 warnings: threat.reasons,
             });
             const approval = await askHuman({
-                title: `Sign typed data: ${primaryTypeOf(payload)}`.slice(0, 80),
+                title: `Sign typed data: ${primaryType}`.slice(0, 80),
                 lines,
                 counterparty: decoded.spender ?? String(payload.domain.verifyingContract ?? wallet.address),
                 counterpartyLabel: decoded.kind,
@@ -763,7 +783,7 @@ export function registerAgentTools(server: McpServer): void {
             let signature: string;
             try {
                 signature = await wallet.signTypedData(payload.domain, payload.types, payload.message, [
-                    `Sign typed data: ${primaryTypeOf(payload)}`,
+                    `Sign typed data: ${primaryType}`,
                     `Approval code: ${digest}`,
                 ]);
             } catch (error) {
@@ -814,25 +834,41 @@ export function registerAgentTools(server: McpServer): void {
                 return reply({ state: "denied", error: "data must be 0x-prefixed hex bytes" }, true);
             const wei = parseEther(value);
             const decoded = decodeCalldata(data);
-            const outflows = [];
-            if (wei > 0n)
-                outflows.push({ symbol: wallet?.activeNetwork.nativeSymbol ?? "ETH", amount: wei, decimals: 18 });
-            if (decoded.transfer && wallet) {
-                const token = findToken(wallet.chainId, to);
-                outflows.push({
-                    symbol: token?.symbol ?? to,
-                    amount: BigInt(decoded.transfer.amount),
-                    decimals: token?.decimals ?? 18,
-                });
-            }
+            const call = { to: getAddress(to), data, value: wei };
+            const self = wallet?.address ?? to;
+            const effects = callEffects(call, self);
+            const outflows = wallet?.connected
+                ? await resolveOutflows(
+                      wallet.readProvider(),
+                      wallet.chainId,
+                      wallet.activeNetwork.nativeSymbol,
+                      effects,
+                  )
+                : [];
+            // The specialised tools carry the delegation checks (caveats, revocation,
+            // grant exposure): never let raw calldata reach the framework or the
+            // smart account's own entry points, in any mode.
+            const policy = refreshPolicy()?.policy;
+            const manager = agentPolicy(policy).delegation?.delegationManager;
+            const alwaysDeny = [
+                ...effects.delegationCalls.map((name) => `delegation_framework_call_requires_delegation_tools:${name}`),
+                ...(manager && effects.targets.some((t) => t.toLowerCase() === manager.toLowerCase())
+                    ? ["delegation_manager_call_requires_delegation_tools"]
+                    : []),
+                ...effects.selfCalls.map((name) => `self_call_requires_smart_account_tools:${name}`),
+            ];
             const result = await executeCalls({
                 kind: "send_transaction",
                 title: "Send transaction",
                 intent,
                 summary: decoded.summary,
-                calls: [{ to: getAddress(to), data, value: wei }],
+                calls: [call],
                 outflows,
+                // What the calldata moves cannot be bounded: refused in guard, a warning in beast.
+                policyFindings: effects.unresolved.map((reason) => `outflow_undetermined:${reason}`),
+                alwaysDeny: [...new Set(alwaysDeny)],
                 showCalldata: true,
+                traceOutflows: true,
             });
             return reply(result.request, !result.ok);
         },

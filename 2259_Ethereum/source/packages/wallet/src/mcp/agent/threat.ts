@@ -78,6 +78,8 @@ export function assessTypedData(
 ): ThreatResult {
     const malicious: string[] = [];
     const flagged: string[] = [];
+    // The card and this check would describe a different struct than the one signed.
+    if (decoded.risks.includes("primary_type_mismatch")) malicious.push("typed_data_primary_type_mismatch");
     if (decoded.chainId !== undefined && decoded.chainId !== activeChainId) {
         malicious.push(`typed_data_chain_mismatch:${decoded.chainId}!=${activeChainId}`);
     }

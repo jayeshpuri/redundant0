@@ -88,7 +88,7 @@ then poll the matching status tool.
 | `wallet_decode` | `payload?` or `typedData?` | read | Decode calldata or EIP-712 data and list risks. Use before signing foreign data. |
 | `wallet_sign_message` | `message`, `chainId?`, `intent?` | prompt | EIP-191 signature. Refused if the full message does not fit the window (~6,000 chars). |
 | `wallet_sign_typed_data` | `typedData`, `intent?` | prompt | EIP-712 signature; another chain's data, or data too large to show in full, is refused. |
-| `wallet_send_transaction` | `to`, `data?`, `value?`, `chainId?`, `intent?` | prompt | Raw tx: decoded, threat-checked, simulated, then approved. Every calldata byte is shown (max ~2,800 bytes). |
+| `wallet_send_transaction` | `to`, `data?`, `value?`, `chainId?`, `intent?` | prompt | Raw tx: decoded (nested batches included), threat-checked, held to the signed per-token caps and allowlists, simulated, then approved. Every calldata byte is shown (max ~2,800 bytes). Delegation-framework and self calls are refused: use the delegation/smart-account tools. |
 
 ## Yield vaults, smart account, delegations
 

@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { AbiCoder, type JsonRpcProvider } from "ethers";
 import { loadConfig } from "../../src/mcp/config.ts";
 import { initPolicy, savePolicy } from "../../src/mcp/policy.ts";
@@ -53,6 +54,16 @@ test("approval-time pool move is refreshed before the pipeline cap check and pre
                 prices: { ETH: "2000" },
             },
         });
+        // executeCalls runs in-process here: answer its approval request through a
+        // stub of the private Pi connection (the stdio harness is not involved).
+        const { APPROVE, setPrivateWalletConnection } = await import("../../src/mcp/private-channel.ts");
+        setPrivateWalletConnection({
+            getClientCapabilities: () => ({ experimental: { [APPROVE]: {} } }),
+            request: async () => {
+                await bridge.beforeDecision?.();
+                return { allowed: bridge.decisions.shift() ?? false };
+            },
+        } as unknown as Server);
         const { runtime } = await import("../../src/mcp/state.ts");
         const { executeCalls } = await import("../../src/mcp/agent/context.ts");
         const { refreshTradeOutflowAtSendTime } = await import("../../src/mcp/agent/trade.ts");
@@ -62,6 +73,8 @@ test("approval-time pool move is refreshed before the pipeline cap check and pre
             symbol: "MEME*",
             amount: 1n,
             decimals: 18,
+            // The trade tool names the sold token and vets it (extraAllowed below).
+            asset: TEST_ADDR_1,
             valueAs: { symbol: "ETH", amount: 5n * 10n ** 15n, decimals: 18 },
         };
         let poolOutput = item.valueAs.amount; // $10 at proposal time.
@@ -86,6 +99,7 @@ test("approval-time pool move is refreshed before the pipeline cap check and pre
             summary: "Sell MEME for ETH",
             calls: [{ to: TEST_ADDR_1, value: 0n, data: "0x" }],
             outflows: [item],
+            extraAllowed: [TEST_ADDR_1],
             sendTimeRefresh: async () => {
                 await refreshTradeOutflowAtSendTime(
                     quoter,

@@ -285,7 +285,14 @@ export function registerDefiTools(server: McpServer): void {
                 intent,
                 summary: `Swap ${formatUnits(quote.amountIn, quote.from.decimals)} ${quote.from.symbol} for at least ${formatUnits(quote.minOut, quote.to.decimals)} ${quote.to.symbol} on ${quote.routerName}`,
                 calls,
-                outflows: [{ symbol: quote.from.symbol, amount: quote.amountIn, decimals: quote.from.decimals }],
+                outflows: [
+                    {
+                        symbol: quote.from.symbol,
+                        amount: quote.amountIn,
+                        decimals: quote.from.decimals,
+                        asset: quote.from.native ? "native" : quote.from.address,
+                    },
+                ],
                 counterparties: [quote.router],
                 extraLines: [
                     `Expected ${formatUnits(fresh, quote.to.decimals)} ${quote.to.symbol}, minimum ${formatUnits(quote.minOut, quote.to.decimals)} (slippage ${quote.slippagePct}%)`,
@@ -438,7 +445,14 @@ export function registerDefiTools(server: McpServer): void {
                 intent,
                 summary: `Supply ${amount} ${info.asset.symbol} to vault ${resolved.name}`,
                 calls,
-                outflows: [{ symbol: info.asset.symbol, amount: assets, decimals: info.asset.decimals }],
+                outflows: [
+                    {
+                        symbol: info.asset.symbol,
+                        amount: assets,
+                        decimals: info.asset.decimals,
+                        asset: info.asset.address,
+                    },
+                ],
                 counterparties: [resolved.address],
                 extraLines: [`Share price ${info.sharePrice} ${info.asset.symbol}`],
             });

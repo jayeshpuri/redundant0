@@ -5,6 +5,8 @@
  */
 import { AbiCoder, getAddress, type JsonRpcProvider } from "ethers";
 
+import type { OutflowItem } from "./policy-agent.ts";
+
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const APPROVAL = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925";
 
@@ -126,4 +128,55 @@ export function describeChanges(changes: BalanceChange[], self: string, symbolOf
             return `approval: ${who(change.from)} lets ${who(change.to)} spend ${change.amount} ${asset}`;
         return `${change.kind}: ${change.amount} ${asset} ${who(change.from)} -> ${who(change.to)}`;
     });
+}
+
+/** One asset leaving the account in a traced simulation (key: "native" or lowercase token address). */
+export interface TracedOutflow {
+    amount: bigint;
+    nft: boolean;
+    recipient: string;
+}
+
+/**
+ * Union of the outflows read from calldata and the simulation trace: per asset
+ * the larger amount wins, so the policy and the card never see less than either
+ * source. Every disagreement becomes a card line and a warning.
+ */
+export function mergeTracedOutflows(
+    declared: OutflowItem[],
+    traced: Map<string, TracedOutflow>,
+    info: (key: string) => { symbol: string; decimals: number },
+): { outflows: OutflowItem[]; lines: string[]; warnings: string[] } {
+    const lines: string[] = [];
+    const warnings: string[] = [];
+    const keyOf = (item: OutflowItem) => (item.asset === "native" ? "native" : item.asset?.toLowerCase());
+    const label = (key: string) => (key === "native" ? "native value" : info(key).symbol);
+    const outflows = declared.map((item) => ({ ...item }));
+    for (const item of outflows) {
+        const key = keyOf(item);
+        if (!key) continue;
+        const seen = traced.get(key)?.amount ?? 0n;
+        if (seen === item.amount) continue;
+        lines.push(
+            `Calldata and simulation disagree on ${label(key)}: calldata ${item.amount}, simulation ${seen} base units; the larger is used.`,
+        );
+        warnings.push(`decode_trace_mismatch:${label(key)}`);
+        if (seen > item.amount) item.amount = seen;
+    }
+    for (const [key, entry] of traced) {
+        if (outflows.some((item) => keyOf(item) === key)) continue;
+        const { symbol, decimals } = info(key);
+        outflows.push({
+            symbol: entry.nft ? `NFT:${key}` : symbol,
+            amount: entry.amount,
+            decimals: entry.nft ? 0 : decimals,
+            asset: key === "native" ? "native" : getAddress(key),
+            recipient: entry.recipient,
+        });
+        lines.push(
+            `Simulation shows ${entry.amount} base units of ${label(key)} leaving that the calldata does not show.`,
+        );
+        warnings.push(`decode_trace_mismatch:${label(key)}`);
+    }
+    return { outflows, lines, warnings };
 }

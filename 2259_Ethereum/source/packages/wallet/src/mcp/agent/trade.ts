@@ -758,6 +758,7 @@ export function registerTradeTools(server: McpServer): void {
                     symbol: quote.from.listed ? quote.from.symbol : `${quote.from.symbol.slice(0, 12)}*`,
                     amount: quote.amountIn,
                     decimals: quote.from.decimals,
+                    asset: quote.from.native ? "native" : quote.from.address,
                     // Spent token unpriced (unlisted or no price): value it as the listed token
                     // received, priced from the live table at check time AND at send time.
                     ...(value.valuedByOutput

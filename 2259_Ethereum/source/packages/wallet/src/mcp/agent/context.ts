@@ -10,7 +10,16 @@
  */
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { Interface, formatEther, formatUnits, getAddress, keccak256, concat, type JsonRpcProvider } from "ethers";
+import {
+    Contract,
+    Interface,
+    formatEther,
+    formatUnits,
+    getAddress,
+    keccak256,
+    concat,
+    type JsonRpcProvider,
+} from "ethers";
 
 import { serializedApproval, type ApprovalResult } from "../approval.ts";
 import { tokensForChain } from "../catalogs.ts";
@@ -19,14 +28,22 @@ import { auditBase, maybeMask, refreshPolicy, runtime, safeAudit } from "../stat
 import type { NormalWallet, PreparedPayment } from "../wallet.ts";
 import { paymentIntentHash, withinApprovedFees } from "../wallet.ts";
 import { AccountStore } from "./accounts.ts";
-import { decodeCalldata, type DecodedCall } from "./decode.ts";
+import { callEffects, decodeCalldata, VAULT_SHARES, type CallEffects, type DecodedCall } from "./decode.ts";
 import { batchCalldata } from "./delegation.ts";
 import { hasUnknownDelegationExposure } from "./delegation-store.ts";
-import { agentPolicy, checkAgentPolicy, OutflowLedger, usdValue, type OutflowItem } from "./policy-agent.ts";
+import {
+    agentPolicy,
+    chargeId,
+    checkAgentPolicy,
+    checkTokenCaps,
+    OutflowLedger,
+    usdValue,
+    type OutflowItem,
+} from "./policy-agent.ts";
 import { livePriceTable } from "./prices.ts";
 import { RequestStore, type AgentRequest, type RequestKind } from "./requests.ts";
 import { chunk, fitsWindow, MAX_WINDOW_LINE, MAX_WINDOW_LINES, windowLines } from "./display.ts";
-import { describeChanges, simulateCall } from "./simulate.ts";
+import { describeChanges, mergeTracedOutflows, simulateCall, type TracedOutflow } from "./simulate.ts";
 import { assessCall, type ThreatResult } from "./threat.ts";
 
 export const requests = new RequestStore(
@@ -226,6 +243,12 @@ export interface ExecuteOptions {
     extraAllowed?: string[];
     /** Model-supplied calldata: show every byte in the window (refused if it cannot fit). */
     showCalldata?: boolean;
+    /**
+     * Model-supplied calldata: when the node can trace, union the declared outflows
+     * with the simulated balance changes (per asset, the larger wins) and show
+     * every disagreement on the card.
+     */
+    traceOutflows?: boolean;
 }
 
 export interface ExecuteResult {
@@ -330,15 +353,29 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
                 isDenied: (a) => deny.has(a.toLowerCase()),
             }),
         );
-        if (d.transfer) {
-            tokenRecipients.add(d.transfer.to);
-            tokens.add(call.to);
-        } else if (d.name?.startsWith("ERC20.") || d.name?.startsWith("Permit2.")) {
-            tokens.add(call.to);
-        } else if (call.data !== "0x" || call.value > 0n) {
-            targets.add(call.to);
+        // Every nested call counts: batch targets, transferFrom/NFT recipients, swap and
+        // vault receivers, and approval spenders all go through the allowlists.
+        const effects = callEffects(call, wallet.address);
+        for (const token of effects.tokens) tokens.add(token);
+        for (const target of [...effects.targets, ...effects.spenders]) targets.add(target);
+        for (const recipient of effects.recipients) tokenRecipients.add(recipient);
+    }
+
+    let outflows = options.outflows;
+    const traceLines: string[] = [];
+    const traceWarnings: string[] = [];
+    if (options.traceOutflows) {
+        const traced = await tracedOutflows(provider, wallet.address, options.calls);
+        if (traced) {
+            const merged = mergeTracedOutflows(outflows, traced, (key) => {
+                if (key === "native") return { symbol: wallet.activeNetwork.nativeSymbol, decimals: 18 };
+                const token = findToken(chainId, key);
+                return { symbol: token?.symbol ?? key, decimals: token?.decimals ?? 18 };
+            });
+            outflows = merged.outflows;
+            traceLines.push(...merged.lines);
+            traceWarnings.push(...merged.warnings);
         }
-        if (d.spender) targets.add(d.spender);
     }
 
     // Live Chainlink prices (signed feeds) override the signed table for the outflow check.
@@ -346,18 +383,26 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
         prices: agent.prices,
         warnings: ["price_feeds_unavailable (using signed prices)"],
     }));
+    const capInput = {
+        chainId,
+        nativeSymbol: wallet.activeNetwork.nativeSymbol,
+        outflows,
+        extraAllowed: options.extraAllowed,
+    };
+    const reservation = `reserve:${randomUUID()}`;
+    // From here to the reservations below there is no await: the checks and the
+    // reservations are atomic, so a concurrent action sees this one's outflow.
+    const caps = checkTokenCaps(policy.policy, capInput, runtime.ledger, reservation);
     const checkInput = {
         chainId,
         targets: [...targets],
         tokenRecipients: [...tokenRecipients],
         tokens: [...tokens],
-        outflows: options.outflows,
+        outflows,
         savedContacts: verified,
-        extraFindings: options.policyFindings,
+        extraFindings: [...(options.policyFindings ?? []), ...caps.findings],
         extraAllowed: options.extraAllowed,
     };
-    // From here to the reservation below there is no await: the check and the
-    // reservation are atomic, so a concurrent action sees this one's outflow.
     const check = checkAgentPolicy({ ...policy.policy, agent: { ...agent, prices: live.prices } }, checkInput, outflow);
 
     const malicious = threats.flatMap((threat) => (threat.level === "malicious" ? threat.reasons : []));
@@ -366,6 +411,7 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
         ...governanceFindings(options, decoded, chainId, agent),
         ...malicious.map((reason) => `malicious:${reason}`),
         ...(options.alwaysDeny ?? []),
+        ...caps.deny,
         ...check.deny,
     ];
 
@@ -381,7 +427,15 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
         account: wallet.address,
         intent: options.intent,
         summary: options.summary,
-        warnings: [...new Set([...flagged, ...check.warnings, ...live.warnings, ...(options.warnings ?? [])])],
+        warnings: [
+            ...new Set([
+                ...flagged,
+                ...check.warnings,
+                ...live.warnings,
+                ...traceWarnings,
+                ...(options.warnings ?? []),
+            ]),
+        ],
     };
     if (denyReasons.length) {
         const request = requests.create({
@@ -399,8 +453,9 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
         return { request, ok: false };
     }
 
-    const reservation = `reserve:${randomUUID()}`;
     outflow.reserve(reservation, check.outflowUsd ?? 0);
+    for (const charge of caps.charges)
+        runtime.ledger.reserve(chargeId(reservation, charge.token), charge.amount, charge.token, chainId);
     try {
         return await approveAndSend({
             options,
@@ -409,15 +464,100 @@ export async function executeCalls(options: ExecuteOptions): Promise<ExecuteResu
             agent,
             live,
             checkInput,
+            capInput,
             check,
             decoded,
             flagged,
             base,
             reservation,
+            traceLines,
         });
     } finally {
         outflow.release(reservation);
+        for (const charge of caps.charges) runtime.ledger.release(chargeId(reservation, charge.token));
     }
+}
+
+const VAULT_READ = new Interface([
+    "function asset() view returns (address)",
+    "function previewRedeem(uint256 shares) view returns (uint256)",
+]);
+
+/**
+ * Turn calldata outflows into priced policy items. ERC-4626 amounts are read
+ * on-chain (the vault's asset, and shares converted with previewRedeem); a
+ * vault that does not answer stays an unpriced item, which guard mode refuses.
+ */
+export async function resolveOutflows(
+    provider: JsonRpcProvider,
+    chainId: number,
+    nativeSymbol: string,
+    effects: CallEffects,
+): Promise<OutflowItem[]> {
+    const items: OutflowItem[] = [];
+    for (const out of effects.outflows) {
+        if (out.asset === "native") {
+            items.push({
+                symbol: nativeSymbol,
+                amount: out.amount,
+                decimals: 18,
+                asset: "native",
+                recipient: out.recipient,
+            });
+            continue;
+        }
+        let asset = out.asset;
+        let amount = out.amount;
+        if (out.vault) {
+            try {
+                const vault = new Contract(out.vault, VAULT_READ, provider);
+                asset = getAddress((await vault.asset()) as string);
+                if (out.asset === VAULT_SHARES) amount = (await vault.previewRedeem(out.amount)) as bigint;
+            } catch {
+                items.push({
+                    symbol: `vault:${out.vault}`,
+                    amount: out.amount,
+                    decimals: 18,
+                    asset: out.vault,
+                    recipient: out.recipient,
+                });
+                continue;
+            }
+        }
+        const token = out.nft ? undefined : findToken(chainId, asset);
+        items.push({
+            symbol: out.nft ? `NFT:${asset}` : (token?.symbol ?? asset),
+            amount,
+            decimals: out.nft ? 0 : (token?.decimals ?? 18),
+            asset,
+            recipient: out.recipient,
+        });
+    }
+    return items;
+}
+
+/** Assets leaving `self` in a traced simulation of each call, or undefined when the node cannot trace. */
+async function tracedOutflows(
+    provider: JsonRpcProvider,
+    self: string,
+    calls: CallSpec[],
+): Promise<Map<string, TracedOutflow> | undefined> {
+    const out = new Map<string, TracedOutflow>();
+    for (const call of calls) {
+        if (call.dependsOnPrevious) return undefined;
+        const sim = await simulateCall(provider, { from: self, to: call.to, data: call.data, value: call.value });
+        // A failed simulation is reported (and refused) by approveAndSend.
+        if (!sim.ok || !sim.traced) return undefined;
+        for (const change of sim.changes) {
+            if (change.kind === "approval" || change.from.toLowerCase() !== self.toLowerCase()) continue;
+            if (change.to.toLowerCase() === self.toLowerCase()) continue;
+            const key = change.asset === "native" ? "native" : change.asset.toLowerCase();
+            const entry = out.get(key) ?? { amount: 0n, nft: change.kind === "erc721", recipient: change.to };
+            entry.amount += change.kind === "erc721" ? 1n : BigInt(change.amount);
+            out.set(key, entry);
+        }
+    }
+    return out;
 }
 
 interface PipelineState {
@@ -427,15 +567,18 @@ interface PipelineState {
     agent: ReturnType<typeof agentPolicy>;
     live: { prices: Record<string, string>; warnings: string[] };
     checkInput: Parameters<typeof checkAgentPolicy>[1];
+    capInput: Parameters<typeof checkTokenCaps>[1];
     check: ReturnType<typeof checkAgentPolicy>;
     decoded: DecodedCall[];
     flagged: string[];
     base: Omit<Parameters<typeof requests.create>[0], "reasons" | "state">;
     reservation: string;
+    traceLines: string[];
 }
 
 async function approveAndSend(state: PipelineState): Promise<ExecuteResult> {
     const { options, wallet, policy, agent, check, decoded, flagged, base } = state;
+    const outflows = state.checkInput.outflows.filter((item) => item.amount > 0n);
     const provider = wallet.readProvider();
     const chainId = wallet.chainId;
     const account = wallet.address;
@@ -530,6 +673,10 @@ async function approveAndSend(state: PipelineState): Promise<ExecuteResult> {
                 `call ${index + 1}: ${call.label ? `${call.label} — ` : ""}${decoded[index].summary} [to ${call.to}${call.value > 0n ? `, value ${formatEther(call.value)} ETH` : ""}]`,
         ),
         ...simLines,
+        ...state.traceLines,
+        ...(outflows.length > 1
+            ? [`Leaves your account: ${outflows.map((item) => `${formatAmountSafe(item)} ${item.symbol}`).join("; ")}`]
+            : []),
         check.outflowUsd !== undefined
             ? `Outflow: $${check.outflowUsd.toFixed(2)} (24h window $${check.windowUsd.toFixed(2)} of $${check.limitUsd.toFixed(2)}, ${check.mode} mode)`
             : `Outflow: unpriced (${check.mode} mode)`,
@@ -566,8 +713,8 @@ async function approveAndSend(state: PipelineState): Promise<ExecuteResult> {
     const approval = await askHuman({
         title: options.title,
         lines,
-        amount: options.outflows[0] ? formatAmountSafe(options.outflows[0]) : "0",
-        symbol: options.outflows[0]?.symbol,
+        amount: outflows[0] ? formatAmountSafe(outflows[0]) : "0",
+        symbol: outflows[0]?.symbol,
         counterparty: options.calls[options.calls.length - 1]!.to,
         counterpartyLabel: decoded[decoded.length - 1]!.name ?? "contract call",
         chainId,
@@ -648,7 +795,14 @@ async function sendApprovedCalls(
             reservation,
         );
     const recheck = assess();
-    const sendDeny = [...governanceFindings(options, state.decoded, chainId, latestAgent), ...recheck.deny];
+    const capsNow = () => checkTokenCaps(latest.policy, state.capInput, runtime.ledger, reservation);
+    const capRecheck = capsNow();
+    const sendDeny = [
+        ...governanceFindings(options, state.decoded, chainId, latestAgent),
+        ...capRecheck.deny,
+        ...(latestAgent.mode === "guard" ? capRecheck.findings : []),
+        ...recheck.deny,
+    ];
     for (const call of options.calls) {
         if (call.value > BigInt(latest.policy.perTxCapWei))
             sendDeny.push(`native_value_above_per_tx_cap:${formatEther(call.value)}`);
@@ -694,22 +848,46 @@ async function sendApprovedCalls(
             const hash = await wallet.sendApproved(
                 tx,
                 index === 0
-                    ? () =>
-                          outflow.locked(() => {
-                              if (refreshPolicy()?.hash !== latest.hash || runtime.wallet !== wallet)
-                                  throw new Error("Policy or wallet changed before broadcast; nothing was sent.");
-                              const final = assess();
-                              if (final.deny.length)
-                                  throw new Error(`Send-time policy refused: ${final.deny.join(", ")}`);
-                              if (sendInput.outflows.some((item) => item.amount > 0n))
-                                  outflow.recordLocked({
-                                      id: request.pollingId,
-                                      ts: Date.now(),
-                                      usd: final.outflowUsd ?? null,
-                                      unpriced: final.outflowUsd === undefined ? true : undefined,
-                                  });
-                              outflow.release(reservation);
-                          })
+                    ? (signedHash: string) =>
+                          runtime.ledger.locked(() =>
+                              outflow.locked(() => {
+                                  if (refreshPolicy()?.hash !== latest.hash || runtime.wallet !== wallet)
+                                      throw new Error("Policy or wallet changed before broadcast; nothing was sent.");
+                                  const final = assess();
+                                  const finalCaps = capsNow();
+                                  const refused = [
+                                      ...final.deny,
+                                      ...finalCaps.deny,
+                                      ...(latestAgent.mode === "guard" ? finalCaps.findings : []),
+                                  ];
+                                  if (refused.length)
+                                      throw new Error(`Send-time policy refused: ${refused.join(", ")}`);
+                                  // Durable per-token charges in the shared spend ledger, before broadcast.
+                                  const now = Date.now();
+                                  for (const charge of finalCaps.charges)
+                                      runtime.ledger.recordLocked({
+                                          ts: now,
+                                          id: chargeId(request.pollingId, charge.token),
+                                          kind: charge.kind,
+                                          chainId,
+                                          token: charge.token,
+                                          to: charge.recipient || sendCalls[0]!.to,
+                                          value: charge.amount.toString(),
+                                          fee: "0",
+                                          txHash: signedHash,
+                                      });
+                                  for (const charge of finalCaps.charges)
+                                      runtime.ledger.release(chargeId(reservation, charge.token));
+                                  if (sendInput.outflows.some((item) => item.amount > 0n))
+                                      outflow.recordLocked({
+                                          id: request.pollingId,
+                                          ts: now,
+                                          usd: final.outflowUsd ?? null,
+                                          unpriced: final.outflowUsd === undefined ? true : undefined,
+                                      });
+                                  outflow.release(reservation);
+                              }),
+                          )
                     : undefined,
             );
             hashes.push(hash);

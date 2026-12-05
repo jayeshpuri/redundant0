@@ -43,10 +43,11 @@ import {
     ready,
     reply,
     requests,
+    resolveOutflows,
     savedContactAddresses,
     signerChanged,
 } from "./context.ts";
-import { decodeCalldata } from "./decode.ts";
+import { callEffects, decodeCalldata } from "./decode.ts";
 import {
     DELEGATION_MANAGER,
     DELEGATION_TYPES,
@@ -64,7 +65,14 @@ import {
     type PermissionSpec,
 } from "./delegation.ts";
 import { loadDelegations, MAX_GRANT_HOURS, saveDelegation } from "./delegation-store.ts";
-import { agentPolicy, grantWindowExposure, usdValue, type OutflowItem } from "./policy-agent.ts";
+import {
+    agentPolicy,
+    chargeId,
+    checkTokenCaps,
+    grantWindowExposure,
+    usdValue,
+    type OutflowItem,
+} from "./policy-agent.ts";
 import { assessCall } from "./threat.ts";
 
 /**
@@ -302,8 +310,34 @@ export function registerSmartAccountTools(server: McpServer): void {
             const periodic = permission.type.endsWith("periodic");
             const expiresAt = (spec.validUntil ?? 0) * 1000;
             const startsAt = chainNow * 1000;
-            const assess = (current: typeof agent, exceptReservation?: string) => {
-                const findings: string[] = [];
+            // Signed per-token caps: one redemption can move `amount` (maxPerTx), and the
+            // grant's worst case inside 24 hours is charged to the shared daily ledger
+            // until it expires (maxDaily). Hard limits in every mode, like prepare_payment.
+            const periodsIn24h = grantWindowExposure({
+                periodic,
+                amount: 1,
+                periodHours: spec.periodSeconds! / 3600,
+                windowHours: 24,
+                expiresInHours: (expiresAt - startsAt) / 3600_000,
+            });
+            const capItem: OutflowItem = {
+                symbol,
+                amount,
+                decimals,
+                asset: native ? "native" : token!.address,
+                recipient: delegate,
+                dailyAmount: amount * BigInt(periodsIn24h),
+            };
+            const capsFor = (current: typeof policy.policy, exceptReservation?: string) =>
+                checkTokenCaps(
+                    current,
+                    { chainId: wallet.chainId, nativeSymbol: wallet.activeNetwork.nativeSymbol, outflows: [capItem] },
+                    runtime.ledger,
+                    exceptReservation,
+                );
+            const assess = (current: typeof agent, exceptReservation?: string, signed = policy.policy) => {
+                const caps = capsFor(signed, exceptReservation);
+                const findings: string[] = [...caps.findings];
                 const known = new Set(
                     [...current.allowlists.addresses, ...savedContactAddresses()].map((a) => a.toLowerCase()),
                 );
@@ -333,15 +367,15 @@ export function registerSmartAccountTools(server: McpServer): void {
                     findings.push(
                         `grant_above_remaining_outflow:${exposureUsd.toFixed(2)}>${remainingUsd.toFixed(2)}USD/${current.outflow.windowHours}h`,
                     );
-                const deny = current.mode === "guard" ? [...findings] : [];
+                const deny = [...caps.deny, ...(current.mode === "guard" ? findings : [])];
                 if (unreadable) deny.push("outflow_ledger_unreadable");
                 if (!expiresInHours || expiresAt <= startsAt) deny.push("no_expiry");
                 else if (expiresAt <= Date.now()) deny.push("grant_expired");
                 const warnings = current.mode === "beast" ? findings.map((f) => `beast_mode:${f}`) : [];
-                return { usd, exposureUsd, usedUsd, deny, warnings };
+                return { usd, exposureUsd, usedUsd, deny, warnings, charges: caps.charges };
             };
             // No await from here to the reservation below.
-            const { usd, exposureUsd, usedUsd, deny, warnings } = assess(agent);
+            const { usd, exposureUsd, usedUsd, deny, warnings, charges } = assess(agent);
 
             const periodText = permission.type.endsWith("periodic")
                 ? ` per ${permission.periodHours ?? 24}h`
@@ -362,6 +396,13 @@ export function registerSmartAccountTools(server: McpServer): void {
             }
             const reservation = `grant:${randomUUID()}`;
             outflow.reserve(reservation, exposureUsd ?? 0);
+            for (const charge of charges)
+                runtime.ledger.reserve(
+                    chargeId(reservation, charge.token),
+                    charge.amount,
+                    charge.token,
+                    wallet.chainId,
+                );
             try {
                 const delegator = wallet.address;
                 const delegation = newDelegation(delegator, delegate, caveats);
@@ -449,7 +490,7 @@ export function registerSmartAccountTools(server: McpServer): void {
                         true,
                     );
                 }
-                const recheck = assess(latestAgent, reservation);
+                const recheck = assess(latestAgent, reservation, latest.policy);
                 if (recheck.deny.length) {
                     safeAudit({
                         ...auditBase(request.pollingId),
@@ -485,34 +526,54 @@ export function registerSmartAccountTools(server: McpServer): void {
                     );
                 }
                 try {
-                    outflow.locked(() => {
-                        if (
-                            refreshPolicy()?.hash !== latest.hash ||
-                            runtime.wallet !== wallet ||
-                            wallet.chainId !== cfg.chainId ||
-                            signerChanged(wallet, delegator)
-                        )
-                            throw new Error("Policy, wallet, or network changed.");
-                        const final = assess(latestAgent, reservation);
-                        if (final.deny.length) throw new Error(final.deny.join(", "));
-                        const now = Date.now();
-                        outflow.recordLocked({
-                            ts: now,
-                            id: request.pollingId,
-                            usd: final.usd ?? null,
-                            unpriced: final.usd === undefined ? true : undefined,
-                            grant: { startsAt, expiresAt, periodMs: periodic ? spec.periodSeconds! * 1000 : undefined },
-                        });
-                        saveDelegation(delegationFile, {
-                            hash,
-                            chainId: wallet.chainId,
-                            createdAt: now,
-                            summary,
-                            delegation: serializeDelegation(delegation),
-                            charge: { id: request.pollingId, expiresAt },
-                        });
-                        outflow.release(reservation);
-                    });
+                    runtime.ledger.locked(() =>
+                        outflow.locked(() => {
+                            if (
+                                refreshPolicy()?.hash !== latest.hash ||
+                                runtime.wallet !== wallet ||
+                                wallet.chainId !== cfg.chainId ||
+                                signerChanged(wallet, delegator)
+                            )
+                                throw new Error("Policy, wallet, or network changed.");
+                            const final = assess(latestAgent, reservation, latest.policy);
+                            if (final.deny.length) throw new Error(final.deny.join(", "));
+                            const now = Date.now();
+                            // The grant's 24h worst case stays on the shared spend ledger until it expires.
+                            for (const charge of final.charges)
+                                runtime.ledger.recordLocked({
+                                    ts: now,
+                                    expiresAt,
+                                    id: chargeId(request.pollingId, charge.token),
+                                    kind: charge.kind,
+                                    chainId: wallet.chainId,
+                                    token: charge.token,
+                                    to: delegate,
+                                    value: charge.amount.toString(),
+                                    fee: "0",
+                                    txHash: `delegation:${hash}`,
+                                });
+                            outflow.recordLocked({
+                                ts: now,
+                                id: request.pollingId,
+                                usd: final.usd ?? null,
+                                unpriced: final.usd === undefined ? true : undefined,
+                                grant: {
+                                    startsAt,
+                                    expiresAt,
+                                    periodMs: periodic ? spec.periodSeconds! * 1000 : undefined,
+                                },
+                            });
+                            saveDelegation(delegationFile, {
+                                hash,
+                                chainId: wallet.chainId,
+                                createdAt: now,
+                                summary,
+                                delegation: serializeDelegation(delegation),
+                                charge: { id: request.pollingId, expiresAt },
+                            });
+                            outflow.release(reservation);
+                        }),
+                    );
                 } catch (error) {
                     return reply(
                         requests.update(request.pollingId, {
@@ -541,6 +602,7 @@ export function registerSmartAccountTools(server: McpServer): void {
                 });
             } finally {
                 outflow.release(reservation);
+                for (const charge of charges) runtime.ledger.release(chargeId(reservation, charge.token));
             }
         },
     );
@@ -751,18 +813,17 @@ export function registerSmartAccountTools(server: McpServer): void {
             const ownFunds = accounts
                 .list()
                 .some((account) => account.address.toLowerCase() === delegation.delegator.toLowerCase());
-            const outflows: OutflowItem[] = [];
-            if (ownFunds) {
-                if (wei > 0n) outflows.push({ symbol: wallet.activeNetwork.nativeSymbol, amount: wei, decimals: 18 });
-                if (inner.transfer) {
-                    const token = findToken(wallet.chainId, target);
-                    outflows.push({
-                        symbol: token?.symbol ?? target,
-                        amount: BigInt(inner.transfer.amount),
-                        decimals: token?.decimals ?? 18,
-                    });
-                }
-            }
+            // The inner call runs as the delegator: its nested calls, recipients and
+            // outflows are read the same way as a direct wallet_send_transaction.
+            const innerEffects = callEffects({ to: target, value: wei, data }, delegation.delegator);
+            const outflows: OutflowItem[] = ownFunds
+                ? await resolveOutflows(
+                      wallet.readProvider(),
+                      wallet.chainId,
+                      wallet.activeNetwork.nativeSymbol,
+                      innerEffects,
+                  )
+                : [];
             const result = await executeCalls({
                 kind: "delegation",
                 title: "Use a delegation",
@@ -777,9 +838,15 @@ export function registerSmartAccountTools(server: McpServer): void {
                     },
                 ],
                 outflows,
-                counterparties: [target, ...(inner.spender ? [inner.spender] : [])],
-                tokenRecipients: inner.transfer ? [inner.transfer.to] : [],
-                alwaysDeny: threat.level === "malicious" ? threat.reasons.map((r) => `malicious_inner_call:${r}`) : [],
+                counterparties: [target, ...innerEffects.targets, ...innerEffects.spenders],
+                tokenRecipients: innerEffects.recipients,
+                policyFindings: ownFunds
+                    ? innerEffects.unresolved.map((reason) => `outflow_undetermined:${reason}`)
+                    : [],
+                alwaysDeny: [
+                    ...(threat.level === "malicious" ? threat.reasons.map((r) => `malicious_inner_call:${r}`) : []),
+                    ...innerEffects.delegationCalls.map((name) => `nested_delegation_framework_call:${name}`),
+                ],
                 warnings: [
                     ...(threat.level === "flagged" ? threat.reasons.map((r) => `inner_call:${r}`) : []),
                     ...argCaveats.map(({ index }) => `unsigned_caveat_args:${index + 1}`),

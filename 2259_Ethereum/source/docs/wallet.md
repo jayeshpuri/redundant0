@@ -148,6 +148,29 @@ through expiry plus the rolling window. Legacy grants without accounting
 metadata are treated as unknown exposure in Guard mode for up to the old maximum
 grant lifetime (366 days from creation) plus the rolling window.
 
+Every agent outflow (raw transactions, swaps, earn, delegation redeems and
+grants) is also checked against the signed per-token caps and charged to the
+same spend ledger as `prepare_payment` and x402: native value against
+`perTxCapWei`/`dailyCapWei`, listed ERC-20s against `maxPerTx`/`maxDaily`, and
+`maxPerTx: "0"` disables a token. These caps are hard limits in Guard and Beast
+mode; an outflow of a token the policy does not list is refused in Guard and a
+warning in Beast. A delegation grant checks one redemption against `maxPerTx`
+and charges its worst case inside 24 hours against `maxDaily` until it expires.
+
+`wallet_send_transaction` reads the whole call tree (Multicall3, ERC-7821 batch
+mode and router multicall, three levels deep): batch targets, `transferFrom`
+and NFT recipients, swap recipients, ERC-4626 receivers and approval spenders
+all go through the allowlists, and the amounts paid in are the outflow. When
+the RPC supports `debug_traceCall`, the simulated balance changes are merged in
+(per asset, the larger amount wins) and any disagreement is shown on the card.
+Calldata whose outflow cannot be bounded (an unknown function, an unsupported
+ERC-7821 mode, nesting deeper than three levels) is refused in Guard and a
+warning in Beast. Calls to the DelegationManager and calls with calldata to the
+wallet's own address are refused in every mode: use the delegation and
+smart-account tools. `wallet_sign_typed_data` refuses a payload whose
+`primaryType` is not the struct ethers would sign, or whose types have no
+single root.
+
 Do not delete or truncate a ledger to recover budget. If a crash leaves a spend
 ledger `.lock` directory, stop all wallet processes, back up and verify or restore
 the affected ledger, then remove only the stale lock directory before restarting.

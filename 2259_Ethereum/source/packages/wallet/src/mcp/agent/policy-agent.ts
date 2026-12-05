@@ -14,6 +14,7 @@
 import { formatUnits, getAddress } from "ethers";
 
 import { appendLedgerRow, readLedgerLines, withLedgerLock } from "../ledger-file.ts";
+import type { Ledger } from "../ledger.ts";
 import type { AgentPolicy, Policy } from "../policy.schema.ts";
 
 export const DEFAULT_AGENT_POLICY: AgentPolicy = {
@@ -32,6 +33,19 @@ export interface OutflowItem {
     /** Base units. */
     amount: bigint;
     decimals: number;
+    /**
+     * "native" or the token contract address. Used for the signed per-token caps;
+     * absent, the asset is matched by symbol (native symbol, then policy tokens).
+     */
+    asset?: string;
+    /** Where it goes, for the ledger row (first recipient or target). */
+    recipient?: string;
+    /**
+     * Amount charged against the 24h cap when it differs from `amount` (a
+     * delegation grant: `amount` is what one redemption can move, this is its
+     * worst case inside 24 hours).
+     */
+    dailyAmount?: bigint;
     /**
      * Value this outflow as another (priced) amount instead, e.g. selling an
      * unpriced token is valued by the listed token received. Priced from the
@@ -289,6 +303,120 @@ export function checkAgentPolicy(
         limitUsd,
     };
 }
+
+// ---------- signed per-token caps (shared with prepare_payment and x402) ----------
+
+/** One ledger charge per capped asset: the action's total of that asset. */
+export interface TokenCharge {
+    kind: "transfer_eth" | "transfer_erc20";
+    /** Ledger token key: the native symbol or the policy token's symbol. */
+    token: string;
+    amount: bigint;
+    recipient: string;
+}
+
+export interface TokenCapResult {
+    /** Hard limits: refused in guard AND beast mode (the human's signed caps). */
+    deny: string[];
+    /** Outflows of tokens the signed policy does not list: refused in guard, warnings in beast. */
+    findings: string[];
+    charges: TokenCharge[];
+}
+
+/** Ledger reservation id of one charge of an action (one per token). */
+export function chargeId(base: string, token: string): string {
+    return `${base}:${token.toUpperCase()}`;
+}
+
+/**
+ * The signed policy's per-transaction and 24h caps applied to every agent
+ * outflow: native value against perTxCapWei/dailyCapWei, listed ERC-20s
+ * against maxPerTx/maxDaily (maxPerTx "0" disables the token). Spend is read
+ * from the same ledger prepare_payment and x402 charge, so one daily budget
+ * covers every path. `reservation` excludes this action's own reservations.
+ */
+export function checkTokenCaps(
+    policy: Policy,
+    input: {
+        chainId: number;
+        nativeSymbol: string;
+        outflows: OutflowItem[];
+        /** Unlisted assets a tool already vetted (e.g. the token being sold): no finding. */
+        extraAllowed?: string[];
+    },
+    ledger: Ledger,
+    reservation?: string,
+    now = Date.now(),
+): TokenCapResult {
+    const deny: string[] = [];
+    const findings: string[] = [];
+    const totals = new Map<string, TokenCharge & { perTx: bigint; daily: bigint; dailyAmount: bigint }>();
+    const vetted = new Set((input.extraAllowed ?? []).map(lower));
+    const native = input.nativeSymbol.toUpperCase();
+    for (const item of input.outflows) {
+        if (item.amount <= 0n) continue;
+        const isNative = item.asset === "native" || (item.asset === undefined && item.symbol.toUpperCase() === native);
+        const listed = isNative
+            ? undefined
+            : policy.tokens.find(
+                  (t) =>
+                      t.chainId === input.chainId &&
+                      (item.asset !== undefined
+                          ? lower(t.address) === lower(item.asset)
+                          : t.symbol.toUpperCase() === item.symbol.toUpperCase()),
+              );
+        if (!isNative && !listed) {
+            if (!(item.asset && vetted.has(lower(item.asset))))
+                findings.push(`token_not_in_policy:${item.asset ?? item.symbol}`);
+            continue;
+        }
+        const key = isNative ? native : listed!.symbol.toUpperCase();
+        const entry = totals.get(key) ?? {
+            kind: isNative ? ("transfer_eth" as const) : ("transfer_erc20" as const),
+            token: isNative ? input.nativeSymbol : listed!.symbol,
+            amount: 0n,
+            dailyAmount: 0n,
+            recipient: item.recipient ?? "",
+            perTx: BigInt(isNative ? policy.perTxCapWei : listed!.maxPerTx),
+            daily: BigInt(isNative ? policy.dailyCapWei : listed!.maxDaily),
+        };
+        entry.amount += item.amount;
+        entry.dailyAmount += item.dailyAmount ?? item.amount;
+        if (!entry.recipient && item.recipient) entry.recipient = item.recipient;
+        totals.set(key, entry);
+    }
+    for (const entry of totals.values()) {
+        if (entry.kind === "transfer_erc20" && entry.perTx === 0n) {
+            deny.push(`token_disabled:${entry.token}`);
+            continue;
+        }
+        if (entry.amount > entry.perTx) deny.push(`${capPrefix(entry)}_per_tx_cap:${entry.token}`);
+        try {
+            const spent =
+                ledger.spentToday(now, entry.token, input.chainId) +
+                ledger.reservedFor(
+                    entry.token,
+                    input.chainId,
+                    reservation ? chargeId(reservation, entry.token) : undefined,
+                );
+            if (spent + entry.dailyAmount > entry.daily) deny.push(`${capPrefix(entry)}_daily_cap:${entry.token}`);
+        } catch {
+            deny.push("ledger_unreadable");
+        }
+    }
+    return {
+        deny: [...new Set(deny)],
+        findings: [...new Set(findings)],
+        charges: [...totals.values()].map(({ kind, token, dailyAmount, recipient }) => ({
+            kind,
+            token,
+            amount: dailyAmount,
+            recipient,
+        })),
+    };
+}
+
+const capPrefix = (charge: TokenCharge) => (charge.kind === "transfer_eth" ? "native" : "token");
 
 /**
  * Worst-case amount a delegate can move inside one rolling outflow window:

@@ -16,7 +16,13 @@ import {
     recoverAddress,
 } from "ethers";
 
-import { decodeCalldata, decodeTypedData } from "../../src/mcp/agent/decode.ts";
+import {
+    callEffects,
+    decodeCalldata,
+    decodeTypedData,
+    signedPrimaryType,
+    VAULT_ASSETS,
+} from "../../src/mcp/agent/decode.ts";
 import {
     caveatsFor,
     decodePermissionContext,
@@ -32,9 +38,16 @@ import {
     signSetCodeTx,
     signingHash,
 } from "../../src/mcp/agent/eip7702.ts";
-import { checkAgentPolicy, grantWindowExposure, OutflowLedger } from "../../src/mcp/agent/policy-agent.ts";
+import {
+    checkAgentPolicy,
+    checkTokenCaps,
+    grantWindowExposure,
+    OutflowLedger,
+} from "../../src/mcp/agent/policy-agent.ts";
+import { mergeTracedOutflows } from "../../src/mcp/agent/simulate.ts";
+import { Ledger } from "../../src/mcp/ledger.ts";
 import { RequestStore } from "../../src/mcp/agent/requests.ts";
-import { assessCall } from "../../src/mcp/agent/threat.ts";
+import { assessCall, assessTypedData } from "../../src/mcp/agent/threat.ts";
 import { chainIdForNetwork, resolveTokenDomain, urlAllowed } from "../../src/mcp/agent/x402.ts";
 import { fitsWindow, MAX_WINDOW_LINES, revealInvisible, windowLines } from "../../src/mcp/agent/display.ts";
 import { withinApprovedFees, type PreparedPayment } from "../../src/mcp/wallet.ts";
@@ -65,7 +78,7 @@ function policy(agent: Policy["agent"]): Policy {
 
 test("decode: transfer, unlimited approve, unknown selector, batch via multicall", () => {
     const transfer = decodeCalldata(ERC20.encodeFunctionData("transfer", [BOB, 5n]));
-    assert.deepEqual(transfer.transfer, { to: BOB, amount: "5" });
+    assert.deepEqual(transfer.transfer, { to: BOB, amount: "5", standard: "erc20" });
     assert.deepEqual(decodeCalldata(ERC20.encodeFunctionData("approve", [BOB, MaxUint256])).risks, [
         "token_approval",
         "unlimited_approval",
@@ -465,4 +478,292 @@ test("x402 domain: taken from the token and checked against DOMAIN_SEPARATOR; se
     // A pin that contradicts the chain is refused too.
     const wrongPin = await resolveTokenDomain(chain, token, 84532, undefined, { name: "Wrong", version: "2" });
     assert.ok(wrongPin.deny.includes("x402_domain_policy_mismatch"));
+});
+
+// ---------- raw-transaction effects, typed-data primary type, signed token caps ----------
+
+const ME = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+const ROUTER = getAddress("0x00000000000000000000000000000000000000aa");
+const VAULT = getAddress("0x00000000000000000000000000000000000000bb");
+const NFT = getAddress("0x00000000000000000000000000000000000000cc");
+const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
+const RAW = new Interface([
+    "function transferFrom(address from, address to, uint256 amount)",
+    "function transfer(address to, uint256 amount)",
+    "function safeTransferFrom(address from, address to, uint256 tokenId)",
+    "function swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline)",
+    "function withdraw(uint256 assets, address receiver, address owner)",
+    "function redeem(uint256 shares, address receiver, address owner)",
+    "function aggregate3((address target, bool allowFailure, bytes callData)[] calls)",
+    "function execute(bytes32 mode, bytes executionData)",
+    "function redeemDelegations(bytes[] permissionContexts, bytes32[] modes, bytes[] executionCallDatas)",
+    "function exactInput((bytes path, address recipient, uint256 amountIn, uint256 amountOutMinimum) params)",
+    "function unwrapWETH9(uint256 amountMinimum, address recipient)",
+    "function multicall(uint256 deadline, bytes[] data)",
+]);
+const BATCH_MODE = `0x01${"00".repeat(31)}`;
+const batch7821 = (calls: Array<{ to: string; value: bigint; data: string }>) =>
+    RAW.encodeFunctionData("execute", [
+        BATCH_MODE,
+        new Interface(["function f((address to, uint256 value, bytes data)[] calls)"])
+            .encodeFunctionData("f", [calls.map((c) => [c.to, c.value, c.data])])
+            .replace(/^0x[0-9a-f]{8}/, "0x"),
+    ]);
+const aggregate = (calls: Array<{ to: string; data: string }>) =>
+    RAW.encodeFunctionData("aggregate3", [calls.map((c) => [c.to, false, c.data])]);
+
+test("effects: V2 swap shows amount, path and recipient; the recipient and amountIn reach the policy", () => {
+    const data = RAW.encodeFunctionData("swapExactTokensForTokens", [5_000_000n, 1n, [TOKEN, BOB], CAROL, 9n]);
+    const decoded = decodeCalldata(data);
+    assert.match(decoded.summary, /5000000 base units/);
+    assert.match(decoded.summary, new RegExp(`recipient ${CAROL}`));
+    const effects = callEffects({ to: ROUTER, value: 0n, data }, ME);
+    assert.deepEqual(effects.recipients, [CAROL]);
+    assert.deepEqual(
+        effects.outflows.map((o) => [o.asset, o.amount]),
+        [[getAddress(TOKEN), 5_000_000n]],
+    );
+    assert.deepEqual(effects.targets, [getAddress(ROUTER)]);
+    assert.deepEqual(effects.unresolved, []);
+});
+
+test("effects: ERC-4626 exits name the receiver; to yourself they are not an outflow", () => {
+    const toCarol = callEffects(
+        { to: VAULT, value: 0n, data: RAW.encodeFunctionData("withdraw", [7n, CAROL, ME]) },
+        ME,
+    );
+    assert.deepEqual(toCarol.recipients, [CAROL]);
+    assert.deepEqual(toCarol.outflows, [
+        { asset: VAULT_ASSETS, amount: 7n, recipient: CAROL, vault: getAddress(VAULT) },
+    ]);
+    assert.match(decodeCalldata(RAW.encodeFunctionData("redeem", [3n, CAROL, ME])).summary, /receiver/);
+    const toMe = callEffects({ to: VAULT, value: 0n, data: RAW.encodeFunctionData("redeem", [3n, ME, ME]) }, ME);
+    assert.deepEqual(toMe.recipients, []);
+    assert.deepEqual(toMe.outflows, []);
+});
+
+test("effects: transferFrom and ERC-721 safeTransferFrom are recipient transfers", () => {
+    const own = callEffects(
+        { to: TOKEN, value: 0n, data: RAW.encodeFunctionData("transferFrom", [ME, CAROL, 9n]) },
+        ME,
+    );
+    assert.deepEqual(own.recipients, [CAROL]);
+    assert.deepEqual(own.outflows, [{ asset: getAddress(TOKEN), amount: 9n, recipient: CAROL }]);
+    // Someone else's allowance: still a recipient check, not this wallet's outflow.
+    const theirs = callEffects(
+        { to: TOKEN, value: 0n, data: RAW.encodeFunctionData("transferFrom", [BOB, CAROL, 9n]) },
+        ME,
+    );
+    assert.deepEqual(theirs.recipients, [CAROL]);
+    assert.deepEqual(theirs.outflows, []);
+    const nft = callEffects(
+        { to: NFT, value: 0n, data: RAW.encodeFunctionData("safeTransferFrom", [ME, CAROL, 42n]) },
+        ME,
+    );
+    assert.deepEqual(nft.recipients, [CAROL]);
+    assert.deepEqual(nft.tokens, [getAddress(NFT)]);
+    assert.deepEqual(nft.outflows, [{ asset: getAddress(NFT), amount: 1n, recipient: CAROL, nft: true }]);
+    assert.match(decodeCalldata(RAW.encodeFunctionData("safeTransferFrom", [ME, CAROL, 42n])).summary, /NFT #42/);
+});
+
+test("effects: nested Multicall3 and ERC-7821 calls are walked for targets, recipients, values and outflows", () => {
+    const inner = aggregate([{ to: TOKEN, data: RAW.encodeFunctionData("transfer", [CAROL, 11n]) }]);
+    const data = batch7821([
+        { to: BOB, value: 5n, data: "0x" },
+        { to: MULTICALL3, value: 0n, data: inner },
+    ]);
+    const effects = callEffects({ to: ME, value: 0n, data }, ME);
+    assert.deepEqual(effects.recipients, [CAROL]);
+    assert.ok(effects.targets.includes(getAddress(BOB)) && effects.targets.includes(getAddress(MULTICALL3)));
+    assert.deepEqual(
+        effects.outflows.map((o) => [o.asset, o.amount]),
+        [
+            ["native", 5n],
+            [getAddress(TOKEN), 11n],
+        ],
+    );
+    assert.deepEqual(effects.selfCalls, ["ERC7821.execute"]);
+    assert.deepEqual(effects.unresolved, []);
+});
+
+test("effects: a batch nested past the depth limit, an unknown inner call or an unsupported mode is unresolved", () => {
+    const leaf = aggregate([{ to: TOKEN, data: RAW.encodeFunctionData("transfer", [CAROL, 1n]) }]);
+    const deep = aggregate([{ to: MULTICALL3, data: aggregate([{ to: MULTICALL3, data: leaf }]) }]);
+    const effects = callEffects({ to: MULTICALL3, value: 0n, data: deep }, ME);
+    assert.ok(
+        effects.unresolved.some((r) => r.startsWith("batch_not_decoded:nested_too_deep")),
+        JSON.stringify(effects),
+    );
+    const unknown = callEffects({ to: MULTICALL3, value: 0n, data: aggregate([{ to: BOB, data: "0xdeadbeef" }]) }, ME);
+    assert.ok(unknown.unresolved.some((r) => r.startsWith("unknown_function:0xdeadbeef")));
+    const opData = RAW.encodeFunctionData("execute", [`0x01${"00".repeat(5)}78210001${"00".repeat(22)}`, "0x"]);
+    assert.ok(
+        callEffects({ to: BOB, value: 0n, data: opData }, ME).unresolved.some((r) =>
+            r.includes("erc7821_mode_unsupported"),
+        ),
+    );
+    // 1-3 bytes reach a fallback: not a plain transfer.
+    assert.deepEqual(decodeCalldata("0x01").risks, ["unknown_selector"]);
+});
+
+test("effects: DelegationManager calls are found at any depth", () => {
+    const redeem = RAW.encodeFunctionData("redeemDelegations", [[], [], []]);
+    const nested = aggregate([{ to: BOB, data: redeem }]);
+    assert.deepEqual(callEffects({ to: MULTICALL3, value: 0n, data: nested }, ME).delegationCalls, [
+        "DelegationManager.redeemDelegations",
+    ]);
+});
+
+test("effects: a V3 router multicall paying the router and unwrapping to yourself has no third-party recipient", () => {
+    const path = `${TOKEN}${"000bb8"}${BOB.slice(2)}`.toLowerCase();
+    const swap = RAW.encodeFunctionData("exactInput", [[path, ROUTER, 100n, 1n]]);
+    const unwrap = RAW.encodeFunctionData("unwrapWETH9", [1n, ME]);
+    const effects = callEffects(
+        { to: ROUTER, value: 0n, data: RAW.encodeFunctionData("multicall", [9n, [swap, unwrap]]) },
+        ME,
+    );
+    assert.deepEqual(effects.recipients, []);
+    assert.deepEqual(
+        effects.outflows.map((o) => [o.asset, o.amount]),
+        [[getAddress(TOKEN), 100n]],
+    );
+    // Paid with ETH: the WETH leg is the attached value, not a second outflow.
+    const ethIn = callEffects({ to: ROUTER, value: 100n, data: RAW.encodeFunctionData("multicall", [9n, [swap]]) }, ME);
+    assert.deepEqual(
+        ethIn.outflows.map((o) => o.asset),
+        ["native"],
+    );
+});
+
+test("trace merge: the larger amount per asset wins and every disagreement is reported", () => {
+    const info = (key: string) =>
+        key === "native" ? { symbol: "ETH", decimals: 18 } : { symbol: "USDC", decimals: 6 };
+    const merged = mergeTracedOutflows(
+        [
+            { symbol: "USDC", amount: 0n, decimals: 6, asset: TOKEN },
+            { symbol: "ETH", amount: 5n, decimals: 18, asset: "native" },
+        ],
+        new Map([
+            [TOKEN.toLowerCase(), { amount: 70n, nft: false, recipient: CAROL }],
+            ["native", { amount: 5n, nft: false, recipient: BOB }],
+            [NFT.toLowerCase(), { amount: 1n, nft: true, recipient: CAROL }],
+        ]),
+        info,
+    );
+    assert.deepEqual(
+        merged.outflows.map((o) => [o.symbol, o.amount]),
+        [
+            ["USDC", 70n],
+            ["ETH", 5n],
+            [`NFT:${NFT.toLowerCase()}`, 1n],
+        ],
+    );
+    assert.equal(merged.lines.length, 2);
+    assert.match(merged.lines[0]!, /calldata 0, simulation 70/);
+    assert.ok(merged.warnings.every((w) => w.startsWith("decode_trace_mismatch:")));
+});
+
+test("typed data: a primaryType that is not the signed struct, or ambiguous types, are refused as malicious", () => {
+    const permitTypes = {
+        Permit: [
+            { name: "owner", type: "address" },
+            { name: "spender", type: "address" },
+            { name: "value", type: "uint256" },
+        ],
+    };
+    const message = { owner: ME, spender: CAROL, value: MaxUint256.toString() };
+    const spoof = { domain: { chainId: 84532 }, types: permitTypes, primaryType: "Mail", message };
+    assert.match(String((signedPrimaryType(spoof) as { error: string }).error), /does not match.*"Permit"/);
+    const decoded = decodeTypedData(spoof);
+    assert.deepEqual(decoded.risks, ["primary_type_mismatch"]);
+    assert.equal(
+        assessTypedData(
+            decoded,
+            84532,
+            () => true,
+            () => false,
+        ).level,
+        "malicious",
+    );
+    const ambiguous = {
+        domain: { chainId: 84532 },
+        types: { ...permitTypes, Mail: [{ name: "text", type: "string" }] },
+        message,
+    };
+    assert.ok("error" in signedPrimaryType(ambiguous));
+    // Without a label, or with the right one, the derived struct is used.
+    assert.deepEqual(signedPrimaryType({ ...spoof, primaryType: undefined }), { primaryType: "Permit" });
+    assert.equal(decodeTypedData({ ...spoof, primaryType: "Permit" }).kind, "permit");
+});
+
+test("token caps: disabled token, per-tx and daily caps are hard limits; unlisted outflows are findings", () => {
+    const ledger = new Ledger(join(temp, "caps-ledger.jsonl"));
+    const signed: Policy = {
+        ...policy(undefined),
+        perTxCapWei: parseEther("1").toString(),
+        dailyCapWei: parseEther("1.5").toString(),
+        tokens: [
+            { chainId: 84532, address: TOKEN, symbol: "USDC", decimals: 6, maxPerTx: "100", maxDaily: "150" },
+            { chainId: 84532, address: BOB, symbol: "DAI", decimals: 18, maxPerTx: "0", maxDaily: "0" },
+        ],
+    };
+    const check = (outflows: Parameters<typeof checkTokenCaps>[1]["outflows"], reservation?: string) =>
+        checkTokenCaps(signed, { chainId: 84532, nativeSymbol: "ETH", outflows }, ledger, reservation);
+    assert.deepEqual(check([{ symbol: "DAI", amount: 1n, decimals: 18, asset: BOB }]).deny, ["token_disabled:DAI"]);
+    assert.deepEqual(check([{ symbol: "USDC", amount: 101n, decimals: 6, asset: TOKEN }]).deny, [
+        "token_per_tx_cap:USDC",
+    ]);
+    assert.deepEqual(check([{ symbol: "ETH", amount: parseEther("2"), decimals: 18 }]).deny, [
+        "native_per_tx_cap:ETH",
+        "native_daily_cap:ETH",
+    ]);
+    // Two items of one token in one action are summed.
+    const split = check([
+        { symbol: "USDC", amount: 60n, decimals: 6, asset: TOKEN },
+        { symbol: "USDC", amount: 60n, decimals: 6, asset: TOKEN },
+    ]);
+    assert.deepEqual(split.deny, ["token_per_tx_cap:USDC"]);
+    // The daily cap reads the same ledger as prepare_payment, plus in-flight reservations.
+    ledger.record({
+        ts: Date.now(),
+        id: "earlier",
+        kind: "transfer_erc20",
+        chainId: 84532,
+        token: "USDC",
+        to: BOB,
+        value: "100",
+        fee: "0",
+        txHash: "0x",
+    });
+    assert.deepEqual(check([{ symbol: "USDC", amount: 60n, decimals: 6, asset: TOKEN }]).deny, [
+        "token_daily_cap:USDC",
+    ]);
+    ledger.reserve("other:USDC", 40n, "USDC", 84532);
+    assert.deepEqual(check([{ symbol: "USDC", amount: 20n, decimals: 6, asset: TOKEN }]).deny, [
+        "token_daily_cap:USDC",
+    ]);
+    // An action's own reservation does not count against itself.
+    assert.deepEqual(check([{ symbol: "USDC", amount: 10n, decimals: 6, asset: TOKEN }], "other").deny, []);
+    ledger.release("other:USDC");
+    // A grant: one redemption against maxPerTx, its 24h worst case against maxDaily.
+    assert.deepEqual(check([{ symbol: "USDC", amount: 30n, decimals: 6, asset: TOKEN, dailyAmount: 90n }]).deny, [
+        "token_daily_cap:USDC",
+    ]);
+    const unlisted = check([{ symbol: "MEME", amount: 1n, decimals: 18, asset: CAROL }]);
+    assert.deepEqual(unlisted, { deny: [], findings: [`token_not_in_policy:${CAROL}`], charges: [] });
+    const vetted = checkTokenCaps(
+        signed,
+        {
+            chainId: 84532,
+            nativeSymbol: "ETH",
+            outflows: [{ symbol: "MEME", amount: 1n, decimals: 18, asset: CAROL }],
+            extraAllowed: [CAROL],
+        },
+        ledger,
+    );
+    assert.deepEqual(vetted.findings, []);
+    const ok = check([{ symbol: "USDC", amount: 40n, decimals: 6, asset: TOKEN, recipient: BOB }]);
+    assert.deepEqual(ok.charges, [{ kind: "transfer_erc20", token: "USDC", amount: 40n, recipient: BOB }]);
+    writeFileSync(join(temp, "caps-ledger.jsonl"), "{broken\n");
+    assert.deepEqual(check([{ symbol: "USDC", amount: 1n, decimals: 6, asset: TOKEN }]).deny, ["ledger_unreadable"]);
 });

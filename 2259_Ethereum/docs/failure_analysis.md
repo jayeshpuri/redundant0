@@ -41,6 +41,34 @@ hardware and checkpoint. Kev was not part of the committed E2E evaluation,
 so the results below do not establish equivalent guard performance. See
 section 3 for what was verified locally and what still uses the network.
 
+### Why we built the extensions on Pi
+
+We considered building the wallet extensions on the more widely used Claude
+Code, Codex CLI, and OpenCode. We chose Pi because its minimal core leaves more
+of a local model's context window for the task, conversation, and tool results.
+A shorter prompt also means less input to process on an uncached request.
+The wallet tools and guardrails can be added as extensions rather than relying
+on the host agent's built-in workflow.
+
+[Pi's original design write-up](https://mariozechner.at/posts/2025-11-30-pi-coding-agent/)
+reported under 1,000 tokens for the bare system prompt and tool definitions
+combined. More recent third-party tests measured what each harness sent on
+its first request for a trivial prompt:
+
+| Harness and version | First-request input tokens | Source |
+| --- | ---: | --- |
+| Pi 1.6.0 | ~1,350 | [BetterClaw, November 2026](https://www.betterclaw.io/blog/pi-vs-opencode) |
+| OpenCode 2.4.1 | ~7,200 | [BetterClaw, November 2026](https://www.betterclaw.io/blog/pi-vs-opencode) |
+| Codex CLI 0.161.0 | 14,768 | [TestDino, October 2026](https://testdino.com/blog/harness-overhead-benchmark) |
+| Claude Code 2.1.293 | 31,480 | [TestDino, October 2026](https://testdino.com/blog/harness-overhead-benchmark) |
+
+These are startup-context counts, not the length of the system message alone
+or the model's maximum context window. They include tool schemas and other
+request scaffolding. The two tests used different methods, and TestDino used
+each harness's default model. Versions, tokenizers, project instructions, and
+extensions all affect the count. We used the figures as evidence of a leaner
+starting point, not as measurements of our configured wallet session.
+
 ### NER-based redaction
 
 We tried using GLiNER for named entity recognition (NER) to detect personal

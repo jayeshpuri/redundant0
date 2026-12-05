@@ -142,10 +142,9 @@ that needs real contract execution belongs in `packages/wallet/tests/sepolia/`
 Agents may commit only when explicitly requested. Never push without separate
 explicit approval, and list every commit to be pushed first. Never add Codex,
 Claude, OpenCode, or any AI identity as author, committer, co-author, trailer,
-or attribution. Every commit must use `.gitconfig.shared` via
-`git config --local include.path ../.gitconfig.shared`, preserving the configured
-signing setup. Pull requests must summarize behavior, privacy/security impact,
-tests, linked issues, and dependency changes.
+or attribution. Preserve the configured signing setup. Pull requests must
+summarize behavior, privacy/security impact, tests, linked issues, and dependency
+changes.
 
 ## Security and Local Configuration
 

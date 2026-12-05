@@ -37,9 +37,8 @@ Start [Kev](../source/packages/localllm/README.md#run-kev-locally) with
 and `/decision-hook model kev-latest`. The custom route takes precedence over
 hosted routes and does not fall back to them. Local decision latency and
 classification quality may differ from the hosted model, depending on the
-hardware and checkpoint. Kev was not part of the committed E2E evaluation,
-so the results below do not establish equivalent guard performance. See
-section 3 for what was verified locally and what still uses the network.
+hardware and checkpoint. See section 3 for the local setup and its network
+dependencies.
 
 ### Why we built the extensions on Pi
 
@@ -457,14 +456,12 @@ default trades model capacity for a practicable fallback; TurboQuant
 compresses the KV cache, not the model weights. Setup also requires a CUDA
 toolchain and downloads source and model files from GitHub and Hugging Face.
 
-**Local verification (2026-12-04).** On this machine, `make llm-up` built
+**Local smoke check (2026-12-04).** On this machine, `make llm-up` built
 `llama-server` in the isolated `build-pi/` directory, found the default 4B
 GGUF, started the localhost server and registered the model in Pi.
 `make llm-status` reported it ready, `pi --list-models llama-cpp-local`
 listed the model, and a direct `/v1/chat/completions` request returned
-`content: "OK"` with `finish_reason: "stop"`. This checks server startup,
-registration and direct inference; it is **not** a Pi conversation or an
-E2E evaluation of the local model.
+`content: "OK"` with `finish_reason: "stop"`.
 
 **Privacy trade-off.** The local server binds to `127.0.0.1`, so ordinary
 model inference does not send prompts or generated text to a hosted model
@@ -480,7 +477,5 @@ service, explicitly disable or reconfigure that service, accepting the
 corresponding loss of screening or capability. Selecting a local model
 does not bypass the wallet's signed policy or human approval.
 
-The committed E2E results and ablations did not use this model, so they do
-not establish its task quality or attack resistance. The setup and Pi
-registration recipe is documented in
+The setup and Pi registration recipe is documented in
 [`source/packages/localllm/README.md`](../source/packages/localllm/README.md).

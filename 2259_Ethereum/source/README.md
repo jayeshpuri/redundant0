@@ -37,6 +37,10 @@ for installing, testing and running the project.
 
 ## Run the demo
 
+The demo is supported and tested on macOS and Linux only. On Windows, use
+Ubuntu under WSL and follow the Ubuntu instructions below. Native Windows is
+not supported.
+
 ### Install prerequisites
 
 **Ubuntu 24.04:**

@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const CASES = new URL("../cases/", import.meta.url);
-const TESTING_DOC = new URL("../../docs/testing.md", import.meta.url);
+const TESTING_DOC = new URL("../../source/docs/testing.md", import.meta.url);
 
 /** setting (`NAME: "value"`) → case numbers whose YAML sets it. */
 function fromCases(): Map<string, Set<number>> {

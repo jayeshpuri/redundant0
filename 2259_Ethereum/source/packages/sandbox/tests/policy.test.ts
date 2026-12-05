@@ -298,21 +298,36 @@ test("a project under the default writable /tmp is readable and writable without
     assert.deepEqual(decideWrite(`${cwd}/notes.txt`, { ...fs, baseCwd: cwd }), { action: "allow" });
     assert.equal(decideRead(`${cwd}/.env`, { ...fs, baseCwd: cwd }).action, "deny");
     assert.equal(decideWrite(`${cwd}/server.key`, { ...fs, baseCwd: cwd }).action, "deny");
-    assert.deepEqual(fs.allowWrite, [".pi/skills/ethereum-access-layer", "/tmp"], "README documents this default");
+    assert.deepEqual(fs.allowWrite, ["/tmp"], "README documents this default");
 });
 
-test("the default allow list opens only the ethereum-access-layer skill", () => {
+test("the default allow list opens only the project's skills, read-only", () => {
     // A fixed project path: the checkout may live under /tmp, which the default
     // allowWrite (and so read) covers, and that must not change this test.
     const cwd = "/srv/safesign";
     const fs = DEFAULT_CONFIG.filesystem;
     const decide = (file: string) => decideRead(file, { ...fs, baseCwd: cwd });
 
-    assert.deepEqual(decide(`${cwd}/.pi/skills/ethereum-access-layer/SKILL.md`), { action: "allow" });
-    assert.deepEqual(decide(`${cwd}/.pi/skills/ethereum-access-layer/references/source-map.md`), { action: "allow" });
+    assert.deepEqual(fs.allowRead, [".pi/skills"], "README documents this default");
+    for (const rel of [
+        ".pi/skills/ethereum-access-layer/SKILL.md",
+        ".pi/skills/ethereum-access-layer/references/tool-reference.md",
+        ".pi/skills/zkapi/SKILL.md",
+        ".pi/skills/automations/SKILL.md",
+    ]) {
+        assert.deepEqual(decide(`${cwd}/${rel}`), { action: "allow" }, rel);
+        // read-only: the agent cannot rewrite its own instructions
+        assert.equal(decideWrite(`${cwd}/${rel}`, { ...fs, baseCwd: cwd }).action, "prompt", rel);
+    }
 
     // Everything else in the project prompts, including the rest of .pi/.
-    for (const rel of ["README.md", "packages/wallet/README.md", ".pi/mcp.json", ".pi/skills/other/SKILL.md"]) {
+    for (const rel of [
+        "README.md",
+        "packages/wallet/README.md",
+        "packages/automations/src/index.ts",
+        ".pi/mcp.json",
+        ".pi/skills-backup/SKILL.md",
+    ]) {
         assert.equal(decide(`${cwd}/${rel}`).action, "prompt", rel);
     }
     assert.equal(decide("/etc/hostname").action, "prompt");

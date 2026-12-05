@@ -130,7 +130,7 @@ export function shareModelCredentials(home: string): void {
 /**
  * Copy the repo's first-party skill docs into an isolated home. Pi runs with
  * HOME and cwd set to that home, so without this the agent sees the sandbox's
- * `.pi/skills/ethereum-access-layer` allow-read rule but no actual files, and
+ * `.pi/skills` allow-read rule but no actual files, and
  * detours into failed `find` calls before discovering the wallet tools.
  */
 export function shareSkills(home: string): void {

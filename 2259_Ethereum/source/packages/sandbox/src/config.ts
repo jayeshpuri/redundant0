@@ -65,15 +65,16 @@ export const DEFAULT_CONFIG: SandboxConfig = {
         allowBashNetwork: false,
     },
     filesystem: {
-        // The project's ethereum-access-layer skill and the automations extension
-        // docs/source are readable by default. Every other read prompts the user,
-        // including the rest of .pi/ and the project tree. Write paths also imply
-        // read access, so writes are narrowed to the same directory plus the
-        // writable temp directory. Automation state and keys live in ~/.pi/wallet,
-        // which the built-in deny list covers and no config can open up.
-        allowRead: [".pi/skills/ethereum-access-layer", "automations"],
+        // Only the project's skills (.pi/skills: each SKILL.md and the reference
+        // docs it links) are readable by default. Every other read prompts the
+        // user, including the rest of .pi/ and the project tree. The skills are
+        // read-only, so the agent cannot rewrite its own instructions; the only
+        // default write path is the temp directory (write paths imply read).
+        // Automation state and keys live in ~/.pi/wallet, which the built-in
+        // deny list covers and no config can open up.
+        allowRead: [".pi/skills"],
         denyRead: [],
-        allowWrite: [".pi/skills/ethereum-access-layer", "/tmp"],
+        allowWrite: ["/tmp"],
         denyWrite: [".env", ".env.*", "*.pem", "*.key"],
     },
 };

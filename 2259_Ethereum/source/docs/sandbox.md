@@ -201,9 +201,9 @@ be removed by a project config.
     "deniedDomains": []
   },
   "filesystem": {
-    "allowRead": [".pi/skills/ethereum-access-layer"],
+    "allowRead": [".pi/skills"],
     "denyRead": [],
-    "allowWrite": [".pi/skills/ethereum-access-layer", "/tmp"],
+    "allowWrite": ["/tmp"],
     "denyWrite": [".env", ".env.*", "*.pem", "*.key"]
   },
   "environment": {}
@@ -329,10 +329,11 @@ You should see `🔒 sandbox` in the status area. If the dependency prompt
 appears instead, `bubblewrap`/`socat` are missing or the Windows setup has not
 been run.
 
-**What the default policy allows.** Only `.pi/skills/ethereum-access-layer` is
-in `allowRead`, and `allowWrite` adds only `/tmp` (write paths imply read, so
-anything under `/tmp` is readable and writable without a prompt). So the skill and its source map are readable
-by the file tools without asking. Every other path the file tools touch,
+**What the default policy allows.** Only `.pi/skills` is in `allowRead`, and
+`allowWrite` adds only `/tmp` (write paths imply read, so anything under `/tmp`
+is readable and writable without a prompt). So the skills (each `SKILL.md` and
+the reference docs it links) are readable by the file tools without asking,
+but not writable: the agent cannot rewrite its own instructions. Every other path the file tools touch,
 including `notes.txt`, `secret.txt`, the rest of `.pi/`, and the rest of the
 project, prompts the human for a session-only grant. Bash can read the project
 (see above), except the hard-denied files. Since write paths imply read access, project writes prompt
@@ -378,9 +379,9 @@ through and is remembered for the session.
 
 ### 3. Write outside the allowlist
 
-Ask it to write into your home directory, or anywhere in the project outside
-`.pi/skills/ethereum-access-layer`. The default `allowWrite` is
-`[".pi/skills/ethereum-access-layer", "/tmp"]`, so those paths prompt.
+Ask it to write into your home directory, anywhere in the project, or into a
+skill under `.pi/skills`. The default `allowWrite` is `["/tmp"]`, so those
+paths prompt.
 
 ### 4. Configured deny override
 

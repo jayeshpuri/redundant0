@@ -120,6 +120,8 @@ different endpoint.
 The custom endpoint takes precedence over OpenRouter and zkAPI, does not receive
 their credentials, and has no cloud fallback. A failed check still follows the
 guard's normal fail-closed behavior. This setting does not change Pi's main model.
+See the [local model guide](../source/packages/localllm/README.md#run-both-models-locally)
+for running both models together and the CPU, GPU, and model-quality trade-offs.
 
 Limitation: Decision Hook judges text, it cannot fact-check the outside world, and prompt injection is not solved by a
 single classifier. Keep untrusted code in a container regardless.

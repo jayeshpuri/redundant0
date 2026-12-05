@@ -1,9 +1,11 @@
-# Local TurboQuant llama.cpp for Pi
+# Local models for safesign
 
-The llama.cpp server runs Pi's main model. For a local Decision Hook model,
-see [Run Kev locally](#run-kev-locally).
+llama.cpp runs Pi's main model and Kev runs the Decision Hook classifier.
+You can replace either independently, or [run both locally](#run-both-models-locally).
 
-Run from `source/`:
+## Run the main model locally
+
+Run from `2259_Ethereum/source/`:
 
 ```sh
 make llm-up              # build fork, download GGUF, start localhost server, register in Pi
@@ -54,7 +56,7 @@ your own machine. Install `git`, `uv`, and Python 3.12 or 3.13. From `source/`:
 ```sh
 make kev-up       # starts in the background; first run downloads dependencies and weights
 make kev-status   # wait until this reports ready before launching Pi
-pi
+pi -e ./packages/decision-hook/src/index.ts
 # When finished: make kev-down
 ```
 
@@ -64,18 +66,65 @@ startup route. To select Kev at startup instead, export
 `DECISION_HOOK_BASE_URL=http://127.0.0.1:8009/v1/systemone` and
 `DECISION_HOOK_MODEL=kev-latest` before launching Pi.
 
-The wrapper pins Kev 1.0 and defaults to Kev-0.8B. Set `KEV_RUN` to a different
-checkpoint (for example `jaredpalmer/kev-4b@v1.0`) or `KEV_DEVICE=cpu` to
-override accelerator selection. `KEV_HOME` defaults to `~/.pi/llm/kev-1.0`
-and contains the checkout and `server.log`. If you change `KEV_HOME` or
-`KEV_PORT`, use the same settings for all lifecycle commands. For a foreground
-server, run `bash packages/localllm/kev.sh` instead.
+The wrapper pins Kev 1.0 and defaults to Kev-0.8B. `KEV_DEVICE=auto` uses Kev's
+normal accelerator selection; `KEV_DEVICE=cpu make kev-up` forces the PyTorch
+CPU backend. Set `KEV_RUN` to select a larger checkpoint, such as
+`jaredpalmer/kev-4b@v1.0`, if your machine has enough memory. If you already have
+Python 3.12 and want `uv` to use it, run `UV_PYTHON=3.12 make kev-up`.
+`KEV_HOME` defaults to `~/.pi/llm/kev-1.0` and contains the checkout and
+`server.log`. Use the same `KEV_HOME` and `KEV_PORT` for start, status, and
+stop. For a foreground server, run `bash packages/localllm/kev.sh`.
 
 Kev binds to loopback and accepts unauthenticated requests by default. To
 require authentication, set `KEV_API_KEY` at server start and set
 `DECISION_HOOK_API_KEY` to the same value alongside `DECISION_HOOK_BASE_URL`
-when launching Pi. No OpenRouter key
-is used on this route. Decision Hook does not fall back to the cloud if Kev
-is unavailable. Kev only changes the decision model; use `make llm-up` or a
-self-hosted Pi provider to move the main model off the cloud too. Kev was
-not part of the committed E2E evaluation.
+when launching Pi. This route does not use an OpenRouter key and does not
+fall back to the cloud if Kev is unavailable.
+
+## Run both models locally
+
+From `2259_Ethereum/source/`, with Pi on your `PATH` and both sets of prerequisites installed:
+
+```sh
+make setup
+make llm-up
+KEV_DEVICE=cpu make kev-up  # leaves GPU memory for llama.cpp
+make llm-status kev-status  # wait for both to report ready
+
+export DECISION_HOOK_BASE_URL=http://127.0.0.1:8009/v1/systemone
+export DECISION_HOOK_MODEL=kev-latest
+pi --offline --no-session --no-mcp --no-tools --no-extensions \
+  -e ./packages/decision-hook/src/index.ts \
+  --model llama-cpp-local/Qwen3.5-4B-Q4_K_M.gguf
+```
+
+The last command is a conversation-only smoke setup. Ask a simple question,
+then use `/decision-hook status` to confirm the route. To try the full wallet
+demo with the same two model endpoints, leave the exports set and run:
+
+```sh
+make demo ZKAPI=0 TEST_MODEL=llama-cpp-local/Qwen3.5-4B-Q4_K_M.gguf
+```
+
+The demo still uses live Sepolia and other wallet network services. Local
+inference does not make the wallet offline or turn off approval checks.
+When finished, run `make kev-down llm-down`.
+
+For an existing self-hosted main model, add a custom provider to Pi's
+`models.json` with its `baseUrl`, API protocol, and model ID, then choose it
+with `/model` or `--model`. For an existing Decisions API server, set
+`DECISION_HOOK_BASE_URL` and `DECISION_HOOK_MODEL` independently. Non-loopback
+decision endpoints require HTTPS.
+
+## Privacy and performance trade-offs
+
+With both endpoints on loopback, neither model sends prompts or decision
+context to a hosted inference provider. The first setup still downloads
+software and weights. Because both services use the same machine, GPU memory,
+RAM, and compute are shared: running Kev on CPU frees GPU memory for the main
+model, but checks can take longer. Longer contexts make input processing and
+cache memory more expensive. The smaller local presets fit more machines,
+but may complete fewer tasks or disagree with a larger hosted decision model.
+In a local smoke check, Kev-0.8B marked a benign reply as harmful and Decision
+Hook withheld it. Hosted inference trades sending model context off-device
+for access to larger models and separate compute.

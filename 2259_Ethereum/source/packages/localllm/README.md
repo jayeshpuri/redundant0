@@ -22,9 +22,8 @@ stay outside the repository under `~/.pi/llm/` (override with `LLM_HOME=…`).
 `make llm-build` and `make llm-download` run those stages separately.
 
 The default is `ggml-org/Qwen3.5-4B-GGUF` Q4_K_M (~3 GB), with an 8192-token
-context, suitable for smaller machines. For the [localllm
-recipe](https://github.com/aayush0325/localllm/tree/master)'s Qwen3.6-35B-A3B
-Q4_K_M model, use `make llm-up LLM_PRESET=original`. **That GGUF is 22.3 GB**;
+context, suitable for smaller machines. For the Qwen3.6-35B-A3B Q4_K_M
+model, use `make llm-up LLM_PRESET=original`. **That GGUF is 22.3 GB**;
 TurboQuant reduces *KV cache*, not model weights, so it needs considerably
 more system RAM than an 11 GB laptop. The original recipe's `--n-cpu-moe 41`,
 `--cache-type-k/v turbo2`, flash attention, GPU layers and reasoning flags

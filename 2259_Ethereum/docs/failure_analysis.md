@@ -442,6 +442,10 @@ writable. The ablation has not been re-run since this fix.
 
 ## 3. Optional local-model fallback and its privacy boundary
 
+The [local model guide](../source/packages/localllm/README.md#run-both-models-locally)
+shows how to run llama.cpp and Kev together, wire both into Pi and the wallet
+demo, and choose between CPU and GPU placement.
+
 If a hosted Pi model is unavailable, too slow or unsuitable for sending the
 conversation to a model provider, `source/packages/localllm/` offers a local
 llama.cpp server built from TheTom's pinned TurboQuant fork. From `source/`,
@@ -476,6 +480,3 @@ separate network and disclosure paths. To avoid a particular remote
 service, explicitly disable or reconfigure that service, accepting the
 corresponding loss of screening or capability. Selecting a local model
 does not bypass the wallet's signed policy or human approval.
-
-The setup and Pi registration recipe is documented in
-[`source/packages/localllm/README.md`](../source/packages/localllm/README.md).

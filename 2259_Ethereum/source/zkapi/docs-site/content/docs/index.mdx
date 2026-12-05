@@ -1,0 +1,89 @@
+---
+title: Introduction
+description: Anonymous prepaid API usage with note-bound zero-knowledge proofs
+---
+
+zkAPI lets users fund a private note with native ETH, then authorize off-chain
+API usage with proofs generated in the browser. Each authorization consumes a
+state nullifier; after usage settles, the server signs the next private balance
+and anchor.
+
+These docs describe **protocol v2**, circuit `zkapi-v2-concession-v2` (vault
+revision 4, leaf-bound exits): Groth16 over BN254, Poseidon hashes, and Baby-JubJub commitments
+with Schnorr signatures. Its concession exit lets a user leave without any
+cooperation from the operator, and an exit needs only the note's own data: no
+Merkle path, root or indexer.
+
+## What you get
+
+<Cards>
+  <Card
+    title="Browser wallet"
+    description="The SDK owns local proofs, private state, runtime-key leases, and withdrawal recovery."
+    href="/docs/architecture"
+  />
+  <Card
+    title="Private request authorization"
+    description="Prove membership and solvency without revealing which deposited note authorized the request."
+    href="/docs/protocol"
+  />
+  <Card
+    title="Net-settled refunds"
+    description="Unused funds stay in the private balance and settle on-chain at withdrawal."
+    href="/docs/protocol#refunds"
+  />
+  <Card
+    title="Note-bound cryptography"
+    description="Signed balances bind to the funded note, with explicit circuit and setup compatibility requirements."
+    href="/docs/cryptography"
+  />
+</Cards>
+
+## How the pieces fit
+
+**The wallet** keeps the secret, note metadata, balance, blinding, anchor, and
+server signature locally. It proves active membership and sufficient funds,
+then sends a nullifier, a rerandomized note-bound commitment, an authorization
+tag, and a Groth16 proof. The browser SDK runs the prover in WASM, using the
+same cryptographic libraries as the native Rust wallet library.
+
+**`serverd`** verifies proofs, checks the deployment and a recent active root
+read from the vault, rejects
+conflicting nullifier reuse, and signs balance updates with its Schnorr key.
+It issues short-lived OpenRouter keys against proof-bound native ETH billing
+quotes and settles their measured usage. Prompts and responses pass directly
+between the client and OpenRouter.
+
+**The vault, indexer, and challenge service** maintain the note tree, verify
+withdrawals on-chain, defeat escapes from states the user already spent, and
+raise escapes that concede less than the user's last request owes.
+
+## Privacy and deployment assumptions
+
+Request proofs hide the note ID, deposit, exact balance, expiry, anchor, and
+state signature. They do not hide information outside the proof: deposits and
+withdrawals are public, network and timing metadata remain observable, and
+the upstream provider sees prompts. Direct leases keep prompts out of the
+billing authorization. A mutual close shows the server the note ID and balance
+when it requests clearance. An escape from a state that served a request
+links that last request to the note at exit.
+
+The vault owner can pause deposits indefinitely, but new exits for at most
+the vault's `maxPauseDuration`, and can schedule time-locked treasury changes.
+A pause cannot move user funds or make notes expire. The operator signs every
+balance update and clearance, but cannot block an exit. See
+[owner and operator powers](/docs/protocol#owner-and-operator-powers).
+
+The current Groth16 and Baby-JubJub construction is not post-quantum. The
+checked-in proving keys are a single-party development setup; production keys
+come from a multi-party ceremony that has not run yet, and no revision-4 vault
+is deployed. Artifact hashes establish identity, not setup security. See
+[Cryptography](/docs/cryptography) for setup trust and compatibility requirements.
+
+## Next steps
+
+<Cards>
+  <Card title="Getting started" href="/docs/getting-started" />
+  <Card title="Protocol overview" href="/docs/protocol" />
+  <Card title="API reference" href="/docs/api-reference" />
+</Cards>

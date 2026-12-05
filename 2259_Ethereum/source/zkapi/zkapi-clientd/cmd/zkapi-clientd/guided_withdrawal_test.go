@@ -1,0 +1,730 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
+)
+
+type withdrawalWizardFixture struct {
+	statusCalls, quoteCalls, approveCalls, resumeCalls, confirmCalls int
+	status                                                           func(int) (zkapi.AddressWithdrawalStatus, error)
+	quote                                                            func(int, string, uint64, string) (zkapi.AddressPaymentQuote, error)
+	approve                                                          func(string) (zkapi.AddressWithdrawalStatus, error)
+	resume                                                           func(int, string, uint64) (zkapi.AddressWithdrawalStatus, error)
+	confirm                                                          func(string, uint64, string) (zkapi.AddressWithdrawalStatus, error)
+	acceptances                                                      []bool
+	// The gasless pre-flight (unavailable unless set) and the options each
+	// quote asked for.
+	availability      *zkapi.GaslessAvailability
+	availabilityCalls int
+	options           []guidedQuoteOptions
+}
+
+func withdrawalWizardQuote() zkapi.AddressPaymentQuote {
+	q := paymentTestQuote("withdrawal")
+	q.Binding = strings.Repeat("b", 64)
+	return q
+}
+
+func withdrawalWizardState(phase string) zkapi.AddressWithdrawalStatus {
+	q := withdrawalWizardQuote()
+	s := zkapi.AddressWithdrawalStatus{Phase: phase, BillingAsset: "native_eth", ChainID: q.ChainID, DeploymentID: q.DeploymentID, Address: q.Address, NoteID: q.NoteID, Amount: q.Amount, PrivateBalance: q.Amount, ETHBalance: q.BalanceWei, NewWithdrawalFees: "wallet"}
+	if phase != "ready" && phase != "no_note" {
+		s.Destination = q.Destination
+	}
+	if phase == "withdrawal_pending" || phase == "confirming" || phase == "complete" || phase == "reverted" {
+		s.TransactionHash = "0x" + strings.Repeat("a", 64)
+	}
+	return s
+}
+
+func withdrawalQuoteFunds(q *zkapi.AddressPaymentQuote, balance, required, reserve int64) {
+	q.BalanceWei, q.RequiredFeeWei, q.FeeReserveWei = fmt.Sprint(balance), fmt.Sprint(required), fmt.Sprint(reserve)
+	q.FeeBufferWei = fmt.Sprint(reserve - required)
+	q.RequiredTotalWei, q.RecommendedTotalWei = q.RequiredFeeWei, q.FeeReserveWei
+	q.ShortfallWei, q.RecommendedTopUpWei = fmt.Sprint(max(0, required-balance)), fmt.Sprint(max(0, reserve-balance))
+}
+
+func (f *withdrawalWizardFixture) Status(context.Context) (zkapi.AddressWithdrawalStatus, error) {
+	f.statusCalls++
+	if f.status != nil {
+		return f.status(f.statusCalls)
+	}
+	return withdrawalWizardState("ready"), nil
+}
+func (f *withdrawalWizardFixture) GaslessAvailability(context.Context) (zkapi.GaslessAvailability, error) {
+	f.availabilityCalls++
+	if f.availability != nil {
+		return *f.availability, nil
+	}
+	return zkapi.GaslessAvailability{Reason: "gasless_unavailable"}, nil
+}
+func (f *withdrawalWizardFixture) Quote(_ context.Context, destination string, note uint64, retry string, o guidedQuoteOptions) (zkapi.AddressPaymentQuote, error) {
+	f.quoteCalls++
+	f.acceptances = append(f.acceptances, o.acceptUnsettledRequestRisk)
+	f.options = append(f.options, o)
+	if f.quote != nil {
+		return f.quote(f.quoteCalls, destination, note, retry)
+	}
+	q := withdrawalWizardQuote()
+	q.ID = fmt.Sprintf("%064x", f.quoteCalls)
+	return q, nil
+}
+func (f *withdrawalWizardFixture) Approve(_ context.Context, id string) (zkapi.AddressWithdrawalStatus, error) {
+	f.approveCalls++
+	if f.approve != nil {
+		return f.approve(id)
+	}
+	return withdrawalWizardState("withdrawal_pending"), nil
+}
+func (f *withdrawalWizardFixture) Resume(_ context.Context, destination string, note uint64) (zkapi.AddressWithdrawalStatus, error) {
+	f.resumeCalls++
+	if f.resume != nil {
+		return f.resume(f.resumeCalls, destination, note)
+	}
+	return withdrawalWizardState("complete"), nil
+}
+func (f *withdrawalWizardFixture) Confirm(_ context.Context, destination string, note uint64, hash string) (zkapi.AddressWithdrawalStatus, error) {
+	f.confirmCalls++
+	if f.confirm != nil {
+		return f.confirm(destination, note, hash)
+	}
+	return zkapi.AddressWithdrawalStatus{}, errors.New("unexpected confirmation")
+}
+
+func TestGuidedWithdrawalWaitsForFeesAndApprovesFreshQuote(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}, confirmations: []bool{true}}
+	f.quote = func(call int, destination string, note uint64, retry string) (zkapi.AddressPaymentQuote, error) {
+		q := withdrawalWizardQuote()
+		if destination != q.Destination || note != q.NoteID || retry != "" {
+			t.Fatal("changed selected operation")
+		}
+		q.ID = fmt.Sprintf("%064x", call)
+		balance := int64(50000)
+		if call == 1 {
+			balance = 0
+		}
+		if call == 2 {
+			balance = 10000
+		}
+		withdrawalQuoteFunds(&q, balance, 25000, 30000)
+		if call <= 2 && u.continues != 0 {
+			t.Fatal("approval requested before funds")
+		}
+		return q, nil
+	}
+	f.approve = func(id string) (zkapi.AddressWithdrawalStatus, error) {
+		if id != fmt.Sprintf("%064x", 4) {
+			t.Fatal("approved stale quote")
+		}
+		return withdrawalWizardState("withdrawal_pending"), nil
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+		t.Fatal(err)
+	}
+	if u.asks != 1 || u.continues != 1 || u.confirms != 0 || f.quoteCalls != 4 || f.approveCalls != 1 || f.resumeCalls != 1 {
+		t.Fatalf("unexpected calls: ui=%+v service=%+v", u, f)
+	}
+	output := u.String()
+	if strings.Count(output, "Scan with an Ethereum wallet") != 2 || strings.Count(output, "Destination:") != 1 || strings.Count(output, "Waiting for ETH:") != 0 {
+		t.Fatal(output)
+	}
+	for _, forbidden := range []string{"withdrawal quote", "quoted:", "--approve", "Quote expires", "Local signing address"} {
+		if strings.Contains(output, forbidden) {
+			t.Fatalf("verbose legacy output %q: %s", forbidden, output)
+		}
+	}
+}
+
+func TestGuidedWithdrawalFundedNeedsNoPaymentQR(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}, confirmations: []bool{true}}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(u.String(), "Payment URI") || strings.Contains(u.String(), "receiving account") || f.quoteCalls != 2 || f.approveCalls != 1 {
+		t.Fatal(u.String())
+	}
+}
+
+// The vault cannot receive its own payout, so its address is refused at the
+// prompt and asked for again, before any quote reserves the note for it.
+func TestGuidedWithdrawalAsksAgainForTheVaultAddress(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	vault := strings.ToLower(withdrawalWizardQuote().Contract)
+	u := &fundingWizardUI{answers: []string{vault, withdrawalTestDestination}, confirmations: []bool{true}}
+	f.quote = func(call int, destination string, note uint64, retry string) (zkapi.AddressPaymentQuote, error) {
+		if destination != withdrawalTestDestination {
+			t.Fatalf("quoted a withdrawal to %s", destination)
+		}
+		q := withdrawalWizardQuote()
+		q.ID = fmt.Sprintf("%064x", call)
+		return q, nil
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+		t.Fatal(err)
+	}
+	if u.asks != 2 || f.approveCalls != 1 || !strings.Contains(u.String(), "cannot be the zkAPI vault contract") {
+		t.Fatalf("asks=%d approvals=%d: %s", u.asks, f.approveCalls, u.String())
+	}
+}
+
+func TestGuidedWithdrawalDeclineOrCancellationCannotApprove(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		t.Run(fmt.Sprint(cancel), func(t *testing.T) {
+			f := &withdrawalWizardFixture{}
+			u := &fundingWizardUI{answers: []string{withdrawalTestDestination}, confirmations: []bool{false}}
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			if cancel {
+				f.quote = func(int, string, uint64, string) (zkapi.AddressPaymentQuote, error) {
+					q := withdrawalWizardQuote()
+					withdrawalQuoteFunds(&q, 0, 25000, 30000)
+					return q, nil
+				}
+			}
+			err := guidedWithdrawal(ctx, f, u, func(ctx context.Context) error { stop(); return ctx.Err() })
+			if err == nil || f.approveCalls != 0 || f.resumeCalls != 0 {
+				t.Fatalf("err=%v approvals=%d resumes=%d", err, f.approveCalls, f.resumeCalls)
+			}
+			if cancel && u.continues != 0 {
+				t.Fatal("asked for approval while waiting")
+			}
+		})
+	}
+}
+
+func TestGuidedWithdrawalRejectsQuoteIdentityChangesAfterEnter(t *testing.T) {
+	mutations := map[string]func(*zkapi.AddressPaymentQuote){
+		"chain":       func(q *zkapi.AddressPaymentQuote) { q.ChainID++ },
+		"deployment":  func(q *zkapi.AddressPaymentQuote) { q.DeploymentID += "changed" },
+		"address":     func(q *zkapi.AddressPaymentQuote) { q.Address = withdrawalTestDestination },
+		"contract":    func(q *zkapi.AddressPaymentQuote) { q.Contract = withdrawalTestDestination },
+		"note":        func(q *zkapi.AddressPaymentQuote) { q.NoteID++ },
+		"destination": func(q *zkapi.AddressPaymentQuote) { q.Destination = q.Address },
+		"amount":      func(q *zkapi.AddressPaymentQuote) { q.Amount++ },
+		"principal":   func(q *zkapi.AddressPaymentQuote) { q.PrincipalWei = "1" },
+		"binding":     func(q *zkapi.AddressPaymentQuote) { q.Binding += "changed" },
+		"nonce":       func(q *zkapi.AddressPaymentQuote) { q.Nonce++ },
+		"retry":       func(q *zkapi.AddressPaymentQuote) { q.RetryHash = "0x" + strings.Repeat("c", 64) },
+	}
+	for name, mutate := range mutations {
+		t.Run(name, func(t *testing.T) {
+			f := &withdrawalWizardFixture{}
+			u := &fundingWizardUI{answers: []string{withdrawalTestDestination}, confirmations: []bool{true}}
+			f.quote = func(call int, _ string, _ uint64, _ string) (zkapi.AddressPaymentQuote, error) {
+				q := withdrawalWizardQuote()
+				if call == 2 {
+					mutate(&q)
+				}
+				return q, nil
+			}
+			if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err == nil || f.approveCalls != 0 {
+				t.Fatalf("mutation approved: %v", err)
+			}
+		})
+	}
+}
+
+func TestGuidedWithdrawalFeeIncreaseOrBalanceLossRequiresNewEnter(t *testing.T) {
+	for _, loss := range []bool{false, true} {
+		t.Run(fmt.Sprint(loss), func(t *testing.T) {
+			f := &withdrawalWizardFixture{}
+			u := &fundingWizardUI{answers: []string{withdrawalTestDestination}, confirmations: []bool{true, true}}
+			f.quote = func(call int, _ string, _ uint64, _ string) (zkapi.AddressPaymentQuote, error) {
+				q := withdrawalWizardQuote()
+				q.ID = fmt.Sprintf("%064x", call)
+				if call >= 2 {
+					withdrawalQuoteFunds(&q, 50000, 35000, 40000)
+				}
+				if loss && call == 2 {
+					withdrawalQuoteFunds(&q, 0, 25000, 30000)
+				}
+				return q, nil
+			}
+			if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+				t.Fatal(err)
+			}
+			if u.continues != 2 || f.approveCalls != 1 {
+				t.Fatalf("unexpected approvals: %+v %+v", u, f)
+			}
+		})
+	}
+}
+
+func TestGuidedWithdrawalSettlementWaitUsesOnlyUnsignedQuotes(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}, confirmations: []bool{true}}
+	f.status = func(call int) (zkapi.AddressWithdrawalStatus, error) {
+		s := withdrawalWizardState("waiting_settlement")
+		s.Amount = 0
+		if call == 1 {
+			s.Destination = ""
+		}
+		return s, nil
+	}
+	f.quote = func(call int, _ string, _ uint64, _ string) (zkapi.AddressPaymentQuote, error) {
+		if call <= 2 {
+			return zkapi.AddressPaymentQuote{}, errors.New("waiting settlement")
+		}
+		return withdrawalWizardQuote(), nil
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(u.String(), "Waiting for your previous inference") != 1 || f.quoteCalls != 4 || f.resumeCalls != 1 || f.approveCalls != 1 {
+		t.Fatal(u.String())
+	}
+}
+
+func TestGuidedWithdrawalZeroBalanceStillClosesNote(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}, confirmations: []bool{true}}
+	f.quote = func(int, string, uint64, string) (zkapi.AddressPaymentQuote, error) {
+		q := withdrawalWizardQuote()
+		q.Amount = 0
+		return q, nil
+	}
+	f.approve = func(string) (zkapi.AddressWithdrawalStatus, error) {
+		s := withdrawalWizardState("complete")
+		s.Amount = 0
+		return s, nil
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+		t.Fatal(err)
+	}
+	if f.approveCalls != 1 {
+		t.Fatal("zero-balance note was not closed")
+	}
+}
+
+func TestGuidedWithdrawalLostApprovalReplyResumesOnlySavedTransaction(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}, confirmations: []bool{true}}
+	f.status = func(call int) (zkapi.AddressWithdrawalStatus, error) {
+		if call == 1 {
+			return withdrawalWizardState("ready"), nil
+		}
+		return withdrawalWizardState("withdrawal_pending"), nil
+	}
+	f.approve = func(string) (zkapi.AddressWithdrawalStatus, error) {
+		return zkapi.AddressWithdrawalStatus{}, errors.New("lost reply")
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+		t.Fatal(err)
+	}
+	if f.approveCalls != 1 || f.quoteCalls != 2 || f.resumeCalls != 1 {
+		t.Fatalf("duplicate authorization: %+v", f)
+	}
+}
+
+func TestGuidedWithdrawalSignedRecoveryNeverPromptsOrRetriesRevert(t *testing.T) {
+	for _, phase := range []string{"complete", "reverted"} {
+		t.Run(phase, func(t *testing.T) {
+			f := &withdrawalWizardFixture{}
+			u := &fundingWizardUI{}
+			f.status = func(int) (zkapi.AddressWithdrawalStatus, error) {
+				return withdrawalWizardState("withdrawal_pending"), nil
+			}
+			f.resume = func(int, string, uint64) (zkapi.AddressWithdrawalStatus, error) {
+				return withdrawalWizardState(phase), nil
+			}
+			err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll)
+			if (err != nil) != (phase == "reverted") || u.asks != 0 || u.continues != 0 || f.quoteCalls != 0 || f.approveCalls != 0 || f.resumeCalls != 1 {
+				t.Fatalf("unexpected recovery: err=%v service=%+v", err, f)
+			}
+		})
+	}
+}
+
+func TestGuidedWithdrawalSignedRecoveryRejectsChangedTransactionOrWallet(t *testing.T) {
+	for _, mutate := range []func(*zkapi.AddressWithdrawalStatus){
+		func(s *zkapi.AddressWithdrawalStatus) { s.TransactionHash = "0x" + strings.Repeat("b", 64) },
+		func(s *zkapi.AddressWithdrawalStatus) { s.NoteID++ },
+		func(s *zkapi.AddressWithdrawalStatus) { s.Amount++ },
+		func(s *zkapi.AddressWithdrawalStatus) { s.Destination = s.Address },
+		func(s *zkapi.AddressWithdrawalStatus) { s.ChainID++ },
+		func(s *zkapi.AddressWithdrawalStatus) { s.DeploymentID += "changed" },
+	} {
+		f := &withdrawalWizardFixture{}
+		f.status = func(int) (zkapi.AddressWithdrawalStatus, error) {
+			return withdrawalWizardState("withdrawal_pending"), nil
+		}
+		f.resume = func(int, string, uint64) (zkapi.AddressWithdrawalStatus, error) {
+			s := withdrawalWizardState("complete")
+			mutate(&s)
+			return s, nil
+		}
+		if err := guidedWithdrawal(context.Background(), f, &fundingWizardUI{}, immediateWizardPoll); err == nil {
+			t.Fatal("accepted changed saved operation")
+		}
+	}
+}
+
+func TestGuidedWithdrawalInterruptedUnsignedApprovalStops(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}, confirmations: []bool{true}}
+	f.status = func(call int) (zkapi.AddressWithdrawalStatus, error) {
+		if call == 1 {
+			return withdrawalWizardState("ready"), nil
+		}
+		return withdrawalWizardState("waiting_funds"), nil
+	}
+	f.approve = func(string) (zkapi.AddressWithdrawalStatus, error) {
+		return zkapi.AddressWithdrawalStatus{}, errors.New("lost reply")
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err == nil || f.approveCalls != 1 || f.resumeCalls != 0 {
+		t.Fatalf("unsafe continuation: err=%v %+v", err, f)
+	}
+}
+
+func TestGuidedWithdrawalRevertedRetryBindsFailedHashAndCannotRetryAgain(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	u := &fundingWizardUI{answers: []string{"retry"}, confirmations: []bool{true}}
+	failed := withdrawalWizardState("reverted")
+	f.status = func(int) (zkapi.AddressWithdrawalStatus, error) { return failed, nil }
+	f.quote = func(_ int, destination string, note uint64, retry string) (zkapi.AddressPaymentQuote, error) {
+		if destination != failed.Destination || note != failed.NoteID || retry != failed.TransactionHash {
+			t.Fatal("lost failed transaction binding")
+		}
+		q := withdrawalWizardQuote()
+		q.RetryHash = retry
+		return q, nil
+	}
+	f.approve = func(string) (zkapi.AddressWithdrawalStatus, error) {
+		s := withdrawalWizardState("withdrawal_pending")
+		s.TransactionHash = "0x" + strings.Repeat("c", 64)
+		return s, nil
+	}
+	f.resume = func(int, string, uint64) (zkapi.AddressWithdrawalStatus, error) {
+		s := withdrawalWizardState("reverted")
+		s.TransactionHash = "0x" + strings.Repeat("c", 64)
+		return s, nil
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err == nil || f.approveCalls != 1 || f.quoteCalls != 2 || f.resumeCalls != 1 {
+		t.Fatalf("unsafe repeat: err=%v %+v", err, f)
+	}
+}
+
+func TestGuidedWithdrawalQRRefreshOnlyWhenBufferExhausted(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}, confirmations: []bool{true}}
+	f.quote = func(call int, _ string, _ uint64, _ string) (zkapi.AddressPaymentQuote, error) {
+		q := withdrawalWizardQuote()
+		switch call {
+		case 1:
+			withdrawalQuoteFunds(&q, 0, 25000, 30000)
+		case 2:
+			withdrawalQuoteFunds(&q, 0, 29000, 34000)
+		case 3:
+			withdrawalQuoteFunds(&q, 0, 31000, 36000)
+		default:
+			withdrawalQuoteFunds(&q, 50000, 31000, 36000)
+		}
+		return q, nil
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(u.String(), "Scan with an Ethereum wallet") != 2 || strings.Count(u.String(), "Waiting for ETH:") != 0 {
+		t.Fatal(u.String())
+	}
+}
+
+func TestGuidedWithdrawalRejectsMalformedFeeQuoteWithoutPaymentInstructions(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}}
+	f.quote = func(int, string, uint64, string) (zkapi.AddressPaymentQuote, error) {
+		q := withdrawalWizardQuote()
+		q.RequiredTotalWei = new(big.Int).Lsh(big.NewInt(1), 257).String()
+		return q, nil
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err == nil || strings.Contains(u.String(), "Payment URI") || f.approveCalls != 0 {
+		t.Fatalf("malformed payment shown: err=%v %s", err, u.String())
+	}
+}
+
+func TestGuidedWithdrawalSavedUnsignedDestinationNeedsNoInput(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	u := &fundingWizardUI{confirmations: []bool{true}}
+	f.status = func(int) (zkapi.AddressWithdrawalStatus, error) {
+		return withdrawalWizardState("waiting_funds"), nil
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+		t.Fatal(err)
+	}
+	if u.asks != 0 || u.continues != 1 || f.approveCalls != 1 {
+		t.Fatal("saved destination should be reused without another question")
+	}
+}
+
+func TestGuidedWithdrawalEmptyOrCompletedWalletNeverTransacts(t *testing.T) {
+	for _, phase := range []string{"no_note", "complete"} {
+		t.Run(phase, func(t *testing.T) {
+			f := &withdrawalWizardFixture{}
+			u := &fundingWizardUI{}
+			f.status = func(int) (zkapi.AddressWithdrawalStatus, error) { return withdrawalWizardState(phase), nil }
+			if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+				t.Fatal(err)
+			}
+			if u.asks != 0 || u.continues != 0 || f.quoteCalls != 0 || f.approveCalls != 0 || f.resumeCalls != 0 {
+				t.Fatal("repeated completed action must not send a new transaction")
+			}
+		})
+	}
+}
+
+func TestGuidedWithdrawalBalanceLostDuringApprovalWaitsAndNeedsNewEnter(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}, confirmations: []bool{true, true}}
+	f.approve = func(string) (zkapi.AddressWithdrawalStatus, error) {
+		if f.approveCalls == 1 {
+			return withdrawalWizardState("waiting_funds"), nil
+		}
+		return withdrawalWizardState("complete"), nil
+	}
+	f.quote = func(call int, _ string, _ uint64, _ string) (zkapi.AddressPaymentQuote, error) {
+		q := withdrawalWizardQuote()
+		if call == 3 {
+			withdrawalQuoteFunds(&q, 0, 25000, 30000)
+		}
+		return q, nil
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+		t.Fatal(err)
+	}
+	if u.continues != 2 || f.approveCalls != 2 || f.resumeCalls != 0 {
+		t.Fatalf("unsigned failure must wait and ask again: %+v %+v", u, f)
+	}
+}
+
+func TestGuidedWithdrawalTransientQuoteFailuresPrintOnce(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}, confirmations: []bool{true}}
+	f.quote = func(call int, _ string, _ uint64, _ string) (zkapi.AddressPaymentQuote, error) {
+		if call <= 3 {
+			return zkapi.AddressPaymentQuote{}, errors.New("temporary error")
+		}
+		return withdrawalWizardQuote(), nil
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(u.String(), "Could not refresh withdrawal fees") != 1 || f.approveCalls != 1 || f.resumeCalls != 1 {
+		t.Fatal(u.String())
+	}
+}
+
+func TestGuidedWithdrawalInterruptedRecoveryReadsRevertBeforeResume(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	f.status = func(call int) (zkapi.AddressWithdrawalStatus, error) {
+		if call == 1 {
+			return withdrawalWizardState("withdrawal_pending"), nil
+		}
+		return withdrawalWizardState("reverted"), nil
+	}
+	f.resume = func(int, string, uint64) (zkapi.AddressWithdrawalStatus, error) {
+		return zkapi.AddressWithdrawalStatus{}, errors.New("lost reply")
+	}
+	if err := guidedWithdrawal(context.Background(), f, &fundingWizardUI{}, immediateWizardPoll); err == nil || f.resumeCalls != 1 || f.quoteCalls != 0 || f.approveCalls != 0 {
+		t.Fatalf("must inspect revert before another recovery call: %v %+v", err, f)
+	}
+}
+
+func TestGuidedWithdrawalConfirmSeparatePayoutPreservesBinding(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	hash := "0x" + strings.Repeat("f", 64)
+	u := &fundingWizardUI{answers: []string{"confirm", hash}}
+	f.status = func(int) (zkapi.AddressWithdrawalStatus, error) {
+		return withdrawalWizardState("reverted"), nil
+	}
+	f.confirm = func(destination string, note uint64, confirmation string) (zkapi.AddressWithdrawalStatus, error) {
+		state := withdrawalWizardState("complete")
+		if destination != state.Destination || note != state.NoteID || confirmation != hash {
+			t.Fatal("confirmation changed operation")
+		}
+		state.TransactionHash = hash
+		return state, nil
+	}
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
+		t.Fatal(err)
+	}
+	if f.confirmCalls != 1 || f.quoteCalls != 0 || f.approveCalls != 0 || f.resumeCalls != 0 {
+		t.Fatal("receipt confirmation must not sign another transaction")
+	}
+}
+
+func unsettledRequestRefusal() error {
+	return &managementError{message: "zkAPI withdrawal waits for a settled note state", code: "unsettled_request_state"}
+}
+
+func withdrawalWizardExpiry(expiry time.Time) func(int) (zkapi.AddressWithdrawalStatus, error) {
+	return func(int) (zkapi.AddressWithdrawalStatus, error) {
+		state := withdrawalWizardState("ready")
+		state.NoteExpiry = uint64(expiry.Unix())
+		return state, nil
+	}
+}
+
+// The companion's unsettled_request_state refusal used to disappear into the
+// fee-refresh retry loop ("Could not refresh withdrawal fees"), so the user
+// never saw the remedy. Before the note expires the guided withdrawal stops
+// with it, and with the expiry after which no chat request can settle the
+// state; it never asks to send the ownership proof.
+func TestGuidedWithdrawalStopsWithTheRemedyBeforeTheNoteExpires(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	expiry := time.Now().Add(72 * time.Hour)
+	f := &withdrawalWizardFixture{status: withdrawalWizardExpiry(expiry)}
+	f.quote = func(call int, _ string, _ uint64, _ string) (zkapi.AddressPaymentQuote, error) {
+		if call > 2 {
+			cancel()
+		}
+		return zkapi.AddressPaymentQuote{}, unsettledRequestRefusal()
+	}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}}
+	err := guidedWithdrawal(ctx, f, u, immediateWizardPoll)
+	if managementErrorCode(err) != "unsettled_request_state" || !strings.Contains(err.Error(), "waits for a settled note state") || !strings.Contains(err.Error(), expiry.UTC().Format(time.RFC3339)) {
+		t.Fatalf("remedy not shown: %v", err)
+	}
+	if f.quoteCalls != 1 || u.asks != 1 || len(f.acceptances) != 1 || f.acceptances[0] || f.approveCalls != 0 {
+		t.Fatalf("unexpected calls: ui=%+v service=%+v", u, f)
+	}
+}
+
+// After expiry no chat request can settle the state. The guided withdrawal
+// explains the challenge risk and sends the ownership proof only when the
+// owner types "send"; anything else stops without it, and a second refusal
+// after the acknowledgement is not retried.
+func TestGuidedWithdrawalAsksBeforeSendingTheOwnershipProofForAnExpiredNote(t *testing.T) {
+	for _, answer := range []string{"send", "", "yes"} {
+		ctx, cancel := context.WithCancel(context.Background())
+		f := &withdrawalWizardFixture{status: withdrawalWizardExpiry(time.Now().Add(-time.Hour))}
+		f.quote = func(call int, _ string, _ uint64, _ string) (zkapi.AddressPaymentQuote, error) {
+			if call > 4 {
+				cancel()
+			}
+			if call == 1 {
+				return zkapi.AddressPaymentQuote{}, unsettledRequestRefusal()
+			}
+			q := withdrawalWizardQuote()
+			q.ID = fmt.Sprintf("%064x", call)
+			return q, nil
+		}
+		u := &fundingWizardUI{answers: []string{withdrawalTestDestination, answer}, confirmations: []bool{true}}
+		err := guidedWithdrawal(ctx, f, u, immediateWizardPoll)
+		cancel()
+		if !strings.Contains(u.String(), "burns the note's nullifier") || u.asks != 2 {
+			t.Fatalf("%q: the risk was not explained before asking: %s", answer, u.String())
+		}
+		if answer != "send" {
+			if err == nil || !strings.Contains(err.Error(), "no ownership proof was sent") || f.quoteCalls != 1 || f.approveCalls != 0 {
+				t.Fatalf("%q: declined acknowledgement: %v %+v", answer, err, f)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.quoteCalls != 3 || f.approveCalls != 1 || len(f.acceptances) != 3 || f.acceptances[0] || !f.acceptances[1] || !f.acceptances[2] {
+			t.Fatalf("acknowledged withdrawal: %+v", f)
+		}
+	}
+
+	f := &withdrawalWizardFixture{status: withdrawalWizardExpiry(time.Now().Add(-time.Hour))}
+	f.quote = func(call int, _ string, _ uint64, _ string) (zkapi.AddressPaymentQuote, error) {
+		return zkapi.AddressPaymentQuote{}, unsettledRequestRefusal()
+	}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination, "send"}}
+	err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll)
+	if managementErrorCode(err) != "unsettled_request_state" || f.quoteCalls != 2 || u.asks != 2 {
+		t.Fatalf("a refusal after the acknowledgement: %v %+v", err, f)
+	}
+}
+
+// The management client keeps a forwarded refusal code next to the
+// daemon's message.
+func TestManagementErrorsKeepTheirForwardedCode(t *testing.T) {
+	s := fundingCLITestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "zkAPI withdrawal waits for a settled note state", "code": "unsettled_request_state"})
+	}))
+	defer s.Close()
+	_, err := requestPaymentQuote(context.Background(), fundingTestConfig(s), http.MethodPost, "/admin/withdrawal/quote", "withdrawal", map[string]any{"destination": withdrawalTestDestination, "note_id": 1})
+	if managementErrorCode(err) != "unsettled_request_state" || err.Error() != "wallet: zkAPI withdrawal waits for a settled note state" {
+		t.Fatalf("management refusal: %v", err)
+	}
+}
+
+// A state the server already holds a clearance for can never be settled by a
+// chat request, before expiry too: the guided withdrawal explains that and
+// asks for the acknowledgement without waiting for expiry.
+func TestGuidedWithdrawalAsksForTheAcknowledgementAtAClearanceReservedState(t *testing.T) {
+	for _, answer := range []string{"send", ""} {
+		f := &withdrawalWizardFixture{status: withdrawalWizardExpiry(time.Now().Add(72 * time.Hour))}
+		f.quote = func(call int, _ string, _ uint64, _ string) (zkapi.AddressPaymentQuote, error) {
+			if call == 1 {
+				return zkapi.AddressPaymentQuote{}, &managementError{message: "zkAPI withdrawal needs your acknowledgement", code: "unsettled_clearance_reserved"}
+			}
+			q := withdrawalWizardQuote()
+			q.ID = fmt.Sprintf("%064x", call)
+			return q, nil
+		}
+		u := &fundingWizardUI{answers: []string{withdrawalTestDestination, answer}, confirmations: []bool{true}}
+		err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll)
+		if !strings.Contains(u.String(), "already holds a withdrawal clearance") || !strings.Contains(u.String(), "burns the note's nullifier") || u.asks != 2 {
+			t.Fatalf("%q: %s", answer, u.String())
+		}
+		if answer == "" {
+			if err == nil || f.quoteCalls != 1 || f.approveCalls != 0 {
+				t.Fatalf("declined: %v %+v", err, f)
+			}
+			continue
+		}
+		if err != nil || f.approveCalls != 1 || !f.acceptances[1] {
+			t.Fatalf("acknowledged: %v %+v", err, f)
+		}
+	}
+}
+
+// A note state settled by a request whose journal is gone can never move:
+// the guided withdrawal stops at once with the operator's nullifier instead
+// of waiting for settlement.
+func TestGuidedWithdrawalStopsAtAMissingReceiptJournal(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	f.quote = func(int, string, uint64, string) (zkapi.AddressPaymentQuote, error) {
+		return zkapi.AddressPaymentQuote{}, &managementError{message: "zkAPI receipt_journal_missing: ... give them this nullifier: 0x1234ab", code: "receipt_journal_missing"}
+	}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}}
+	err := guidedWithdrawal(context.Background(), f, u, func(context.Context) error { return errors.New("waited") })
+	if managementErrorCode(err) != "receipt_journal_missing" || !strings.Contains(err.Error(), "0x1234ab") || f.quoteCalls != 1 {
+		t.Fatalf("%v %+v", err, f)
+	}
+}
+
+// Design §6.4 E2: when the mutual close is impossible the menu explains the
+// escape and names its command; nothing is signed.
+func TestGuidedWithdrawalPointsAtTheEscapeWhenAMutualCloseIsImpossible(t *testing.T) {
+	f := &withdrawalWizardFixture{}
+	f.quote = func(int, string, uint64, string) (zkapi.AddressPaymentQuote, error) {
+		return zkapi.AddressPaymentQuote{}, &managementError{message: "zkAPI withdrawal needs an escape", code: "escape_required"}
+	}
+	u := &fundingWizardUI{answers: []string{withdrawalTestDestination}}
+	err := guidedWithdrawal(context.Background(), f, u, func(context.Context) error { return errors.New("waited") })
+	if managementErrorCode(err) != "escape_required" || f.quoteCalls != 1 {
+		t.Fatalf("%v %+v", err, f)
+	}
+	if !strings.Contains(u.String(), "zkapi-clientd withdraw --escape --to "+withdrawalTestDestination) {
+		t.Fatalf("no escape instructions: %s", u.String())
+	}
+}

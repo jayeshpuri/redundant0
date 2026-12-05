@@ -669,7 +669,7 @@ STALE_VARS = (
 OPTIONAL_VARS = (
     "WALLET_SIGNER_TOR_BREAKGLASS", "WALLET_SIGNER_TOR_MODE", "WALLET_SIGNER_TOR_SOCKS",
     "WALLET_TOR", "WALLET_TOR_SOCKS", "SANDBOX_TOR_SOCKS_ENDPOINT", "WALLET_SIGNER_WAKU_DIRECT",
-    "WALLET_DEFER_RPC",
+    "WALLET_DEFER_RPC", "PI_ZKAPI_MCP",
 )
 
 
@@ -748,8 +748,19 @@ def zkapi_summary(zkapi_home: Path, balance: str | None = None) -> str:
     return f"{note}; session budget ${budget} (/zkapi budget); fund with /zkapi fund <eth>"
 
 
-def write_mcp(zkapi: dict | None = None) -> None:
-    """Remove the old wallet entry now that the extension launches it; manage the zkAPI entry."""
+def zkapi_mcp_env(entry: dict | None) -> dict[str, str]:
+    """`PI_ZKAPI_MCP` for env.sh: the zkAPI extension registers this MCP entry itself
+    (pi.registerMcpServer), so the tools work wherever Pi runs; make demo starts it in
+    the home directory, where the repository's .pi/mcp.json is never read."""
+    return {"PI_ZKAPI_MCP": json.dumps(entry, separators=(",", ":"))} if entry else {}
+
+
+def write_mcp() -> None:
+    """Drop the entries older setups wrote to the repository's .pi/mcp.json, keeping any other server.
+
+    `pi-wallet`: the extension launches the wallet. `zkapi`: the zkAPI extension registers it from
+    PI_ZKAPI_MCP (zkapi_mcp_env); a leftover entry here would override that registration.
+    """
     servers: dict = {}
     if PROJECT_MCP.exists():
         try:
@@ -759,11 +770,7 @@ def write_mcp(zkapi: dict | None = None) -> None:
         except json.JSONDecodeError:
             backup(PROJECT_MCP, "invalid-mcp")
     servers.pop("pi-wallet", None)
-    if zkapi is not None:
-        servers["zkapi"] = zkapi
-    else:
-        # Without --zkapi (make demo ZKAPI=0) the paid tool is removed again.
-        servers.pop("zkapi", None)
+    servers.pop("zkapi", None)
     ensure_dir(PROJECT_MCP.parent)
     atomic_write(PROJECT_MCP, f"{json.dumps({'mcpServers': servers}, indent=2)}\n", 0o600)
 
@@ -1014,8 +1021,10 @@ def cmd_setup(args: argparse.Namespace) -> None:
     # empty note would fail every check (make demo reads this from env.sh).
     zkapi_balance = zkapi_note_balance(zkapi_home) if zkapi_entry else None
     values["ZKAPI_NOTE_FUNDED"] = "1" if zkapi_balance is not None and float(zkapi_balance) > 0 else "0"
+    # Without --zkapi (make demo ZKAPI=0) or Tor, PI_ZKAPI_MCP is unset and Pi gets no zkapi tools.
+    values.update(zkapi_mcp_env(zkapi_entry))
     write_env(p, values)
-    write_mcp(zkapi_entry)
+    write_mcp()
 
     address = wallet.get("signing") or wallet.get("address", "")
     eth, usdc = balances(working_rpc, address, socks) if rpc_available and address else (None, None)
@@ -1054,7 +1063,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
         if zkapi_entry is None:
             log("          (the zkapi MCP server is not added until the client is configured)")
     log("Pi wallet: the extension starts it with a private password connection")
-    log(f"Other Pi MCP servers: {PROJECT_MCP}")
+    log("Other Pi MCP servers: ~/.pi/agent/mcp.json (Pi starts in your home directory, not the repository)")
     log(f"Env:      {p['env']}")
     if address and (eth == 0 or usdc == 0):
         log("")

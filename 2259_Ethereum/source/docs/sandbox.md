@@ -17,7 +17,9 @@ missed path is a runtime failure, not a policy bypass.
 
 For **bash**, the project folder and configured allow paths are readable
 (builds, tests and git need the project, and the OS runtime cannot prompt per
-file); only `allowWrite` paths are writable. For the **file tools**
+file); only `allowWrite` paths are writable. Pi started in the home directory
+(as `make demo` does) has no project folder: the home stays hidden and bash
+sees only the allow paths (the plugin's skills) and `/tmp`. For the **file tools**
 (`read`, `write`, `edit`, ...), reads and writes outside the allowlist prompt.
 In both, the built-in secret patterns (and your `denyRead`/`denyWrite`) are
 hard-denied: inside the project they are masked by exact path for bash.
@@ -201,7 +203,7 @@ be removed by a project config.
     "deniedDomains": []
   },
   "filesystem": {
-    "allowRead": [".pi/skills"],
+    "allowRead": [],
     "denyRead": [],
     "allowWrite": ["/tmp"],
     "denyWrite": [".env", ".env.*", "*.pem", "*.key"]
@@ -329,7 +331,8 @@ You should see `🔒 sandbox` in the status area. If the dependency prompt
 appears instead, `bubblewrap`/`socat` are missing or the Windows setup has not
 been run.
 
-**What the default policy allows.** Only `.pi/skills` is in `allowRead`, and
+**What the default policy allows.** Only the plugin's own `.pi/skills` (by
+absolute path, built in; config files add to it) is in `allowRead`, and
 `allowWrite` adds only `/tmp` (write paths imply read, so anything under `/tmp`
 is readable and writable without a prompt). So the skills (each `SKILL.md` and
 the reference docs it links) are readable by the file tools without asking,

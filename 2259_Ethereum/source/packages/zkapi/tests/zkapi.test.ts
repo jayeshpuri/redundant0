@@ -98,6 +98,16 @@ const TASK = {
 
 // ------------------------------------------------------------------ success
 
+test("make demo's PI_ZKAPI_MCP registers zkapi-clientd's MCP server, wherever Pi runs", () => {
+    const entry = { command: "/opt/zkapi/bin/zkapi-clientd", args: ["--config-dir", "/x/client", "mcp"], timeout: 660 };
+    assert.deepEqual(setup({ env: { PI_ZKAPI_MCP: JSON.stringify(entry) } }).mcpServers.get("zkapi"), entry);
+    // Unset (make demo ZKAPI=0, no Tor) or malformed: no zkapi tools.
+    assert.equal(setup().mcpServers.size, 0);
+    for (const bad of ["{", "null", '{"command":"zkapi-clientd","args":[]}', '{"command":"/x","args":"mcp"}']) {
+        assert.equal(setup({ env: { PI_ZKAPI_MCP: bad } }).mcpServers.size, 0, bad);
+    }
+});
+
 describe("success", () => {
     test("a cheap delegation within budget runs without a prompt and is charged its cap", async () => {
         const s = await startSession();

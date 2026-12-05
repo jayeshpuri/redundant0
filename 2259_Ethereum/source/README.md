@@ -51,7 +51,9 @@ make demo
 ```
 
 `make demo` is the supported launcher. It installs npm dependencies, sets up
-the local wallet, policy and wallet MCP connection, then opens Pi. It reuses
+the local wallet, policy and wallet MCP connection, then opens Pi in your home
+directory (`~`), not in this repository; the plugin and its skills are loaded
+from here by absolute path. It reuses
 running Tor or prompts to set it up or proceed without it. In Pi, use
 `/login` and `/model` to select an inference provider. The hosted Decision
 Hook uses an OpenRouter credential unless you configure another endpoint or

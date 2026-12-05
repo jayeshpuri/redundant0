@@ -13,8 +13,16 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { BUILTIN_DENY_READ_GLOBS } from "./policy.ts";
+
+/**
+ * The skills this plugin ships (`<repo>/.pi/skills`), as an absolute path: Pi
+ * runs in the user's home (`make demo`), not in the repository, so a
+ * cwd-relative entry would point at `~/.pi/skills` instead.
+ */
+export const BUNDLED_SKILLS_DIR = fileURLToPath(new URL("../../../.pi/skills", import.meta.url));
 
 export interface NetworkConfig {
     allowedDomains: string[];
@@ -65,14 +73,14 @@ export const DEFAULT_CONFIG: SandboxConfig = {
         allowBashNetwork: false,
     },
     filesystem: {
-        // Only the project's skills (.pi/skills: each SKILL.md and the reference
-        // docs it links) are readable by default. Every other read prompts the
+        // Only the plugin's skills (<repo>/.pi/skills: each SKILL.md and the
+        // reference docs it links) are readable by default. Every other read prompts the
         // user, including the rest of .pi/ and the project tree. The skills are
         // read-only, so the agent cannot rewrite its own instructions; the only
         // default write path is the temp directory (write paths imply read).
         // Automation state and keys live in ~/.pi/wallet, which the built-in
         // deny list covers and no config can open up.
-        allowRead: [".pi/skills"],
+        allowRead: [BUNDLED_SKILLS_DIR],
         denyRead: [],
         allowWrite: ["/tmp"],
         denyWrite: [".env", ".env.*", "*.pem", "*.key"],

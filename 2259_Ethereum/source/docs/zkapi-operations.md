@@ -115,7 +115,7 @@ Needs Node 22.18+, Go, Rust (cargo), Tor on 127.0.0.1:9050 and a little Sepolia 
 
 | piece | what | where |
 |---|---|---|
-| `zkapi_delegate`, `zkapi_list_models` | zkapi-clientd's own MCP adapter (`zkapi-clientd mcp`) | added to `.pi/mcp.json` by `make demo` (zkAPI on by default) |
+| `zkapi_delegate`, `zkapi_list_models` | zkapi-clientd's own MCP adapter (`zkapi-clientd mcp`) | registered by this plugin from `PI_ZKAPI_MCP`, which `make demo` (zkAPI on by default) writes to `env.sh`, so it works with Pi started in `~` (`packages/zkapi/src/mcp-server.ts`) |
 | spending guard | `packages/zkapi/src/guard.ts` on Pi's `tool_call` | this plugin |
 | `/zkapi` | status, fund, withdraw, models, budget | this plugin |
 | zkAPI provider | `/login` → zkAPI, `/model` → `· zkAPI` models; whole turns through clientd | `packages/zkapi/src/provider.ts` |

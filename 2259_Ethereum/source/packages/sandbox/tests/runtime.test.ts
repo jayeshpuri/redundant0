@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
 import { createSandboxManager } from "@carderne/sandbox-runtime";
 
-import { DEFAULT_CONFIG, type SandboxConfig } from "../src/config.ts";
+import { BUNDLED_SKILLS_DIR, DEFAULT_CONFIG, type SandboxConfig } from "../src/config.ts";
 import { canonicalizePath } from "../src/policy.ts";
 import {
     buildRuntimeConfig,
@@ -49,6 +49,23 @@ test("disabled bash networking maps to an empty proxy allowlist", () => {
     assert.deepEqual(runtimeConfig.network?.allowedDomains, []);
     assert.deepEqual(runtimeConfig.network?.deniedDomains, []);
     assert.equal(runtimeConfig.network?.strictAllowlist, true);
+});
+
+test("Pi started in the home directory (make demo): bash sees the skills, not the home", () => {
+    const home = canonicalizePath(homedir());
+    const runtimeConfig = buildRuntimeConfig(structuredClone(DEFAULT_CONFIG), home);
+    const fs = runtimeConfig.filesystem!;
+    assert.ok(!fs.allowRead!.includes(home), "the home is not opened as a project");
+    assert.ok(fs.denyRead.includes(home), "the home stays masked");
+    assert.ok(fs.allowRead!.includes(canonicalizePath(BUNDLED_SKILLS_DIR)), "the plugin's skills stay readable");
+    assert.ok(!fs.allowWrite.includes(canonicalizePath(BUNDLED_SKILLS_DIR)), "and are not writable");
+    // A real project directory is still readable as before.
+    const project = join(temp, "project-cwd");
+    assert.ok(
+        buildRuntimeConfig(structuredClone(DEFAULT_CONFIG), project).filesystem!.allowRead!.includes(
+            canonicalizePath(project),
+        ),
+    );
 });
 
 test("enabled bash networking forwards the configured domain lists", () => {
@@ -256,6 +273,42 @@ test(
         assert.doesNotMatch(output, /host_env=leaked/);
         assert.match(output, /TMP_WRITE/);
         assert.match(output, /NET_BLOCKED/);
+    },
+);
+
+test(
+    "sandboxed bash started in the home directory runs, reads the skills, and hides home files",
+    { timeout: 120_000, skip: dependencySkipReason() },
+    async (t) => {
+        const home = homedir();
+        const marker = mkdtempSync(join(home, ".sandbox-home-test-"));
+        writeFileSync(join(marker, "notes.txt"), "HOME_FILE_VISIBLE\n", "utf8");
+        const config = structuredClone(DEFAULT_CONFIG);
+        const runtime = probeRuntime();
+        t.after(async () => {
+            await resetRuntime(runtime);
+            rmSync(marker, { recursive: true, force: true });
+        });
+        await initializeRuntime(runtime, config, home);
+        const operations = createSandboxedBashOperations({ runtime, config, shellPath: "/bin/sh", cwd: home });
+        const skill = join(BUNDLED_SKILLS_DIR, "ethereum-access-layer", "SKILL.md");
+        let output = "";
+        const result = await operations.exec(
+            [
+                'echo "pwd=$(pwd)"',
+                `cat ${join(marker, "notes.txt")} 2>/dev/null || echo HOME_FILE_HIDDEN`,
+                `grep -q '^name:' ${skill} && echo SKILL_READ`,
+                `touch ${join(BUNDLED_SKILLS_DIR, "probe")} 2>/dev/null && echo SKILL_WRITTEN || echo SKILL_READONLY`,
+            ].join("; "),
+            home,
+            { onData: (data) => (output += data.toString("utf8")), timeout: 60, env: process.env },
+        );
+        assert.equal(result.exitCode, 0, output);
+        assert.match(output, new RegExp(`pwd=${home}`));
+        assert.match(output, /HOME_FILE_HIDDEN/);
+        assert.doesNotMatch(output, /HOME_FILE_VISIBLE/);
+        assert.match(output, /SKILL_READ/);
+        assert.match(output, /SKILL_READONLY/);
     },
 );
 

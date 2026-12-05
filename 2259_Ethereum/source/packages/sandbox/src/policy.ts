@@ -7,7 +7,7 @@
 
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 export type PolicyAction = "allow" | "deny" | "prompt";
 
@@ -209,6 +209,19 @@ export function canonicalizePath(filePath: string, baseCwd: string = process.cwd
 
 function escapeRegExp(value: string): string {
     return value.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Whether `cwd` can be treated as a project whose whole tree bash may read.
+ * Not the home directory or any directory containing it (`/`, `/home`): Pi
+ * started in `~` (as `make demo` does) would otherwise open every file in
+ * the home to bash, minus only the built-in secret list.
+ */
+export function isProjectDir(cwd: string): boolean {
+    const dir = canonicalizePath(cwd, cwd);
+    const home = canonicalizePath(homedir(), cwd);
+    const rel = relative(dir, home);
+    return !(rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)));
 }
 
 /** Convert a glob to a regular expression. `**` crosses separators. */

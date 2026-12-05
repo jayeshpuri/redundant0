@@ -90,12 +90,17 @@ ZKAPI_CLIENT_READY = [ -f "$(ZKAPI_HOME)/client/config.json" ] && { [ -f "$(ZKAP
 TOR_OFF = python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); sys.exit(0 if v.get("enabled") is False else 1)' "$(DEMO_WALLET_DIR)/tor.json" 2>/dev/null
 DECISION_HOOK_ZKAPI_ENV = $(if $(filter 1,$(ZKAPI)),$(if $(filter 1,$(DECISION_HOOK_ZKAPI)),if $(ZKAPI_CLIENT_READY) && ! $(TOR_OFF) && [ "$${ZKAPI_NOTE_FUNDED:-0}" = 1 ]; then export DECISION_HOOK_VIA_ZKAPI=1 ZKAPI_HOME="$(ZKAPI_HOME)"; fi;))
 # Opens Pi on the env written by live.py.
+# Pi starts in the user's home directory, not in this repository: the agent
+# works where the user's files are, and never sees the code, tests or results
+# as its project. The plugin and its skills are loaded by absolute path; the
+# zkAPI MCP server comes from PI_ZKAPI_MCP in env.sh (packages/zkapi/src/mcp-server.ts).
+PI_BIN = $(if $(findstring /,$(PI)),$(abspath $(PI)),$(PI))
 define START_PI
 	@set -a; . "$(DEMO_ENV)"; set +a; $(DECISION_HOOK_ZKAPI_ENV) \
-		$(WITH_NODE) sh -c 'command -v "$$0" >/dev/null 2>&1 || { \
+		cd "$$HOME" && $(WITH_NODE) sh -c 'command -v "$$0" >/dev/null 2>&1 || { \
 			echo "error: $$0 was not found on PATH."; \
 			echo "Install Pi from https://pi.dev/, then rerun make demo (or set PI=/path/to/pi)."; \
-			exit 1; }; exec "$$0" "$$@"' $(PI) $(PI_FLAGS) $(1) -e "$(CURDIR)/index.ts"
+			exit 1; }; exec "$$0" "$$@"' $(PI_BIN) $(PI_FLAGS) $(1) -e "$(CURDIR)/index.ts" --skill "$(CURDIR)/.pi/skills"
 endef
 
 # Live Sepolia: wallet + real Railgun ZK + signed policy and Pi.

@@ -21,7 +21,7 @@ import {
     type ConfigPaths,
     type LoadedConfig,
 } from "./config.ts";
-import { matchesPattern } from "./policy.ts";
+import { isProjectDir, matchesPattern } from "./policy.ts";
 import type { RuntimeHandle } from "./runtime.ts";
 import { formatStatus, type UiContextLike } from "./ui.ts";
 
@@ -60,6 +60,7 @@ export const EXTENSION_STATUS_KEY = "sandbox";
 export const MAX_COMMAND_BYTES = 100 * 1024;
 
 export function isInsideProject(cwd: string, path: string): boolean {
+    if (!isProjectDir(cwd)) return false;
     const rel = relative(cwd, path);
     return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }

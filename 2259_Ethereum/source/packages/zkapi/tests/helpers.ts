@@ -154,11 +154,15 @@ export function createPi(
     const confirms: Array<{ title: string; message: string }> = [];
     const status = new Map<string, string | undefined>();
     const providers = new Map<string, any>();
+    const mcpServers = new Map<string, unknown>();
     const models: Array<{ provider: string; id: string }> = [];
     const auth = { loggedIn: true };
     const pi = {
         registerProvider(name: string, config: unknown) {
             providers.set(name, config);
+        },
+        registerMcpServer(name: string, config: unknown) {
+            mcpServers.set(name, config);
         },
         async setModel(model: { provider: string; id: string }) {
             if (!auth.loggedIn) return false;
@@ -219,6 +223,7 @@ export function createPi(
         confirms,
         status,
         providers,
+        mcpServers,
         models,
         auth,
         ctx,

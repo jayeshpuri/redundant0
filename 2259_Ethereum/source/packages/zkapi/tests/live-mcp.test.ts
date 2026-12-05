@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
+import { zkapiMcpEntry } from "../src/mcp-server.ts";
+
 const REPO = join(import.meta.dirname, "..", "..", "..");
 const LIVE = join(REPO, "packages", "wallet", "scripts", "live");
 const dirs: string[] = [];
@@ -68,21 +70,32 @@ test("the zkapi MCP entry points at our client's stdio adapter with an 11-minute
     assert.notEqual(py(`print(json.dumps(live.zkapi_mcp_entry(Path(${JSON.stringify(half)}))))`), null);
 });
 
-test("write_mcp adds zkapi with ZKAPI=1 and removes it on a plain run, keeping other servers", () => {
+test("the zkapi entry reaches Pi through PI_ZKAPI_MCP in env.sh, which the extension parses back", () => {
+    const home = zkapiHome(true);
+    const env = py(
+        `print(json.dumps(live.zkapi_mcp_env(live.zkapi_mcp_entry(Path(${JSON.stringify(home)})))))`,
+    ) as Record<string, string>;
+    const entry = zkapiMcpEntry(env);
+    assert.deepEqual(entry, {
+        command: join(home, "bin", "zkapi-clientd"),
+        args: ["--config-dir", join(home, "client"), "mcp"],
+        timeout: 660,
+    });
+    assert.equal((entry as Record<string, unknown>).env, undefined, "no wallet env reaches the zkapi adapter");
+    // No client (or ZKAPI=0, no Tor): nothing is exported, and write_env unsets a stale value.
+    assert.deepEqual(py(`print(json.dumps(live.zkapi_mcp_env(None)))`), {});
+    assert.equal(py(`print(json.dumps("PI_ZKAPI_MCP" in live.OPTIONAL_VARS))`), true);
+});
+
+test("write_mcp drops the zkapi and pi-wallet entries older setups wrote, keeping other servers", () => {
     const home = zkapiHome(true);
     const mcp = join(home, "mcp.json");
-    writeFileSync(mcp, JSON.stringify({ mcpServers: { other: { command: "x" } } }));
-    py(
-        `live.PROJECT_MCP = Path(${JSON.stringify(mcp)}); live.write_mcp(live.zkapi_mcp_entry(Path(${JSON.stringify(home)}))); print("null")`,
+    writeFileSync(
+        mcp,
+        JSON.stringify({ mcpServers: { other: { command: "x" }, zkapi: { command: "old" }, "pi-wallet": { command: "old" } } }),
     );
-    let servers = JSON.parse(readFileSync(mcp, "utf8")).mcpServers;
-    assert.deepEqual(Object.keys(servers).sort(), ["other", "zkapi"]);
-    assert.deepEqual(servers.zkapi.args.at(-1), "mcp");
-    assert.equal(servers.zkapi.env, undefined, "no wallet env reaches the zkapi adapter");
-
     py(`live.PROJECT_MCP = Path(${JSON.stringify(mcp)}); live.write_mcp(); print("null")`);
-    servers = JSON.parse(readFileSync(mcp, "utf8")).mcpServers;
-    assert.deepEqual(Object.keys(servers).sort(), ["other"]);
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(mcp, "utf8")).mcpServers), ["other"]);
 });
 
 test("the banner line reports the note balance, or what is missing; an empty note is not a dead end", () => {

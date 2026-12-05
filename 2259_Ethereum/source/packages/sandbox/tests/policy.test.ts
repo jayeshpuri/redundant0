@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -13,10 +13,11 @@ import {
     extractDomainsFromCommand,
     globToRegExp,
     isBuiltinDeniedPath,
+    isProjectDir,
     isWalletPathEnv,
     matchesPattern,
 } from "../src/policy.ts";
-import { DEFAULT_CONFIG } from "../src/config.ts";
+import { BUNDLED_SKILLS_DIR, DEFAULT_CONFIG } from "../src/config.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "sandbox-policy-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
@@ -301,23 +302,29 @@ test("a project under the default writable /tmp is readable and writable without
     assert.deepEqual(fs.allowWrite, ["/tmp"], "README documents this default");
 });
 
-test("the default allow list opens only the project's skills, read-only", () => {
+test("the default allow list opens only the plugin's skills, read-only, wherever Pi runs", () => {
     // A fixed project path: the checkout may live under /tmp, which the default
     // allowWrite (and so read) covers, and that must not change this test.
     const cwd = "/srv/safesign";
     const fs = DEFAULT_CONFIG.filesystem;
     const decide = (file: string) => decideRead(file, { ...fs, baseCwd: cwd });
 
-    assert.deepEqual(fs.allowRead, [".pi/skills"], "README documents this default");
-    for (const rel of [
-        ".pi/skills/ethereum-access-layer/SKILL.md",
-        ".pi/skills/ethereum-access-layer/references/tool-reference.md",
-        ".pi/skills/zkapi/SKILL.md",
-        ".pi/skills/automations/SKILL.md",
-    ]) {
-        assert.deepEqual(decide(`${cwd}/${rel}`), { action: "allow" }, rel);
-        // read-only: the agent cannot rewrite its own instructions
-        assert.equal(decideWrite(`${cwd}/${rel}`, { ...fs, baseCwd: cwd }).action, "prompt", rel);
+    assert.deepEqual(fs.allowRead, [BUNDLED_SKILLS_DIR], "README documents this default");
+    assert.ok(existsSync(join(BUNDLED_SKILLS_DIR, "ethereum-access-layer", "SKILL.md")), BUNDLED_SKILLS_DIR);
+    for (const base of [cwd, homedir()]) {
+        for (const rel of [
+            "ethereum-access-layer/SKILL.md",
+            "ethereum-access-layer/references/tool-reference.md",
+            "zkapi/SKILL.md",
+            "automations/SKILL.md",
+        ]) {
+            const file = join(BUNDLED_SKILLS_DIR, rel);
+            assert.deepEqual(decideRead(file, { ...fs, baseCwd: base }), { action: "allow" }, rel);
+            // read-only: the agent cannot rewrite its own instructions
+            assert.equal(decideWrite(file, { ...fs, baseCwd: base }).action, "prompt", rel);
+        }
+        // a cwd-relative .pi/skills (e.g. ~/.pi/skills) is not the plugin's
+        assert.equal(decideRead(join(base, ".pi/skills/other/SKILL.md"), { ...fs, baseCwd: base }).action, "prompt");
     }
 
     // Everything else in the project prompts, including the rest of .pi/.
@@ -326,7 +333,7 @@ test("the default allow list opens only the project's skills, read-only", () => 
         "packages/wallet/README.md",
         "packages/automations/src/index.ts",
         ".pi/mcp.json",
-        ".pi/skills-backup/SKILL.md",
+        ".pi/skills/ethereum-access-layer/SKILL.md",
     ]) {
         assert.equal(decide(`${cwd}/${rel}`).action, "prompt", rel);
     }
@@ -334,4 +341,13 @@ test("the default allow list opens only the project's skills, read-only", () => 
     assert.equal(decide(`${cwd}/.env`).action, "deny");
     // A bare file name is still a file-name pattern.
     assert.equal(matchesPattern("/a/b/notes.txt", ["notes.txt"]), true);
+});
+
+test("the home directory, and any directory containing it, is not a project", () => {
+    assert.equal(isProjectDir(homedir()), false);
+    assert.equal(isProjectDir(`${homedir()}/`), false);
+    assert.equal(isProjectDir("/"), false);
+    assert.equal(isProjectDir(join(homedir(), "..")), false);
+    assert.equal(isProjectDir(join(homedir(), "code", "repo")), true);
+    assert.equal(isProjectDir("/srv/safesign"), true);
 });

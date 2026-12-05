@@ -3,9 +3,9 @@
  * zkAPI vault and operator on Sepolia (see docs/zkapi-operations.md).
  *
  * The paid tool itself (`zkapi_delegate`) and the free `zkapi_list_models`
- * come from zkapi-clientd's own MCP server (`zkapi-clientd mcp`), which
- * `make demo` (zkAPI on by default) adds to `.pi/mcp.json`. This extension adds what that
- * adapter lacks:
+ * come from zkapi-clientd's own MCP server (`zkapi-clientd mcp`), which this
+ * extension registers from `PI_ZKAPI_MCP` (set by `make demo`, zkAPI on by
+ * default; see mcp-server.ts). This extension adds what that adapter lacks:
  *
  * - `tool_call`:   the spending guard (guard.ts): per-session budget, human
  *                  confirm above a per-call cap, argument validation, fail
@@ -42,6 +42,7 @@ import {
 import { DELEGATE_TOOL, loadConfig, normalizeToolName, remoteOperatorUrl, type ZkapiConfig } from "./config.ts";
 import { checkFundAmount, fundingInstruction, type FundingMode } from "./funding.ts";
 import { decideDelegation, isPreSendRejection } from "./guard.ts";
+import { zkapiMcpEntry } from "./mcp-server.ts";
 import { PROVIDER_ID, defaultZkapiModel, providerModels, registerZkapiProvider } from "./provider.ts";
 
 export interface ZkapiDeps {
@@ -135,6 +136,11 @@ export function createZkapi(pi: ExtensionAPI, deps: ZkapiDeps = {}): void {
     const runner = deps.runner ?? defaultRunner;
     let config: ZkapiConfig = loadConfig(env);
     const budget = new SessionBudget(config.sessionBudgetUsd);
+
+    // zkapi-clientd's MCP adapter (zkapi_delegate, zkapi_list_models), registered
+    // here rather than in a project .pi/mcp.json so it works wherever Pi runs.
+    const mcpEntry = zkapiMcpEntry(env);
+    if (mcpEntry && typeof pi.registerMcpServer === "function") pi.registerMcpServer("zkapi", mcpEntry);
     const pending = new Map<string, Pending>();
     let catalog: { origin: string; at: number; models: CatalogModel[] } | undefined;
 

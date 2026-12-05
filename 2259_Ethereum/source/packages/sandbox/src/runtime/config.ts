@@ -13,6 +13,7 @@ import {
     collectDeniedFiles,
     expandPath,
     isBuiltinDeniedPath,
+    isProjectDir,
 } from "../policy.ts";
 
 const SANDBOX_TMPDIR = "/tmp/agents";
@@ -79,7 +80,8 @@ function absoluteEntry(entry: string, cwd: string): string {
  * denies on Linux, so `.env`, `*.key` and similar patterns are resolved here.
  */
 function findForbiddenFiles(config: SandboxConfig, cwd: string, onWarning?: (message: string) => void): string[] {
-    const roots = new Set<string>([cwd]);
+    // Pi started in the home directory has no project tree to scan (isProjectDir).
+    const roots = new Set<string>(isProjectDir(cwd) ? [cwd] : []);
     for (const entry of [...config.filesystem.allowRead, ...config.filesystem.allowWrite]) {
         if (!hasGlob(entry)) roots.add(expandPath(entry, cwd));
     }
@@ -150,11 +152,13 @@ export function buildRuntimeConfig(
     // Bash reads the whole project (builds, tests and git need it; it cannot
     // prompt per file like the read tool). Every hard-denied secret inside it is
     // masked by exact path through `forbidden`, which wins over this allow.
+    // Started in the home directory (make demo), there is no project: the home
+    // stays hidden and bash sees only the allow paths.
     const allowRead = unique([
         ...mapEntries(config.filesystem.allowRead),
         // Canonical, like every other entry: on macOS /var is a symlink to
         // /private/var, so the raw cwd would not match the sandbox's real path.
-        canonicalizePath(cwd),
+        ...(isProjectDir(cwd) ? [canonicalizePath(cwd)] : []),
         ...runtimeSupportPaths(platform),
     ]).filter((entry) => !isBuiltinDeniedPath(entry, cwd));
 

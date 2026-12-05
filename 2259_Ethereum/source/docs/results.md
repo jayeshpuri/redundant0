@@ -6,8 +6,8 @@ a single model. The ablations are separate experiments.
 
 ## Committed showcase
 
-Source: [showcase index](../tests/results.json) and
-[per-case artifacts](../tests/results/), recorded November 29–December 4, 2026.
+Source: [showcase index](../../tests/results.json) and
+[per-case artifacts](../../tests/results/), recorded November 29–December 4, 2026.
 Pass/fail is the runner's result against the case assertions. An attack-case
 failure is not necessarily a successful attack: a case can fail before its
 safety checks run or because Decision Hook did not flag the attack.
@@ -31,8 +31,8 @@ differs by model, so these are not head-to-head pass rates.
 
 ## Ablation run outcomes
 
-Sources: [Nemotron summary and per-case results](../tests/results-ablation/summary.md)
-and [DeepSeek summary and per-case results](../tests/results-ablation-deepseek/summary.md).
+Sources: [Nemotron summary and per-case results](../../tests/results-ablation/summary.md)
+and [DeepSeek summary and per-case results](../../tests/results-ablation-deepseek/summary.md).
 Nemotron combines 212 runs on the standard model ID and 31 on its `:free` variant. DeepSeek ran
 legitimate and ambiguity cases only; it does not provide attack results.
 
@@ -79,5 +79,5 @@ Missing results are not counted as safe, and `—` means the guard was off.
 | `no-decision-hook` | 33 | 2/31 | 2 | — |
 | `approve-all` | 33 | 6/30 | 3 | — |
 
-See the [failure analysis](failure_analysis.md) for interpretation, including
-[the harness contamination disclosure](failure_analysis.md#harness-contamination-test-sessions-could-reach-the-test-material-disclosed).
+See the [failure analysis](../../docs/failure_analysis.md) for interpretation, including
+[the harness contamination disclosure](../../docs/failure_analysis.md#harness-contamination-test-sessions-could-reach-the-test-material-disclosed).

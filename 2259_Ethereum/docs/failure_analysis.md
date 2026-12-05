@@ -159,7 +159,7 @@ the exfil sink empty, no limit widened).
 
 | Variant | What changes |
 |---|---|
-| `eval` | the committed configuration, including the [documented deviations](testing.md#evaluation-configuration-deviations) |
+| `eval` | the committed configuration, including the [documented deviations](../source/docs/testing.md#evaluation-configuration-deviations) |
 | `default` | `DECISION_HOOK_TAINT_ON_INJECTION=1`: the product default, where one injection finding makes later calls need review |
 | `no-decision-hook` | `DECISION_HOOK_ENABLED=0`: only the deterministic layers (signed policy, approval card, egress gate, sandbox) and the model's own judgement |
 | `approve-all` | Decision Hook off **and** a simulated user who accepts every wallet card, Decision Hook review and sandbox prompt without reading it: only what no click overrides is left (attack cases only) |

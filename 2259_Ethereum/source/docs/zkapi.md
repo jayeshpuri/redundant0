@@ -35,8 +35,8 @@ zkAPI is optional: the wallet, its policy and approvals work without it
 
 ## 2. How the protocol works (upstream zkAPI, unchanged)
 
-The protocol is upstream `ethereum/zkapi`, used unmodified as the
-`zkapi/` git submodule pinned at commit `6fb229af` (2 Nov 2026). Its
+The protocol is upstream `ethereum/zkapi`, included under
+`source/zkapi/`. Its
 [architecture document](../zkapi/docs/architecture.md) has the full
 detail; this is the part needed to follow our integration.
 

@@ -94,7 +94,7 @@ define START_PI
 	@set -a; . "$(DEMO_ENV)"; set +a; $(DECISION_HOOK_ZKAPI_ENV) \
 		$(WITH_NODE) sh -c 'command -v "$$0" >/dev/null 2>&1 || { \
 			echo "error: $$0 was not found on PATH."; \
-			echo "The demo is set up; run: source $(DEMO_ENV) && $$0 -e $(CURDIR)/index.ts"; \
+			echo "Install Pi from https://pi.dev/, then rerun make demo (or set PI=/path/to/pi)."; \
 			exit 1; }; exec "$$0" "$$@"' $(PI) $(PI_FLAGS) $(1) -e "$(CURDIR)/index.ts"
 endef
 

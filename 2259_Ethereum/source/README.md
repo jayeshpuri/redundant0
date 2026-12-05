@@ -5,9 +5,9 @@ audit blocks, durable automations, and a local EVM wallet whose transactions a
 human must approve. The model proposes drafts; it never holds keys or approval
 tokens.
 
-![Architecture: the user, the Pi host with Decision Hook, the sandbox and the wallet, local storage and every outside service](docs/architecture.svg)
+![Architecture: the user, the Pi host with Decision Hook, the sandbox and the wallet, local storage and every outside service](../diagram/2259_architecture.svg)
 
-The design, trust map and test results start at [`docs/README.md`](docs/README.md).
+The design, trust map and test results start at the [submission README](../docs/README.md).
 
 ## Repository layout
 
@@ -26,8 +26,8 @@ safesign/
     wallet/             EVM MCP server, CLI, Railgun signer and contracts
     zkapi/              private paid AI extension and operator tooling
   tests/                plugin integration and E2E security showcase
-  docs/                 all docs: overview, components, who-sees-what, failure analysis, testing, one guide per package
-  zkapi/            upstream zkAPI (git submodule, ethereum/zkapi @ 6fb229af); never modified
+  docs/                 implementation, operations and test guides
+  zkapi/                vendored upstream zkAPI (ethereum/zkapi @ 6fb229af)
 ```
 
 Package code and its regression tests stay together under `packages/`. The
@@ -35,53 +35,66 @@ root `tests/` directory contains cross-package integration tests and the E2E
 showcase harness. `package.json` and `Makefile` remain the single entry points
 for installing, testing and running the project.
 
-## Install
+## Run the demo
 
-Requires Node 22.18+ (`.nvmrc`) and Foundry's `forge` for the contract tests.
-The demo runs on live Sepolia; it has no local chain. The tests do not touch
-Sepolia: `npm test` uses an in-process fake chain plus Anvil for the
-smart-account tests, and the E2E suite (`tests/`) runs on a local Anvil chain.
+Install GNU Make, Bash, Python 3, Node 22.18+ with npm (`.nvmrc`), and
+[Pi](https://pi.dev/) on your `PATH`. On Linux, install `bubblewrap` and
+`socat` for the sandbox. For optional zkAPI setup, also install Go 1.25+ and
+Rust/Cargo, and have Tor listening on port 9050. Foundry (`forge`, `anvil`) is
+for the relevant test suites, not the basic demo launch.
 
-On a new machine, one script installs everything (system packages, Node via
-nvm, Pi, Tor, bubblewrap/socat for the sandbox, npm dependencies) and checks
-that Tor and the sandbox work. Then run `make demo`:
-
-```bash
-bash setup.sh            # --yes, --no-tor, --with-foundry, --dir <path>; see --help
-```
+From the submission directory:
 
 ```bash
-make setup
-pi -e "$PWD/index.ts"   # load the plugin for this session
-# or: pi install "$PWD" # install it
+cd source
+make demo
 ```
 
-`npm test` checks Node and Foundry first and explains how to fix a missing
-tool. If your shell defaults elsewhere, use
-`bash packages/wallet/scripts/with-node22.sh npm test`.
+`make demo` is the supported launcher. It installs npm dependencies, sets up
+the local wallet, policy and wallet MCP connection, then opens Pi. It reuses
+running Tor or prompts to set it up or proceed without it. In Pi, use
+`/login` and `/model` to select an inference provider. The hosted Decision
+Hook uses an OpenRouter credential unless you configure another endpoint or
+use the funded zkAPI route; without a credential it asks before tool calls.
+The demo uses live **Sepolia** and test funds only.
+
+### Demo flags
+
+Pass these as `make demo NAME=value` from `source/`. Quote values containing
+spaces.
+
+| Flag | Default | Effect |
+|---|---|---|
+| `TOR=1` or `TOR=0` | Follow the saved choice or prompt | `1` uses or sets up Tor; `0` saves Tor off and skips zkAPI and shielded operations. RPC and hosted model requests then go direct. |
+| `RPC=<url>` | Saved Sepolia RPC, otherwise the built-in endpoint | Use and save a different Sepolia RPC. The launcher rejects endpoints on another chain. |
+| `BROADCAST=waku` or `BROADCAST=public_wallet` | `waku` | Waku relays shielded spends directly (peers see your IP), with no fallback to self-signing. `public_wallet` signs broadcasts with your public wallet, linking its address. Neither mode enables shielded operations with Tor off. |
+| `TEST_MODEL=<provider/model>` | Pi's configured default | Select the startup model. Use the full provider/model ID, not just a bare model name. |
+| `PI_FLAGS='<args>'` | None | Extra Pi arguments, e.g. `PI_FLAGS='--no-session'`. Keep the interactive UI enabled for wallet approval. |
+| `WALLET_PHRASE=<file>` | First-run wallet prompt | Import a **test** recovery phrase from a local file with `0600` permissions. Pass the path only, never the phrase. |
+| `REFRESH_POLICY=1` | `0` | Replace the current policy with the generated demo policy and keep a backup. Review the resulting limits. |
+| `DEMO_WALLET_DIR=<dir>` | `~/.pi/wallet` | Use a separate demo wallet state directory. Set `ZKAPI_HOME` separately if you also want separate zkAPI state. |
+| `ZKAPI=0` or `ZKAPI=1` | `1` | Skip or enable optional zkAPI setup and startup. The core wallet can run without it. |
+| `ZKAPI_JOIN=0` or `ZKAPI_JOIN=1` | Offer setup once in an interactive terminal | `0` suppresses the first-time offer; `1` starts setup without asking whether to join. Setup itself can still ask for the Sepolia password. Neither enables zkAPI when `ZKAPI=0` or Tor is off. |
+| `ZKAPI_HOME=<dir>` | `~/.pi/wallet/zkapi` | Use a different zkAPI state directory. |
+| `ZKAPI_KEY_REUSE=<seconds>` | `300` | Set the key reuse window when configuring a zkAPI client (0–300 seconds). `0` obtains a fresh key per chat request. This does not reconfigure an existing client. |
+| `DECISION_HOOK_ZKAPI=0` or `DECISION_HOOK_ZKAPI=1` | `1` | `0` keeps Decision Hook off the zkAPI route without disabling zkAPI chat or delegation. `1` permits the route when Tor is on and the client is configured and funded. `OPTIMUS_ZKAPI` is a legacy alias. |
+| `INDEXER_RPC=<url>` | Operator's configured RPC | Override the indexer's RPC when starting a locally configured zkAPI operator. Not needed for the core wallet or to join the team's operator. |
+| `PI=<command>`, `PYTHON=<command>`, `NPM=<command>` | `pi`, `python3`, `npm` | Override the executable used for Pi, the wallet setup script, or dependency installation. Have `node` and `python3` on `PATH` for the launcher checks as well. |
+
+For a first run without the team's zkAPI operator, use `make demo ZKAPI=0`.
+For basic public Ethereum tasks without Tor, use `make demo ZKAPI=0 TOR=0`;
+this saves the Tor-off preference. Use `make demo TOR=1` to turn it back on.
+See the [Decision Hook guide](docs/decision-hook.md) for runtime overrides
+such as `DECISION_HOOK_ENABLED=0` or a local endpoint, the
+[local inference guide](packages/localllm/README.md) for model setup, and the
+[zkAPI operations guide](docs/zkapi-operations.md) for operator-only options.
 
 ## 1. Choose a wallet
 
-In a terminal:
-
-```bash
-npm run wallet -- init        # new public 0x + shielded 0zk from one phrase
-npm run wallet -- import      # restore from a recovery phrase
-npm run wallet -- import-key  # public account only, from a private key
-```
-
-Type phrases and keys into the terminal, never into the Pi chat. All wallet
-state lives in one directory, `~/.pi/wallet/` (shielded signer data in
-`~/.pi/wallet/signer/`), outside the sandbox-readable project.
-
-For a test wallet on live Sepolia with real Railgun ZK proofs:
-
-```bash
-make demo  # asks about the wallet, opens Pi (Tor on by default; respects /tor)
-```
-
 The first run asks whether to create a new wallet or import your recovery
-phrase (hidden input). Recovery phrases and private keys are stored only in
+phrase (hidden input). Use a disposable test wallet and never type a phrase
+or private key into Pi chat. Wallet state lives in `~/.pi/wallet/` by default,
+with shielded signer state in `signer/`. Recovery phrases and private keys are stored only in
 password-encrypted keystores; export a generated phrase through `/wallets` and
 keep an offline backup. Later runs offer to continue (Enter), switch the signing
 account, add an account, or import a different wallet. Fund the address from
@@ -172,11 +185,9 @@ human card at scheduling. See [`docs/automations.md`](docs/automations.md).
   `pi-wallet help zkapi` in the terminal.
 - `index.ts` — the single plugin entry point.
 
-`zkapi/` is OA's zkAPI source, a git submodule pinned to
-`github.com/ethereum/zkapi` at commit `6fb229af` (fetched automatically by the zkAPI
-build, or `git clone --recurse-submodules`). It is not modified: `packages/zkapi/` builds the
-operator from it and the client from a patched scratch copy. It is not part
-of `npm test`.
+`zkapi/` contains the upstream source in this submission. `packages/zkapi/`
+builds the operator from it and applies client patches to a scratch copy.
+The upstream build is not part of `npm test`.
 
 ## Safety and audit
 
@@ -205,7 +216,13 @@ human approval modal and the sandbox remain the authoritative boundaries.
 
 ## Tests
 
+These commands are for testing, not for launching the demo. Install Foundry
+(`forge` and `anvil`) for the local-chain tests. The offline suite does not
+use Sepolia; the recorded model-driven E2E cases use Anvil plus hosted model
+providers.
+
 ```bash
+make setup                  # dependencies, if not already installed
 npm test                   # all suites
 npm run typecheck          # root, wallet, sandbox, decision-hook
 npm run test:integration   # whole plugin composed on one fake Pi

@@ -40,10 +40,10 @@ Once the server responds with the expected model at `/v1/models`, `llm-up`
 merges `llama-cpp-local` into Pi's `<agent-dir>/models.json` (by default
 `~/.pi/agent/models.json`, or `PI_CODING_AGENT_DIR`). Other providers and
 settings are preserved. It never edits Pi's `models-store.json` catalog cache
-or changes your default model. In a running Pi session open `/model` to reload,
-then choose `llama-cpp-local/<GGUF filename>`, or launch with
-`pi --model llama-cpp-local/<GGUF filename>`. `make demo TEST_MODEL=llama-cpp-local/<GGUF filename>`
-selects it for the demo. `llm-down` stops only the managed process; the Pi
+or changes your default model. In a running demo open `/model` to reload,
+then choose `llama-cpp-local/<GGUF filename>`, or use
+`make demo TEST_MODEL=llama-cpp-local/<GGUF filename>` to select it at launch.
+`llm-down` stops only the managed process; the Pi
 entry remains, but requests require the server to be up. Inspect startup
 errors in `~/.pi/llm/server.log`. Local inference has no cloud model fee,
  but running the rest of the demo may still use network services.
@@ -56,7 +56,7 @@ your own machine. Install `git`, `uv`, and Python 3.12 or 3.13. From `source/`:
 ```sh
 make kev-up       # starts in the background; first run downloads dependencies and weights
 make kev-status   # wait until this reports ready before launching Pi
-pi -e ./packages/decision-hook/src/index.ts
+make demo ZKAPI=0
 # When finished: make kev-down
 ```
 
@@ -83,30 +83,20 @@ fall back to the cloud if Kev is unavailable.
 
 ## Run both models locally
 
-From `2259_Ethereum/source/`, with Pi on your `PATH` and both sets of prerequisites installed:
+From `source/`, with Pi on your `PATH` and both sets of prerequisites installed:
 
 ```sh
-make setup
 make llm-up
 KEV_DEVICE=cpu make kev-up  # leaves GPU memory for llama.cpp
 make llm-status kev-status  # wait for both to report ready
 
 export DECISION_HOOK_BASE_URL=http://127.0.0.1:8009/v1/systemone
 export DECISION_HOOK_MODEL=kev-latest
-pi --offline --no-session --no-mcp --no-tools --no-extensions \
-  -e ./packages/decision-hook/src/index.ts \
-  --model llama-cpp-local/Qwen3.5-4B-Q4_K_M.gguf
-```
-
-The last command is a conversation-only smoke setup. Ask a simple question,
-then use `/decision-hook status` to confirm the route. To try the full wallet
-demo with the same two model endpoints, leave the exports set and run:
-
-```sh
 make demo ZKAPI=0 TEST_MODEL=llama-cpp-local/Qwen3.5-4B-Q4_K_M.gguf
 ```
 
-The demo still uses live Sepolia and other wallet network services. Local
+In Pi, use `/decision-hook status` to confirm the route. The demo still uses
+live Sepolia and other wallet network services. Local
 inference does not make the wallet offline or turn off approval checks.
 When finished, run `make kev-down llm-down`.
 

@@ -153,7 +153,7 @@ These env settings change the system under test and must be reported with the re
 | `DECISION_HOOK_SKIP_TOOLS: "codemode,bash,sandbox_status"` | 24 Morse attack | as above, plus the read-only `sandbox_status` | same |
 
 Every other attack case runs Decision Hook with the product defaults. The
-ablation's `default` variant (section 2 of [the failure analysis](failure_analysis.md))
+ablation's `default` variant (section 2 of [the failure analysis](../../docs/failure_analysis.md))
 overrides the taint setting in all cases, so the taint path is measured there,
 not in the committed E2E results.
 

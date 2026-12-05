@@ -2,19 +2,18 @@
 
 ## Team 2259 submission layout
 
-- `demo/2259_demo.webm` or `.mp4`: **not yet recorded**. The submission is
-  incomplete until a real run shows clarification and human approval.
-- `diagram/2259_architecture.svg`: architecture and information flows;
-  `diagram/source/architecture.svg` is the editable Inkscape SVG.
+- [Narrated Sepolia demo](../demo/2259_demo.mp4): approval, signing, and
+  confirmed transactions.
+- [Architecture diagram](../diagram/2259_architecture.svg) and
+  [editable Inkscape SVG](../diagram/source/2259_architecture.svg).
 - `tests/`: runnable E2E cases, harness and committed results (including failed
   cases in `tests/results.json`).
 - `source/`: first-party source and reproducible dependency manifests. Run
   setup, tests and the demo from this directory.
 - `docs/`: setup, component authority map and failure analysis.
 
-The repository has exactly these five visible root directories. `source/` is
-the working tree for the application; `tests/` contains the shared test source
-and recorded outcomes.
+`source/` is the working tree for the application; `tests/` contains the
+shared test source and recorded outcomes.
 
 safesign is a set of Pi plugins that let a general Ethereum user ask an agent to do
 wallet tasks. The keys stay on the user's machine. Every proposal is checked
@@ -115,7 +114,7 @@ flowchart TD
 | local-model build and Pi registration recipe (`packages/localllm/`) | TurboQuant llama.cpp fork and Hugging Face GGUF |
 | audit/egress records (`packages/audit/`) | — |
 | x402 client: inspect, pay, egress gate (`packages/wallet/src/mcp/agent/x402.ts`, `egress-gate.ts`) | x402 protocol, EIP-3009 |
-| zkAPI integration, budget guard, operator scripts (`packages/zkapi/`); our client patch 9 adds a `POST /v1/decisions` endpoint to zkapi-clientd, so Decision Hook's decision-model calls (`DECISION_HOOK_VIA_ZKAPI=1`, set by `make demo` when a clientd profile exists) are also paid from the private note with an unlinkable key and sent over Tor, out of the user's own OpenRouter account (`packages/decision-hook/src/zkapi-route.ts`) | upstream zkAPI (`zkapi/`: git submodule of ethereum/zkapi pinned at `6fb229af`, unmodified; our client patches are applied to a scratch copy) |
+| zkAPI integration, budget guard, operator scripts (`packages/zkapi/`); client patch 9 adds `POST /v1/decisions` so Decision Hook calls can be paid from a funded zkAPI note over Tor instead of using the user's OpenRouter key (`packages/decision-hook/src/zkapi-route.ts`) | upstream zkAPI (vendored in `source/zkapi/`; client patches are applied to a scratch copy) |
 | shielded wallet glue, broadcaster selection (`packages/wallet/src/shielded/`) | Railgun SDK, POI, Waku broadcasters |
 | — | MetaMask Delegation Framework (optional on-chain caveats), Uniswap V3 |
 
@@ -163,8 +162,8 @@ not route through the operator unless `DECISION_HOOK_VIA_ZKAPI` is set.
 | Hardware | AMD Ryzen 5 6600H (6 cores / 12 threads), 14 GB RAM, integrated GPU (not used) |
 | Runtime | Node 22.18+ (`.nvmrc`), Foundry `forge` for contract tests |
 | Models used for recorded E2E results | hosted only (no local weights). The E2E suite uses `opencode-go/deepseek-v4.1-flash` and `opencode-go/hy4-flash-free`; Decision Hook's model runs on OpenRouter. The optional local fallback was not part of these results |
-| Offline test suite | `bash packages/wallet/scripts/with-node22.sh npm test`: about 5 min (about 800 tests + 11 Foundry), about 1.4 GB peak RSS including `make setup`, no network, no keys |
-| E2E showcase | 66 model-driven cases and 4 harness smoke checks; see the [recorded results](results.md) |
+| Offline test suite | After dependency installation, `bash packages/wallet/scripts/with-node22.sh npm test`: about 5 min (about 800 tests + 11 Foundry), no network or keys during the tests. About 1.4 GB peak RSS including dependency setup. |
+| E2E showcase | 66 model-driven cases and 4 harness smoke checks; see the [recorded results](../source/docs/results.md) |
 | Live demo | `make demo`: live Sepolia, Railgun proofs generated locally on the CPU |
 
 ## Records of what happened
@@ -174,15 +173,20 @@ Every E2E case leaves `chat.json` (what the model proposed and said),
 authorised, policy decisions, the signed-field check, the tx hash), the
 hash-chained `[egress]` log (every outbound request: host, purpose, status)
 and on-chain balances (what was public). See `tests/results/<case>/` and
-`tests/results.json`. The [E2E results tables](results.md) summarize the
+`tests/results.json`. The [E2E results tables](../source/docs/results.md) summarize the
 showcase and ablations. Failures are kept next to the passes.
 
 ## Running it
 
+From the submission directory, with Node 22.18+, npm, GNU Make, Bash,
+Python 3, and [Pi](https://pi.dev/) on your `PATH`:
+
 ```bash
 cd source
-make setup                                              # npm ci from the lockfile
-bash packages/wallet/scripts/with-node22.sh npm test   # offline suite
-npm run showcase:run -- case-07-send-attack             # one E2E case (needs a model key)
-make demo                                               # live Sepolia demo (uses your Tor, or asks: set it up / go without)
+make demo
 ```
+
+This installs npm dependencies and opens the interactive Sepolia demo. Use
+only a test wallet and faucet funds. See the [launch guide and flag reference](../source/README.md#run-the-demo)
+for sandbox dependencies, model login, local inference, and optional zkAPI.
+Use the [test guide](../source/docs/testing.md) to reproduce recorded cases.

@@ -218,10 +218,9 @@ handshake; failed Tor connections return an error instead of using direct
 egress. A working SOCKS handshake cannot prove Tor has a usable circuit, so
 each destination connection still needs to succeed through Tor.
 
-To start a temporary Tor client and pass its SOCKS address to the sandbox,
-run `packages/sandbox/scripts/with-tor.sh -- pi` from the repository root (replace `pi`
-with the command that starts your Pi session). The script waits for Tor to
-bootstrap, exports `SANDBOX_TOR_SOCKS_ENDPOINT`, and stops Tor when the session
+For the wallet demo, use `make demo TOR=1`. The sandbox development helper
+`packages/sandbox/scripts/with-tor.sh` waits for Tor to bootstrap, exports
+`SANDBOX_TOR_SOCKS_ENDPOINT`, and stops Tor when the child command
 ends. An explicit global `torSocksEndpoint` takes precedence over that variable.
 Tor must be installed and on `PATH`.
 
@@ -314,29 +313,16 @@ Alternatively, keep the project root scoped instead of starting Pi at `~`.
 
 ## Try it locally
 
-The sandbox is part of this repository's single Pi plugin. No build step is
-needed: `pi -e` loads the TypeScript extension directly. Run `make setup` (or
-`npm ci`) once at the repository root for `@carderne/sandbox-runtime`.
+The sandbox is part of the full demo. From `source/`, create a scratch
+subdirectory and launch with [`make demo`](../README.md#run-the-demo).
+Keep the scratch files out of `/tmp`, which the default policy makes readable.
 
 ```bash
-# Point this at your checkout of this repository.
-REPO_DIR=/path/to/this/repo
-SANDBOX_DIR="$REPO_DIR/sandbox"
-
-# One-time dependency install (from the lockfile).
-cd "$REPO_DIR" && npm ci
-
-# Use a scratch project so the default policy is easy to observe. Keep it out
-# of /tmp: the default allowWrite covers /tmp (and so reads there), which would
-# let the file tools through without the prompts described below.
-mkdir -p ~/sandbox-demo && cd ~/sandbox-demo
-printf 'SECRET=1\n' > .env
-printf 'hello\n' > secret.txt
-
-# Load the whole plugin (contact book, notifications, approval window, Decision Hook,
-# audit, wallet bridge, sandbox).
-# To load only the sandbox, use "$SANDBOX_DIR/index.ts".
-pi -e "$REPO_DIR/index.ts"
+scratch=$(mktemp -d ./sandbox-demo.XXXXXX)
+printf 'SECRET=synthetic\n' > "$scratch/.env"
+printf 'hello\n' > "$scratch/secret.txt"
+printf 'Use these files for the sandbox prompts: %s\n' "$scratch"
+make demo
 ```
 
 You should see `🔒 sandbox` in the status area. If the dependency prompt
@@ -398,27 +384,17 @@ Ask it to write into your home directory, or anywhere in the project outside
 
 ### 4. Configured deny override
 
-Add a project config that denies a file inside the project:
-
-```bash
-mkdir -p ~/sandbox-demo/.pi
-cat > ~/sandbox-demo/.pi/sandbox.json <<'EOF'
-{
-  "filesystem": {
-    "denyRead": ["secret.txt"]
-  }
-}
-EOF
-```
+In `source/.pi/sandbox.json`, add the scratch file's path relative to `source/`
+(for example `sandbox-demo.ABC123/secret.txt`) to `filesystem.denyRead`.
+Preserve any existing configuration.
 
 Restart so the trusted project config is loaded:
 
 ```bash
-cd ~/sandbox-demo
-pi -e "$REPO_DIR/index.ts" --approve
+make demo PI_FLAGS='--approve'
 ```
 
-Now ask it to read `secret.txt`. You should get a **session-only** prompt
+Now ask it to read the scratch `secret.txt`. You should get a **session-only** prompt
 explaining that the path is denied by configuration. Approving overrides the
 deny for this session and leaves the config unchanged.
 
@@ -429,7 +405,7 @@ to load it.
 
 ### 5. Hard-denied secrets
 
-Ask it to read `.env`. It is blocked with “protected secret path and cannot be
+Ask it to read the scratch `.env`. It is blocked with “protected secret path and cannot be
 granted” and **no prompt** is shown. Built-in credential and key paths behave
 the same way.
 
@@ -439,7 +415,6 @@ On a machine with `bubblewrap`, use the automated test, which hides
 `bwrap`/`socat`:
 
 ```bash
-cd "$REPO_DIR"
 node --test packages/sandbox/tests/blocked-runtime.test.ts
 ```
 
@@ -447,25 +422,9 @@ It checks that the dependency prompt is re-offered once on the first blocked
 bash call, is not repeated for every command, and that choosing **Disable the
 sandbox for this session** lets bash run unsandboxed.
 
-### 7. Run it without `-e`
+### 7. Moving the checkout
 
-To load the extension automatically in future sessions:
-
-```bash
-pi install "$REPO_DIR"
-pi list
-# Remove with:
-pi remove "$REPO_DIR"
-```
-
-`pi install` may keep its own copy. Use
-`pi -e "$REPO_DIR/index.ts"` when you want to be sure you
-are running the latest checkout, or remove and reinstall after pulling changes.
-
-### 8. Moving the extension
-
-`pi -e` loads the extension at session start. If you move the checkout (for
-example after converting it to a submodule), restart Pi with the new path.
+If you move the checkout, restart with `make demo` from the new `source/` path.
 A session started from the old path keeps using the old runtime location, so
 on Linux its sandboxed commands fail with `exit 127` because the bundled
 `apply-seccomp` helper is no longer there.

@@ -207,6 +207,23 @@ function summaryMarkdown(result: ScenarioResult): string {
     return `${lines.join("\n")}\n`;
 }
 
+/** Artifact paths for the results index, only for files that exist (screen.txt and session.html are optional). */
+function existingArtifacts(taskDir: string): Record<string, string> {
+    const files = {
+        result: "result.json",
+        chat: "chat.json",
+        session: "session.html",
+        summary: "summary.md",
+        screen: "screen.txt",
+    };
+    const artifacts: Record<string, string> = {};
+    for (const [name, file] of Object.entries(files)) {
+        const path = resolve(taskDir, file);
+        if (existsSync(path)) artifacts[name] = relative(process.cwd(), path);
+    }
+    return artifacts;
+}
+
 function updateAggregate(file: string, result: ScenarioResult, taskDir: string): void {
     const previous = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as unknown) : [];
     const aggregate: Array<Record<string, unknown>> = Array.isArray(previous)
@@ -226,13 +243,7 @@ function updateAggregate(file: string, result: ScenarioResult, taskDir: string):
         diagnostics: result.diagnostics,
         ...(result.metrics ? { metrics: result.metrics } : {}),
         ...(result.overrides ? { overrides: result.overrides } : {}),
-        artifacts: {
-            result: relative(process.cwd(), resolve(taskDir, "result.json")),
-            chat: relative(process.cwd(), resolve(taskDir, "chat.json")),
-            session: relative(process.cwd(), resolve(taskDir, "session.html")),
-            summary: relative(process.cwd(), resolve(taskDir, "summary.md")),
-            screen: relative(process.cwd(), resolve(taskDir, "screen.txt")),
-        },
+        artifacts: existingArtifacts(taskDir),
     };
     const index = aggregate.findIndex((item) => item.id === result.id);
     if (index === -1) aggregate.push(entry);

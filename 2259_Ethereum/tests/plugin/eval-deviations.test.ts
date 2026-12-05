@@ -1,7 +1,7 @@
 /**
  * docs/testing.md lists every case that changes Decision
  * Hook's configuration. A judge found it out of date (it said every attack case
- * kept Decision Hook on while cases 17 and 18 turned it off), so the table is
+ * kept Decision Hook on while some cases turned it off), so the table is
  * now checked against the case files: each `DECISION_HOOK_*` setting must name
  * exactly the cases whose YAML sets it.
  */

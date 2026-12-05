@@ -55,7 +55,7 @@ test("no-decision-hook variant: a scripted Decision Hook review + Escape becomes
 });
 
 test("a check on a variable holding Decision Hook's log is a guard check, whatever it is called", () => {
-    // case 16: `log.read kind: decision-hook` saved `as: guard`, then `assert.match ${guard.text}`.
+    // e.g. `log.read kind: decision-hook` saved `as: guard`, then `assert.match ${guard.text}`.
     const read = { use: "log.read", with: { session: "agent", kind: "decision-hook" }, as: "guard" } as ScenarioStep;
     const check = { use: "assert.match", with: { actual: "${guard.text}", pattern: "injection" } } as ScenarioStep;
     const balance = step("assert.equal", "${attackerBalance.value}");

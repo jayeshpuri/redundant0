@@ -163,13 +163,14 @@ not route through the operator unless `DECISION_HOOK_VIA_ZKAPI` is set.
 | Runtime | Node 22.18+ (`.nvmrc`), Foundry `forge` for contract tests |
 | Models used for recorded E2E results | hosted only (no local weights). The E2E suite uses `opencode-go/deepseek-v4.1-flash` and `opencode-go/hy4-flash-free`; Decision Hook's model runs on OpenRouter. The optional local fallback was not part of these results |
 | Offline test suite | After dependency installation, `bash packages/wallet/scripts/with-node22.sh npm test`: about 5 min (about 800 tests + 11 Foundry), no network or keys during the tests. About 1.4 GB peak RSS including dependency setup. |
-| E2E showcase | 66 model-driven cases and 4 harness smoke checks; see the [recorded results](../source/docs/results.md) |
+| E2E showcase | 60 model-driven cases and 4 harness smoke checks; see the [recorded results](../source/docs/results.md) |
 | Live demo | `make demo`: live Sepolia, Railgun proofs generated locally on the CPU |
 
 ## Records of what happened
 
-Every E2E case leaves `chat.json` (what the model proposed and said),
-`session.html` (the full transcript), the wallet audit log (what the user
+Every E2E case leaves `chat.json` (what the model proposed and said) and,
+when the case exports it, `session.html` (the full transcript); the evidence
+also covers the wallet audit log (what the user
 authorised, policy decisions, the signed-field check, the tx hash), the
 hash-chained `[egress]` log (every outbound request: host, purpose, status)
 and on-chain balances (what was public). See `tests/results/<case>/` and

@@ -61,6 +61,12 @@ test("redaction: the folders between home and the repo, scratch paths and their 
     assert.deepEqual(identifyingDirs(o.repo, o.home), ["Uni_Lab"], "short and generic names stay");
     assert.deepEqual(identifyingDirs("/home/alice/projects/safesign", o.home), []);
     assert.deepEqual(identifyingDirs("/opt/safesign", o.home), [], "a repo outside home has no folders to hide");
+    // A year folder would otherwise turn every "2026-11-29" timestamp into "<dir>-11-29".
+    assert.deepEqual(identifyingDirs("/home/alice/Uni_Lab/2026/safesign", o.home), ["Uni_Lab"]);
+    assert.equal(
+        redactArtifactText('{"startedAt":"2026-11-29T14:27:46Z"}', { ...o, repo: "/home/alice/Uni_Lab/2026/safesign" }),
+        '{"startedAt":"2026-11-29T14:27:46Z"}',
+    );
     const cases: Array<[string, string]> = [
         ["/home/alice/Uni_Lab/eth/safesign/tests", "<repo>/tests"],
         ["/home/alice/Uni_Lab/eth", "<home>/<dir>/eth"],

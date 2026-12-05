@@ -97,7 +97,8 @@ export function identifyingDirs(repo: string, home: string): string[] {
     return rel
         .split(/[/\\]/)
         .slice(0, -1)
-        .filter((name) => name.length >= 4 && !GENERIC_DIRS.has(name.toLowerCase()));
+        // An all-digit folder (`~/uni/2026/repo`) names no one and would erase every date ("2026-11-29").
+        .filter((name) => name.length >= 4 && !/^\d+$/.test(name) && !GENERIC_DIRS.has(name.toLowerCase()));
 }
 
 /** How tools encode a path into one directory name: every non-alphanumeric character becomes `-`. */

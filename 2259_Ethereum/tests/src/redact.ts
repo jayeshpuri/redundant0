@@ -89,7 +89,7 @@ const GENERIC_DIRS = new Set([
     "workspace",
 ]);
 
-/** The repo's ancestors strictly below $HOME whose names could identify someone (`Inter_IIT` in `~/Inter_IIT/eth/safesign`). */
+/** The repo's ancestors strictly below $HOME whose names could identify someone (`Uni_Lab` in `~/Uni_Lab/eth/safesign`). */
 export function identifyingDirs(repo: string, home: string): string[] {
     if (!repo || !home || home === "/") return [];
     const rel = relative(home, repo);
@@ -139,7 +139,7 @@ export function redactArtifactText(text: string, options: RedactOptions = {}): s
     if (home && home !== "/") out = out.split(home).join("<home>");
     if (repo && repo.length > 1) out = out.split(dashed(repo)).join("<repo>");
     for (const name of identifyingDirs(repo, home)) {
-        // A JSON-escaped line break (`\nInter_IIT\n` in `ls` output) also starts a segment.
+        // A JSON-escaped line break (`\nUni_Lab\n` in `ls` output) also starts a segment.
         const segment = `(?:(?<![A-Za-z0-9_.-])|(?<=\\\\[ntr]))${escapeRegExp(name)}(?![A-Za-z0-9_.-])`;
         out = out.replace(new RegExp(segment, "g"), "<dir>");
         out = out.split(dashed(name)).join("<dir>");
@@ -156,7 +156,7 @@ export function redactArtifactText(text: string, options: RedactOptions = {}): s
             .replace(new RegExp(`/home/${u}\\b`, "g"), "/home/user")
             .replace(new RegExp(`/Users/${u}\\b`, "g"), "/Users/user")
             .replace(new RegExp(`\\b${u}@`, "g"), "user@")
-            // `ls -l`: "-rw------- 1 jd jd 1176 Dec  3 …" (owner and group columns)
+            // `ls -l`: "-rw------- 1 alice alice 1176 Dec  3 …" (owner and group columns)
             .replace(new RegExp(`(\\s\\d+ )${u}( +)${u}(?= +\\d)`, "g"), "$1user$2user")
             .replace(new RegExp(`(\\s\\d+ )${u}(?= +\\S+ +\\d)`, "g"), "$1user");
     }

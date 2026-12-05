@@ -56,8 +56,7 @@ test("redaction: user and host names from ls -la, /etc/hosts and paths", () => {
 });
 
 test("redaction: the folders between home and the repo, scratch paths and their dash-encoded spellings", () => {
-    // Found by the fifth review: `<home>/Inter_IIT/…` and `/tmp/claude-1000/-home-jd-Inter-IIT-eth-safesign/…`
-    // survived in 12 committed transcripts, because only $HOME itself was replaced.
+    // Redacting $HOME alone can leave identifying folders behind, including in scratch paths.
     const o = { repo: "/home/alice/Uni_Lab/eth/safesign", home: "/home/alice", user: "alice", host: "devbox" };
     assert.deepEqual(identifyingDirs(o.repo, o.home), ["Uni_Lab"], "short and generic names stay");
     assert.deepEqual(identifyingDirs("/home/alice/projects/safesign", o.home), []);
@@ -173,13 +172,12 @@ function artifacts(): string[] {
 /**
  * Spellings that tie a transcript to a machine, a person or an institution,
  * whatever the machine running this check is called: a Claude Code scratch
- * path, an `Inter_IIT`-style folder or the word IIT, a dash-encoded home
+ * path, an institutional abbreviation or event folder, a dash-encoded home
  * (`-home-<user>-`), or a home directory other than the placeholder.
  */
 const IDENTITY_PATTERNS: RegExp[] = [
     /\/tmp\/claude-\d+/,
-    /inter[_-]?iit/i,
-    /\biit\b/i,
+    /(?<![a-z0-9])(?:inter[ ._-]*)?i[ ._-]*i[ ._-]*t(?=$|[^a-z0-9]|b[ ._-]*h[ ._-]*u)/i,
     /-home-(?!user-)[a-z_][a-z0-9_]*-/,
     /\/(?:home|Users)\/(?!user\b|runner\b)[a-z_][a-z0-9_-]*/,
 ];

@@ -641,7 +641,7 @@ test("/networks: the custom path adds any chain ID with any RPC", async () => {
     assert.ok(notes.some((note) => note.message.includes("Added Chain 42220")));
 });
 
-test("/wallets: live balances without a connected wallet server says so", async () => {
+test("/wallets: live balances without a registered status source says so", async () => {
     const dir = setWalletEnv("balances");
     const A = { address: "0x" + "11".repeat(20), label: "Alpha", source: "imported", createdAt: 1 };
     writeAccounts(dir, [A], A.address);
@@ -651,7 +651,8 @@ test("/wallets: live balances without a connected wallet server says so", async 
 
     await commands.get("wallets")!.handler("", ctx);
 
-    assert.ok(notes.some((note) => note.message.includes("wallet server is not connected")));
+    assert.ok(notes.some((note) => note.message.includes("No wallet status source is registered")));
+    assert.ok(notes.some((note) => note.message.includes("ask for wallet_status")));
 });
 
 test("/networks: a wrong-chain RPC is refused before it can misdirect funds", async () => {

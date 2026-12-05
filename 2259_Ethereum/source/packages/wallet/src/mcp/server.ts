@@ -17,8 +17,9 @@ import { loadConfig as loadShieldedConfig } from "../shielded/config.ts";
 import type { NormalWallet } from "./wallet.ts";
 import { drafts, handlePreparePayment, settleDraft, serializeDraft } from "./payment.ts";
 import { auditBase, maybeMask, policySummary, refreshPolicy, runtime, safeAudit } from "./state.ts";
-import { startTuiStatus } from "./tui-status.ts";
+import { startTuiStatus, currentTuiStatusSource } from "./tui-status.ts";
 import { setPrivateWalletConnection } from "./private-channel.ts";
+import { onStatusSourceRequest, statusSourceServerCapabilities } from "../status-source-channel.ts";
 
 function reply(value: unknown, isError = false) {
     return {
@@ -48,7 +49,7 @@ function transportSummary() {
 // knows; private sends re-verify the route before they sign either way.
 if (torRoutingEndpoint()) void verifyProcessTorExit();
 
-const server = new McpServer({ name: "pi-wallet", version: "0.2.0" });
+const server = new McpServer({ name: "pi-wallet", version: "0.2.0" }, { capabilities: statusSourceServerCapabilities });
 
 // The demo starts this file directly, not through `pi-wallet mcp`.
 if (process.env.WALLET_SIGNER_ENABLED === "1") {
@@ -735,6 +736,10 @@ console.error(
 
 const transport = new StdioServerTransport();
 setPrivateWalletConnection(server.server);
+// Pi's extension asks for the read-only status endpoint over this private
+// connection; the stdio pipe is the attestation, so this works on every
+// platform and never exposes anything `wallet_status` does not.
+onStatusSourceRequest(server.server, currentTuiStatusSource);
 const stopTuiStatus = startTuiStatus();
 // Stop the Railgun engine cleanly (LevelDB, Waku) when the host disconnects.
 let closing = false;

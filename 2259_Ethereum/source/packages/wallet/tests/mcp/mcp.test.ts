@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -13,7 +14,7 @@ after(() => rmSync(temp, { recursive: true, force: true }));
 test("MCP server exposes wallet tools and fails closed without a key", async () => {
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: [new URL("../../src/mcp/server.ts", import.meta.url).pathname],
+        args: [fileURLToPath(new URL("../../src/mcp/server.ts", import.meta.url))],
         env: {
             ...process.env,
             WALLET_DIR: temp,
@@ -152,7 +153,7 @@ test("list_contacts returns every saved contact sorted by name", async () => {
 
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: [new URL("../../src/mcp/server.ts", import.meta.url).pathname],
+        args: [fileURLToPath(new URL("../../src/mcp/server.ts", import.meta.url))],
         env: {
             ...process.env,
             WALLET_DIR: dir,

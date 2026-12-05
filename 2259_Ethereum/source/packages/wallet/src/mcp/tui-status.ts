@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Contract, formatUnits } from "ethers";
 
+import type { StatusSourceInfo } from "../status-source-channel.ts";
 import {
     approvalBridgeFile,
     hasBridgeToken,
@@ -87,12 +88,23 @@ async function snapshot(details: boolean): Promise<WalletSnapshot> {
     return { account, public: balances, checkedAt: Date.now(), torConnected, shielded };
 }
 
+/** Wait for the loopback listener before advertising it over private stdio. */
+let currentSource: Promise<StatusSourceInfo | undefined> | undefined;
+export function currentTuiStatusSource(): Promise<StatusSourceInfo | undefined> | undefined {
+    return currentSource;
+}
+
 /** Publish a local, read-only source without exposing it as an MCP tool. */
 export function startTuiStatus(platform: NodeJS.Platform = process.platform): () => void {
-    // Optional status display requires OS ownership attestation. Do not
-    // weaken authentication or retry registration forever on other systems.
-    // Wallet MCP and human approvals remain available on those platforms.
-    if (!walletStatusSourceSupported(platform)) return () => {};
+    // The endpoint itself is safe on every platform: loopback-only, gated by
+    // its own random token, and limited to what `wallet_status` already
+    // returns. What differs by platform is how Pi learns its address. On
+    // Linux a standalone `pi-wallet mcp` self-registers through the bridge,
+    // and that announcement requires /proc socket-ownership attestation: do
+    // not weaken it or retry forever. Everywhere else (and also on Linux
+    // under `make demo`) the extension asks over its private stdio
+    // connection, where the pipe itself is the attestation.
+    const attested = walletStatusSourceSupported(platform);
     const token = randomBytes(32).toString("hex");
     const inFlight = new Map<boolean, Promise<WalletSnapshot>>();
     const server = createServer((req, res) => {
@@ -149,13 +161,24 @@ export function startTuiStatus(platform: NodeJS.Platform = process.platform): ()
             announcing = false;
         }
     };
-    server.on("error", () => {
-        /* Optional UI; approvals and MCP remain available. */
+    let resolve!: (source: StatusSourceInfo | undefined) => void;
+    const ready = new Promise<StatusSourceInfo | undefined>((done) => {
+        resolve = done;
     });
-    server.listen(0, "127.0.0.1", () => void announce()).unref();
-    const timer = setInterval(() => void announce(), 2_000).unref();
+    currentSource = ready;
+    server.on("error", () => resolve(undefined)); // Optional UI; approvals and MCP remain available.
+    server
+        .listen(0, "127.0.0.1", () => {
+            const address = server.address();
+            resolve(address && typeof address !== "string" ? { port: address.port, token } : undefined);
+            if (attested) void announce();
+        })
+        .unref();
+    const timer = attested ? setInterval(() => void announce(), 2_000).unref() : undefined;
     return () => {
-        clearInterval(timer);
+        if (currentSource === ready) currentSource = undefined;
+        resolve(undefined);
+        if (timer) clearInterval(timer);
         server.closeAllConnections();
         server.close();
     };

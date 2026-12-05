@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -130,7 +131,7 @@ export async function startFakeBridge(dir: string): Promise<FakeBridge> {
 export async function connect(env: Record<string, string | undefined>, approvals?: ApprovalHandlers): Promise<Client> {
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: [new URL("../../../src/mcp/server.ts", import.meta.url).pathname],
+        args: [fileURLToPath(new URL("../../../src/mcp/server.ts", import.meta.url))],
         env: Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined)) as Record<string, string>,
         stderr: "pipe",
     });

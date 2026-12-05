@@ -1030,7 +1030,10 @@ export default function networksWalletsCommands(pi: ExtensionAPI): void {
                 const source = statusSource();
                 if (!source) {
                     uiCtx.ui.notify(
-                        "The wallet server is not connected (start `make demo` or pi-wallet mcp), so live balances are unavailable.",
+                        "No wallet status source is registered, so live balances are unavailable. " +
+                            "With `make demo` the Pi-managed wallet registers over its private connection on " +
+                            "every platform; a standalone `pi-wallet mcp` registers only on Linux. Wallet tools " +
+                            "still work — ask for wallet_status.",
                         "warning",
                     );
                     return;

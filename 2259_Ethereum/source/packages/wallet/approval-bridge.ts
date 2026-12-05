@@ -180,7 +180,7 @@ export default function walletApprovalBridge(
             { mode: 0o600 },
         );
         if (process.env.WALLET_PI_MANAGED === "1") {
-            const child = startPiWallet(pi, askPass, approvals);
+            const child = startPiWallet(pi, askPass, approvals, onStatusSource);
             wallet = child;
             try {
                 await child.ready;

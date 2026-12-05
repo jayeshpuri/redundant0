@@ -1,6 +1,6 @@
 /**
  * The wallet MCP server's status endpoint (bridge port + token), shared
- * between the status footer (which discovers it when the bridge connects)
+ * between the status footer (which discovers it over stdio or the Linux bridge)
  * and the /wallets balances action (which needs it on demand). Also carries
  * a refresh hook so /networks and /wallets can ask the footer to re-read
  * immediately instead of waiting for the 20s poll.

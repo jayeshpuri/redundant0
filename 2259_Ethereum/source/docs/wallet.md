@@ -291,7 +291,7 @@ that creates them.
 
 | File or folder | What it’s for |
 |---|---|
-| `approval.json` | While Pi is running, holds the local address and token used to set up the Linux balance display. It does not handle approvals or passwords. |
+| `approval.json` | While Pi is running, holds the local address and token the balance display registers through: the Pi-managed wallet answers over its private stdio connection on every platform, and a standalone `pi-wallet mcp` self-registers on Linux (attested via `/proc`). It does not handle approvals or passwords. |
 | `audit.jsonl` | Records wallet actions and their results, such as approvals, denials, and transaction hashes. |
 | `automations.json` | Stores scheduled actions, their settings, and their run state. |
 | `automations.key` | Secret key used to check that saved permissions for scheduled payments haven’t been changed. |

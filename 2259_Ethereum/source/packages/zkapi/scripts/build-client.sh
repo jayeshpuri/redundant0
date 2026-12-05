@@ -187,7 +187,7 @@ echo "testing the /v1/decisions patch…"
   && go test -count=1 ./cmd/zkapi-clientd -run '^TestDecisionsRouteRefusesBeforePaying$') >/dev/null \
   || die "the /v1/decisions patch failed its tests (packages/zkapi/scripts/clientd/*_test.go)"
 
-echo "building zkapi-clientd for $DEPLOYMENT_ID…"
+echo "building zkapi-clientd for ${DEPLOYMENT_ID}..."
 (cd "$SRC" && go build -trimpath -ldflags="-X main.version=pi-$DEPLOYMENT_ID" -o "$SCRATCH/out/zkapi-clientd" ./cmd/zkapi-clientd)
 
 # W. zkapi-walletd from a patched scratch copy of the Rust workspace.

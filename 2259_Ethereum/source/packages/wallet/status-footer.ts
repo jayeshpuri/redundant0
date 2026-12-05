@@ -179,6 +179,7 @@ export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletSta
 
     const reset = () => {
         clearInterval(poll);
+        poll = undefined;
         controller.abort();
         controller = new AbortController();
         refreshAgain = false;
@@ -191,6 +192,7 @@ export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletSta
     };
 
     pi.on("session_start", (_event, ctx) => {
+        const earlySource = poll ? undefined : source;
         reset();
         if (!ctx.hasUI) return;
         ctx.ui.setFooter((tui, theme, footerData) => {
@@ -234,6 +236,7 @@ export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletSta
             };
         });
         poll = setInterval(refresh, 20_000).unref();
+        if (earlySource) registerSource(earlySource);
     });
     pi.on("session_shutdown", reset);
     pi.on("tool_result", (event) => {
@@ -243,8 +246,10 @@ export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletSta
 
     // The /wallet balances command now lives as the /wallets "Show address and
     // balances" action; this extension only feeds it the live source.
-    return (next) => {
-        if (!poll) return;
+    const registerSource = (next: WalletStatusSource) => {
+        // The wallet child can register while session_start handlers are still
+        // running; keep the source even if this footer is not polling yet.
+        if (source?.port === next.port && source.token === next.token) return;
         source = next;
         setStatusSource(next);
         // /networks and /wallets ask for an immediate re-read after an approved
@@ -254,6 +259,7 @@ export default function walletStatusFooter(pi: ExtensionAPI): (source: WalletSta
         wallet = undefined;
         state = "loading";
         requestRender?.();
-        refresh();
+        if (poll) refresh();
     };
+    return registerSource;
 }

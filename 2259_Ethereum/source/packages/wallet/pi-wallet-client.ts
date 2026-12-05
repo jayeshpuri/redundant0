@@ -7,6 +7,8 @@ import type { TSchema } from "typebox";
 
 import { onWalletPassword, walletPasswordCapabilities, type PasswordCard } from "./src/password-channel.ts";
 import { approvalCapabilities, onWalletApprovals, type ApprovalHandlers } from "./src/mcp/private-channel.ts";
+import { requestStatusSource } from "./src/status-source-channel.ts";
+import type { WalletStatusSource } from "./src/bridge.ts";
 
 const SERVER = "pi-wallet";
 const NAMESPACE = "mcp__pi_wallet";
@@ -28,6 +30,8 @@ export function startPiWallet(
     pi: ExtensionAPI,
     ask: (card: PasswordCard, signal: AbortSignal) => Promise<string | undefined>,
     approvals?: ApprovalHandlers,
+    /** Receives the child's read-only status endpoint for the footer, on any platform. */
+    onStatusSource?: (source: WalletStatusSource) => void,
 ): { ready: Promise<void>; close: () => Promise<void> } {
     // No shell or configurable executable/script. Only this child can use the registered password handler.
     const transport = new StdioClientTransport({
@@ -98,6 +102,19 @@ export function startPiWallet(
                     };
                 },
             });
+        }
+        // Ask the child for its read-only status endpoint over this private
+        // pipe: the connection itself proves the registrant is our own wallet
+        // child, so no /proc attestation is needed and every platform gets
+        // the balance footer.
+        if (onStatusSource) {
+            void requestStatusSource(client)
+                .then((reply) => {
+                    if (!closed && reply && "port" in reply) onStatusSource(reply);
+                })
+                .catch(() => {
+                    // The footer is optional; the tools registered above still work.
+                });
         }
     })();
     return { ready, close };

@@ -7,7 +7,7 @@ import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-age
 
 import walletApprovalBridge from "../../approval-bridge.ts";
 import { startPiWallet } from "../../pi-wallet-client.ts";
-import type { ApprovalBridgeInfo } from "../../src/bridge.ts";
+import type { ApprovalBridgeInfo, WalletStatusSource } from "../../src/bridge.ts";
 import { call, connect, startFakeBridge, testApprovalHandlers } from "./helpers/harness.ts";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<void>;
@@ -57,6 +57,12 @@ test("Pi starts its wallet, answers over stdio, and exposes no password tool or 
         aborted = resolve;
     });
     const pi = { registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool) } as unknown as ExtensionAPI;
+    let registerStatusSource!: (source: WalletStatusSource) => void;
+    let rejectStatusSource!: (error: Error) => void;
+    const statusSource = new Promise<WalletStatusSource>((resolve, reject) => {
+        registerStatusSource = resolve;
+        rejectStatusSource = reject;
+    });
     const child = startPiWallet(
         pi,
         async (card, signal) => {
@@ -68,6 +74,7 @@ test("Pi starts its wallet, answers over stdio, and exposes no password tool or 
             return password;
         },
         testApprovalHandlers(bridge),
+        registerStatusSource,
     );
     try {
         await child.ready;
@@ -75,6 +82,18 @@ test("Pi starts its wallet, answers over stdio, and exposes no password tool or 
         assert.ok(tool);
         assert.equal(tool.exposure, "deferred");
         assert.ok(![...tools.keys()].some((name) => name.includes("password")));
+        const sourceTimer = setTimeout(() => rejectStatusSource(new Error("Missing private status source")), 5_000);
+        try {
+            const { port, token } = await statusSource;
+            const status = await fetch(`http://127.0.0.1:${port}/status`, {
+                headers: { authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(5_000),
+            });
+            assert.equal(status.status, 200);
+            await status.body?.cancel();
+        } finally {
+            clearTimeout(sourceTimer);
+        }
         bridge.decisions.push(true);
         const result = await tool.execute("create", { label: "Test" }, undefined, undefined, {} as never);
         assert.deepEqual(cards, ["Wallet password"]);

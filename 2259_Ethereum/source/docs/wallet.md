@@ -21,7 +21,7 @@ never returned to the model.
 
 ```text
 packages/wallet/
-  src/mcp/          public wallet + MCP tools + Pi approval bridge
+  src/mcp/          public wallet, MCP tools and private approval connection
   src/shielded/     Railgun signer + Tor transport
   src/cli/          human CLI (lock, runtime, approval, commands, shell)
   scripts/live/     make demo setup, wallet bootstrap, deployment helper

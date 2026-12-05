@@ -174,9 +174,9 @@ not in the committed E2E results.
   key, local network, signed policy with a token cap, contact book and optional
   `priceFeeds`. Feeds point at the `MockAggregator` deployed by `contracts.deployDemo`,
   so `wallet_price` reads USD prices on Anvil through the same signed Chainlink-style
-  path used on real networks. Pi runs from that home so its `mcp.json` connects only
-  the isolated `pi-wallet` server. Built-in MCP stays enabled (the wallet tools are
-  exposed through codemode).
+   path used on real networks. The Pi extension starts `pi-wallet` with the
+   isolated wallet settings and exposes its tools through codemode. The fixture's
+   `mcp.json` configures only extra test servers.
 - `service.start`, `service.waitForOutput`, `service.stop`, `http.request` —
   local mock services and HTTP fixtures.
 - `automation.*`, `time.wait` — automation store and bounded real-time waits.

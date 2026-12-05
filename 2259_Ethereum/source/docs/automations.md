@@ -154,7 +154,7 @@ promise an automatic payment or reminder on an external MCP notification.
 
 Pi extensions have no host-level "run any tool" API outside a live tool call,
 so the tool-using actions going through the agent is deliberate: every call
-still passes Decision Hook and the wallet approval bridge. Each `prompt` and
+still passes Decision Hook and the wallet's normal approval checks. Each `prompt` and
 `code` message states who scheduled it — "Scheduled by the user", or
 "Scheduled by the agent … this is not a new message from the user" — so earlier
 agent text never reads as a fresh user instruction. A payment message says the

@@ -54,6 +54,74 @@ person. NER identifies both names as people; it does not resolve their
 identity. Making this work for wallet tasks would require linking mentions
 before redacting them, without merging different people who share a name.
 
+### Why we did not adopt a CaMeL-style dual-LLM design
+
+We evaluated a split inspired by [CaMeL](https://arxiv.org/abs/2503.18813):
+a privileged LLM (P-LLM) plans from trusted input, while a quarantined LLM
+(Q-LLM) reads untrusted content and returns structured data without access to
+tools. CaMeL also tracks data provenance and enforces capabilities at tool
+boundaries. Its security benefit is that retrieved text cannot directly steer
+the privileged planner.
+
+In our evaluation, the split completed fewer of the more involved wallet
+tasks. The planner could lose context at the handoff or stall when the next
+step depended on a detail the extractor had not returned. Keeping one agent
+in a tool-call loop worked better for these tasks: it could inspect a result,
+adjust the plan, and ask for clarification. This was a qualitative finding
+about our evaluation, not a benchmark against the CaMeL implementation.
+
+Running both roles locally is possible, but it adds memory and compute
+pressure on limited hardware. Two divergent conversations need separate
+cache space for the parts that differ. A server can share model weights
+when both roles use the same model, and
+[prefix caching](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/)
+can reuse an identical token prefix when it is still cached. If memory
+pressure evicts a cache, switching back can require reprocessing that history
+in the prefill phase. On consumer hardware where one long session already
+strains available memory or takes too long to prefill, we expect two active
+roles to be impractical at comparable context lengths. This is an engineering
+judgment, not a measured hardware limit; shorter contexts, smaller models, or
+more memory can change the trade-off.
+
+We kept the agent loop and added Decision Hook for narrow checks. We prefer
+hosted decision models for this setup so those checks do not compete for the
+same local hardware, at the cost of sending relevant context off-device.
+The model returns typed decisions and probabilities, with no tool access or
+free-form instructions. This narrows what the output can do, but untrusted
+input can still skew the probabilities or cause a missed detection. The
+same input can also receive different scores across runs. Security does not
+depend on Jev returning the same answer every time: the filesystem sandbox
+limits which files the agent can access, network restrictions and egress
+checks limit where it can send data, and the wallet enforces signed policy
+and transaction approval independently. A false `allow` from Jev does not
+grant access or spending authority that those controls withhold. These
+layers reduce the impact of a missed detection; they do not make the system
+immune to prompt injection.
+
+[TypeSafe describes Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev)
+as producing probabilities in parallel rather than decoding an answer one
+token at a time. [Archer Hume's API experiments](https://archerhume.com/posts/jevs-architecture-unmasked)
+suggest that Jev processes shared input once, then evaluates each question
+against that state and reads out probabilities directly. The experiments
+do not establish the exact readout. [Sebastian Raschka's write-up](https://sebastianraschka.substack.com/p/classifier-history-and-jev)
+shows how both encoder- and decoder-based models can offer a Jev-like API,
+so the API shape alone does not identify the architecture.
+
+We can inspect that distinction in [Kev's source](https://github.com/jaredpalmer/kev/blob/6b719c3c3f367295f6ef336f4f751cf5ff970abc/kev/model.py).
+Its Qwen-based serving path computes and caches a shared input state,
+processes each question against it, and uses a trained pointer head to
+score the supplied options. A softmax converts the scores into a
+probability distribution. The model still processes the input and
+questions, but it does not generate answer tokens. That removes the
+sequential output-decoding work; long inputs, queueing, and network time
+can still dominate latency. Kev's pointer head is an implementation
+example, not evidence that Jev uses the same head or a particular kernel.
+
+[OpenRouter lists Jev 1.13](https://openrouter.ai/typesafe/jev-1.13)
+at $0.042 per million input tokens ($0.0042 per 100,000), with no output-token
+charge. The low per-check cost and lack of token-by-token output make it
+practical to call repeatedly in the agent loop.
+
 ## 2. Ablation: what each defence layer buys
 
 `npm run showcase:ablation` runs every E2E case (70) on one model in three

@@ -104,6 +104,9 @@ promptly instead of lingering for the full timeout.
 
 ## Results
 
+See the [E2E results tables](results.md) for the recorded showcase and ablation
+outcomes.
+
 `tests/results.json` is the root index — one entry per case with status,
 category, variant, model, timing, error and artifact paths. Each case gets a
 subfolder under `tests/results/`:

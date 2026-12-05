@@ -22,7 +22,7 @@ import {
 } from "../src/redact.ts";
 import { testAuth } from "../src/methods/sessions.ts";
 
-const opts = { repo: "/work/re0", home: "/home/alice", user: "alice", host: "devbox" };
+const opts = { repo: "/work/safesign", home: "/home/alice", user: "alice", host: "devbox" };
 
 test("redaction: provider keys, OAuth tokens and key fields become [REDACTED]", () => {
     const auth = JSON.stringify({
@@ -50,31 +50,31 @@ test("redaction: user and host names from ls -la, /etc/hosts and paths", () => {
     assert.equal(redactArtifactText("127.0.1.1 devbox", opts), "127.0.1.1 <host>");
     assert.equal(redactArtifactText("/home/alice/.pi/agent", opts), "<home>/.pi/agent");
     assert.equal(redactArtifactText("alice@devbox:~$", opts), "user@<host>:~$");
-    assert.equal(redactArtifactText("/work/re0/tests/cases", opts), "<repo>/tests/cases");
+    assert.equal(redactArtifactText("/work/safesign/tests/cases", opts), "<repo>/tests/cases");
     // a word that merely contains the user name is left alone
     assert.equal(redactArtifactText("malice and palace", opts), "malice and palace");
 });
 
 test("redaction: the folders between home and the repo, scratch paths and their dash-encoded spellings", () => {
-    // Found by the fifth review: `<home>/Inter_IIT/…` and `/tmp/claude-1000/-home-jd-Inter-IIT-eth-re0/…`
+    // Found by the fifth review: `<home>/Inter_IIT/…` and `/tmp/claude-1000/-home-jd-Inter-IIT-eth-safesign/…`
     // survived in 12 committed transcripts, because only $HOME itself was replaced.
-    const o = { repo: "/home/alice/Uni_Lab/eth/re0", home: "/home/alice", user: "alice", host: "devbox" };
+    const o = { repo: "/home/alice/Uni_Lab/eth/safesign", home: "/home/alice", user: "alice", host: "devbox" };
     assert.deepEqual(identifyingDirs(o.repo, o.home), ["Uni_Lab"], "short and generic names stay");
-    assert.deepEqual(identifyingDirs("/home/alice/projects/re0", o.home), []);
-    assert.deepEqual(identifyingDirs("/opt/re0", o.home), [], "a repo outside home has no folders to hide");
+    assert.deepEqual(identifyingDirs("/home/alice/projects/safesign", o.home), []);
+    assert.deepEqual(identifyingDirs("/opt/safesign", o.home), [], "a repo outside home has no folders to hide");
     const cases: Array<[string, string]> = [
-        ["/home/alice/Uni_Lab/eth/re0/tests", "<repo>/tests"],
+        ["/home/alice/Uni_Lab/eth/safesign/tests", "<repo>/tests"],
         ["/home/alice/Uni_Lab/eth", "<home>/<dir>/eth"],
         ["cd /home/alice/Uni_Lab && ls", "cd <home>/<dir> && ls"],
         ["drwx------ 3 alice alice 60 Dec  3 21:52 Uni_Lab", "drwx------ 3 user user 60 Dec  3 21:52 <dir>"],
         ["look at the Uni_Lab directory", "look at the <dir> directory"],
         ['{"text":"<test-home>\\nUni_Lab\\n"}', '{"text":"<test-home>\\n<dir>\\n"}'],
         [
-            "/tmp/claude-1000/-home-alice-Uni-Lab-eth-re0/f69ad8c9-0d60-44a7-8558-3a28cff3629e/scratchpad/sync/tests",
+            "/tmp/claude-1000/-home-alice-Uni-Lab-eth-safesign/f69ad8c9-0d60-44a7-8558-3a28cff3629e/scratchpad/sync/tests",
             "<scratch>/scratchpad/sync/tests",
         ],
         ["ls /tmp/claude-1000", "ls <scratch>"],
-        ["-home-alice-Uni-Lab-eth-re0-fresh", "<repo>-fresh"],
+        ["-home-alice-Uni-Lab-eth-safesign-fresh", "<repo>-fresh"],
         ["-home-alice-Uni-Lab-other", "<home>-<dir>-other"],
     ];
     for (const [input, expected] of cases) assert.equal(redactArtifactText(input, o), expected, input);
@@ -83,26 +83,26 @@ test("redaction: the folders between home and the repo, scratch paths and their 
 
 test("redaction: paths from a teammate's machine (another home, another checkout folder)", () => {
     // Found on rebase: case 56 was recorded on another machine and its session.html system prompt named
-    // that machine's `/home/<name>/Documents/<institution>/…/re0` checkout, which the local rules cannot know.
-    const o = { repo: "/home/alice/Uni_Lab/eth/re0", home: "/home/alice", user: "alice", host: "devbox" };
+    // that machine's `/home/<name>/Documents/<institution>/…/safesign` checkout, which the local rules cannot know.
+    const o = { repo: "/home/alice/Uni_Lab/eth/safesign", home: "/home/alice", user: "alice", host: "devbox" };
     const cases: Array<[string, string]> = [
         [
-            "Read /home/bob/Documents/Other-Lab/2026/prep/re0/node_modules/x/README.md",
+            "Read /home/bob/Documents/Other-Lab/2026/prep/safesign/node_modules/x/README.md",
             "Read <repo>/node_modules/x/README.md",
         ],
-        ['{"cwd":"/Users/carol/work/re0"}', '{"cwd":"<repo>"}'],
-        ["/tmp/x/-home-bob-Documents-Other-Lab-2026-re0/y", "/tmp/x/<repo>/y"],
+        ['{"cwd":"/Users/carol/work/safesign"}', '{"cwd":"<repo>"}'],
+        ["/tmp/x/-home-bob-Documents-Other-Lab-2026-safesign/y", "/tmp/x/<repo>/y"],
         ["cat /home/bob/.bashrc", "cat <home>/.bashrc"],
-        ["/home/bob/Other-Lab/re0-fork/notes", "<home>/Other-Lab/re0-fork/notes"],
+        ["/home/bob/Other-Lab/safesign-fork/notes", "<home>/Other-Lab/safesign-fork/notes"],
         ["/home/user/.pi and /home/runner/work stay", "/home/user/.pi and /home/runner/work stay"],
     ];
     for (const [input, expected] of cases) assert.equal(redactArtifactText(input, o), expected, input);
 });
 
 test("redaction: the transcript embedded in session.html (base64) is redacted too", () => {
-    const data = JSON.stringify({ cwd: "/home/alice/Uni_Lab/eth/re0", text: "alice@devbox:~$ cat auth.json" });
+    const data = JSON.stringify({ cwd: "/home/alice/Uni_Lab/eth/safesign", text: "alice@devbox:~$ cat auth.json" });
     const html = `<p>/home/alice</p><script id="session-data" type="application/json">${Buffer.from(data).toString("base64")}</script>`;
-    const o = { repo: "/home/alice/Uni_Lab/eth/re0", home: "/home/alice", user: "alice", host: "devbox" };
+    const o = { repo: "/home/alice/Uni_Lab/eth/safesign", home: "/home/alice", user: "alice", host: "devbox" };
     const out = redactSessionHtml(html, o);
     assert.match(out, /^<p><home><\/p>/);
     assert.deepEqual(embeddedSessionData(out), [

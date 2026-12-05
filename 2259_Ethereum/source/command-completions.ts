@@ -11,22 +11,22 @@ const ARGUMENT_COMMANDS = new Set([
     "zkapi",
 ]);
 
-export function isRe0Argument(lines: string[], line: number, col: number): boolean {
+export function isSafesignArgument(lines: string[], line: number, col: number): boolean {
     const name = /^\s*\/([^/\s]+) /.exec((lines[line] ?? "").slice(0, col))?.[1];
     return name !== undefined && ARGUMENT_COMMANDS.has(name);
 }
 
-export function isBareRe0Command(text: string): boolean {
+export function isBareSafesignCommand(text: string): boolean {
     const name = /^[ \t]*\/([^/\s]+)$/.exec(text)?.[1];
     return name !== undefined && ARGUMENT_COMMANDS.has(name);
 }
 
 /** Pi normally sends an explicit Tab in command arguments to file completion only. */
-export function completeRe0ArgumentsOnTab(current: AutocompleteProvider): AutocompleteProvider {
+export function completeSafesignArgumentsOnTab(current: AutocompleteProvider): AutocompleteProvider {
     return {
         triggerCharacters: current.triggerCharacters,
         async getSuggestions(lines, line, col, options) {
-            if (options.force && isRe0Argument(lines, line, col)) {
+            if (options.force && isSafesignArgument(lines, line, col)) {
                 const suggestions = await current.getSuggestions(lines, line, col, { ...options, force: false });
                 if (options.signal.aborted || suggestions?.items.length) return suggestions;
             }
@@ -34,7 +34,7 @@ export function completeRe0ArgumentsOnTab(current: AutocompleteProvider): Autoco
         },
         applyCompletion: (lines, line, col, item, prefix) => current.applyCompletion(lines, line, col, item, prefix),
         shouldTriggerFileCompletion: (lines, line, col) =>
-            isRe0Argument(lines, line, col) || (current.shouldTriggerFileCompletion?.(lines, line, col) ?? true),
+            isSafesignArgument(lines, line, col) || (current.shouldTriggerFileCompletion?.(lines, line, col) ?? true),
     };
 }
 

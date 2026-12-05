@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-const home = mkdtempSync(join(tmpdir(), "re0-integration-"));
+const home = mkdtempSync(join(tmpdir(), "safesign-integration-"));
 const project = join(home, "project");
 mkdirSync(join(home, ".pi", "agent"), { recursive: true });
 mkdirSync(join(project, ".demo"), { recursive: true });
@@ -164,7 +164,7 @@ const userRun = (prompt: string) => ({
     systemPromptOptions: { promptGuidelines: [], selectedTools: [] },
 });
 
-test("argument-taking re0 slash commands offer matches without running the command", async () => {
+test("argument-taking safesign slash commands offer matches without running the command", async () => {
     const { commands, autocompleteWrappers } = await startSession();
     assert.equal(autocompleteWrappers.length, 1, "explicit Tab uses the same argument completions");
     const examples = [

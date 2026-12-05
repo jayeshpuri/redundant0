@@ -28,7 +28,7 @@ async function main(): Promise<void> {
 
     if (args.has("--remove")) {
         const result = removeHosts();
-        console.log(`Removed the re0 fixtures block from ${result.file}`);
+        console.log(`Removed the safesign fixtures block from ${result.file}`);
         return;
     }
 

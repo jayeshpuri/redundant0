@@ -11,9 +11,9 @@
  *   between $HOME and the repo can name a person or an institution, so each
  *   distinctive one becomes `<dir>` wherever it appears as a path segment
  *   (`ls` output included), and the dash-encoded spelling of the repo and home
- *   paths that tools use for directory names (`-home-<user>-<dir>-…-re0`) is
+ *   paths that tools use for directory names (`-home-<user>-<dir>-…-safesign`) is
  *   replaced too. Paths from another machine (a teammate's
- *   `/home/<name>/…/re0` checkout, its dash-encoded form, any other home)
+ *   `/home/<name>/…/safesign` checkout, its dash-encoded form, any other home)
  *   become `<repo>` and `<home>`;
  * - machine identity: this machine's user name (in `/home/<user>`,
  *   `<user>@`, and `ls -l` owner/group columns) → `user`, and its host name
@@ -89,7 +89,7 @@ const GENERIC_DIRS = new Set([
     "workspace",
 ]);
 
-/** The repo's ancestors strictly below $HOME whose names could identify someone (`Inter_IIT` in `~/Inter_IIT/eth/re0`). */
+/** The repo's ancestors strictly below $HOME whose names could identify someone (`Inter_IIT` in `~/Inter_IIT/eth/safesign`). */
 export function identifyingDirs(repo: string, home: string): string[] {
     if (!repo || !home || home === "/") return [];
     const rel = relative(home, repo);
@@ -117,7 +117,7 @@ const SCRATCH_DIR =
  * `/home/user` (already redacted) and `/home/runner` (CI) stay.
  */
 function redactForeignPaths(text: string, repoName: string): string {
-    const name = escapeRegExp(repoName);
+    const name = `(?:${[...new Set([repoName, "safesign", "re0"])].filter(Boolean).map(escapeRegExp).join("|")})`;
     const end = "(?=[/\\\\\\s\"'<>]|$)";
     const segment = "[^/\\\\\\s\"'<>]+";
     const checkout = new RegExp(`/(?:home|Users)/(?!user/|runner/)${segment}(?:/${segment})*?/${name}${end}`, "g");
@@ -146,7 +146,8 @@ export function redactArtifactText(text: string, options: RedactOptions = {}): s
     }
     if (home && home.length > 1) out = out.replace(new RegExp(`${escapeRegExp(dashed(home))}(?=-|\\b)`, "g"), "<home>");
     out = redactForeignPaths(out, basename(repo));
-    out = out.replace(new RegExp(`${escapeRegExp(resolve(tmpdir(), "re0-tests-"))}[^/\\\\\\s"]+`, "g"), "<test-home>");
+    const testHomes = ["safesign-tests-", "re0-tests-"].map((prefix) => escapeRegExp(resolve(tmpdir(), prefix)));
+    out = out.replace(new RegExp(`(?:${testHomes.join("|")})[^/\\\\\\s"]+`, "g"), "<test-home>");
     for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, "[REDACTED]");
     out = out.replace(SECRET_FIELD, "$1[REDACTED]$3");
     if (user && user !== "root" && user !== "user") {

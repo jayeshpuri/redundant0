@@ -16,7 +16,7 @@ import { after, test } from "node:test";
 
 import type { Automation, PaymentAuthorization } from "../src/types.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "re0-automations-"));
+const dir = mkdtempSync(join(tmpdir(), "safesign-automations-"));
 process.env.AUTOMATIONS_DIR = dir;
 const file = join(dir, "automations.json");
 const keyFile = join(dir, "automations.key");
@@ -338,7 +338,7 @@ test("the scheduler lease has one holder at a time", async () => {
 });
 
 test("a damaged key fails closed instead of being replaced", () => {
-    const damagedDir = mkdtempSync(join(tmpdir(), "re0-automations-key-"));
+    const damagedDir = mkdtempSync(join(tmpdir(), "safesign-automations-key-"));
     try {
         const damaged = join(damagedDir, "automations.key");
         writeFileSync(damaged, Buffer.alloc(16, 7), { mode: 0o600 });

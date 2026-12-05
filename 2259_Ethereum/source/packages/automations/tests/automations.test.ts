@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { CombinedAutocompleteProvider, KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
-import { completeRe0ArgumentsOnTab } from "../../../command-completions.ts";
-import { Re0CommandEditor } from "../../../command-editor.ts";
+import { completeSafesignArgumentsOnTab } from "../../../command-completions.ts";
+import { SafesignCommandEditor } from "../../../command-editor.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "re0-automations-ext-"));
+const dir = mkdtempSync(join(tmpdir(), "safesign-automations-ext-"));
 process.env.AUTOMATIONS_DIR = dir;
 process.env.AUTOMATIONS_TICK_MS = "5";
 process.env.AUTOMATIONS_ENABLED = "1";
@@ -369,7 +369,7 @@ test("/automations create validates the time before the action and lets you corr
 test("Pi's explicit Tab opens /automations argument completion even if its menu was closed", async () => {
     const { commands } = await start();
     const base = new CombinedAutocompleteProvider([{ name: "automations", ...commands.get("automations") }], dir);
-    const provider = completeRe0ArgumentsOnTab(base);
+    const provider = completeSafesignArgumentsOnTab(base);
     const options = { force: true, signal: new AbortController().signal };
     const empty = ["/automations create "];
     assert.ok(provider.shouldTriggerFileCompletion?.(empty, 0, empty[0]!.length));
@@ -395,12 +395,12 @@ test("Pi's explicit Tab opens /automations argument completion even if its menu 
 test("one Tab opens arguments on a bare command and drills down when completing a subcommand", async () => {
     const { commands } = await start();
     const base = new CombinedAutocompleteProvider([{ name: "automations", ...commands.get("automations") }], dir);
-    const editor = new Re0CommandEditor(
+    const editor = new SafesignCommandEditor(
         { requestRender() {} } as never,
         { borderColor: (text: string) => text, selectList: {} } as never,
         new KeybindingsManager(TUI_KEYBINDINGS) as never,
     );
-    editor.setAutocompleteProvider(completeRe0ArgumentsOnTab(base));
+    editor.setAutocompleteProvider(completeSafesignArgumentsOnTab(base));
     editor.onSubmit = () => assert.fail("Tab should not execute a slash command");
 
     editor.setText("/automations");

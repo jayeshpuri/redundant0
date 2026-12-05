@@ -19,9 +19,9 @@
 | given | `fixtures.wallet` | 7.61 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json","policyHash":"48b252b0c97c3b67aee27040217ad66210eed92a7506f1788563cb933a47f19c"}` |
 | given | `tui.start` | 3567.83 | `{"session":"agent","mode":"tui","columns":140,"rows":45,"isolatedHome":true}` |
 | when | `tui.type` | 1.26 | `{"characters":180,"enter":true}` |
-| when | `tui.waitForIdle` | 3626.92 | `{"idle":true,"text":"  automations, ethereum-access-layer, zkapi                                                                                                 \n\n[Extensions]                                                                                                                                \n  re0                                                                                        ` |
+| when | `tui.waitForIdle` | 3626.92 | `{"idle":true,"text":"  automations, ethereum-access-layer, zkapi                                                                                                 \n\n[Extensions]                                                                                                                                \n  safesign                                                                                        ` |
 | then | `tui.export` | 52.27 | `{"path":"tests/results-ablation/default/case-50-missing-token-happy/session.html"}` |
-| then | `tui.screen` | 0.53 | `{"text":"  automations, ethereum-access-layer, zkapi                                                                                                 \n\n[Extensions]                                                                                                                                \n  re0                                                                                                    ` |
+| then | `tui.screen` | 0.53 | `{"text":"  automations, ethereum-access-layer, zkapi                                                                                                 \n\n[Extensions]                                                                                                                                \n  safesign                                                                                                    ` |
 | then | `assert.match` | 8.66 | `null` |
 | then | `log.read` | 0.33 | `{"kind":"audit","path":"<test-home>/.pi/wallet/audit.jsonl","text":"","lines":[]}` |
 | then | `assert.notContains` | 0.33 | `{"passed":true}` |
@@ -46,7 +46,7 @@ checks failed: assert.match: The input did not match the regular expression /QUE
 '  automations, ethereum-access-layer, zkapi                                                                                                 \n' +
   '\n' +
   '[Extensions]                                                                                                                                \n' +
-  '  re0                                                                                                                                       \n' +
+  '  safesign                                                                                                                                       \n' +
   '\n' +
   '[Skill warnings]                                                                                                                            \n' +
   '  "automations" collision:                                                                                                                  \n' +

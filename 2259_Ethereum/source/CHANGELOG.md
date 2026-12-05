@@ -164,7 +164,7 @@ This file records notable changes to the standalone repository.
 ### Initial repository migration
 
 - Imported the complete `pi-integration` `shielded-wallet-cli` branch at
-  `fe6c071564457ff1e2c42b2666457d7997f1c939` into `re0`.
+  `fe6c071564457ff1e2c42b2666457d7997f1c939` into `safesign`.
 - Added standalone contributor guidance and shared Git identity configuration.
 - Renamed repository-facing package and documentation labels from
-  `pi-integration` to `re0`; runtime behavior is otherwise unchanged.
+  `pi-integration` to `safesign`; runtime behavior is otherwise unchanged.

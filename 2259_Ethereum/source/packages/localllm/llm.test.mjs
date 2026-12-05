@@ -9,7 +9,7 @@ import { test } from "node:test";
 const script = new URL("./llm.mjs", import.meta.url);
 
 test("register merges Pi providers without editing the catalog cache or other entries", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "re0-llm-"));
+    const dir = mkdtempSync(join(tmpdir(), "safesign-llm-"));
     const previous = process.env.PI_CODING_AGENT_DIR;
     try {
         process.env.PI_CODING_AGENT_DIR = dir;
@@ -36,7 +36,7 @@ test("register merges Pi providers without editing the catalog cache or other en
 });
 
 test("invalid Pi models config is not overwritten", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "re0-llm-"));
+    const dir = mkdtempSync(join(tmpdir(), "safesign-llm-"));
     const previous = process.env.PI_CODING_AGENT_DIR;
     try {
         process.env.PI_CODING_AGENT_DIR = dir;
@@ -52,7 +52,7 @@ test("invalid Pi models config is not overwritten", async () => {
 });
 
 test("invalid preset and port fail before touching disk", () => {
-    const dir = mkdtempSync(join(tmpdir(), "re0-llm-"));
+    const dir = mkdtempSync(join(tmpdir(), "safesign-llm-"));
     try {
         for (const env of [{ LLM_PRESET: "unknown" }, { LLM_PORT: "80" }, { LLM_PORT: "abc" }]) {
             const result = spawnSync(process.execPath, [new URL(script).pathname, "status"], {

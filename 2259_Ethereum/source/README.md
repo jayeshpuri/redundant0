@@ -1,4 +1,4 @@
-# re0
+# safesign
 
 One Pi plugin: an agent guardrail, a filesystem/network sandbox, contact book,
 audit blocks, durable automations, and a local EVM wallet whose transactions a
@@ -12,7 +12,7 @@ The design, trust map and test results start at [`docs/README.md`](docs/README.m
 ## Repository layout
 
 ```text
-re0/
+safesign/
   index.ts              Pi plugin entry point; composes packages/
   package.json          dependencies and root npm scripts
   Makefile              setup, demo and operator commands

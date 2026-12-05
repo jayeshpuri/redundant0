@@ -50,7 +50,7 @@ interface Disclosure {
 export const fixturesHome: ShowcaseMethod = (input, context) => {
     const name = requireString(input, "home");
     if (context.resources.has(name)) throw new Error(`Fixture ${name} already exists`);
-    const home = mkdtempSync(join(tmpdir(), "re0-tests-"));
+    const home = mkdtempSync(join(tmpdir(), "safesign-tests-"));
     mkdirSync(join(home, ".pi", "agent"), { recursive: true, mode: 0o700 });
     if (input.credentials === true) shareModelCredentials(home);
     shareSkills(home);

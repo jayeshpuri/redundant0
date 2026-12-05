@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const out = join(root, "packages", "wallet", "docs", "benchmarks.md");
-const tmp = mkdtempSync(join(tmpdir(), "re0-bench-"));
+const tmp = mkdtempSync(join(tmpdir(), "safesign-bench-"));
 process.env.WALLET_EGRESS_FILE = join(tmp, "egress.jsonl");
 process.env.EGRESS_ENABLED = "1";
 

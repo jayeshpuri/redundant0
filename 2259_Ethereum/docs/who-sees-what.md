@@ -2,7 +2,7 @@
 
 See `docs/components.md` for each component's replaceability and the walkaway and insider analysis.
 
-This table describes the main data flows in `re0` as implemented. It is meant
+This table describes the main data flows in `safesign` as implemented. It is meant
 to answer the hackathon privacy question directly: what stays local, what
 reaches an AI provider, what reaches the chain or third-party infrastructure,
 and what controls reduce that exposure.

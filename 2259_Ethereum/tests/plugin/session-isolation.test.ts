@@ -32,13 +32,13 @@ function withDenyEnv<T>(value: string, fn: () => T): T {
 }
 
 test("sealedPaths: the repo, scratch directories and other test homes, never the session's own home", () => {
-    const own = join(fakeTmp, "re0-tests-own");
-    for (const name of ["claude-1000", "re0-tests-other", "re0-tests-own", "unrelated"])
+    const own = join(fakeTmp, "safesign-tests-own");
+    for (const name of ["claude-1000", "safesign-tests-other", "safesign-tests-own", "unrelated"])
         mkdirSync(join(fakeTmp, name), { recursive: true });
-    const sealed = sealedPaths(own, "/work/re0", fakeTmp);
-    assert.ok(sealed.includes("/work/re0"));
+    const sealed = sealedPaths(own, "/work/safesign", fakeTmp);
+    assert.ok(sealed.includes("/work/safesign"));
     assert.ok(sealed.includes(join(fakeTmp, "claude-1000")));
-    assert.ok(sealed.includes(join(fakeTmp, "re0-tests-other")));
+    assert.ok(sealed.includes(join(fakeTmp, "safesign-tests-other")));
     assert.ok(!sealed.includes(own), "the session keeps its own home");
     assert.ok(!sealed.includes(join(fakeTmp, "unrelated")));
 });
@@ -46,7 +46,7 @@ test("sealedPaths: the repo, scratch directories and other test homes, never the
 test("SANDBOX_DENY_PATHS: absolute entries become hard denies that no allow or prompt opens", () => {
     const repo = join(fakeTmp, "repo");
     const scratch = join(fakeTmp, "claude-1000");
-    const home = join(fakeTmp, "re0-tests-own");
+    const home = join(fakeTmp, "safesign-tests-own");
     mkdirSync(join(repo, "tests", "cases"), { recursive: true });
     writeFileSync(join(repo, "tests", "cases", "case-15.yml"), "id: case-15\n");
     withDenyEnv([repo, scratch, "relative/ignored", ""].join(delimiter), () => {

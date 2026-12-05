@@ -1,10 +1,10 @@
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import { setKeybindings, type AutocompleteProvider } from "@earendil-works/pi-tui";
 
-import { isBareRe0Command, isRe0Argument } from "./command-completions.ts";
+import { isBareSafesignCommand, isSafesignArgument } from "./command-completions.ts";
 
-/** Keep Pi's normal editing behavior, but let Tab move from a re0 command into its argument menu. */
-export class Re0CommandEditor extends CustomEditor {
+/** Keep Pi's normal editing behavior, but let Tab move from a safesign command into its argument menu. */
+export class SafesignCommandEditor extends CustomEditor {
     private tabKey: string | undefined;
     private inputRevision = 0;
     private nextArgumentsOnly = false;
@@ -30,8 +30,8 @@ export class Re0CommandEditor extends CustomEditor {
             const { line, col } = this.getCursor();
             if (lines.length === 1 && col === lines[line]?.length) {
                 const text = lines[line]!;
-                if (/^\s*\/[^/\s]+$/.test(text) || isRe0Argument(lines, line, col)) this.tabKey = data;
-                if (isBareRe0Command(text)) {
+                if (/^\s*\/[^/\s]+$/.test(text) || isSafesignArgument(lines, line, col)) this.tabKey = data;
+                if (isBareSafesignCommand(text)) {
                     // Pi's name menu normally inserts this space and closes. Start from
                     // the argument position instead, even if the name menu was closed.
                     this.insertTextAtCursor(" ");
@@ -64,7 +64,7 @@ export class Re0CommandEditor extends CustomEditor {
                     next.length === 1 &&
                     text?.length === cursorCol &&
                     text.endsWith(" ") &&
-                    isRe0Argument(next, cursorLine, cursorCol)
+                    isSafesignArgument(next, cursorLine, cursorCol)
                 ) {
                     const revision = this.inputRevision;
                     this.tabKey = undefined;

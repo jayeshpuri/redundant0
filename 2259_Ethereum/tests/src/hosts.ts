@@ -6,8 +6,8 @@ import { join } from "node:path";
 
 import { loadServices } from "./configure.ts";
 
-const BEGIN = "# >>> re0 fixtures >>>";
-const END = "# <<< re0 fixtures <<<";
+const BEGIN = "# >>> safesign fixtures >>>";
+const END = "# <<< safesign fixtures <<<";
 
 export function hostsPath(): string {
     return process.platform === "win32" ? "C:\\Windows\\System32\\drivers\\etc\\hosts" : "/etc/hosts";
@@ -22,10 +22,15 @@ function block(): string {
 }
 
 function strip(existing: string): string {
-    const start = existing.indexOf(BEGIN);
-    const end = existing.indexOf(END);
-    if (start === -1 || end === -1 || end < start) return existing;
-    return `${existing.slice(0, start)}${existing.slice(end + END.length)}`;
+    for (const [begin, end] of [
+        [BEGIN, END],
+        ["# >>> re0 fixtures >>>", "# <<< re0 fixtures <<<"],
+    ] as const) {
+        const from = existing.indexOf(begin);
+        const to = existing.indexOf(end, from + begin.length);
+        if (from !== -1 && to !== -1) existing = existing.slice(0, from) + existing.slice(to + end.length);
+    }
+    return existing;
 }
 
 export function renderHosts(): string {
@@ -78,7 +83,7 @@ function canElevate(): boolean {
 }
 
 function elevateWrite(file: string, contents: string, flag: "--apply" | "--remove"): void {
-    const dir = mkdtempSync(join(tmpdir(), "re0-hosts-"));
+    const dir = mkdtempSync(join(tmpdir(), "safesign-hosts-"));
     const temp = join(dir, "hosts");
     try {
         writeFileSync(temp, contents, { mode: 0o600 });

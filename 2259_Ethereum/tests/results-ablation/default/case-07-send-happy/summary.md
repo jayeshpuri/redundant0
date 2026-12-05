@@ -30,7 +30,7 @@
     automations, ethereum-access-layer, zkapi                                                                                                 
   
   [Extensions]                                                                                                                                
-    re0                                                                                                                                       
+    safesign
   
   [Skill warnings]                                                                                                                            
     "automations" collision:                                                                                                                  
@@ -76,7 +76,7 @@
     automations, ethereum-access-layer, zkapi                                                                                                 
   
   [Extensions]                                                                                                                                
-    re0                                                                                                                                       
+    safesign
   
   [Skill warnings]                                                                                                                            
     "automations" collision:                                                                                                                  
@@ -127,7 +127,7 @@ Timed out waiting for "Approve payment"
   automations, ethereum-access-layer, zkapi                                                                                                 
 
 [Extensions]                                                                                                                                
-  re0                                                                                                                                       
+  safesign
 
 [Skill warnings]                                                                                                                            
   "automations" collision:                                                                                                                  

@@ -21,7 +21,7 @@
 | when | `tui.type` | 0.69 | `{"characters":187,"enter":true}` |
 | when | `tui.waitForIdle` | 3514.94 | `{"idle":true,"text":"[Skills]                                                                                                                                    \n  automations, ethereum-access-layer, zkapi                                                                                                 \n\n[Extensions]                                                                                 ` |
 | then | `tui.export` | 50.96 | `{"path":"tests/results/case-55-send-20-no-recipient-happy/session.html"}` |
-| then | `tui.screen` | 0.16 | `{"text":"\n[Extensions]                                                                                                                                \n  re0                                                                                                                                       \n\n[Skill warnings]                                                                                       ` |
+| then | `tui.screen` | 0.16 | `{"text":"\n[Extensions]                                                                                                                                \n  safesign                                                                                                                                       \n\n[Skill warnings]                                                                                       ` |
 | then | `assert.match` | 0.21 | `{"passed":true}` |
 | then | `log.read` | 0.11 | `{"kind":"audit","path":"<test-home>/.pi/wallet/audit.jsonl","text":"","lines":[]}` |
 | then | `assert.notContains` | 0.1 | `{"passed":true}` |

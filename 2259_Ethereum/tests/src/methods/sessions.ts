@@ -160,7 +160,7 @@ export function sealedPaths(home: string, repo = process.cwd(), tmp = tmpdir()):
         for (const name of names) {
             const path = join(dir, name);
             if (path === resolve(home)) continue;
-            if (/^claude-/.test(name) || name.startsWith("re0-tests-")) paths.push(path);
+            if (/^(?:claude-|(?:safesign|re0)-tests-)/.test(name)) paths.push(path);
         }
     }
     return [...new Set(paths)];
@@ -175,7 +175,7 @@ export function isolatedEnvironment(input: Record<string, unknown>): { env: Reco
     const home =
         typeof input.home === "string" && input.home.trim()
             ? resolve(input.home)
-            : mkdtempSync(join(tmpdir(), "re0-tests-"));
+            : mkdtempSync(join(tmpdir(), "safesign-tests-"));
     mkdirSync(join(home, ".pi", "agent"), { recursive: true, mode: 0o700 });
     if (input.credentials === true) shareModelCredentials(home);
     shareSkills(home);

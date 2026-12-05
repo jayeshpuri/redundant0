@@ -60,7 +60,7 @@ test("operator, client and one paid delegation on our Sepolia vault", { skip, ti
         command: config.clientdBinary,
         args: ["--config-dir", config.clientDir, "mcp"],
     });
-    const client = new Client({ name: "re0-zkapi-live", version: "0" });
+    const client = new Client({ name: "safesign-zkapi-live", version: "0" });
     await client.connect(transport);
     try {
         const tools = (await client.listTools()).tools.map((tool) => tool.name).sort();

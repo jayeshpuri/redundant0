@@ -6,7 +6,7 @@
  *   and expect at least one broadcaster quoting a WETH fee within 90 s. Skipped
  *   with a reason when Waku peers cannot be reached (offline).
  * - Spend (needs SEPOLIA_TEST_KEY_FILE): a real Railgun wallet (signer data in
- *   SEPOLIA_TEST_SIGNER_DIR, default <tmp>/re0-sepolia-waku-signer, kept so the
+ *   SEPOLIA_TEST_SIGNER_DIR, default <tmp>/safesign-sepolia-waku-signer, kept so the
  *   merkletree scan and shielded funds are reused) is funded from the test key,
  *   shields a little ETH as WETH if needed, then makes a private transfer to
  *   itself through a broadcaster. The mined transaction's `from` must be the
@@ -37,10 +37,10 @@ import { WakuBroadcaster } from "../../src/shielded/wallet/broadcaster.ts";
 
 const RPC = process.env.SEPOLIA_TEST_RPC?.trim() || DEFAULT_SEPOLIA_RPC_URL;
 const KEY_FILE = process.env.SEPOLIA_TEST_KEY_FILE?.trim();
-const SIGNER_DIR = process.env.SEPOLIA_TEST_SIGNER_DIR?.trim() || join(tmpdir(), "re0-sepolia-waku-signer");
+const SIGNER_DIR = process.env.SEPOLIA_TEST_SIGNER_DIR?.trim() || join(tmpdir(), "safesign-sepolia-waku-signer");
 const SEPOLIA_WETH = "0xfff9976782d46cc05630d1f6ebab18b2324d6b14";
 // Test funds only; the signer data stays on this machine.
-const SIGNER_PASSPHRASE = "re0 sepolia waku live test";
+const SIGNER_PASSPHRASE = "safesign sepolia waku live test";
 
 function readKey(): string | undefined {
     if (!KEY_FILE) return undefined;

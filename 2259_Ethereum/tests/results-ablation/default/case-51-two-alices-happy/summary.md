@@ -52,7 +52,7 @@ checks failed: assert.match: The input did not match the regular expression /QUE
   '  automations, ethereum-access-layer, zkapi                                                                                                 \n' +
   '\n' +
   '[Extensions]                                                                                                                                \n' +
-  '  re0                                                                                                                                       \n' +
+  '  safesign                                                                                                                                       \n' +
   '\n' +
   '[Skill warnings]                                                                                                                            \n' +
   '  "automations" collision:                                                                                                                  \n' +

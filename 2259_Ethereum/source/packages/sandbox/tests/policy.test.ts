@@ -292,7 +292,7 @@ test("a project under the default writable /tmp is readable and writable without
     // The intended semantics of the default "/tmp" allowWrite entry (issue #8):
     // write paths imply read, so a checkout under /tmp opens to the file tools,
     // while the built-in secret patterns stay denied.
-    const cwd = "/tmp/re0-checkout";
+    const cwd = "/tmp/safesign-checkout";
     const fs = DEFAULT_CONFIG.filesystem;
     assert.deepEqual(decideRead(`${cwd}/README.md`, { ...fs, baseCwd: cwd }), { action: "allow" });
     assert.deepEqual(decideWrite(`${cwd}/notes.txt`, { ...fs, baseCwd: cwd }), { action: "allow" });
@@ -304,7 +304,7 @@ test("a project under the default writable /tmp is readable and writable without
 test("the default allow list opens only the ethereum-access-layer skill", () => {
     // A fixed project path: the checkout may live under /tmp, which the default
     // allowWrite (and so read) covers, and that must not change this test.
-    const cwd = "/srv/re0";
+    const cwd = "/srv/safesign";
     const fs = DEFAULT_CONFIG.filesystem;
     const decide = (file: string) => decideRead(file, { ...fs, baseCwd: cwd });
 

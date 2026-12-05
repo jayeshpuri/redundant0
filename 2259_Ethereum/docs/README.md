@@ -1,4 +1,4 @@
-# re0: an access layer between an AI agent and an Ethereum wallet
+# safesign: an access layer between an AI agent and an Ethereum wallet
 
 ## Team 2259 submission layout
 
@@ -16,7 +16,7 @@ The repository has exactly these five visible root directories. `source/` is
 the working tree for the application; `tests/` contains the shared test source
 and recorded outcomes.
 
-re0 is a set of Pi plugins that let a general Ethereum user ask an agent to do
+safesign is a set of Pi plugins that let a general Ethereum user ask an agent to do
 wallet tasks. The keys stay on the user's machine. Every proposal is checked
 outside the model and signed only after the user sees what will be signed.
 

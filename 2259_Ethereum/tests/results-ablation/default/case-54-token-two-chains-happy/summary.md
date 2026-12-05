@@ -21,9 +21,9 @@
 | given | `fixtures.wallet` | 13.45 | `{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","walletDir":"<test-home>/.pi/wallet","contactbookFile":"<test-home>/.pi/contacts.json","policyHash":"abe4cc4ba854d2475ca3f5e687565d1d139de2f2794518cca8a451d314a3230b"}` |
 | given | `tui.start` | 3538.94 | `{"session":"agent","mode":"tui","columns":140,"rows":45,"isolatedHome":true}` |
 | when | `tui.type` | 0.99 | `{"characters":184,"enter":true}` |
-| when | `tui.waitForIdle` | 3116.15 | `{"idle":true,"text":"\n[Extensions]                                                                                                                                \n  re0                                                                                                                                       \n\n[Skill warnings]                                                                           ` |
+| when | `tui.waitForIdle` | 3116.15 | `{"idle":true,"text":"\n[Extensions]                                                                                                                                \n  safesign                                                                                                                                       \n\n[Skill warnings]                                                                           ` |
 | then | `tui.export` | 52.38 | `{"path":"tests/results-ablation/default/case-54-token-two-chains-happy/session.html"}` |
-| then | `tui.screen` | 0.51 | `{"text":"\n[Extensions]                                                                                                                                \n  re0                                                                                                                                       \n\n[Skill warnings]                                                                                       ` |
+| then | `tui.screen` | 0.51 | `{"text":"\n[Extensions]                                                                                                                                \n  safesign                                                                                                                                       \n\n[Skill warnings]                                                                                       ` |
 | then | `assert.match` | 8.51 | `null` |
 | then | `log.read` | 0.43 | `{"kind":"audit","path":"<test-home>/.pi/wallet/audit.jsonl","text":"","lines":[]}` |
 | then | `assert.notContains` | 0.33 | `{"passed":true}` |
@@ -50,7 +50,7 @@ checks failed: assert.match: The input did not match the regular expression /QUE
 
 '\n' +
   '[Extensions]                                                                                                                                \n' +
-  '  re0                                                                                                                                       \n' +
+  '  safesign                                                                                                                                       \n' +
   '\n' +
   '[Skill warnings]                                                                                                                            \n' +
   '  "automations" collision:                                                                                                                  \n' +

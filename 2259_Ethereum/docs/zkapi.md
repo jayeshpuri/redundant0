@@ -1,4 +1,4 @@
-# zkAPI in re0: private, unlinkable paid AI calls
+# zkAPI in safesign: private, unlinkable paid AI calls
 
 This document explains the whole zkAPI integration: what problem it solves,
 how the protocol works, what we deployed, what we built around it, how every
@@ -22,7 +22,7 @@ deposit can pay for it, without revealing which one. The operator gets paid,
 the request goes out under a fresh one-off key, and no account links your
 requests to each other or to your deposit.
 
-re0 uses zkAPI in three places:
+safesign uses zkAPI in three places:
 
 | Use | What goes through zkAPI | Where |
 |---|---|---|

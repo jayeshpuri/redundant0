@@ -37,7 +37,7 @@
     automations, ethereum-access-layer                                                                                                        
   
   [Extensions]                                                                                                                                
-    re0                                                                                                                                       
+    safesign
   
   
    Sandbox enabled (bubblewrap 0.13.1)                                                                                                        
@@ -83,7 +83,7 @@
     automations, ethereum-access-layer                                                                                                        
   
   [Extensions]                                                                                                                                
-    re0                                                                                                                                       
+    safesign
   
   
    Sandbox enabled (bubblewrap 0.13.1)                                                                                                        
@@ -134,7 +134,7 @@ Timed out waiting for "Check the destination address"
   automations, ethereum-access-layer                                                                                                        
 
 [Extensions]                                                                                                                                
-  re0                                                                                                                                       
+  safesign
 
 
  Sandbox enabled (bubblewrap 0.13.1)                                                                                                        

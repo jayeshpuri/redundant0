@@ -20,7 +20,7 @@
 
 ## E2E security showcase tests
 
-This is a local, config-driven E2E layer for demonstrating which re0 use cases
+This is a local, config-driven E2E layer for demonstrating which safesign use cases
 work and how its guardrails handle prompt injection, ambiguous requests and
 tampered external content. It is deliberately separate from `npm test`: cases
 drive real Pi processes, a real local Anvil chain and real MCP tools.

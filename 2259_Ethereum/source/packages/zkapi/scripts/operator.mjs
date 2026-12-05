@@ -22,7 +22,7 @@
 // from their 0600 files and reach serverd through its environment only. The
 // challenger is off (D9): the only depositor is us.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { join } from "node:path";
@@ -64,6 +64,25 @@ const SELF = fileURLToPath(import.meta.url);
 const pidFile = (name) => join(P.run, `${name}.pid`);
 const logFile = (name) => join(P.logs, `${name}.log`);
 
+/** Whether a process command line is the one we are looking for. Pure, for tests. */
+export function commandMatches(cmdline, marker) {
+    return typeof cmdline === "string" && cmdline.includes(marker);
+}
+
+/**
+ * A process's command line. /proc is Linux-only; ps works on every platform
+ * we run on (macOS has no /proc, which previously made every liveness check
+ * fail and left the daemons unstoppable and ports occupied).
+ */
+function pidCommand(pid) {
+    try {
+        return readFileSync(`/proc/${pid}/cmdline`, "utf8");
+    } catch {
+        const out = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 2_000 });
+        return out.status === 0 ? (out.stdout ?? "") : "";
+    }
+}
+
 /** The pid in the pid file, if that process is alive and is still ours. */
 function livePid(name, marker) {
     const file = pidFile(name);
@@ -72,11 +91,10 @@ function livePid(name, marker) {
     if (!Number.isInteger(pid) || pid <= 1) return undefined;
     try {
         process.kill(pid, 0);
-        const cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8");
-        return cmdline.includes(marker) ? pid : undefined;
     } catch {
         return undefined;
     }
+    return commandMatches(pidCommand(pid), marker) ? pid : undefined;
 }
 
 function startDetached(name, command, args, env) {
@@ -105,6 +123,91 @@ async function stop(name, marker) {
     }
     process.kill(pid, "SIGKILL");
     return true;
+}
+
+/** Graceful TERM, then KILL after a wait. Never signals a pid we cannot identify. */
+async function terminate(pid) {
+    try {
+        process.kill(pid, "SIGTERM");
+    } catch {
+        return false;
+    }
+    for (let i = 0; i < 25; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        try {
+            process.kill(pid, 0);
+        } catch {
+            return true;
+        }
+    }
+    try {
+        process.kill(pid, "SIGKILL");
+    } catch {
+        /* already gone */
+    }
+    return true;
+}
+
+/**
+ * Our client daemons in `ps ax` output, by command line: the supervisor
+ * (`operator.mjs clientd-supervise`) and `zkapi-clientd --config-dir <ours>
+ * serve`. Pure, for tests. The pidfiles can be gone (the state directory was
+ * removed while daemons ran), so this is how a re-join recognises and stops
+ * leftovers that still occupy the API port with stale credentials.
+ */
+export function clientDaemonPids(psOutput, { operatorScript, clientdBinary, configDir }) {
+    const supervisors = [];
+    const serves = [];
+    for (const line of String(psOutput).split("\n")) {
+        const match = /^\s*(\d+)\s+(.*\S)\s*$/.exec(line);
+        if (!match) continue;
+        const pid = Number(match[1]);
+        const command = match[2];
+        if (!Number.isInteger(pid) || pid <= 1) continue;
+        if (command.includes("clientd-supervise") && command.includes(operatorScript)) supervisors.push(pid);
+        else if (
+            command.includes(clientdBinary) &&
+            command.includes(`--config-dir ${configDir}`) &&
+            /\bserve\b/.test(command)
+        )
+            serves.push(pid);
+    }
+    return { supervisors, serves };
+}
+
+function psAx() {
+    const out = spawnSync("ps", ["ax", "-o", "pid=,command="], { encoding: "utf8", timeout: 5_000 });
+    return out.status === 0 ? (out.stdout ?? "") : "";
+}
+
+/** Stop every client daemon of ours the pidfiles do not know about. */
+async function stopOrphanClients(exceptPid) {
+    const found = clientDaemonPids(psAx(), {
+        operatorScript: SELF,
+        clientdBinary: join(P.bin, "zkapi-clientd"),
+        configDir: P.client,
+    });
+    let stopped = 0;
+    for (const pid of found.supervisors) {
+        if (pid === exceptPid) continue;
+        if (await terminate(pid)) stopped += 1;
+    }
+    for (const pid of found.serves) {
+        if (pid === exceptPid) continue;
+        if (await terminate(pid)) stopped += 1;
+    }
+    return stopped;
+}
+
+/** Stop the client daemon: the pidfile-tracked supervisor first, then any orphan. */
+async function stopClient() {
+    const pid = livePid("clientd", CLIENTD_MARKER);
+    rmSync(pidFile("clientd"), { force: true });
+    let stopped = 0;
+    if (pid) stopped += (await terminate(pid)) ? 1 : 0;
+    stopped += await stopOrphanClients(pid);
+    console.log(stopped ? "clientd:  stopped" : "clientd:  not running");
+    return stopped;
 }
 
 async function health(url, timeoutMs = 4_000) {
@@ -217,7 +320,7 @@ async function up(args) {
             `operator: ${remote.url} /health ${outside.status || "unreachable"}${outside.viaTor ? " (through Tor)" : ""}${outside.ok ? "" : " (the client retries until it answers)"}`,
         );
         privateDir(P.operator);
-        startClient({
+        await startClient({
             PATH: process.env.PATH ?? "",
             HOME: process.env.HOME ?? "",
             RUST_LOG: process.env.RUST_LOG ?? "info",
@@ -365,7 +468,7 @@ async function up(args) {
             `gateway:  http://${GATEWAY.host}:${GATEWAY.port} ${gatewayHealth.ok ? "up" : "not answering"}; put your public HTTPS name in front of it`,
         );
     }
-    startClient(baseEnv);
+    await startClient(baseEnv);
     console.log(`RPC:      ${redactUrl(rpcUrl)}`);
 }
 
@@ -377,7 +480,7 @@ async function up(args) {
  */
 const CLIENTD_MARKER = "clientd-supervise";
 
-function startClient(baseEnv) {
+async function startClient(baseEnv) {
     const binary = join(P.bin, "zkapi-clientd");
     if (!existsSync(binary) || !clientReady(P.root)) {
         console.log(
@@ -391,6 +494,11 @@ function startClient(baseEnv) {
         console.log("clientd:  already running");
         return;
     }
+    // The pidfile can be gone while our daemon still occupies the API port
+    // (the state directory was removed, or an older config left it running):
+    // stop those leftovers before spawning, or serve cannot bind and every
+    // later setup reports "port occupied but not authenticated".
+    await stopOrphanClients();
     startDetached("clientd", process.execPath, [SELF, CLIENTD_MARKER], baseEnv);
     console.log(
         `clientd:  serve started, restarted if it exits (log ${logFile("clientd")}); it prints the funding address there and waits for /zkapi fund`,
@@ -441,6 +549,8 @@ async function down() {
     ]) {
         if (await stop(name, marker)) stopped.push(name);
     }
+    // Ports must close even when the pidfiles were lost with the state dir.
+    if ((await stopOrphanClients()) > 0 && !stopped.includes("clientd")) stopped.push("clientd");
     console.log(stopped.length ? `stopped: ${stopped.join(", ")}` : "nothing was running");
 }
 
@@ -599,6 +709,9 @@ if (process.argv[1] === SELF) {
         case "down":
             await down();
             break;
+        case "clientd-stop":
+            await stopClient();
+            break;
         case "status":
             await status();
             break;
@@ -609,7 +722,9 @@ if (process.argv[1] === SELF) {
             superviseClient();
             break;
         default:
-            console.error("usage: operator.mjs up [--rpc URL] [--indexer-rpc URL] [--indexer-only] | down | status");
+            console.error(
+                "usage: operator.mjs up [--rpc URL] [--indexer-rpc URL] [--indexer-only] | down | clientd-stop | status",
+            );
             process.exit(2);
     }
 }

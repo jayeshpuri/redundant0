@@ -274,3 +274,92 @@ test("the clientd supervisor backs off 5 s → 60 s and resets after a long run"
     assert.deepEqual(delays, [5_000, 10_000, 20_000, 40_000, 60_000, 60_000]);
     assert.equal(nextRestartDelay(60_000, 10 * 60_000), 5_000, "a serve that ran 10 minutes restarts quickly");
 });
+
+test("clientDaemonPids recognises only our supervisor and clientd from ps output", async () => {
+    const { clientDaemonPids, commandMatches } = (await import(OPERATOR)) as {
+        clientDaemonPids: (
+            psOutput: string,
+            opts: { operatorScript: string; clientdBinary: string; configDir: string },
+        ) => { supervisors: number[]; serves: number[] };
+        commandMatches: (cmdline: string | undefined, marker: string) => boolean;
+    };
+    assert.equal(commandMatches("node /op.mjs clientd-supervise", "clientd-supervise"), true);
+    assert.equal(commandMatches(undefined, "clientd-supervise"), false);
+    assert.equal(commandMatches("", "clientd-supervise"), false);
+
+    const ps = [
+        "  100 node /somewhere/operator.mjs clientd-supervise",
+        "  101 /state/bin/zkapi-clientd --config-dir /state/client serve",
+        `  102 /state/bin/zkapi-clientd --config-dir /other/client serve`,
+        "  103 /usr/bin/sleep 600",
+        "  104 node /other/repo/operator.mjs clientd-supervise",
+        "not a process line",
+    ].join("\n");
+    const found = clientDaemonPids(ps, {
+        operatorScript: "/somewhere/operator.mjs",
+        clientdBinary: "/state/bin/zkapi-clientd",
+        configDir: "/state/client",
+    });
+    assert.deepEqual(found.supervisors, [100]);
+    assert.deepEqual(found.serves, [101]);
+});
+
+test("clientd-stop stops a running supervisor and its clientd by command line, no pidfile needed", async () => {
+    // The pidfiles can be lost (the state directory was removed while the
+    // daemons ran): identification must work from ps alone, on macOS as well
+    // as Linux. A fake zkapi-clientd stands in for the real binary.
+    const home = mkdtempSync(join(tmpdir(), "zkapi-clientd-stop-"));
+    try {
+        mkdirSync(join(home, "bin"), { recursive: true, mode: 0o700 });
+        const fake = join(home, "bin", "zkapi-clientd");
+        writeFileSync(fake, "#!/bin/sh\nexec sleep 600\n", { mode: 0o755 });
+        const env = { ...process.env, ZKAPI_HOME: home };
+        const supervisor = spawn(process.execPath, [OPERATOR, "clientd-supervise"], { env, stdio: "ignore" });
+        assert.ok(Number.isInteger(supervisor.pid) && supervisor.pid > 1);
+
+        const alive = (pid: number) => {
+            try {
+                process.kill(pid, 0);
+                return true;
+            } catch {
+                return false;
+            }
+        };
+        const psAx = () => (spawnSync("ps", ["ax", "-o", "pid=,command="], { encoding: "utf8" }).stdout ?? "");
+        const serveLine = () =>
+            psAx()
+                .split("\n")
+                .find((line) => line.includes(fake) && line.includes(`--config-dir ${join(home, "client")}`));
+
+        let serve: number | undefined;
+        const deadline = Date.now() + 15_000;
+        while (Date.now() < deadline) {
+            const line = serveLine();
+            if (line) {
+                serve = Number(/^\s*(\d+)/.exec(line)?.[1]);
+                if (serve) break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        assert.ok(serve, "the supervisor started the fake clientd serve");
+        assert.ok(alive(supervisor.pid!) && alive(serve!), "both daemons are running");
+
+        // No pidfile exists: this is exactly the orphan case.
+        const stop = spawnSync(process.execPath, [OPERATOR, "clientd-stop"], { env, encoding: "utf8", timeout: 60_000 });
+        assert.equal(stop.status, 0, stop.stdout + stop.stderr);
+        assert.match(stop.stdout, /clientd: {2}stopped/);
+
+        const gone = Date.now() + 15_000;
+        while (Date.now() < gone && (alive(supervisor.pid!) || (serve !== undefined && alive(serve)))) {
+            await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        assert.equal(alive(supervisor.pid!), false, "the supervisor exited (SIGTERM, then its child)");
+        assert.equal(alive(serve!), false, "the clientd exited, so its port closes");
+
+        const again = spawnSync(process.execPath, [OPERATOR, "clientd-stop"], { env, encoding: "utf8", timeout: 60_000 });
+        assert.equal(again.status, 0, again.stdout + again.stderr);
+        assert.match(again.stdout, /clientd: {2}not running/);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+});

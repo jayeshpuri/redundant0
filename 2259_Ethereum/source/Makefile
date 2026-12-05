@@ -115,6 +115,11 @@ demo: setup
 	$(if $(filter 1,$(ZKAPI)),@if ! $(TOR_OFF); then { test -f "$(ZKAPI_HOME)/operator/trusted.json" || test -f "$(ZKAPI_HOME)/operator/remote.json"; } && $(ZKAPI_NODE) packages/zkapi/scripts/operator.mjs up $(ZKAPI_RPC) $(ZKAPI_INDEXER_RPC) || echo "zkAPI: operator not deployed or not started (make zkapi-deploy, make zkapi-status); the demo continues without it"; fi)
 	@$(DEMO_SETUP)
 	$(call START_PI,$(MODEL_FLAG))
+# Graceful closure: the demo started zkapi-clientd serve for this Pi session;
+# when Pi exits, stop it (TERM, then KILL after a wait) so the local API port
+# is released instead of surviving with credentials a later setup cannot
+# authenticate. make demo starts it again.
+	$(if $(filter 1,$(ZKAPI)),@if ! $(TOR_OFF); then $(ZKAPI_NODE) packages/zkapi/scripts/operator.mjs clientd-stop || true; fi)
 
 # Local TurboQuant llama.cpp server; see packages/localllm/README.md.
 # The 4B default fits smaller laptops. LLM_PRESET=original selects the

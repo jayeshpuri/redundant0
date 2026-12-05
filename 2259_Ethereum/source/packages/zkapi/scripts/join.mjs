@@ -98,7 +98,9 @@ async function join_({ fromDemo = false } = {}) {
     if (missing.length) fail(`missing: ${missing.map(([, what]) => what).join(", ")}`);
     if (!(await torListening()))
         fail(
-            "Tor is not listening on 127.0.0.1:9050 (Ubuntu: sudo apt install tor && sudo systemctl enable --now tor)",
+            "Tor is not listening on 127.0.0.1:9050 " +
+                "(Ubuntu: sudo apt install tor && sudo systemctl enable --now tor; " +
+                "macOS: brew install tor && brew services start tor)",
         );
     if (!existsSync(SHARED_PROFILE))
         fail(`${SHARED_PROFILE} is missing: the operator owner commits it after make zkapi-cloud`);
@@ -133,6 +135,11 @@ async function join_({ fromDemo = false } = {}) {
             console.log("\nzkAPI: an earlier wallet setup did not finish; resuming it.");
         console.log("\nSetting up your own zkAPI wallet (zkapi-clientd config --setup). Answer its questions.");
         console.log("When it asks for the Sepolia password, enter the one the operator's owner gave you.");
+        // The setup regenerates the local API credentials: a daemon still
+        // running from an earlier config would keep the port occupied with
+        // credentials the new config cannot authenticate. Stop it first;
+        // step 4 starts a fresh one.
+        await sh(process.execPath, [join(REPO, "packages", "zkapi", "scripts", "operator.mjs"), "clientd-stop"], env);
         if (
             (await sh(
                 "make",
@@ -143,8 +150,9 @@ async function join_({ fromDemo = false } = {}) {
             fail(
                 "the wallet setup failed (see above); run make zkapi-join again.\n" +
                     "  'could not verify Sepolia access' means the operator was not reached: clientd goes through\n" +
-                    "  Tor (127.0.0.1:9050), so check Tor is running (systemctl status tor). Networks that\n" +
-                    "  intercept TLS (a firewall re-signing certificates) work only through Tor.",
+                    "  Tor (127.0.0.1:9050), so check Tor is running (Linux: systemctl status tor; macOS:\n" +
+                    "  brew services list). Networks that intercept TLS (a firewall re-signing certificates)\n" +
+                    "  work only through Tor.",
             );
     }
 
